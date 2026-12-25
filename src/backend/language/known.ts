@@ -46,6 +46,8 @@ interface Candidate {
   readonly version?: RegExp
   /** Only the project's own: elsewhere its rules would mean nothing. */
   readonly projectOnly?: boolean
+  /** It only knows the packages of files that are open, and doesn't say so. */
+  readonly partial?: boolean
   readonly env?: Readonly<Record<string, string>>
   readonly options?: unknown
   /** Its settings, by section. */
@@ -72,12 +74,14 @@ const KNOWN: ReadonlyArray<{
         command: 'tsc',
         args: ['--lsp', '--stdio'],
         version: /^Version ([7-9]|\d\d)\./,
+        partial: true,
         settings: { typescript: NO_DOWNLOADS, javascript: NO_DOWNLOADS, 'js/ts': NO_DOWNLOADS },
       },
       {
         name: 'TypeScript',
         command: 'typescript-language-server',
         args: ['--stdio'],
+        partial: true,
         options: { disableAutomaticTypingAcquisition: true },
       },
     ],

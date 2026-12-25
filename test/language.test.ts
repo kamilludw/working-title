@@ -1,4 +1,14 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -13,6 +23,7 @@ import { connect } from '../src/backend/language/connection.ts'
 import { applyEdits, languageHandlers } from '../src/backend/language/handlers.ts'
 import { findServers, toolFolders } from '../src/backend/language/known.ts'
 import * as protocol from '../src/backend/language/protocol.ts'
+import { isExportedAs, isLocal, nameAt, spread } from '../src/backend/language/uses.ts'
 import { globToRegExp } from '../src/backend/language/watched.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
@@ -258,6 +269,54 @@ describe('finding servers', () => {
   })
 })
 
+describe('uses of a name', () => {
+  /** `|` is where the name starts. */
+  const marked = (text: string) => {
+    const before = text.slice(0, text.indexOf('|')).split('\n')
+    return { text: text.replace('|', ''), position: at(before.length - 1, before.at(-1)?.length ?? 0) }
+  }
+  it('are of a whole name', () => {
+    assert.strictEqual(nameAt('a\nconst $größe1 = 2', at(1, 9)), '$größe1')
+    assert.strictEqual(nameAt('a b', at(0, 1)), 'a')
+    assert.strictEqual(nameAt('( )', at(0, 1)), '')
+    assert.strictEqual(nameAt('a', at(7, 1)), '')
+  })
+  it('stay in the file only when that is certain', () => {
+    const local = ['  const |a = 1', '  let |a', 'for (const |a of b) {}', 'export const f = (|a) => 1']
+    local.push('function f(b: string, |a: string) {}', 'function f(...|a) {}')
+    const others = [
+      'const |a = 1',
+      '  const { |a } = b',
+      'interface A { |a: string }',
+      '  |a: string',
+      'export class |A {}',
+    ]
+    others.push(
+      'f({ x }, { |a }) {}',
+      'constructor(private |a: A) {}',
+      'enum A { b = (1), |c }',
+      '  export const |a = 1',
+    )
+    others.push('declare global {\n  const |a: string\n}', 'type A = {\n  b: (c: string) => void, |a: string }')
+    for (const code of local) assert.isTrue(isLocal(marked(code).text, marked(code).position), code)
+    for (const code of others) assert.isFalse(isLocal(marked(code).text, marked(code).position), code)
+  })
+  it('may go by another name elsewhere', () => {
+    const renamed = ['export default |a', 'export default async function |a() {}', 'export { b, |a as c }']
+    renamed.push('export type {\n  b,\n  |a as default,\n}', "export { |a as b } from './a'")
+    const same = ['export const |a = 1', "import { |a as b } from './a'", 'export { |a, b as c }', 'x as |a', '|a as b']
+    same.push('export { b }\nconst c = |a as string')
+    const check = (code: string) => isExportedAs(marked(code).text.split('\n'), marked(code).position)
+    for (const code of renamed) assert.isTrue(check(code), code)
+    for (const code of same) assert.isFalse(check(code), code)
+  })
+  it('are opened in every folder before the rest, up to a limit', () => {
+    const files = ['a/1.ts', 'a/2.ts', 'b/1.ts', 'c.ts']
+    assert.deepStrictEqual(spread(files, 3), { files: ['a/1.ts', 'b/1.ts', 'c.ts'], cut: true })
+    assert.deepStrictEqual(spread(files), { files: ['a/1.ts', 'b/1.ts', 'c.ts', 'a/2.ts'], cut: false })
+  })
+})
+
 describe('changing files', () => {
   it('changes all or none, keeping line endings', async () => {
     write('a.ts', 'one\r\none\r\n')
@@ -389,12 +448,12 @@ describe('language servers', () => {
         assert.match(yield* handlers.Hover(on), /Says \*\*price\*\*/)
         assert.deepStrictEqual(yield* handlers.FindDefinition(on), [{ path: 'b.ts', position: at(0, 4) }])
         assert.deepStrictEqual(
-          (yield* handlers.FindReferences(on)).map(({ line, path, text }) => `${path}:${line} ${text}`),
+          (yield* handlers.FindReferences(on)).matches.map(({ line, path, text }) => `${path}:${line} ${text}`),
           ['a.ts:1 use price  ', 'b.ts:1 def price', 'b.ts:2 price'],
         )
-        const { files } = yield* handlers.RenameSymbol({ ...on, name: 'cost' })
+        const { edits } = yield* handlers.RenameSymbol({ ...on, name: 'cost' })
         assert.deepStrictEqual(
-          files.map(({ edits, path }) => [path, edits.length]),
+          edits.files.map(({ edits, path }) => [path, edits.length]),
           [
             ['a.ts', 1],
             ['b.ts', 2],
@@ -540,9 +599,16 @@ describe('language servers', () => {
     )
   })
 
-  it.live('work with the real TypeScript 7', () => {
+  /** The one of this repo, which writes what it is told to `home/told`. */
+  const installTypeScript = () => {
     const tsc = join(import.meta.dirname, '../node_modules/typescript/bin/tsc')
-    script(join(root, 'node_modules/.bin/tsc'), `exec '${process.execPath}' '${tsc}' "$@"`)
+    script(
+      join(root, 'node_modules/.bin/tsc'),
+      `if [ "$1" = --lsp ]; then tee '${home}/told' | '${process.execPath}' '${tsc}' "$@"; else exec '${process.execPath}' '${tsc}' "$@"; fi`,
+    )
+  }
+  it.live('work with the real TypeScript 7', () => {
+    installTypeScript()
     write('tsconfig.json', '{ "compilerOptions": { "strict": true, "noEmit": true, "lib": ["es2024"], "types": [] } }')
     write('price.ts', '/** In cents. */\nexport const price = 100\n')
     const text = "import { price } from './price'\nexport const total: number = price\npri"
@@ -558,9 +624,9 @@ describe('language servers', () => {
         assert.deepStrictEqual(yield* handlers.FindDefinition(at0), [{ path: 'price.ts', position: at(1, 13) }])
         const { items } = yield* handlers.Complete({ ...at0, position: at(2, 3), typed: null })
         assert.strictEqual(items[0]?.label, 'price')
-        const { files } = yield* handlers.RenameSymbol({ ...at0, name: 'cost' })
+        const { edits } = yield* handlers.RenameSymbol({ ...at0, name: 'cost' })
         assert.sameMembers(
-          files.map(({ path }) => path),
+          edits.files.map(({ path }) => path),
           ['price.ts', 'total.ts'],
         )
         // An agent adds a file that was missing, and changes one.
@@ -571,6 +637,113 @@ describe('language servers', () => {
         yield* total.until(() => total.problems()?.length === 0)
         write('price.ts', "export const price = 'free'\n")
         yield* total.until(() => /string.*number/.test(total.problems()?.join() ?? ''))
+      }),
+    )
+  })
+
+  /** `core`, and `api` and `web` that use it, each with a config of its own and linked as a package manager does. */
+  const writePackages = () => {
+    installTypeScript()
+    write('.gitignore', 'node_modules\ndist\n')
+    const compilerOptions = { strict: true, noEmit: true, module: 'nodenext', target: 'es2024', types: [] }
+    for (const name of ['core', 'api', 'web']) {
+      write(`packages/${name}/tsconfig.json`, JSON.stringify({ compilerOptions, include: ['src'] }))
+      write(`packages/${name}/package.json`, `{ "name": "@m/${name}", "type": "module", "exports": "./src/index.ts" }`)
+      if (name === 'core') continue
+      mkdirSync(join(root, `packages/${name}/node_modules/@m`), { recursive: true })
+      symlinkSync('../../../core', join(root, `packages/${name}/node_modules/@m/core`))
+    }
+    write('packages/core/src/index.ts', 'export interface Price {}\nexport const free = (Price: Price) => Price\n')
+    write('packages/api/src/index.ts', "import type { Price } from '@m/core'\nexport const a: Price = {}\n")
+    write('packages/web/src/index.ts', 'export {}\n')
+    write('packages/web/src/b.ts', "import type { Price as Cost } from '@m/core'\nexport const b: Cost = {}\n")
+    // In no package.
+    write('packages/web/test/b.ts', "import type { Price } from '@m/core'\nexport const b: Price = {}\n")
+  }
+  const uses = ({ matches }: { matches: ReadonlyArray<{ path: string; line: number }> }) =>
+    matches.map(({ line, path }) => `${path.replace('packages/', '')}:${line}`).sort()
+  const core = 'packages/core/src/index.ts'
+  const everyUse = ['api/src/index.ts:1', 'api/src/index.ts:2', 'core/src/index.ts:1', 'core/src/index.ts:2']
+  everyUse.push('web/src/b.ts:1', 'web/src/b.ts:2', 'web/test/b.ts:1', 'web/test/b.ts:2')
+  /** The files that it was told to open, without those it was told to close. */
+  const leftOpen = () => {
+    const open = new Set<string>()
+    const seen = new Set<string>()
+    for (const [message] of readFileSync(join(home, 'told'), 'utf8').matchAll(
+      /"method":"textDocument\/did.*?"uri":"[^"]*/g,
+    )) {
+      const file = message.split('/packages/')[1] ?? ''
+      seen.add(file)
+      if (message.includes('didOpen')) open.add(file)
+      if (message.includes('didClose')) open.delete(file)
+    }
+    return { open: [...open], seen: seen.size }
+  }
+
+  for (const inGit of [true, false])
+    it.live(`find and rename in all packages, ${inGit ? 'in' : 'without'} git`, () => {
+      writePackages()
+      if (inGit) execFileSync('git', ['init', '-q'], { cwd: root })
+      return live((handlers) =>
+        Effect.gen(function* () {
+          const file = yield* opened(handlers, core, read(core))
+          yield* file.until(isReady)
+          const on = { place, path: core, position: at(0, 20) }
+          const [found, again] = yield* Effect.all([handlers.FindReferences(on), handlers.FindReferences(on)], {
+            concurrency: 'unbounded',
+          })
+          assert.deepStrictEqual([uses(found), found.complete], [everyUse, true])
+          assert.deepStrictEqual(again, found)
+          const { complete, edits } = yield* handlers.RenameSymbol({ ...on, name: 'Sum' })
+          assert.isTrue(complete)
+          assert.sameMembers(
+            edits.files.map(({ edits, path }) => `${path} ${edits.length}`),
+            [`${core} 2`, 'packages/api/src/index.ts 2', 'packages/web/src/b.ts 1', 'packages/web/test/b.ts 2'],
+          )
+          yield* Effect.promise(() => until(() => leftOpen().open.length === 1))
+          assert.deepStrictEqual(leftOpen(), { open: ['core/src/index.ts'], seen: 4 })
+        }),
+      )
+    })
+
+  it.live('load no other package for what only one file can use', () => {
+    writePackages()
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const file = yield* opened(handlers, core, read(core))
+        yield* file.until(isReady)
+        const found = yield* handlers.FindReferences({ place, path: core, position: at(1, 38) })
+        assert.deepStrictEqual([uses(found), found.complete], [['core/src/index.ts:2'], true])
+        assert.strictEqual(leftOpen().seen, 1)
+      }),
+    )
+  })
+
+  it.live('say when a package may know it by another name', () => {
+    writePackages()
+    const given = 'interface Price {}\nexport type {\n  Price as Sum,\n}\n'
+    write(core, given)
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const file = yield* opened(handlers, core, given)
+        yield* file.until(isReady)
+        assert.isFalse((yield* handlers.FindReferences({ place, path: core, position: at(0, 12) })).complete)
+      }),
+    )
+  })
+
+  it.live('say when only what was built from it was found', () => {
+    writePackages()
+    execFileSync('git', ['init', '-q'], { cwd: root })
+    write('packages/core/package.json', '{ "name": "@m/core", "type": "module", "types": "./dist/index.d.ts" }')
+    write('packages/core/dist/index.d.ts', 'export interface Price {}\n')
+    const path = 'packages/api/src/index.ts'
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const file = yield* opened(handlers, path, read(path))
+        yield* file.until(isReady)
+        const { complete } = yield* handlers.RenameSymbol({ place, path, position: at(0, 16), name: 'Sum' })
+        assert.isFalse(complete)
       }),
     )
   })

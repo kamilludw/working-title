@@ -17,6 +17,7 @@ import { bestOf } from './completions.ts'
 import { type FoundServer, findServers, languageOf } from './known.ts'
 import * as protocol from './protocol.ts'
 import { type FileEvent, type LanguageServer, startServer } from './server.ts'
+import { filesNaming, hasPackages, isExportedAs, isLocal, nameAt, spread } from './uses.ts'
 
 /** They can take gigabytes each. More only run while all of them have open files. */
 const MAX_RUNNING = 4
@@ -291,24 +292,97 @@ export const languageHandlers = Effect.gen(function* () {
     position,
   })
 
-  const linesAt = async (
-    document: Document,
-    places: ReadonlyArray<{ readonly uri: string; readonly range: Range }>,
-  ) => {
+  /** Null when it has none, or can't be read. */
+  const textNow = async (root: string, file: string) =>
+    documents.get(join(root, file))?.text ?? (await textAt(root, file).catch(() => null))?.text ?? null
+  type Found = ReturnType<typeof protocol.readLocations>[number]
+  /** The lines of these places, and whether something can be missing from them. */
+  const linesAt = async (document: Document, places: ReadonlyArray<Found>) => {
     const byFile = Map.groupBy(places.slice(0, MAX_REFERENCES), ({ uri }) => protocol.pathOf(document.root, uri))
-    const found: Array<SearchMatch> = []
+    const matches: Array<SearchMatch> = []
+    let [complete, isExported] = [places.length <= MAX_REFERENCES, false]
     for (const [file, all] of byFile) {
-      if (file === null || isAbsolute(file)) continue
-      const text =
-        documents.get(join(document.root, file))?.text ??
-        (await textAt(document.root, file).catch(() => null))?.text ??
-        null
+      if (file === null || isAbsolute(file)) {
+        if (file !== null && !isPackage(file)) complete = false
+        continue
+      }
+      const text = await textNow(document.root, file)
       if (text === null) continue
       const ranges = all.map(({ range }) => range)
-      found.push(...linesWith(file, text, partsAt(text, ranges)))
+      matches.push(...linesWith(file, text, partsAt(text, ranges)))
+      const lines = text.split('\n')
+      isExported ||= !isPackage(file) && ranges.some(({ start }) => isExportedAs(lines, start))
     }
-    return found
+    return { matches, complete, isExported }
   }
+
+  /**
+   * `work` while the packages of `files` are loaded in a server that otherwise leaves them out without a word, and
+   * whether that worked. Better half an answer that says so than none.
+   */
+  const withLoaded = Effect.fnUntraced(function* <A>(
+    root: string,
+    server: LanguageServer,
+    files: ReadonlyArray<string>,
+    work: Effect.Effect<A, Rejected>,
+  ) {
+    const chosen = spread(files)
+    const texts = yield* Effect.promise(() =>
+      Promise.all(
+        chosen.files.map(async (file) => {
+          const [language, content] = [languageOf(file), await textAt(root, file).catch(() => null)]
+          return language && content ? [{ file, language, text: content.text }] : []
+        }),
+      ),
+    )
+    return yield* Effect.acquireUseRelease(
+      Effect.promise(() => server.visit(texts.flat())),
+      () => work,
+      (leave) => Effect.sync(leave),
+    ).pipe(
+      Effect.map((answer) => ({ answer, complete: !chosen.cut })),
+      Effect.catch(() => Effect.map(work, (answer) => ({ answer, complete: false }))),
+    )
+  })
+  /** Asks where a name is defined, and then `work` with all that may use it loaded. */
+  const everywhere = Effect.fnUntraced(function* <A>(
+    document: Document,
+    position: Position,
+    work: (definitions: ReadonlyArray<Found>) => Effect.Effect<A, Rejected>,
+    pathsOf: (answer: A) => ReadonlyArray<string | null>,
+  ) {
+    const { root } = document
+    const answers = yield* ask(document, 'textDocument/definition', () => place(document, position)).pipe(
+      Effect.orElseSucceed(() => []),
+    )
+    const definitions = answers.flatMap(({ answer }) => protocol.readLocations(answer))
+    const server = document.servers.find(({ server }) => server.partial)?.server
+    const asked = work(definitions)
+    if (!server) return { answer: yield* asked, complete: true }
+    const defined = yield* Effect.promise(() =>
+      Promise.all(
+        definitions.map(async ({ range, uri }) => {
+          const file = protocol.pathOf(root, uri)
+          const text = file === null || isAbsolute(file) ? null : await textNow(root, file)
+          return { name: nameAt(text ?? '', range.start), isLocal: text !== null && isLocal(text, range.start) }
+        }),
+      ),
+    )
+    const names = [nameAt(document.text ?? '', position), ...defined.map(({ name }) => name)].filter(Boolean)
+    if (names.length === 0 || (defined.length > 0 && defined.every(({ isLocal }) => isLocal)))
+      return { answer: yield* asked, complete: true }
+    const files = yield* filesNaming(root, [...new Set(names)]).pipe(
+      Effect.provideContext(context),
+      Effect.orElseSucceed(() => null),
+    )
+    if (files === null) return { answer: yield* asked, complete: false }
+    const { answer, complete } = yield* withLoaded(root, server, files, asked)
+    const known = new Set(files)
+    // What git ignores is built from code that the server then doesn't connect with it.
+    const isBuilt = (path: string) =>
+      !isAbsolute(path) && !isPackage(path) && !known.has(path) && !documents.has(join(root, path))
+    return { answer, complete: complete && !pathsOf(answer).some((path) => path !== null && isBuilt(path)) }
+  })
   return {
     OpenDocument: ({ path, place }: At) =>
       Stream.callback<DocumentState, Rejected>(
@@ -421,12 +495,22 @@ export const languageHandlers = Effect.gen(function* () {
 
     FindReferences: Effect.fnUntraced(function* (at: Where) {
       const document = yield* documentAt(at)
-      const answers = yield* ask(document, 'textDocument/references', () => ({
-        ...place(document, at.position),
-        context: { includeDeclaration: true },
-      }))
-      const places = answers.flatMap(({ answer }) => protocol.readLocations(answer))
-      return yield* tryTo(() => linesAt(document, places))
+      const { root } = document
+      const { answer: places, complete } = yield* everywhere(
+        document,
+        at.position,
+        () =>
+          ask(document, 'textDocument/references', () => ({
+            ...place(document, at.position),
+            context: { includeDeclaration: true },
+          })).pipe(Effect.map((answers) => answers.flatMap(({ answer }) => protocol.readLocations(answer)))),
+        (places) => places.map(({ uri }) => protocol.pathOf(root, uri)),
+      )
+      const found = yield* tryTo(() => linesAt(document, places))
+      const isPartial = document.servers.some(({ server }) => server.partial)
+      // Packages that only know it by that other name may not have been loaded.
+      const isLost = isPartial && found.isExported && (yield* hasPackages(root).pipe(Effect.provideContext(context)))
+      return { matches: found.matches, complete: complete && found.complete && !isLost }
     }),
 
     ListSymbols: Effect.fnUntraced(function* (at: At) {
@@ -452,30 +536,37 @@ export const languageHandlers = Effect.gen(function* () {
       const { file, root } = document
       const askedAt = Date.now()
       const here = place(document, position)
-      const definitions = yield* ask(document, 'textDocument/definition', () => here)
-      const [definition] = definitions.flatMap(({ answer }) => protocol.readLocations(answer))
-      // Where a name is imported, TypeScript would only give it another name in this file. Asked at its definition, it
-      // renames it everywhere, but maybe not here: this can be another name for the same thing.
-      const there = definition && { textDocument: { uri: definition.uri }, position: definition.range.start }
       const where = { start: position, end: position }
-      for (const target of there ? [there, here] : [here]) {
-        const answers = yield* ask(
-          document,
-          'textDocument/rename',
-          () => ({ ...target, newName: name }),
-          (able) => able.slice(0, 1),
-        ).pipe(Effect.catch((error) => (target === here ? Effect.fail(error) : Effect.succeed([]))))
-        const files = answers.flatMap(({ answer }) => protocol.readWorkspaceEdit(root, answer ?? {}) ?? [])
-        const isHere = files.some(
-          ({ edits, path }) => path === file && edits.some(({ range }) => overlaps(range, where)),
-        )
-        if (!isHere) continue
-        const strange = files.find(({ path }) => isAbsolute(path) || isPackage(path))
-        if (!strange) return { files, askedAt }
-        if (target === here)
-          return yield* new Rejected({ message: `${strange.path} isn’t part of this project’s code.` })
-      }
-      return yield* new Rejected({ message: 'There is nothing to rename here.' })
+      const rename = Effect.fnUntraced(function* (definition: Found | undefined) {
+        // Where a name is imported, TypeScript would only give it another name in this file. Asked at its definition,
+        // it renames it everywhere, but maybe not here: this can be another name for the same thing.
+        const there = definition && { textDocument: { uri: definition.uri }, position: definition.range.start }
+        for (const target of there ? [there, here] : [here]) {
+          const answers = yield* ask(
+            document,
+            'textDocument/rename',
+            () => ({ ...target, newName: name }),
+            (able) => able.slice(0, 1),
+          ).pipe(Effect.catch((error) => (target === here ? Effect.fail(error) : Effect.succeed([]))))
+          const files = answers.flatMap(({ answer }) => protocol.readWorkspaceEdit(root, answer ?? {}) ?? [])
+          const isHere = files.some(
+            ({ edits, path }) => path === file && edits.some(({ range }) => overlaps(range, where)),
+          )
+          if (!isHere) continue
+          const strange = files.find(({ path }) => isAbsolute(path) || isPackage(path))
+          if (!strange) return files
+          if (target === here)
+            return yield* new Rejected({ message: `${strange.path} isn’t part of this project’s code.` })
+        }
+        return yield* new Rejected({ message: 'There is nothing to rename here.' })
+      })
+      const { answer: files, complete } = yield* everywhere(
+        document,
+        position,
+        ([definition]) => rename(definition),
+        (files) => files.map(({ path }) => path),
+      )
+      return { edits: { files, askedAt }, complete }
     }),
 
     FormatDocument: Effect.fnUntraced(function* ({

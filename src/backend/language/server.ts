@@ -33,6 +33,8 @@ interface Held {
 
 export interface LanguageServer {
   readonly name: string
+  /** It only knows the packages of files that are open. */
+  readonly partial: boolean
   readonly state: () => ServerState
   /** Once it has started, or failed to. */
   readonly settled: Promise<void>
@@ -43,6 +45,11 @@ export interface LanguageServer {
   /** Opens a text, or tells what it is now. */
   readonly sync: (text: OpenText) => void
   readonly close: (file: string) => void
+  /**
+   * Opens files as they are on disk, so that it loads their packages, until the returned function is called. One
+   * visit at a time: the next would lose what this one closes.
+   */
+  readonly visit: (texts: ReadonlyArray<Omit<OpenText, 'version'>>) => Promise<() => void>
   readonly problems: (file: string) => ReadonlyArray<Problems>
   readonly filesChanged: (events: ReadonlyArray<FileEvent>) => void
   /** Politely first, then for certain. */
@@ -142,7 +149,7 @@ const run = (file: string, args: ReadonlyArray<string>, options: SpawnOptionsWit
 
 /** Starts a server for a folder. `onNews` is called when its state or what it knows of an open file is different. */
 export const startServer = (
-  { args, file, name, options, settings, env: extra }: FoundServer,
+  { args, file, name, options, partial = false, settings, env: extra }: FoundServer,
   root: string,
   env: Env,
   onNews: () => void,
@@ -150,6 +157,9 @@ export const startServer = (
   // In a group of its own, as a script such as npm's starts the real one.
   const child = run(file, args, { cwd: root, env: { ...env, ...extra }, detached: true })
   const held = new Map<string, Held>()
+  /** Open only for a visit. */
+  const visited = new Set<string>()
+  let lastVisit = Promise.resolve()
   const pulls = new Map<string, Request>()
   const unsure = new Map<string, NodeJS.Timeout>()
   /** By id, what the server asked for after it had started. */
@@ -297,11 +307,16 @@ export const startServer = (
   // Not `exit`: what it said last may come after that.
   child.on('close', (code, signal) => fail(lastError || (signal ? `Ended by ${signal}.` : `Ended with code ${code}.`)))
 
-  const open = ({ file, language, text, version }: OpenText) => {
+  const tellOpen = ({ file, language, text, version }: OpenText) =>
     connection.notify('textDocument/didOpen', {
       textDocument: { uri: uriOf(`${root}/${file}`), languageId: language, version, text },
     })
-    pull(file)
+  const tellClosed = (file: string) =>
+    connection.notify('textDocument/didClose', { textDocument: { uri: uriOf(`${root}/${file}`) } })
+  const open = (text: OpenText) => {
+    if (visited.delete(text.file)) tellClosed(text.file)
+    tellOpen(text)
+    pull(text.file)
   }
 
   const start = async () => {
@@ -358,10 +373,12 @@ export const startServer = (
     return stopping
   }
 
+  const settled = start()
   return {
     name,
+    partial,
     state: () => state,
-    settled: start(),
+    settled,
     supports,
     optionsOf,
     request: async (method, params) => {
@@ -386,8 +403,24 @@ export const startServer = (
       if (!held.delete(file)) return
       pulls.get(file)?.cancel('No longer needed.')
       clearTimeout(unsure.get(file))
-      if (state._tag === 'Ready')
-        connection.notify('textDocument/didClose', { textDocument: { uri: uriOf(`${root}/${file}`) } })
+      if (state._tag === 'Ready') tellClosed(file)
+    },
+    visit: (texts) => {
+      const before = lastVisit
+      const { promise, resolve } = Promise.withResolvers<void>()
+      lastVisit = promise
+      return Promise.all([before, settled]).then(() => {
+        for (const text of texts) {
+          if (state._tag !== 'Ready' || held.has(text.file)) continue
+          visited.add(text.file)
+          tellOpen({ ...text, version: 0 })
+        }
+        return () => {
+          for (const file of visited) tellClosed(file)
+          visited.clear()
+          resolve()
+        }
+      })
     },
     problems: (file) => {
       // Nobody would take them back.

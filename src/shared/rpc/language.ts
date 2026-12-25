@@ -133,7 +133,12 @@ export const LanguageRpc = RpcGroup.make(
   }),
   Rpc.make('SignatureHelp', { payload: where, success: Schema.NullOr(Signature), error: Rejected }),
   Rpc.make('FindDefinition', { payload: where, success: Schema.Array(CodeLocation), error: Rejected }),
-  Rpc.make('FindReferences', { payload: where, success: Schema.Array(SearchMatch), error: Rejected }),
+  /** `complete`: whether nothing can be missing, such as what uses it in a package that the server hasn't loaded. */
+  Rpc.make('FindReferences', {
+    payload: where,
+    success: Schema.Struct({ matches: Schema.Array(SearchMatch), complete: Schema.Boolean }),
+    error: Rejected,
+  }),
   Rpc.make('ListSymbols', { payload: at, success: Schema.Array(CodeSymbol), error: Rejected }),
   /** In the whole project, asked from the servers of an open file. */
   Rpc.make('FindSymbols', {
@@ -141,7 +146,11 @@ export const LanguageRpc = RpcGroup.make(
     success: Schema.Array(CodeSymbol),
     error: Rejected,
   }),
-  Rpc.make('RenameSymbol', { payload: { ...where, name: Schema.String }, success: Edits, error: Rejected }),
+  Rpc.make('RenameSymbol', {
+    payload: { ...where, name: Schema.String },
+    success: Schema.Struct({ edits: Edits, complete: Schema.Boolean }),
+    error: Rejected,
+  }),
   Rpc.make('FormatDocument', {
     payload: { ...at, tabSize: Schema.Number, insertSpaces: Schema.Boolean },
     success: Schema.Array(Edit),

@@ -63,9 +63,9 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
       say('The text changed meanwhile. Try again.')
       return null
     }
-    const list = (title: string, matches: ReadonlyArray<SearchMatch>) => {
+    const list = (title: string, matches: ReadonlyArray<SearchMatch>, complete: boolean) => {
       registry.set(foundAtom(folder), {
-        title: `${title}: ${countOf(matches)}`,
+        title: `${title}: ${countOf(matches)}${complete ? '' : INCOMPLETE}`,
         matches,
         query: registry.get(queryAtom),
       })
@@ -76,7 +76,12 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
     const openTexts = () =>
       new Map([...openDocuments.keys()].map((file) => [file, registry.get(bufferAtom(file))?.doc]))
     /** Changes open files in their editors and the others on disk. `asked` has the texts that the edits are for. */
-    const apply = async ({ askedAt, files }: Edits, title: string, asked: ReturnType<typeof openTexts>) => {
+    const apply = async (
+      { askedAt, files }: Edits,
+      title: string,
+      asked: ReturnType<typeof openTexts>,
+      complete = true,
+    ) => {
       const plans = files.map(({ edits, path }) => {
         const file = `${folder}/${path}`
         const doc = registry.get(bufferAtom(file))?.doc
@@ -116,8 +121,8 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
         // The others are on disk too.
         if (wasSaved) void buffers.save(path)
       }
-      if (files.length > 1) list(title, lines)
-      else say(title)
+      if (files.length > 1) list(title, lines, complete)
+      say(files.length > 1 ? null : `${title}${complete ? '' : INCOMPLETE}`)
     }
 
     const goToDefinition = async (view: EditorView, at: number) => {
@@ -186,10 +191,13 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
         const { main } = view.state.selection
         const position = positionIn(view.state.doc, main.head)
         const word = view.state.wordAt(main.head)
+        say('Looking…')
         const answer = current(await known.ask((client, open) => client('FindReferences', { ...open, position })), view)
         if (!answer) return
-        if (answer.value.length === 0) return say('No references found.')
-        list(word ? view.state.sliceDoc(word.from, word.to) : 'References', answer.value)
+        const { complete, matches } = answer.value
+        if (matches.length === 0) return say('No references found.')
+        say(null)
+        list(word ? view.state.sliceDoc(word.from, word.to) : 'References', matches, complete)
       }),
       rename: withView(async (view, known) => {
         const word = view.state.wordAt(view.state.selection.main.head)
@@ -211,11 +219,12 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
         if (view.state.doc !== doc) return say('The text changed meanwhile. Try again.')
         const position = positionIn(doc, word.from)
         const asked = openTexts()
+        say('Looking…')
         const answer = current(
           await known.ask((client, open) => client('RenameSymbol', { ...open, position, name })),
           view,
         )
-        if (answer) await apply(answer.value, `Renamed to ${name}`, asked)
+        if (answer) await apply(answer.value.edits, `Renamed to ${name}`, asked, answer.value.complete)
       }),
       format: withView(async (view, known) => {
         if (view.state.readOnly) return say('This file is read-only.')
@@ -276,4 +285,5 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
 }
 export type Actions = ReturnType<typeof useActions>
 
+const INCOMPLETE = ', may be incomplete'
 const NOT_KNOWN: Answer<never> = { _tag: 'Failed', why: 'No language server for this file.' }
