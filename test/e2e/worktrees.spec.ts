@@ -322,7 +322,7 @@ test('stop a setup that never ends, and send the message anyway', async ({ heart
   await expect(hearthside.transcript()).toContainText('Echo: hello')
 })
 
-test('close the terminals of a worktree that is removed', async ({ hearthside }) => {
+test('say what else goes with a worktree that is removed', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.git('worktree', 'add', '-q', '-b', 'two', '../shop-two')
   await where(hearthside).click()
@@ -337,9 +337,14 @@ test('close the terminals of a worktree that is removed', async ({ hearthside })
   await expect(where(hearthside)).toHaveText('Project foldermain')
 
   await openProject(hearthside)
+  await page.getByRole('button', { name: 'New chat in shop-two' }).click()
+  await expect(where(hearthside)).toHaveText('two')
+  await hearthside.followUp('did it pass?')
+  await openProject(hearthside)
   await answer(hearthside, 0, false)
   await page.getByRole('button', { name: 'Remove shop-two' }).click()
   await expect.poll(() => existsSync(sibling(hearthside, 'shop-two'))).toBe(false)
+  expect((await asked(hearthside)).detail).toContain('1 follow-up can’t be sent until then.')
   expect((await asked(hearthside)).detail).toContain('1 terminal there will be closed.')
   await expect(page.getByRole('alert')).toBeHidden()
 })

@@ -43,6 +43,7 @@ export interface RemovedWorktree {
   readonly commits: number
   readonly repositories: number
   readonly chats: number
+  readonly followUps: number
   readonly terminals: number
 }
 

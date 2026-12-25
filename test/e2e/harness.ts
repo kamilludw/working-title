@@ -59,6 +59,16 @@ export class Hearthside {
     await this.page.getByLabel('Message', { exact: true }).fill(text)
     await this.page.getByLabel('Message', { exact: true }).press('Enter')
   }
+  /** Sets a follow-up for tomorrow in the open chat. */
+  async followUp(text: string) {
+    await this.page.keyboard.press('Meta+k')
+    await this.page.keyboard.type('follow up')
+    await this.page.keyboard.press('Enter')
+    const form = this.page.getByRole('dialog', { name: 'Follow up' })
+    await form.getByLabel('Message').fill(text)
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(this.page.getByRole('region', { name: 'Follow-up' })).toContainText(text)
+  }
   /** Does something while the backend can't answer yet. */
   async beforeAnswers(work: () => Promise<void>) {
     const pid = await this.app.evaluate(

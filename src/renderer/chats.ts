@@ -7,6 +7,7 @@ import {
   type Thread,
   type ThreadId,
 } from '../shared/domain.ts'
+import type { FollowUp } from '../shared/followUp.ts'
 import { fromHome, nameOf, parentOf } from './files/tabs.ts'
 
 /** A project as the sidebar shows it. */
@@ -41,10 +42,15 @@ export const sharing = (threads: ReadonlyArray<Thread>, id: ThreadId) => {
 /** How a chat is put away for good: with its worktree, or without when it has none or another chat needs it too. */
 export type Finishing =
   { readonly _tag: 'Remove'; readonly path: string } | { readonly _tag: 'Archive'; readonly shared: boolean }
-/** Null while it isn't done yet. */
-export const finishing = (thread: Thread, threads: ReadonlyArray<Thread>): Finishing | null => {
+/** Null while it isn't done yet, or not known to be. */
+export const finishing = (
+  thread: Thread,
+  threads: ReadonlyArray<Thread>,
+  followUps: ReadonlyArray<FollowUp> | null,
+): Finishing | null => {
   const { archived, id, queue, state, worktree } = thread
   if (archived || isActive(state) || queue.length > 0) return null
+  if (!followUps || followUps.some(({ threadId }) => threadId === id)) return null
   if (worktree === null) return { _tag: 'Archive', shared: false }
   const isShared = sharing(threads, id).some(({ archived }) => !archived)
   return isShared ? { _tag: 'Archive', shared: true } : { _tag: 'Remove', path: worktree.path }

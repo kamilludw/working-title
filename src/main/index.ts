@@ -411,9 +411,9 @@ ipcMain.handle(
   async (event, worktrees: ReadonlyArray<RemovedWorktree>, finishing: string | null) => {
     const [first] = worktrees
     if (!isOurs(event) || !window || !first) return null
-    const sum = (of: 'files' | 'commits' | 'repositories' | 'chats' | 'terminals') =>
+    const sum = (of: 'files' | 'commits' | 'repositories' | 'chats' | 'followUps' | 'terminals') =>
       worktrees.reduce((all, worktree) => all + worktree[of], 0)
-    const [files, commits, chats] = [sum('files'), sum('commits'), sum('chats')]
+    const [files, commits, chats, followUps] = [sum('files'), sum('commits'), sum('chats'), sum('followUps')]
     const [repositories, terminals] = [sum('repositories'), sum('terminals')]
     const lost = [
       ...(files > 0 ? [count(files, 'changed file')] : []),
@@ -443,6 +443,7 @@ ipcMain.handle(
                 ? `${count(chats, 'chat works', 'chats work')} there and will need another folder.`
                 : `${count(chats, 'archived chat')} worked there too and will need another folder.`,
             ]),
+        ...(followUps === 0 ? [] : [`${count(followUps, 'follow-up')} can’t be sent until then.`]),
         ...(terminals === 0 ? [] : [`${count(terminals, 'terminal')} there will be closed.`]),
         `Ignored files, such as node_modules, go too.${finishing === null ? ' Branches stay unless you tick them.' : merged.length === 0 ? ' The branch stays.' : ''}`,
       ].join('\n\n'),

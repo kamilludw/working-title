@@ -16,7 +16,7 @@ import type { Approval, Obstacle, Place, Project, Provider, Thread, ThreadId } f
 import { GO_ON, stoppedBy } from '../../shared/limits.ts'
 import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
 import { age, dateOf } from '../ages.ts'
-import type { Call } from '../backend.ts'
+import { type Call, followUpsAtom } from '../backend.ts'
 import { useCall } from '../call.ts'
 import { canMarkUnread, finishing } from '../chats.ts'
 import { useAppCommands } from '../commands.ts'
@@ -329,6 +329,7 @@ export const Overview = (props: {
   readonly onExport: (id: ThreadId) => void
 }) => {
   const groups = useAtomValue(overviewAtom)
+  const followUps = AsyncResult.getOrElse(useAtomValue(followUpsAtom), () => null)
   const { found, problem } = usePullRequests()
   const now = useNow()
   const registry = useContext(RegistryContext)
@@ -469,6 +470,7 @@ export const Overview = (props: {
     const how = finishing(
       thread,
       chats.map((chat) => chat.thread),
+      followUps,
     )
     const obstacle = name === 'Stopped' ? stoppedBy(thread) : null
     const approvals = state._tag === 'AwaitingApproval' ? (activity?.approvals ?? []) : []

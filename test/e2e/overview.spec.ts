@@ -211,8 +211,15 @@ test('finish a chat whose pull request was merged', async ({ hearthside }) => {
     }, response)
   const asked = () =>
     hearthside.app.evaluate(() => (globalThis as unknown as { asked?: Electron.MessageBoxOptions }).asked)
+  // Not while it has something to come back for.
+  await hearthside.followUp('did the prices change?')
   await show(hearthside)
   const finish = chat(hearthside, 'write two.txt').getByRole('button', { name: 'Finish write two.txt' })
+  await expect(chat(hearthside, 'one').getByRole('button', { name: 'Finish one' })).toBeVisible()
+  await expect(finish).toBeHidden()
+  await open(hearthside, 'write two.txt').click()
+  await hearthside.page.getByRole('button', { name: 'Delete follow-up' }).click()
+  await show(hearthside)
   await answer(1)
   await finish.click()
   await expect.poll(async () => (await asked())?.message).toBe('Finish “write two.txt”?')

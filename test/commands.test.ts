@@ -151,10 +151,10 @@ describe('chats', () => {
     const own = chat('own', at('/w'))
     it('lose their worktree, unless another chat needs it', () => {
       const removed = { _tag: 'Remove', path: '/w' } as const
-      assert.deepStrictEqual(finishing(own, [own, home, chat('other', at('/x'))]), removed)
-      assert.deepStrictEqual(finishing(own, [own, chat('old', { ...at('/w'), archived: true })]), removed)
-      assert.deepStrictEqual(finishing(own, [own, chat('other', at('/w'))]), { _tag: 'Archive', shared: true })
-      assert.deepStrictEqual(finishing(home, [home, own]), { _tag: 'Archive', shared: false })
+      assert.deepStrictEqual(finishing(own, [own, home, chat('other', at('/x'))], []), removed)
+      assert.deepStrictEqual(finishing(own, [own, chat('old', { ...at('/w'), archived: true })], []), removed)
+      assert.deepStrictEqual(finishing(own, [own, chat('other', at('/w'))], []), { _tag: 'Archive', shared: true })
+      assert.deepStrictEqual(finishing(home, [home, own], []), { _tag: 'Archive', shared: false })
     })
     it('are not working, and have nothing left to send', () => {
       const busy = chat('busy', { ...at('/w'), state: { _tag: 'Starting' } })
@@ -163,9 +163,14 @@ describe('chats', () => {
         queue: [{ id: QueuedId.make('q'), text: 'more', images: [] }],
       })
       assert.deepStrictEqual(
-        [busy, queued].map((it) => finishing(it, [it])),
+        [busy, queued].map((it) => finishing(it, [it], [])),
         [null, null],
       )
+      const later = [{ threadId: own.id, text: 'Did it pass?', at: 1 }]
+      assert.isNull(finishing(own, [own], later))
+      assert.isNotNull(finishing(home, [home, own], later))
+      // Not known yet.
+      assert.isNull(finishing(own, [own], null))
     })
   })
 })

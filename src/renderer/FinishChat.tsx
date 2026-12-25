@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext } from 'react'
 import type { Thread, ThreadId } from '../shared/domain.ts'
-import { workspaceAtom } from './backend.ts'
+import { followUpsAtom, workspaceAtom } from './backend.ts'
 import { errorAtom, useCall } from './call.ts'
 import { type Finishing, finishing, sharing } from './chats.ts'
 import { useAppCommands } from './commands.ts'
@@ -29,7 +29,13 @@ export const useFinishChat = () => {
     const workspace = registry.get(workspaceAtom)
     const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : []
     const thread = threads.find((it) => it.id === id)
-    const how = thread && finishing(thread, threads)
+    const how =
+      thread &&
+      finishing(
+        thread,
+        threads,
+        AsyncResult.getOrElse(registry.get(followUpsAtom), () => null),
+      )
     if (!thread || !how || registry.get(underwayAtom) !== null) return false
     const { projectId, title } = thread
     let isFinished = false
@@ -46,7 +52,7 @@ export const useFinishChat = () => {
               : null
           if (state) {
             // Those in the archive.
-            const chats = sharing(threads, id).length
+            const chats = sharing(threads, id).map((chat) => chat.id)
             const problems = yield* removeWorktrees(client, projectId, [{ worktree: listed, state, chats }], {
               finishing: title,
             })
@@ -69,8 +75,9 @@ export const useFinishChat = () => {
 export const FinishChat = ({ thread, className }: { readonly thread: Thread; readonly className: string }) => {
   const registry = useContext(RegistryContext)
   const workspace = useAtomValue(workspaceAtom)
+  const followUps = AsyncResult.getOrElse(useAtomValue(followUpsAtom), () => null)
   const { finish, isBusy } = useFinishChat()
-  const how = AsyncResult.isSuccess(workspace) ? finishing(thread, workspace.value.threads) : null
+  const how = AsyncResult.isSuccess(workspace) ? finishing(thread, workspace.value.threads, followUps) : null
   const run = async () => {
     // To the overview, which has what is next.
     if ((await finish(thread.id)) && registry.get(openedAtom) === thread.id) registry.set(openedAtom, null)
