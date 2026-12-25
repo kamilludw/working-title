@@ -35,7 +35,7 @@ const CodexItem = Schema.Union([
     changes: Schema.Array(
       Struct({
         path: Str,
-        kind: Struct({ type: Schema.Literals(['add', 'delete', 'update']), move_path: nullable(Str) }),
+        kind: Struct({ type: Schema.Literals(['add', 'delete', 'update']) }),
         diff: Str,
       }),
     ),
