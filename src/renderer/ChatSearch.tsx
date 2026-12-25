@@ -1,14 +1,14 @@
 import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { ItemId, ThreadId } from '../shared/domain.ts'
 import type { Hits } from '../shared/rpc/attention.ts'
+import { isLong, placesOf, wordsIn } from '../shared/search.ts'
 import { searchAtom, workspaceAtom } from './backend.ts'
 import { Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 
-const SHORTEST = 3
-const isLongEnough = (query: string) => query.split(/\s+/).some((word) => [...word].length >= SHORTEST)
+const isLongEnough = (query: string) => wordsIn(query).some(isLong)
 
 /** The time for today, the date for anything older. */
 const when = (at: number, now = new Date()) => {
@@ -20,20 +20,17 @@ const when = (at: number, now = new Date()) => {
 }
 
 const Marked = ({ query, text }: { readonly query: string; readonly text: string }) => {
-  const words = query.split(/\s+/).filter((word) => word !== '')
-  const parts = text.split(
-    new RegExp(`(${words.map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|')})`, 'gi'),
-  )
-  return parts.map((part, index) =>
-    // The words are what the text was split at.
-    index % 2 === 1 ? (
-      // biome-ignore lint/suspicious/noArrayIndexKey: the parts have no other identity.
-      <mark key={index} className="bg-transparent font-semibold text-text">
-        {part}
-      </mark>
-    ) : (
-      part
-    ),
+  const places = placesOf(text, wordsIn(query))
+  return (
+    <>
+      {places.map(({ end, start }, nth) => (
+        <Fragment key={start}>
+          {text.slice(places[nth - 1]?.end ?? 0, start)}
+          <mark className="bg-transparent font-semibold text-text">{text.slice(start, end)}</mark>
+        </Fragment>
+      ))}
+      {text.slice(places.at(-1)?.end ?? 0)}
+    </>
   )
 }
 

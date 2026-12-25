@@ -1,8 +1,8 @@
 import { Effect } from 'effect'
 import { AttentionRpc } from '../shared/rpc/attention.ts'
+import { snippetOf, wordsIn } from '../shared/search.ts'
 import { Preferences } from './Preferences.ts'
 import { Store } from './Store.ts'
-import { snippetOf, wordsIn } from './search.ts'
 import { Threads } from './Threads.ts'
 
 export const attentionHandlers = Effect.gen(function* () {

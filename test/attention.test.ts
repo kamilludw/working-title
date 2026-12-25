@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -26,7 +26,6 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
-import { snippetOf, wordsIn } from '../src/backend/search.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { makeAwake } from '../src/main/awake.ts'
 import {
@@ -44,6 +43,7 @@ import {
 import { type Answer, fullTitle, PAGE_GONE, type ToMain } from '../src/shared/host.ts'
 import { momentOf } from '../src/shared/obstacleText.ts'
 import { DEFAULT_PREFERENCES } from '../src/shared/preferences.ts'
+import { placesOf, snippetOf, wordsIn } from '../src/shared/search.ts'
 import { soon } from './soon.ts'
 
 const setup = Effect.gen(function* () {
@@ -876,6 +876,72 @@ describe('search', () => {
       assert.deepStrictEqual(yield* found(store), [[], [], ['a']])
     }),
   )
+
+  it.live('finds words with and without their accents, also those from before it could', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const file = join(dir, 'data.db')
+      const first = yield* launch
+      const id = yield* first.newThread
+      const said = (id: string, text: string) => item(id, { _tag: 'UserMessage', text })
+      yield* first.store.saveItems(id, [
+        said('a', 'the caf\u00e9 in S\u00e3o Paulo'),
+        said('b', 'cafe'),
+        // As macOS writes the names of files.
+        said('c', 'cafe\u0301'),
+        said('d', 'run pnpm test'),
+        said('e', 'test pnpm'),
+      ])
+      const count = (store: typeof first.store, query: string) =>
+        Effect.map(store.search(wordsIn(query)), ({ found }) => found.reduce((sum, { more }) => sum + 1 + more, 0))
+      const counts = (store: typeof first.store) =>
+        Effect.forEach(['cafe', 'CAF\u00c9', '"sao paulo"', '“pnpm test”', 'pnpm test'], (query) => count(store, query))
+      assert.deepStrictEqual(yield* counts(first.store), [3, 3, 1, 1, 2])
+      yield* first.threads.renameThread(id, 'Caf\u00e9s')
+      assert.deepStrictEqual((yield* first.store.search(['cafes'])).found[0]?.itemId, null)
+      yield* first.quit
+
+      const old = new DatabaseSync(file)
+      old.exec(`DROP TABLE item_search;
+        CREATE VIRTUAL TABLE item_search USING fts5(text, content='', contentless_delete=1, tokenize='trigram');
+        INSERT INTO item_search (rowid, text) SELECT seq, text FROM item_texts;
+        DELETE FROM effect_sql_migrations WHERE migration_id = 32`)
+      old.close()
+      const upgrade = Effect.gen(function* () {
+        const { quit, store } = yield* launch
+        // The app is open before it is done, and says that something may be missing.
+        assert.isTrue((yield* store.search(['cafe'])).cut)
+        yield* store.saveItems(id, [said('b', 'tea')])
+        yield* store
+          .search(['cafe'])
+          .pipe(Effect.repeat({ until: ({ cut }) => !cut, schedule: Schedule.spaced('50 millis') }))
+        assert.deepStrictEqual(yield* counts(store), [2, 2, 1, 1, 2])
+        yield* quit
+        const db = new DatabaseSync(file)
+        db.exec("INSERT INTO item_search (item_search) VALUES ('integrity-check')")
+        db.close()
+      })
+      yield* upgrade
+      // Back to the copy from before.
+      for (const suffix of ['-wal', '-shm']) rmSync(`${file}${suffix}`, { force: true })
+      copyFileSync(`${file}.31`, file)
+      yield* upgrade
+    }),
+  )
+
+  it('takes what is between quotation marks as one word', () => {
+    assert.deepStrictEqual(wordsIn(' "pnpm test"  “a b” x'), ['pnpm test', 'a b', 'x'])
+    assert.deepStrictEqual(wordsIn('5" usecall “it "" "'), ['5"', 'usecall', '“it', '""', '"'])
+  })
+
+  it('knows where the words are, whatever accents they have', () => {
+    const marked = (text: string, query: string) =>
+      placesOf(text, wordsIn(query)).map(({ end, start }) => text.slice(start, end))
+    assert.deepStrictEqual(marked('Un café, deux Cafes', 'cafe'), ['café', 'Cafe'])
+    assert.deepStrictEqual(marked('👋 cafe\u0301s, the cafe', 'café'), ['cafe\u0301', 'cafe'])
+    assert.deepStrictEqual(marked('run pnpm test now', '"pnpm  test" test now'), ['pnpm test', 'now'])
+    assert.deepStrictEqual(marked('useCallback', 'call usecall'), ['useCall'])
+  })
 
   it('shows the words with what is around them', () => {
     assert.strictEqual(snippetOf('  short\n\ntext ', ['text']), 'short text')

@@ -21,6 +21,7 @@ import {
   Worktree,
 } from '../shared/domain.ts'
 import { hasNoRoom } from '../shared/room.ts'
+import { fold, isLong } from '../shared/search.ts'
 import { usedSince } from '../shared/usage.ts'
 import { backUpBefore } from './backup.ts'
 import type { ProviderEvent } from './Driver.ts'
@@ -113,6 +114,11 @@ const searchable = (json: string) => `CASE ${json} ->> '$.content._tag'
     (SELECT group_concat((value ->> '$.question') || char(10) || coalesce(value ->> '$.answer', ''), char(10))
       FROM json_each(${json}, '$.content.answers'))
   END`
+
+/** The setting that is there for as long as the index lacks items from before it was made again. */
+const UNFILLED = 'search-unfilled'
+/** So few at a time that nothing else has to wait for them. */
+const FILLED_AT_ONCE = 25
 
 const FORGET = 'DELETE FROM item_search WHERE rowid = old.seq;'
 /** What keeps the search up to date with the items. */
@@ -325,6 +331,14 @@ const MIGRATIONS = {
         AND json ->> '$.content.obstacle' IS NULL AND json ->> '$.content.text' IN
           ('The app was quit while the agent was working.', 'The app stopped while the agent was working.')`
   }),
+  '0032_search_accents': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`DROP TABLE item_search`
+    yield* sql`CREATE VIRTUAL TABLE item_search
+      USING fts5(text, content='', contentless_delete=1, tokenize='trigram remove_diacritics 1')`
+    // Filled once the app is open: with many items that takes a while.
+    yield* sql`INSERT INTO settings (key, value) SELECT ${UNFILLED}, 'true' WHERE EXISTS (SELECT 1 FROM items)`
+  }),
 }
 
 /**
@@ -345,8 +359,6 @@ const fillGaps = Effect.gen(function* () {
   }
 })
 
-/** Whether the index knows it: that is made of runs of three letters. */
-const isLong = (word: string) => [...word].length >= 3
 const quoted = (word: string) => `"${word.replaceAll('"', '""')}"`
 
 const isDiskFull = (error: unknown): boolean =>
@@ -429,6 +441,27 @@ export class Store extends Context.Service<
     Store,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      const [unfilled] = yield* sql`SELECT 1 FROM settings WHERE key = ${UNFILLED}`
+      let isFilled = !unfilled
+      /** The newest first. What is there already was added or changed since, or before the app was quit. */
+      const fill = Effect.gen(function* () {
+        let last = Number.MAX_SAFE_INTEGER
+        while (true) {
+          const missing = yield* sql<{ seq: number }>`SELECT seq FROM items
+            WHERE seq < ${last} AND NOT EXISTS (SELECT 1 FROM item_search WHERE rowid = items.seq)
+            ORDER BY seq DESC LIMIT ${FILLED_AT_ONCE}`
+          const oldest = missing.at(-1)
+          if (!oldest) break
+          last = oldest.seq
+          yield* sql`INSERT OR REPLACE INTO item_search (rowid, text) SELECT seq, text FROM item_texts
+            WHERE seq IN (SELECT value FROM json_each(${JSON.stringify(missing.map(({ seq }) => seq))}))`
+          yield* Effect.sleep('5 millis')
+        }
+        yield* sql`DELETE FROM settings WHERE key = ${UNFILLED}`
+        isFilled = true
+      }).pipe(Effect.catchCause((cause) => Effect.logError('the search could not be filled', cause)))
+      // Not while the app starts.
+      if (!isFilled) yield* Effect.forkScoped(Effect.delay(fill, '2 seconds'))
       /** The chats with an item that has all the words. */
       const inOneItem = Effect.fnUntraced(function* (long: ReadonlyArray<string>, short: ReadonlyArray<string>) {
         // What an item is, and its text, are inside its JSON: without short words, only read for the chats that are listed.
@@ -472,9 +505,9 @@ export class Store extends Context.Service<
         let left = all.filter(({ id }) => !known.has(id))
         // The longest is the rarest, mostly, and what is left of the chats is all that is looked through for the next.
         for (const word of [...long.toSorted((a, b) => b.length - a.length), ...short]) {
-          const lower = word.toLowerCase()
+          const folded = fold(word)
           const isNamed = ({ project, title }: (typeof all)[number]) =>
-            title.toLowerCase().includes(lower) || project.toLowerCase().includes(lower)
+            fold(title).includes(folded) || fold(project).includes(folded)
           const unnamed = JSON.stringify(left.flatMap((chat) => (isNamed(chat) ? [] : chat.id)))
           const rows = yield* isLong(word)
             ? sql<{ id: ThreadId }>`SELECT DISTINCT threadId AS id FROM items
@@ -686,7 +719,7 @@ export class Store extends Context.Service<
             const grouped = inOne.reduce((sum, { more }) => sum + 1 + more, 0)
             const spread = inOne.length > LISTED ? [] : yield* spreadOver(long, short, inOne)
             const found = [...inOne, ...spread]
-            return { found: found.slice(0, LISTED), cut: found.length > LISTED || grouped === GROUPED }
+            return { found: found.slice(0, LISTED), cut: !isFilled || found.length > LISTED || grouped === GROUPED }
           }).pipe(Effect.orDie)
         },
         settings: sql`SELECT key, value FROM settings`.pipe(Effect.flatMap(decodeSettings), Effect.orDie),
