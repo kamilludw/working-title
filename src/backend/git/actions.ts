@@ -93,7 +93,7 @@ const push = Effect.fnUntraced(function* (root: string) {
 type Emits<A> = Stream.Stream<A, Rejected, Desktop | Effect.Services<ReturnType<typeof git>>>
 
 /** Emits what git prints while it does it. */
-const run = (root: string, action: GitAction): Emits<string> => {
+const run = (root: string, action: Exclude<GitAction, { _tag: 'Update' }>): Emits<string> => {
   switch (action._tag) {
     case 'Stage':
       return quiet(
@@ -152,8 +152,6 @@ const run = (root: string, action: GitAction): Emits<string> => {
       return loudGit(['pull', '--ff-only'], { cwd: root })
     case 'Fetch':
       return loudGit(['fetch'], { cwd: root })
-    case 'Update':
-      return Stream.unwrap(update(root, action))
     case 'Continue':
       return Stream.unwrap(goOn(root))
     case 'Abort':
@@ -164,14 +162,13 @@ const run = (root: string, action: GitAction): Emits<string> => {
 }
 
 /** Those that replace commits, or add some that the user didn't write here. */
-const isMove = (action: GitAction) =>
-  action._tag === 'Update' || action._tag === 'Continue' || (action._tag === 'Commit' && action.amend !== null)
+const isMove = (action: GitAction) => action._tag === 'Continue' || (action._tag === 'Commit' && action.amend !== null)
+
+const saying = Stream.map((text: string): GitEvent => ({ _tag: 'Said', text }))
 
 /** Ends with the way back, if the branch is somewhere else afterwards and nothing waits to be finished. */
-export const runAction = (root: string, action: GitAction): Emits<GitEvent> => {
-  const said = Stream.map(run(root, action), (text): GitEvent => ({ _tag: 'Said', text }))
-  if (!isMove(action)) return said
-  return Stream.unwrap(
+const withWayBack = (root: string, step: Emits<string>, files: boolean): Emits<GitEvent> =>
+  Stream.unwrap(
     Effect.gen(function* () {
       const status = yield* readStatus(root)
       const finished = (yield* readStopped(root, status))?.kind ?? null
@@ -180,11 +177,21 @@ export const runAction = (root: string, action: GitAction): Emits<GitEvent> => {
         const now = yield* readStatus(root)
         const isDone = (yield* readStopped(root, now)) === null
         if (!isDone || !commit || !now.commit || now.commit === commit || now.branch !== branch) return Stream.empty
-        const files = action._tag !== 'Commit'
         const way = { _tag: 'Tip', branch, from: now.commit, to: Commit.make(commit), files } as const
         return Stream.succeed<GitEvent>({ _tag: 'Moved', way, finished })
       })
-      return Stream.concat(said, Stream.unwrap(moved))
+      return Stream.concat(saying(step), Stream.unwrap(moved))
     }),
   )
+
+/** Emits what git says, and the way back after a step that moved the branch. An update only begins once it has fetched. */
+export const runAction = (root: string, action: GitAction): Emits<GitEvent> => {
+  if (action._tag === 'Update')
+    return Stream.unwrap(
+      Effect.map(update(root, action), ({ fetched, joined }) =>
+        Stream.concat(saying(fetched), withWayBack(root, joined, true)),
+      ),
+    )
+  const step = run(root, action)
+  return isMove(action) ? withWayBack(root, step, action._tag !== 'Commit') : saying(step)
 }

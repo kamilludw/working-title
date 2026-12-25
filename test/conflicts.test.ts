@@ -564,6 +564,38 @@ describe('the way back', () => {
       assert.isNotEmpty(yield* refusal({ _tag: 'Update', base: 'nope', how: 'merge' }))
     }))
 
+  for (const how of ['merge', 'rebase'] as const)
+    test(`from a ${how} keeps what an agent did during the fetch`, (repo) =>
+      Effect.gen(function* () {
+        const { commit, folder, git, goBack, moved, refusal, root, text, theirs } = repo
+        const update = { _tag: 'Update', base: 'origin/main', how } as const
+        /** Runs in the repo while the next fetch waits for the server. */
+        const meanwhile = (script: string) => {
+          const upload = join(folder, 'upload-pack')
+          writeFileSync(upload, `#!/bin/sh\n(cd '${root}' && ${script}) >&2\nexec git-upload-pack "$@"\n`, {
+            mode: 0o755,
+          })
+          git('config', 'remote.origin.uploadpack', upload)
+        }
+        commit('Mine', { 'other.txt': 'mine\n' })
+        theirs({ 'a.txt': 'theirs\n' })
+        meanwhile('echo agent > agent.txt && git add agent.txt && git commit -qm Agent')
+        const done = yield* moved(update)
+        assert(done?._tag === 'Moved')
+        assert.strictEqual(text('a.txt'), 'theirs\n')
+        yield* goBack(done.way)
+        assert.strictEqual(git('log', '--format=%s', '-3'), 'Agent\nMine\nFirst')
+        assert.deepStrictEqual([text('agent.txt'), text('a.txt')], ['agent\n', 'one\ntwo\nthree\n'])
+
+        const before = git('rev-parse', 'HEAD')
+        meanwhile('echo half > agent.txt')
+        assert.include(yield* refusal(update), 'Commit or stash')
+        git('checkout', '-q', '.')
+        meanwhile('git checkout -qb elsewhere')
+        assert.include(yield* refusal(update), 'elsewhere')
+        assert.strictEqual(git('rev-parse', 'HEAD'), before)
+      }))
+
   for (const [kind, begin] of Object.entries({
     merge: ['merge', 'other'],
     rebase: ['rebase', 'other'],

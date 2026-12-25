@@ -76,10 +76,8 @@ const startOf = Effect.fnUntraced(function* (root: string, branch: string, ref: 
   return (yield* git(['commit-tree', `${ref}^{tree}`, ...parents, '-m', 'Known'], { cwd: root })).trim()
 })
 
-export const update = Effect.fnUntraced(function* (
-  root: string,
-  { base, how }: Extract<GitAction, { _tag: 'Update' }>,
-) {
+/** The branch, when it can be updated. */
+const readyToUpdate = Effect.fnUntraced(function* (root: string) {
   const status = yield* readStatus(root)
   if ((yield* readStopped(root, status)) !== null)
     return yield* new Rejected({ message: 'Finish or abort what is going on first.' })
@@ -88,17 +86,26 @@ export const update = Effect.fnUntraced(function* (
   // A merge that stops, or a rebase, would mix them with the changes of others.
   const changed = yield* git(['status', '--porcelain', '-uno', '--ignore-submodules=dirty'], { cwd: root })
   if (changed.trim() !== '') return yield* new Rejected({ message: 'Commit or stash your changes first.' })
-  const { branch } = status
+  return status.branch
+})
+
+/** What there is to fetch, and then the step itself. An agent can commit or switch while the server is slow. */
+export const update = Effect.fnUntraced(function* (
+  root: string,
+  { base, how }: Extract<GitAction, { _tag: 'Update' }>,
+) {
+  const branch = yield* readyToUpdate(root)
   const { fetch, kind, ref } = yield* findBranch(root, base)
   // As git words it, which would have the whole path of the reference in it.
   const message = `Merge ${kind} '${base}' into ${branch}`
-  const joined =
-    how === 'merge'
-      ? untilConflicts(root, ['merge', '-m', message, ref])
-      : Stream.unwrap(
-          Effect.map(startOf(root, branch, ref), (start) => untilConflicts(root, ['rebase', '--onto', ref, start])),
-        )
-  return fetch ? Stream.concat(loudGit(fetch, { cwd: root }), joined) : joined
+  const join = Effect.gen(function* () {
+    const now = yield* readyToUpdate(root)
+    if (now !== branch)
+      return yield* new Rejected({ message: `This folder is on ${now} by now, so nothing was updated.` })
+    if (how === 'merge') return untilConflicts(root, ['merge', '-m', message, ref])
+    return untilConflicts(root, ['rebase', '--onto', ref, yield* startOf(root, branch, ref)])
+  })
+  return { fetched: fetch ? loudGit(fetch, { cwd: root }) : Stream.empty, joined: Stream.unwrap(join) }
 })
 
 const stoppedAt = Effect.fnUntraced(function* (root: string) {
