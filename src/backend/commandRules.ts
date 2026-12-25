@@ -124,6 +124,8 @@ const SURE_TASK = /^(run|build|seed|snapshot|migrate|load|import|sync|start|up)(
 const TAKES_VALUE = /^--?[^-=][^=]*$/
 /** Folders that tools are often given after their options. */
 const FOLDER = /^(src|lib|tests|docs)$/
+/** A task and a word of `GRAVE` after it that is only the name of a test or of a part of the project. */
+const NAMES_PART = /^(test \S+|\S+ (api|auth|config|comment|review|secret|i|ci))$/
 /** Of tools whose first argument says what they do: those where that has tasks of its own. */
 const HAS_TASKS =
   /^(cargo (?!(b|bench|build|c|check|clippy|d|doc|fetch|fix|fmt|metadata|r|run|rustc|rustdoc|t|test|tree|version) )|dotnet ef |poetry (env|source) )/
@@ -365,6 +367,8 @@ const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>)
     const inside = ruleOf(args)
     return inside && ruleFrom([...start, ...inside.split(' ')])
   }
+  // Some have groups of tasks: `flask db migrate` only writes a file, `flask db upgrade` changes the database.
+  if (tasks.some((task) => GRAVE.test(task) && !NAMES_PART.test(`${first} ${task}`))) return null
   return runsAnything(first) || (program === 'coverage' && first === 'run') ? null : ruleFrom([...start, first])
 }
 

@@ -637,6 +637,25 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toBeNull()
   })
+  it('asks each time for a grave task of a group of tasks', () => {
+    expect(missing('uv run flask db migrate')).toEqual(['uv run flask db'])
+    for (const [rule, args] of [
+      ['uv run flask db', 'upgrade'],
+      ['uv run flask db', '-d migrations upgrade'],
+      ['uv run flask db', '--sql upgrade'],
+      ['dotnet ef database', 'update 0'],
+      ['cargo sqlx database', 'create'],
+    ] as const)
+      expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toBeNull()
+    // Those are names of tests and apps.
+    for (const [rule, args] of [
+      ['./manage.py test', 'login'],
+      ['./manage.py migrate', 'auth'],
+      ['./manage.py makemigrations', 'api'],
+      ['./vendor/bin/sail pytest', '-k login'],
+    ] as const)
+      expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toEqual([])
+  })
   it('names the task of artisan, however it is started', () => {
     for (const tool of ['./artisan', 'php artisan', 'php ./artisan', './vendor/bin/sail artisan']) {
       expect(missing(`${tool} test --filter=a`), tool).toEqual([`${tool} test`])
