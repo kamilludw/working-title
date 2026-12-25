@@ -2109,5 +2109,10 @@ const failIfUnsent = (item: Item): Item =>
   item.status === 'running' && item.content._tag === 'UserMessage' ? { ...item, status: 'failed' } : item
 
 /** A plan is never cut off: it is as far as it got. */
-const interruptIfRunning = (item: Item): Item =>
-  item.status === 'running' ? { ...item, status: item.content._tag === 'Plan' ? 'completed' : 'interrupted' } : item
+const interruptIfRunning = (item: Item): Item => {
+  const { content, status } = item
+  if (status !== 'running') return item
+  if (content._tag === 'Plan') return { ...item, status: 'completed' }
+  const isWaiting = content._tag === 'Check' && content.output === Transcript.WAITING
+  return { ...item, status: 'interrupted', content: isWaiting ? { ...content, output: '' } : content }
+}

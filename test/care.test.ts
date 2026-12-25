@@ -1035,12 +1035,19 @@ describe('checks after a turn', () => {
         const working = read()
         yield* again.quit
         db.exec("DELETE FROM items WHERE json ->> '$.content.text' LIKE 'The app was quit%'")
+        // One that waited for others then no longer does.
+        db.prepare(
+          `UPDATE items SET json = json_set(json, '$.status', 'running', '$.content.output', ?)
+           WHERE threadId = ? AND json ->> '$.content._tag' = 'Check'`,
+        ).run(WAITING, quit)
         db.prepare("UPDATE settings SET value = ? WHERE key = 'working'").run(working)
         db.close()
         const last = yield* launch
         assert.deepStrictEqual(yield* last.story(crashed), ['user', 'The app stopped while the agent was working.'])
         yield* last.threads.sendTurn(crashed, 'hello')
         yield* last.lastly(crashed, 'check failed')
+        assert.include(yield* last.story(quit), 'check interrupted')
+        assert.notInclude(JSON.stringify(yield* last.itemsOf(quit)), WAITING)
         yield* last.quit
       }),
     120_000,
