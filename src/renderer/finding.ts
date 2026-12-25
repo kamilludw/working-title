@@ -2,6 +2,7 @@ import type { Item, ItemId } from '../shared/domain.ts'
 import { fold, wordsIn } from '../shared/search.ts'
 import { drawnText } from './drawnText.ts'
 import { partsOf } from './ownText.ts'
+import { printed } from './printed.ts'
 
 /** What Markdown writes differently from how it looks. Without it, the same text is found in both. */
 const LEFT_OUT = /[\s*_`~#]/
@@ -11,9 +12,9 @@ const textOf = ({ content }: Item): string => {
   switch (content._tag) {
     case 'Command':
     case 'Check':
-      return `${content.command}\n${content.output}`
+      return printed(`${content.command}\n${content.output}`)
     case 'Tool':
-      return `${content.name}\n${content.input}\n${content.output}`
+      return printed(`${content.name}\n${content.input}\n${content.output}`)
     case 'FileChange':
       return content.changes.map(({ diff, kind, path }) => `${kind} ${path}\n${diff}`).join('\n')
     case 'Plan':

@@ -26,6 +26,7 @@ import { PassOn } from './PassOn.tsx'
 import { Picture } from './Picture.tsx'
 import { PlanView } from './PlanView.tsx'
 import { Prose } from './Prose.tsx'
+import { printed } from './printed.ts'
 import { lineOf, onlyStep, type Row, summaryOf } from './rows.ts'
 import { StayContext } from './stay.ts'
 
@@ -93,7 +94,7 @@ const StepLine = ({ content }: { readonly content: Extract<Item['content'], { _t
   )
 
 const Output = ({ children }: { readonly children: string }) => (
-  <pre className="max-h-96 overflow-auto font-mono text-xs wrap-normal whitespace-pre-wrap">{children}</pre>
+  <pre className="max-h-96 overflow-auto font-mono text-xs wrap-normal whitespace-pre-wrap">{printed(children)}</pre>
 )
 
 /** What the user wrote, with only its start in sight when it is long. */
