@@ -431,14 +431,11 @@ export const Overview = (props: {
   const current = isIn(marked) ? marked : (chats[0]?.thread.id ?? null)
 
   /** The chat that has yet to get the focus. Its row can go to another group, or be there only later. */
-  const awaited = useRef<ThreadId | 'any' | null>(null)
+  const awaited = useRef<ThreadId | 'any' | null>('any')
   const rowOf = (id: ThreadId | null) =>
     [...(page.current?.querySelectorAll<HTMLElement>('[data-chat]') ?? [])]
       .find(({ dataset }) => dataset.chat === id)
       ?.querySelector<HTMLElement>('[data-open]')
-  useEffect(() => {
-    awaited.current = 'any'
-  }, [])
   const hasStarted = useRef(false)
   useEffect(() => () => registry.update(visitAtom, (visit) => ({ ...visit, leftAt: Date.now() })), [])
   useLayoutEffect(() => {

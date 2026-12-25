@@ -387,6 +387,7 @@ test('keep the open chat marked as unread over a restart', async ({ hearthside }
   await page.waitForTimeout(1_000)
   await expect(row(hearthside, 'one')).toContainText('Unread')
   await page.keyboard.press('Meta+Shift+d')
+  await expect(page.locator('[data-open]')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(heading(page, 'one')).toBeVisible()
   await expect(row(hearthside, 'one')).not.toContainText('Unread')
