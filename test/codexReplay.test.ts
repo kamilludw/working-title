@@ -518,8 +518,7 @@ describe('Codex edge cases', () => {
       const { events } = yield* listen(session)
       const say = (method: string, rest: object) => push({ method, params: { threadId: 't', turnId: '1', ...rest } })
       const item = (type: string) => say('item/completed', { item: { type, id: 'x' } })
-      for (const type of ['fromTheFuture', 'fromTheFuture', 'userMessage', 'subAgentActivity', 'sleep'])
-        yield* item(type)
+      for (const type of ['fromTheFuture', 'fromTheFuture', 'userMessage', 'subAgentActivity']) yield* item(type)
       yield* say('thread/tokenUsage/updated', { tokenUsage: {} })
       yield* say('some/new/thing', {})
       // It comes again when it is done.
@@ -1399,6 +1398,25 @@ describe('Codex edge cases', () => {
       )
     }),
   )
+
+  it('shows that Codex waits, and how long', () => {
+    const shown = (method: string, item: object) =>
+      translateNotification(method, { turnId: '1', item: { type: 'sleep', id: 's', ...item } })
+    const wait = (status: 'running' | 'completed', name: string): ProviderEvent => ({
+      _tag: 'ItemUpdated',
+      item: { id: itemId('1', 's'), status, content: { _tag: 'Tool', name, input: '', output: '' } },
+    })
+    for (const [durationMs, name] of [
+      [1000, 'Wait 1 second'],
+      [15_000, 'Wait 15 seconds'],
+      [600_000, 'Wait 10 minutes'],
+      [5_400_000, 'Wait 1 hour 30 minutes'],
+      [null, 'Wait'],
+    ] as const) {
+      assert.deepStrictEqual(shown('item/started', { durationMs }), wait('running', name))
+      assert.deepStrictEqual(shown('item/completed', { durationMs }), wait('completed', name))
+    }
+  })
 
   it.effect('shows a picture that Codex looks at, as long as it is there', () =>
     Effect.gen(function* () {

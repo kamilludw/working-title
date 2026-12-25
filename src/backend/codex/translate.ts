@@ -67,6 +67,7 @@ const CodexItem = Schema.Union([
     failure: nullable(Struct({ type: Str })),
   }),
   Struct({ type: Literal('imageView'), id: Str, path: Str }),
+  Struct({ type: Literal('sleep'), id: Str, durationMs: nullable(Schema.Number) }),
   Struct({ type: Literal('contextCompaction'), id: Str }),
 ])
 type CodexItem = typeof CodexItem.Type
@@ -129,6 +130,17 @@ const endOf = (item: CodexItem): ItemStatus => {
   return 'status' in item ? statusOf(item.status) : 'completed'
 }
 
+/** `90_000` is `1 minute 30 seconds`. */
+const lasting = (milliseconds: number) => {
+  const seconds = Math.round(milliseconds / 1000)
+  const parts = [
+    [Math.floor(seconds / 3600), 'hour'],
+    [Math.floor(seconds / 60) % 60, 'minute'],
+    [seconds % 60, 'second'],
+  ] as const
+  return parts.flatMap(([count, unit]) => (count > 0 ? [`${count} ${unit}${count === 1 ? '' : 's'}`] : [])).join(' ')
+}
+
 const contentOf = (item: CodexItem): ItemContent => {
   switch (item.type) {
     case 'agentMessage':
@@ -167,6 +179,8 @@ const contentOf = (item: CodexItem): ItemContent => {
       }
     case 'webSearch':
       return { _tag: 'Tool', name: 'Web search', input: item.query, output: '' }
+    case 'sleep':
+      return { _tag: 'Tool', name: `Wait ${lasting(item.durationMs ?? 0)}`.trim(), input: '', output: '' }
     case 'imageView':
       // As Claude's own tool is shown.
       return { _tag: 'Tool', name: `Read ${item.path}`, input: '', output: '' }
@@ -200,7 +214,7 @@ export interface Unreadable {
 }
 const KNOWN_ITEMS = new Set<string>(CodexItem.members.map(({ fields }) => fields.type.literal))
 /** The app shows these in another way, or on purpose not at all. */
-const SKIPPED_ITEMS = new Set(['userMessage', 'hookPrompt', 'sleep', 'subAgentActivity', 'collabAgentToolCall'])
+const SKIPPED_ITEMS = new Set(['userMessage', 'hookPrompt', 'subAgentActivity', 'collabAgentToolCall'])
 const MISSED = /([Dd]elta|^turn\/plan\/updated)$/
 const AnyItem = Struct({ item: Struct({ type: Str }) })
 const unreadable = (method: string, params: unknown): Unreadable | null => {
