@@ -17,6 +17,7 @@ export default defineConfig({
         input: {
           index: 'src/main/index.ts',
           backend: 'src/backend/index.ts',
+          backupWorker: 'src/backend/backupWorker.ts',
           historyWorker: 'src/backend/claude/historyWorker.ts',
         },
         external: ['node-pty'],

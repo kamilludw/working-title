@@ -1,15 +1,12 @@
-import { mkdtempSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { SqliteClient } from '@effect/sql-sqlite-node'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
-import { Effect, Layer, type Stream, SubscriptionRef } from 'effect'
+import { Effect, Exit, Fiber, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 import { backUpDaily } from '../src/backend/backup.ts'
 import { DailyBackup } from '../src/backend/DailyBackup.ts'
-import { Threads } from '../src/backend/Threads.ts'
-import type { ThreadState, Workspace } from '../src/shared/domain.ts'
 
 let dir: string
 let file: string
@@ -26,14 +23,13 @@ const copies = () =>
   readdirSync(dir)
     .filter((name) => /^data\.db\.(?!.*-(wal|shm)$)/.test(name))
     .sort()
-const sql = () => SqliteClient.layer({ filename: file })
 
 describe('a copy of the database a day', () => {
   it.effect('is whole and private, and leaves three, and those from before an upgrade alone', () =>
     Effect.gen(function* () {
       for (const last of ['7', '30']) writeFileSync(`${file}.${last}`, '')
       // The Mac lost power in the middle of it.
-      writeFileSync(`${file}.day-2026-11-30.part`, '')
+      for (const left of ['part', 'part-journal']) writeFileSync(`${file}.day-2026-11-30.${left}`, '')
       yield* backUpDaily(file, '2026-12-01')
       const { size } = statSync(`${file}.day-2026-12-01`)
       const db = new DatabaseSync(`${file}.day-2026-12-01`, { readOnly: true })
@@ -50,53 +46,79 @@ describe('a copy of the database a day', () => {
         'data.db.day-2026-12-31',
         'data.db.day-2027-01-01',
       ])
-    }).pipe(Effect.provide(sql())),
+    }),
   )
 
   it.effect('never replaces a good one when the database is damaged', () =>
     Effect.gen(function* () {
-      yield* Effect.provide(backUpDaily(file, '2026-12-01'), sql())
+      yield* backUpDaily(file, '2026-12-01')
       truncateSync(file, statSync(file).size / 2)
-      yield* Effect.exit(Effect.provide(backUpDaily(file, '2026-12-02'), sql()))
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(backUpDaily(file, '2026-12-02'))))
       assert.deepStrictEqual(copies(), ['data.db.day-2026-12-01'])
     }),
   )
 
-  it.effect('waits while an agent works, unless there is none of yesterday', () =>
+  it.live('is of one moment, whatever is written meanwhile', () =>
+    Effect.gen(function* () {
+      const db = new DatabaseSync(file)
+      db.exec('CREATE TABLE pairs (one INTEGER, other INTEGER)')
+      const add = db.prepare('INSERT INTO pairs VALUES (?, ?)')
+      const write = (n: number) => {
+        db.exec('BEGIN')
+        add.run(n, 0)
+        db.exec(`UPDATE pairs SET other = one; COMMIT`)
+      }
+      write(0)
+      const copying = yield* Effect.forkChild(backUpDaily(file, '2026-12-01'), { startImmediately: true })
+      let written = 0
+      while (!existsSync(`${file}.day-2026-12-01`)) {
+        write(++written)
+        yield* Effect.sleep('1 millis')
+      }
+      yield* Fiber.join(copying)
+      db.close()
+      const copy = new DatabaseSync(`${file}.day-2026-12-01`, { readOnly: true })
+      assert.strictEqual(copy.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok')
+      const { half, last, rows } = copy
+        .prepare('SELECT count(*) AS rows, max(one) AS last, sum(one <> other) AS half FROM pairs')
+        .get() as Record<string, number>
+      copy.close()
+      assert.deepStrictEqual([half, rows], [0, (last ?? 0) + 1])
+    }),
+  )
+
+  it.live('leaves the old ones alone when the app quits in the middle', () =>
+    Effect.gen(function* () {
+      yield* backUpDaily(file, '2026-12-01')
+      const copying = yield* Effect.forkChild(backUpDaily(file, '2026-12-02'), { startImmediately: true })
+      yield* Effect.sleep('1 millis')
+      yield* Fiber.interrupt(copying)
+      assert.deepStrictEqual(
+        copies().filter((name) => !name.endsWith('.part')),
+        ['data.db.day-2026-12-01'],
+      )
+      yield* backUpDaily(file, '2026-12-03')
+      assert.deepStrictEqual(copies(), ['data.db.day-2026-12-01', 'data.db.day-2026-12-03'])
+    }),
+  )
+
+  it.effect('is made every day the app is open', () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(new Date('2026-12-24T08:00').getTime())
-      writeFileSync(`${file}.day-2026-12-23`, '')
-      const chats = (tag: ThreadState['_tag']) => ({ threads: [{ state: { _tag: tag } }] }) as unknown as Workspace
-      const workspace = yield* SubscriptionRef.make(chats('Running'))
-      const threads = Layer.succeed(Threads, {
-        workspace: SubscriptionRef.changes(workspace) as Stream.Stream<Workspace>,
-      } as Threads['Service'])
-      yield* Layer.build(DailyBackup(file).pipe(Layer.provide(threads), Layer.provide(sql())))
+      yield* Layer.build(DailyBackup(file))
       const days = () => copies().map((name) => name.slice('data.db.day-2026-12-'.length))
       // Copying takes real time, which the clock of the test knows nothing of.
-      const pass = (time: '1 minute' | '1 hour' | '1 day') =>
-        Effect.andThen(
-          TestClock.adjust(time),
-          Effect.promise(() => new Promise((done) => setTimeout(done, 300))),
-        )
-      // The clock goes on, as the look before may have ended too late for the last hour.
       const passUntil = (...wanted: ReadonlyArray<string>) =>
-        Effect.repeat(pass('1 minute'), { until: () => days().join() === wanted.join(), times: 200 }).pipe(
+        Effect.andThen(
+          TestClock.adjust('10 seconds'),
+          Effect.promise(() => new Promise((done) => setTimeout(done, 50))),
+        ).pipe(
+          Effect.repeat({ until: () => days().join() === wanted.join(), times: 1_200 }),
           Effect.andThen(Effect.sync(() => assert.deepStrictEqual(days(), wanted))),
         )
-      yield* pass('1 hour')
-      assert.deepStrictEqual(days(), ['23'])
-      // A question can wait for days, and loses nothing by it.
-      yield* SubscriptionRef.set(workspace, chats('AwaitingApproval'))
-      yield* pass('1 hour')
-      yield* passUntil('23', '24')
-      yield* SubscriptionRef.set(workspace, chats('Running'))
-      yield* pass('1 day')
-      yield* pass('1 hour')
-      assert.deepStrictEqual(days(), ['23', '24'])
-      yield* pass('1 day')
-      yield* pass('1 hour')
-      yield* passUntil('23', '24', '26')
+      yield* passUntil('24')
+      yield* TestClock.adjust('1 day')
+      yield* passUntil('24', '25')
     }),
   )
 })

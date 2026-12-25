@@ -1,20 +1,43 @@
 import { existsSync } from 'node:fs'
 import { chmod, readdir, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 const KEPT = 3
 
+/** The build has it beside the backend, under the same name. */
+const WORKER = new URL(import.meta.url.endsWith('.ts') ? 'backupWorker.ts' : 'backupWorker.js', import.meta.url)
+
+export interface Copying {
+  readonly from: string
+  readonly to: string
+}
+/** In a thread of its own, as it takes seconds for each GB. */
+const copyAside = (copying: Copying) =>
+  Effect.callback<void>((resume) => {
+    const worker = new Worker(WORKER, { workerData: copying })
+    worker.once('error', (error) => resume(Effect.die(error)))
+    // Anything but 0 is a copy that isn’t whole.
+    worker.once('exit', (code) => resume(code === 0 ? Effect.void : Effect.die(new Error('The copy stopped early.'))))
+    // It only stops once the copy is made, and what else has to end when the app quits must not wait for that.
+    return Effect.sync(() => void worker.terminate())
+  })
+
 /** Leaves the newest of those whose suffix is of the same `kind`. */
-const copyTo = Effect.fnUntraced(function* (filename: string, suffix: string, kind: RegExp) {
-  const sql = yield* SqlClient.SqlClient
+const copyTo = Effect.fnUntraced(function* <E, R>(
+  filename: string,
+  suffix: string,
+  kind: RegExp,
+  make: (to: string) => Effect.Effect<unknown, E, R>,
+) {
   const copy = `${filename}.${suffix}`
   // Under another name until it is complete.
   const part = `${copy}.part`
   const removePart = Effect.promise(() => rm(part, { force: true }))
   yield* removePart
-  yield* sql`VACUUM INTO ${part}`.pipe(Effect.onError(() => removePart))
+  yield* make(part).pipe(Effect.onError(() => removePart))
   yield* Effect.promise(async () => {
     await chmod(part, 0o600)
     await rename(part, copy)
@@ -39,7 +62,7 @@ export const backUpBefore = Effect.fn('backUpBefore')(function* (filename: strin
     SELECT max(migration_id) AS last, count(*) AS count FROM effect_sql_migrations`
   const last = row?.last ?? null
   if (last === null || !row || row.count >= changes) return
-  yield* copyTo(filename, `${last}`, /^\d+$/)
+  yield* copyTo(filename, `${last}`, /^\d+$/, (to) => sql`VACUUM INTO ${to}`)
 })
 
 /** The day of the last daily copy among the names of files, null without one. */
@@ -54,9 +77,9 @@ export const backUpDaily = Effect.fn('backUpDaily')(function* (filename: string,
   if (existsSync(`${filename}.day-${day}`)) return
   yield* Effect.promise(async () => {
     // Of a day on which the Mac lost power: nothing else would ever remove it.
-    const isLeft = (file: string) => file.startsWith(`${basename(filename)}.day-`) && file.endsWith('.part')
+    const isLeft = (file: string) => file.startsWith(`${basename(filename)}.day-`) && /\.part(-journal)?$/.test(file)
     for (const file of (await readdir(dirname(filename))).filter(isLeft))
       await rm(join(dirname(filename), file), { force: true })
   })
-  yield* copyTo(filename, `day-${day}`, /^day-[\d-]+$/)
+  yield* copyTo(filename, `day-${day}`, /^day-[\d-]+$/, (to) => copyAside({ from: filename, to }))
 })
