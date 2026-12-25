@@ -5,6 +5,7 @@ import { useContext, useState } from 'react'
 import { type Account, type AccountId, accountLabel, type Project, type ProjectId } from '../shared/domain.ts'
 import type { Conversation } from '../shared/rpc/bringIn.ts'
 import { age, dateOf } from './ages.ts'
+import { askToOpen } from './areas.ts'
 import { Backend, workspaceAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
@@ -69,14 +70,17 @@ const detailOf = ({ account, cwd }: Kept, project: Project, accounts: ReadonlyAr
 const useBringIn = (projectId: ProjectId | undefined) => {
   const call = useCall()
   const registry = useContext(RegistryContext)
-  const open = useAtomSet(openedAtom)
   const setState = useAtomSet(stateAtom)
   return async ({ account, id, title }: Kept) => {
     if (projectId === undefined) return
     setState({ _tag: 'Bringing', title })
+    const mayOpen = askToOpen(() => registry.get(openedAtom))
     await call((client) =>
       client('BringIn', { projectId, accountId: account.id, id }).pipe(
-        Effect.tap((thread) => Effect.sync(() => open(thread.id))),
+        Effect.tap(({ id: threadId }) =>
+          // Or nothing would say that it is there.
+          mayOpen() ? Effect.sync(() => registry.set(openedAtom, threadId)) : client('MarkUnread', { threadId }),
+        ),
       ),
     )
     // It is kept for a moment, and would still offer this one.

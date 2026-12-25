@@ -82,3 +82,39 @@ test('find one with the keyboard, also when an agent can’t tell', async ({ hea
   await again.getByRole('option', { name: /Paint it blue/ }).click()
   await expect(hearthside.page.getByRole('heading', { level: 1, name: 'Paint it blue' })).toBeVisible()
 })
+
+test('a conversation that takes a while to bring in does not take you from what you do', async ({ hearthside }) => {
+  await withConversations(hearthside, {
+    claude: ['Paint it blue', 'Paint it red'].map((title, at) => ({
+      ...{ id: uuid(at + 1), title, cwd: hearthside.project, at: Date.now() - HOUR },
+    })),
+  })
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  const heading = page.getByRole('heading', { level: 1 })
+  const bringIn = async (title: string, meanwhile: () => Promise<void>) => {
+    await page.keyboard.press('Meta+k')
+    await page.keyboard.type('bring in')
+    await page.keyboard.press('Enter')
+    const one = page.getByRole('dialog', { name: 'Bring in a conversation' }).getByRole('option', { name: title })
+    await expect(one).toBeVisible()
+    await hearthside.beforeAnswers(async () => {
+      await page.keyboard.type(title.slice(-4))
+      await page.keyboard.press('Enter')
+      await meanwhile()
+    })
+  }
+  await message.click()
+  await bringIn('Paint it blue', async () => {
+    await message.click()
+    await page.keyboard.type('Half a ')
+  })
+  await expect(hearthside.sidebar().getByRole('button', { name: 'Claude Paint it blue Unread' })).toBeVisible()
+  await page.keyboard.type('thought')
+  await expect(message).toHaveValue('Half a thought')
+  await expect(heading).toHaveText('New chat')
+
+  // A key that does nothing by itself is no reason to stay.
+  await bringIn('Paint it red', () => page.keyboard.press('Meta'))
+  await expect(heading).toHaveText('Paint it red')
+})

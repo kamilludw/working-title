@@ -264,6 +264,24 @@ test('review a pull request from a fork in a chat and a folder of its own', asyn
   await page.keyboard.press('Meta+Shift+p')
   await inbox.getByRole('button', { name: 'Review in a new chat' }).click()
   await expect(chats).toHaveCount(3)
+
+  // Whoever does something meanwhile stays there. The new chat says that it has a message.
+  const unsent = hearthside.sidebar().getByText('Unsent message')
+  await expect(unsent).toHaveCount(2)
+  await page.keyboard.press('Meta+Shift+p')
+  await expect(inbox.getByRole('option')).toHaveCount(1)
+  await hearthside.beforeAnswers(async () => {
+    await inbox.getByRole('button', { name: 'Review in a new chat' }).click()
+    await message(hearthside).fill('Half a ')
+    await page.keyboard.press('End')
+  })
+  await expect(chats).toHaveCount(4)
+  await expect(unsent).toHaveCount(3)
+  await page.keyboard.type('thought')
+  await expect(message(hearthside)).toHaveValue('Half a thought')
+  await chats.first().click()
+  await expect(message(hearthside)).toHaveValue(/^Review pull request #20 by @cat/)
+  await expect(panel.getByRole('heading', { name: 'Show prices with VAT #20' })).toBeVisible()
 })
 
 test('blame that is turned off in one tab is off in the others', async ({ hearthside }) => {

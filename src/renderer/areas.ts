@@ -20,6 +20,8 @@ const STARTS = [
 const last = new WeakMap<Element, HTMLElement>()
 /** The same for the whole window, and how far down that was. */
 let latest: { readonly area: HTMLElement; readonly target: HTMLElement; readonly top: number } | null = null
+/** Held for another key, or on the way to another app. */
+const MODIFIERS = ['Meta', 'Control', 'Alt', 'Shift']
 /** How often the user did something. */
 let acts = 0
 /** How often that was a click, which is a choice also where the focus already is. */
@@ -36,11 +38,12 @@ if (typeof window !== 'undefined') {
     latest = { area, target, top: target.getBoundingClientRect().top }
   })
   // Before a shortcut that asks for the focus is heard.
-  for (const event of ['keydown', 'pointerdown']) window.addEventListener(event, () => acts++, { capture: true })
+  window.addEventListener('keydown', ({ key }) => !MODIFIERS.includes(key) && acts++, { capture: true })
   window.addEventListener(
     'pointerdown',
     () => {
       kept = null
+      acts++
       clicks++
     },
     { capture: true },
@@ -83,6 +86,15 @@ export const askForFocus = () => {
     if (acts === before.acts || [kept, document.body, null].includes(activeElement)) return true
     return activeElement === from && clicks === before.clicks
   }
+}
+
+/**
+ * For what opens another chat only after a while. Tells later whether it may: not once the user did anything else, also
+ * where the focus already was, nor when something else is `opened` by then.
+ */
+export const askToOpen = (opened: () => unknown) => {
+  const before = { acts, opened: opened() }
+  return () => acts === before.acts && opened() === before.opened
 }
 
 /** When the row with the focus is gone, say because its file was staged, arrow keys go on from where it was. */

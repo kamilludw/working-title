@@ -108,7 +108,7 @@ export const PullRequestInbox = (props: {
         setPanel('pullRequest')
         props.onChoose()
       }}
-      onReview={(number) => void review(number).then((done) => done && props.onChoose())}
+      onReview={(number) => void review(number).then((isOpened) => isOpened && props.onChoose())}
       onClose={() => setOpen(false)}
     />
   )
