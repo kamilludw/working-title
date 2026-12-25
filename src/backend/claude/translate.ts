@@ -22,6 +22,7 @@ import {
   type ItemStatus,
   isRefusal,
   type Obstacle,
+  type QueuedId,
   type Retry,
   type TokenUse,
 } from '../../shared/domain.ts'
@@ -61,6 +62,8 @@ const imageBlock = decode(
   Struct({ type: Schema.Literal('image'), source: Struct({ type: Schema.Literal('base64'), data: Str }) }),
 )
 const otherBlock = decode(Struct({ type: Str }))
+/** What becomes of a message with an id. Missing from the SDK's types. */
+const lifecycle = decode(Struct({ type: Schema.Literal('command_lifecycle'), command_uuid: Str, state: Str }))
 
 const prefixed = (prefix: string, text: string) =>
   text === ''
@@ -220,6 +223,12 @@ export const makeConversation = (
 ) => {
   let sessionId = initialSessionId
   let open = false
+  let turns = 0
+  let isBusy = false
+  /** Whether it says what becomes of messages. An older Claude doesn't. */
+  let tellsOfMessages = false
+  /** Messages for the running turn that Claude has yet to read. It does so even if it is idle first. */
+  const steered = new Set<QueuedId>()
   let failure: Failure | null = null
   /** What was wrong with the newest message of this turn. */
   let error: SDKAssistantMessage['error']
@@ -251,9 +260,12 @@ export const makeConversation = (
   let isRetrying = false
 
   /** Claude is only idle once its background subagents and its own follow-up to them are done. */
-  const onState = (active: boolean): ReadonlyArray<ProviderEvent> => {
+  const onState = (busy: boolean): ReadonlyArray<ProviderEvent> => {
+    isBusy = busy
+    const active = busy || (open && steered.size > 0)
     if (active === open) return []
     open = active
+    if (open) turns++
     if (active) {
       plan.forgetFinished()
       planId = null
@@ -267,6 +279,17 @@ export const makeConversation = (
     reporting.clear()
     declined.clear()
     return [end]
+  }
+
+  const onLifecycle = (id: QueuedId, state: string): ReadonlyArray<ProviderEvent> => {
+    if (!steered.has(id) || state === 'queued') return []
+    steered.delete(id)
+    // Taken back before it was read.
+    if (state === 'cancelled') return onState(isBusy)
+    // What ended for it, or just before it, says nothing about how this turn ends.
+    failure = null
+    error = undefined
+    return [{ _tag: 'Steered', id }]
   }
 
   const updated = (id: string, status: ItemStatus, content: ItemContent) => {
@@ -393,6 +416,7 @@ export const makeConversation = (
     switch (message.subtype) {
       case 'init': {
         sessionId = message.session_id
+        tellsOfMessages = message.capabilities?.includes('msg_lifecycle_v1') ?? false
         const switched = model !== '' && model !== message.model
         model = message.model
         isPlanning = message.permissionMode === 'plan'
@@ -467,6 +491,8 @@ export const makeConversation = (
   const receive = (message: SDKMessage): ReadonlyArray<ProviderEvent> => {
     if ('parent_tool_use_id' in message && message.parent_tool_use_id !== null)
       return onSubagent(message.parent_tool_use_id, message)
+    const told = lifecycle(message)
+    if (told) return onLifecycle(told.command_uuid as QueuedId, told.state)
     switch (message.type) {
       case 'system':
         return onSystem(message)
@@ -508,6 +534,11 @@ export const makeConversation = (
     sessionId: () => sessionId,
     isOpen: () => open,
     hasBackground: () => background.length > 0,
+    /** The turn that can be given a message. */
+    steerable: () => (open && tellsOfMessages ? turns : null),
+    steer: (id: QueuedId) => void steered.add(id),
+    /** What it was given with `steer` and has yet to read. */
+    unread: (): ReadonlyArray<QueuedId> => [...steered],
     receive,
     /** So that a declined tool isn't shown as failed. */
     declined: (id: ApprovalId) => void declined.add(id),

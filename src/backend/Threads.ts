@@ -194,8 +194,10 @@ interface Live {
   halted: boolean
   /** The agent has begun the turn for the newest message, so that is in its conversation. */
   begun: boolean
-  /** How many of the first queued messages the turn is being stopped for. */
+  /** How many of the first queued messages can't wait for the end of the turn. */
   steering: number
+  /** Those of them that the turn may get as it goes. It is stopped for the others. */
+  readonly handed: Set<QueuedId>
   /** When the newest message was sent, or the agent went on by itself. */
   startedAt: number
   /** When the last turn ended. */
@@ -578,6 +580,7 @@ export class Threads extends Context.Service<
           halted: false,
           begun: false,
           steering: 0,
+          handed: new Set(),
           startedAt: 0,
           endedAt: 0,
           noUndo: null,
@@ -693,6 +696,7 @@ export class Threads extends Context.Service<
         // For a turn that is still starting.
         thread.stopRequested = thread.stopped = true
         thread.steering = 0
+        thread.handed.clear()
         thread.workingSince = null
         for (const approval of thread.transcript.approvals)
           yield* emit(thread, { _tag: 'ApprovalRemoved', id: approval.id })
@@ -744,6 +748,8 @@ export class Threads extends Context.Service<
         const { startedAt, steering, stopped, workingSince } = thread
         // It was about this turn: an agent can start the next one by itself.
         thread.stopped = false
+        // What it didn't read, it never gets.
+        thread.handed.clear()
         thread.halted ||= stopped
         thread.endedAt = yield* Clock.currentTimeMillis
         const [next] = thread.row.queue
@@ -826,7 +832,9 @@ export class Threads extends Context.Service<
             yield* saveProviderThread(thread)
             // Something the agent left running can wake it.
             if (thread.workingSince === null) {
-              const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
+              const message = thread.transcript.items.findLast(
+                ({ content }) => content._tag === 'UserMessage' && !content.during,
+              )
               thread.workingSince = message?.id ?? null
               thread.startedAt = Date.now()
               thread.held = thread.row.queue.length > 0
@@ -837,6 +845,28 @@ export class Threads extends Context.Service<
             // The turn may have replaced the conversation.
             yield* saveProviderThread(thread)
             return yield* endTurn(thread, event.failure)
+          case 'Steered': {
+            const message = thread.row.queue.find(({ id }) => id === event.id)
+            if (!message) return
+            const { images, text } = message
+            thread.handed.delete(event.id)
+            thread.steering = Math.max(0, thread.steering - 1)
+            thread.halted = false
+            thread.startedAt = Date.now()
+            const content = {
+              _tag: 'UserMessage',
+              text,
+              ...(images.length > 0 && { images }),
+              during: true,
+            } as const
+            // Taken from the queue last, as in `beginQueued`.
+            return yield* Effect.uninterruptible(
+              Effect.andThen(
+                addItem(thread, content),
+                Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== event.id) })),
+              ),
+            )
+          }
           case 'Retrying':
             if (stateOf(thread.row.id)._tag !== 'Running') return
             return yield* event.retry === null
@@ -1150,6 +1180,24 @@ export class Threads extends Context.Service<
         yield* thread.session.api.interrupt.pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
       })
 
+      /** Stops the turn for the first message that it can't get as it goes. */
+      const makeRoom = (thread: Live) =>
+        // It is queued, so if the agent can't be stopped it goes when the turn ends.
+        thread.steering - thread.handed.size === 1 ? Effect.ignore(stopTurn(thread)) : Effect.void
+
+      /** Gives the turn a queued message as it goes, or else stops it for that. */
+      const steer = Effect.fnUntraced(function* (thread: Live, session: Session, message: QueuedMessage) {
+        const { id, text } = message
+        thread.handed.add(id)
+        const files = message.images.map((image) => images.pathOf(thread.row.id, image))
+        yield* session.steer(id, text, files).pipe(
+          Effect.catch(() =>
+            // Unless the turn has ended since.
+            Effect.suspend(() => (thread.handed.delete(id) ? makeRoom(thread) : Effect.void)),
+          ),
+        )
+      })
+
       /** Changes an idle thread, in one step, so that no turn can start halfway through. */
       const change = (
         thread: Live,
@@ -1254,13 +1302,20 @@ export class Threads extends Context.Service<
         if (isEmpty(message)) return yield* nothingToSend
         thread.held = false
         const at = when === 'now' ? thread.steering : thread.row.queue.length
+        // Not past a question or a plan that is being made: what the user says now takes their place.
+        const canJoin =
+          stateOf(id)._tag === 'Running' &&
+          !thread.stopped &&
+          !thread.row.planning &&
+          thread.steering === thread.handed.size
         const queued = { id: QueuedId.make(randomUUID()), ...message }
         yield* update(thread, { queue: thread.row.queue.toSpliced(at, 0, queued) }, choose)
         if (when === 'afterTurn' || making) return
+        // The turn ended meanwhile, and the next began with it.
+        if (!thread.row.queue.some(({ id }) => id === queued.id)) return
         thread.stopped = false
         thread.steering++
-        // It is queued now, so if the agent can't be stopped it goes when the turn ends.
-        if (thread.steering === 1) yield* Effect.ignore(stopTurn(thread))
+        yield* canJoin && thread.session ? steer(thread, thread.session.api, queued) : makeRoom(thread)
       })
 
       return Threads.of({
@@ -1768,7 +1823,8 @@ export class Threads extends Context.Service<
         unqueueMessage: Effect.fn('Threads.unqueueMessage')(function* (id, message) {
           const thread = yield* open(id)
           const at = thread.row.queue.findIndex((queued) => queued.id === message)
-          if (at < 0) return yield* new Rejected({ message: 'This message has been sent already.' })
+          if (at < 0 || thread.handed.has(message))
+            return yield* new Rejected({ message: 'This message has been sent already.' })
           if (at < thread.steering) {
             thread.steering--
             // The message that is on its way to the agent no longer has to make room.

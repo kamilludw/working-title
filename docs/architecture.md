@@ -30,7 +30,7 @@ flowchart LR
 `node:sqlite` and node-pty work in `utilityProcess` ([spike](research/spike.md)).
 
 ## Provider abstraction
-`src/backend/Driver.ts` is the contract: a `ProviderDriver` starts a `Session` (`events`, `sendTurn`, `interrupt`, `respond`) and answers questions about models, skills, status and plan usage. `src/shared/domain.ts` has what both sides of the wire know: items, approvals, settings. Three drivers: Claude, Codex, and local models, which are Codex with another `modelProvider`.
+`src/backend/Driver.ts` is the contract: a `ProviderDriver` starts a `Session` (`events`, `sendTurn`, `steer`, `interrupt`, `respond`) and answers questions about models, skills, status and plan usage. `src/shared/domain.ts` has what both sides of the wire know: items, approvals, settings. Three drivers: Claude, Codex, and local models, which are Codex with another `modelProvider`.
 
 - Session lifetime = `Scope`: closing it interrupts, then kills.
 - Claude: Agent SDK `query()` with streaming input, `pathToClaudeCodeExecutable` = the user's `claude`, `canUseTool` for approvals. Why not raw `claude -p`: same protocol, but the SDK already does the control channel and exposes every shared-context lever as a typed option. Its own 337 MB binary is not installed.

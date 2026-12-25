@@ -203,6 +203,7 @@ const ItemView = ({
               itemId={item.id}
               message={{ text: content.text, images: content.images ?? [] }}
               working={working}
+              during={content.during}
             />
           </div>
         </Said>

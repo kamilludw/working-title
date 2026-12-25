@@ -17,8 +17,10 @@ export const MessageActions = (props: {
   readonly message: Message | null
   /** While an agent works, its files are not to be touched. */
   readonly working: boolean
+  /** Sent while the agent worked, so there are no files of that moment. */
+  readonly during?: boolean | undefined
 }) => {
-  const { itemId, message, threadId, working } = props
+  const { during = false, itemId, message, threadId, working } = props
   const call = useCall()
   const open = useAtomSet(openedAtom)
   const setDraft = useAtomSet(draftsAtom)
@@ -49,8 +51,14 @@ export const MessageActions = (props: {
         {project?.id !== SCRATCH && (
           <IconButton
             icon="undo"
-            label={message === null ? 'Undo this' : 'Put the files back to how they were here'}
-            disabled={working}
+            label={
+              during
+                ? 'Sent while the agent worked. Put the files back at the message before'
+                : message === null
+                  ? 'Undo this'
+                  : 'Put the files back to how they were here'
+            }
+            disabled={working || during}
             onClick={() => void preview()}
           />
         )}

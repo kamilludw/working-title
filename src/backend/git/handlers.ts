@@ -42,8 +42,8 @@ export const wantedBase =
     )
 
 /** The user messages that the agent has: one that is still on its way has nothing kept yet. */
-const isSent = ({ content, status }: Item) => content._tag === 'UserMessage' && status !== 'running'
-/** The newest message that a chat's agent got, and every next one. */
+const isSent = ({ content, status }: Item) => content._tag === 'UserMessage' && !content.during && status !== 'running'
+/** The newest message that began a turn of a chat's agent, and every next one. */
 const newestMessage = (threads: Threads['Service'], id: ThreadId) =>
   threads.watch(id).pipe(
     Stream.scan(

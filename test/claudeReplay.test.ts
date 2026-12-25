@@ -15,8 +15,9 @@ import type { Launcher } from '../src/backend/claude/process.ts'
 import { readUsage } from '../src/backend/claude/usage.ts'
 import type { ProviderEvent, Session } from '../src/backend/Driver.ts'
 import type { SharedContext } from '../src/backend/SharedContext.ts'
-import { ItemId, UNSET } from '../src/shared/domain.ts'
-import { claudeScenario, runTurn } from './scenario.ts'
+import { ApprovalId, ItemId, QueuedId, UNSET } from '../src/shared/domain.ts'
+import { STARTED } from '../src/shared/transcript.ts'
+import { claudeScenario, runTurn, STEERED, steerScenario } from './scenario.ts'
 import { soon } from './soon.ts'
 
 const FIXTURES = join(import.meta.dirname, 'fixtures')
@@ -132,6 +133,8 @@ const summary = (events: ReadonlyArray<ProviderEvent>) =>
                 : ''
         return [`${content._tag} ${status} ${text}`.trim()]
       }
+      case 'Steered':
+        return [`Steered ${event.id}`]
       case 'TurnEnded':
         return [`TurnEnded ${event.failure?.reason ?? 'ok'}`]
       default:
@@ -195,6 +198,22 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-turns/.tes
     )
   })
 }
+
+for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-steer/.test(name)))
+  it.live(`${file}: a message in the middle of a command, which goes on`, () =>
+    Effect.gen(function* () {
+      const events = yield* steerScenario(yield* openSession(OPTIONS, replay(file).launcher, null, []))
+      assert.deepStrictEqual(summary(events), [
+        'TurnStarted',
+        'Command running',
+        'BackgroundChanged',
+        `Command completed ${STARTED}`,
+        `Steered ${STEERED}`,
+        ...said('Reply to run long'),
+        'TurnEnded ok',
+      ])
+    }).pipe(Effect.scoped, soon),
+  )
 
 /** A Claude that is signed in and answers requests, except where `silent`; the test says the rest. */
 const scripted = (
@@ -577,6 +596,94 @@ describe('Claude edge cases', () => {
       const error = yield* Effect.flip(listModels({ cwd: '/', pathToClaudeCodeExecutable: '/claude' }, launcher))
       assert.include(error.message, 'not signed in')
     }),
+  )
+
+  const says = (id: string, state: string) => ({ type: 'command_lifecycle', command_uuid: id, state })
+  /** A Claude at work, which says what becomes of messages. */
+  const atWork = Effect.gen(function* () {
+    const claude = scripted()
+    const session = yield* openSession(OPTIONS, claude.launcher, null, [])
+    const events = yield* listen(session)
+    yield* session.sendTurn('one', UNSET, [])
+    claude.say(running, system('init', { mcp_servers: [], capabilities: ['msg_lifecycle_v1'] }))
+    yield* settle
+    const steer = (id: string, text = id) => session.steer(QueuedId.make(id), text, [])
+    return { ...claude, session, steer, tags: () => events.map(({ _tag }) => _tag), events }
+  })
+
+  it.effect('goes on in the same turn with a message that arrives as it ends', () =>
+    Effect.gen(function* () {
+      const { events, say, sent, steer, tags } = yield* atWork
+      yield* steer('a')
+      yield* settle
+      assert.deepInclude(sent.at(-1), { uuid: 'a', priority: 'now', message: { role: 'user', content: 'a' } })
+      const failed = { type: 'result', subtype: 'error', is_error: true, errors: ['Offline.'], session_id: 's' }
+      say(failed, idle, running, says('a', 'queued'), says('a', 'started'))
+      yield* settle
+      assert.deepStrictEqual(tags(), ['TurnStarted', 'Steered'])
+      say(says('a', 'completed'), idle)
+      yield* settle
+      assert.deepStrictEqual(events.slice(2), [{ _tag: 'TurnEnded', failure: null }])
+    }),
+  )
+
+  it.effect('does not give the next turn a message that was for the one before', () =>
+    Effect.gen(function* () {
+      const { say, sent, session } = yield* atWork
+      // Takes a moment to read.
+      const path = join(import.meta.dirname, '../src/main/icon.png')
+      const late = yield* Effect.forkChild(Effect.flip(session.steer(QueuedId.make('a'), 'a', [path])), {
+        startImmediately: true,
+      })
+      say(idle, running)
+      yield* Fiber.join(late)
+      assert.isFalse(sent.some(({ uuid }) => uuid === 'a'))
+    }),
+  )
+
+  it.effect('takes back at Stop what it has yet to read, and only that', () =>
+    Effect.gen(function* () {
+      const { say, sent, session, steer, tags } = yield* atWork
+      yield* steer('a')
+      yield* steer('b')
+      say(says('a', 'started'))
+      yield* settle
+      const before = sent.length
+      yield* session.interrupt
+      yield* settle
+      assert.deepStrictEqual(
+        sent.slice(before).map(({ request }) => [request?.subtype, request?.message_uuid]),
+        [
+          ['cancel_async_message', 'b'],
+          ['interrupt', undefined],
+        ],
+      )
+      // Also when it was idle before it knew of it.
+      say(idle, says('b', 'cancelled'))
+      yield* settle
+      assert.deepStrictEqual(tags(), ['TurnStarted', 'Steered', 'TurnEnded'])
+    }),
+  )
+
+  it.effect(
+    'takes no message without a turn, as a command, at a question, or when it would not say what becomes of it',
+    () =>
+      Effect.gen(function* () {
+        const { say, sent, session, steer } = yield* atWork
+        yield* Effect.flip(steer('a', '/compact'))
+        const request = { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'make' }, tool_use_id: 'p' }
+        say({ type: 'control_request', request_id: 'r', request })
+        yield* settle
+        yield* Effect.flip(steer('a'))
+        yield* session.respond(ApprovalId.make('p'), 'accept')
+        say(idle)
+        yield* settle
+        yield* Effect.flip(steer('a'))
+        say(running, init)
+        yield* settle
+        yield* Effect.flip(steer('a'))
+        assert.isFalse(sent.some(({ uuid }) => uuid === 'a'))
+      }),
   )
 
   it.effect('keeps what happened before apart from the message, which may be a /command', () =>

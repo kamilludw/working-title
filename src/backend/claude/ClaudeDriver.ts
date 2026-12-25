@@ -1,10 +1,11 @@
-import { randomUUID } from 'node:crypto'
+import { randomUUID, type UUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import {
   type Options,
   type PermissionResult,
+  type Query,
   query,
   type SDKMessage,
   type SDKUserMessage,
@@ -50,6 +51,34 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 const TIMERS = /^(CronCreate|ScheduleWakeup)\b/
 const setsTimer = (event: ProviderEvent) =>
   event._tag === 'ItemUpdated' && event.item.content._tag === 'Tool' && TIMERS.test(event.item.content.name)
+
+/** In the SDK, but missing from its types. */
+interface Untyped {
+  /** Takes back a message that Claude has yet to read. */
+  readonly cancelAsyncMessage: (id: string) => Promise<boolean>
+}
+
+const picturesFrom = (images: ReadonlyArray<string>) =>
+  Effect.forEach(images, (path) =>
+    Effect.tryPromise({
+      try: () => readFile(path, 'base64'),
+      catch: () => new ProviderError({ message: 'An image of this message is no longer there.' }),
+    }).pipe(
+      Effect.map((data) => ({
+        type: 'image' as const,
+        source: { type: 'base64' as const, media_type: imageTypeOf(path), data },
+      })),
+    ),
+  )
+/** The text apart from the rest, because Claude only runs a `/command` at the start of a block. A blank block is an error. */
+const messageFrom = (
+  pictures: Effect.Success<ReturnType<typeof picturesFrom>>,
+  before: ReadonlyArray<string>,
+  text: string,
+) => {
+  const texts = [...before, text].filter((text) => text.trim() !== '').map((text) => ({ type: 'text' as const, text }))
+  return { role: 'user', content: before.length + pictures.length === 0 ? text : [...pictures, ...texts] } as const
+}
 
 /** Opens one conversation, which has a Claude process of its own. */
 export const openSession = Effect.fnUntraced(function* (
@@ -141,7 +170,11 @@ export const openSession = Effect.fnUntraced(function* (
   let stopWanted = false
   let applied = JSON.stringify(flagSettings(UNSET))
   let isPlanning = false
-  const stop = Effect.tryPromise(() => claude.interrupt()).pipe(
+  const stop = Effect.tryPromise(async () => {
+    // Or it would go on with these.
+    for (const id of conversation.unread()) await (claude as Query & Untyped).cancelAsyncMessage(id)
+    await claude.interrupt()
+  }).pipe(
     // A Claude that is gone has nothing left to stop, and the event stream reports it.
     Effect.ignore,
     // One that can't even answer this is stuck, and killing it is the only way to stop the turn.
@@ -242,26 +275,32 @@ export const openSession = Effect.fnUntraced(function* (
         // The user may have installed the skill after this session started.
         if (text.startsWith('/'))
           yield* Effect.tryPromise(() => claude.reloadSkills()).pipe(Effect.timeout('5 seconds'), Effect.ignore)
-        const pictures = yield* Effect.forEach(images, (path) =>
-          Effect.tryPromise({
-            try: () => readFile(path, 'base64'),
-            catch: () => new ProviderError({ message: 'An image of this message is no longer there.' }),
-          }).pipe(
-            Effect.map((data) => ({
-              type: 'image' as const,
-              source: { type: 'base64' as const, media_type: imageTypeOf(path), data },
-            })),
-          ),
-        )
+        const pictures = yield* picturesFrom(images)
         sent = true
         stopWanted = false
-        // Apart, because Claude only runs a `/command` at the start of a block. A blank block is an error.
-        const texts = [...before, text]
-          .filter((text) => text.trim() !== '')
-          .map((text) => ({ type: 'text' as const, text }))
-        const content = before.length + pictures.length === 0 ? text : [...pictures, ...texts]
-        const message = { role: 'user', content } as const
-        yield* Queue.offer(input, { type: 'user', message, parent_tool_use_id: null })
+        yield* Queue.offer(input, {
+          type: 'user',
+          message: messageFrom(pictures, before, text),
+          parent_tool_use_id: null,
+        })
+      }),
+    steer: (id, text, images) =>
+      Effect.gen(function* () {
+        const turn = conversation.steerable()
+        const pictures = yield* picturesFrom(images)
+        // The next turn may have begun with this very message. A command waits until all that runs is done.
+        if (turn === null || turn !== conversation.steerable() || text.startsWith('/') || stopWanted || asks.size > 0)
+          return yield* new ProviderError({ message: 'Claude can’t take a message now.' })
+        conversation.steer(id)
+        yield* Queue.offer(input, {
+          type: 'user',
+          message: messageFrom(pictures, [], text),
+          parent_tool_use_id: null,
+          uuid: id as string as UUID,
+          // Moves what runs to the background, or stops the reply that is being written, and goes on in the same turn.
+          priority: 'now',
+          origin: { kind: 'human' },
+        })
       }),
     interrupt: Effect.suspend(() => {
       // The turn can end just before Stop arrives. Kept, it would stop whatever Claude starts next by itself.

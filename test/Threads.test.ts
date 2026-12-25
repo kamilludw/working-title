@@ -76,6 +76,8 @@ const setup = Effect.gen(function* () {
   /** When the only file of the shared memory last changed. */
   const memory = { changed: 0, stuck: false, moved: [] as Array<ReadonlyArray<string>> }
   /** What the provider calls the conversation, and how long it takes to close. */
+  /** Whether the agent takes messages while it works. */
+  const steering = { works: false }
   /** Whether the agent left something running. */
   const leftRunning = { is: false }
   const conversation = { id: 'provider-1', closing: null as Duration.Duration | null }
@@ -152,6 +154,12 @@ const setup = Effect.gen(function* () {
               calls.push(`${planning ? 'plan ' : ''}turn ${[...before, text, ...images].join(' ')}`)
               sentWith.push(settings)
             }),
+          steer: (_, text, images) =>
+            Effect.suspend(() => {
+              if (!steering.works) return new ProviderError({ message: 'not now' })
+              calls.push(`steer ${[text, ...images].join(' ')}`)
+              return Effect.void
+            }),
           interrupt: Effect.sync(() => void calls.push('interrupt')),
           stopTask: (task) => Effect.sync(() => void calls.push(`stop ${task}`)),
           isNeeded: Effect.sync(() => leftRunning.is),
@@ -208,6 +216,7 @@ const setup = Effect.gen(function* () {
     listing,
     login,
     conversation,
+    steering,
     leftRunning,
     forgotten,
     ready,
@@ -2706,7 +2715,7 @@ describe('Messages', () => {
   const say = (text: string) => ({ text, images: [] })
   const ended = { _tag: 'TurnEnded', failure: null } as const
   const turnsIn = (calls: ReadonlyArray<string>) =>
-    calls.flatMap((call) => (/^turn|^interrupt$/.test(call) ? [call.replace('news 0 ', '')] : []))
+    calls.flatMap((call) => (/^turn|^steer|^interrupt$/.test(call) ? [call.replace('news 0 ', '')] : []))
 
   /** A turn starts after its checkpoint, for which git runs. */
   const lastIs = (calls: ReadonlyArray<string>, call: string) =>
@@ -2824,6 +2833,122 @@ describe('Messages', () => {
       yield* emit(ended)
       yield* stateIs(threads, id, 'Idle')
       assert.deepStrictEqual(yield* queued(threads, id), ['e', 'later'])
+    }),
+  )
+
+  /** A chat at work that takes messages as it goes, with one that can wait. */
+  const atWork = Effect.gen(function* () {
+    const all = yield* setup
+    const { dir, emit, launch, ready, steering } = all
+    yield* Deferred.succeed(ready, undefined)
+    steering.works = true
+    const launched = yield* launch
+    const { threads } = launched
+    const id = yield* newThread(threads, dir)
+    yield* threads.sendTurn(id, 'a')
+    yield* stateIs(threads, id, 'Running')
+    yield* emit({ _tag: 'TurnStarted' })
+    yield* threads.queueMessage(id, say('later'), 'afterTurn')
+    const idOf = (text: string) =>
+      Effect.flatMap(threadOf(threads, id), (thread) =>
+        Effect.fromNullishOr(thread?.queue.find((message) => message.text === text)?.id),
+      )
+    const read = (text: string) => Effect.flatMap(idOf(text), (id) => emit({ _tag: 'Steered', id }))
+    const queueIs = (...texts: ReadonlyArray<string>) =>
+      queued(threads, id).pipe(
+        Effect.flatMap((now) => (JSON.stringify(now) === JSON.stringify(texts) ? Effect.void : Effect.fail(now))),
+        Effect.retry(Schedule.spaced('5 millis')),
+        soon,
+      )
+    return { ...all, ...launched, id, idOf, read, queueIs }
+  })
+
+  it.live('gives a message that can’t wait to the turn, which goes on', () =>
+    Effect.gen(function* () {
+      const { calls, emit, id, idOf, queueIs, read, threads } = yield* atWork
+      yield* threads.queueMessage(id, say('b'), 'now')
+      yield* threads.queueMessage(id, say('c'), 'now')
+      // Until it is read, it is still queued, but can't be taken back.
+      yield* queueIs('b', 'c', 'later')
+      assert.include(yield* messageOf(threads.unqueueMessage(id, yield* idOf('b'))), 'sent already')
+      yield* read('b')
+      yield* queueIs('c', 'later')
+      yield* read('c')
+      yield* queueIs('later')
+      assert.strictEqual((yield* threadOf(threads, id))?.state._tag, 'Running')
+      yield* emit(ended)
+      yield* turnIs(calls, 'later')
+      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'steer b', 'steer c', 'turn later'])
+      assert.deepStrictEqual(
+        (yield* snapshot(threads, id)).items.map(({ content }) => content),
+        [
+          { _tag: 'UserMessage', text: 'a' },
+          { _tag: 'UserMessage', text: 'b', during: true },
+          { _tag: 'UserMessage', text: 'c', during: true },
+          { _tag: 'UserMessage', text: 'later' },
+        ],
+      )
+    }),
+  )
+
+  it.live('sends a message that the turn did not read once it ends, or its agent dies', () =>
+    Effect.gen(function* () {
+      const { calls, crash, emit, id, queueIs, threads } = yield* atWork
+      yield* threads.queueMessage(id, say('b'), 'now')
+      yield* emit(ended)
+      yield* turnIs(calls, 'b')
+      yield* queueIs('later')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.queueMessage(id, say('c'), 'now')
+      yield* crash()
+      yield* turnIs(calls, 'c')
+      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'steer b', 'turn b', 'steer c', 'turn c'])
+      yield* queueIs('later')
+    }),
+  )
+
+  it.live('keeps a message that the turn did not read before Stop or a quit, and only that', () =>
+    Effect.gen(function* () {
+      const { calls, emit, id, launch, queueIs, quit, read, threads } = yield* atWork
+      yield* threads.queueMessage(id, say('b'), 'now')
+      yield* threads.queueMessage(id, say('c'), 'now')
+      yield* threads.interrupt(id)
+      yield* read('b')
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      yield* queueIs('c', 'later')
+      yield* threads.sendQueued(id)
+      yield* turnIs(calls, 'c')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.queueMessage(id, say('d'), 'now')
+      yield* quit
+      const again = yield* launch
+      assert.deepStrictEqual(yield* queued(again.threads, id), ['d', 'later'])
+      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'steer b', 'steer c', 'interrupt', 'turn c', 'steer d'])
+    }),
+  )
+
+  it.live('stops the turn as before when it can’t take a message, or waits for an answer', () =>
+    Effect.gen(function* () {
+      const { calls, emit, id, queueIs, steering, threads } = yield* atWork
+      yield* threads.queueMessage(id, say('b'), 'now')
+      const approval = { _tag: 'Action', id: ApprovalId.make('1'), title: '', detail: '', reason: null } as const
+      yield* emit({ _tag: 'ApprovalRequested', approval: { ...approval, options: ['accept', 'decline'] } })
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      yield* threads.queueMessage(id, say('c'), 'now')
+      yield* threads.queueMessage(id, say('d'), 'now')
+      yield* queueIs('b', 'c', 'd', 'later')
+      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'steer b', 'interrupt'])
+      yield* emit(ended)
+      yield* turnIs(calls, 'b')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(threads, id, 'Running')
+      steering.works = false
+      yield* threads.queueMessage(id, say('e'), 'now')
+      yield* queueIs('e', 'c', 'd', 'later')
+      assert.deepStrictEqual(turnsIn(calls).slice(3), ['turn b', 'interrupt'])
     }),
   )
 

@@ -23,7 +23,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command (`approve another` after it ran one), `ask` has questions (`ask otherwise` other ones with the same ids), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
+ * `approve` asks before running a command (`approve another` after it ran one), `ask` has questions (`ask otherwise` other ones with the same ids), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `crash` kills the provider, `settings` shows
  * what the message was sent with, `write name` writes itself to a file, `say text` replies with only that, `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds (`limit` alone doesn't say when), `busy` into a service that is, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back (`remind 180 look` in so many minutes), `retry` waits for one, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer, with
@@ -147,6 +147,7 @@ const driver = (provider: Provider): ProviderDriver => ({
       const emit = (...all: ReadonlyArray<ProviderEvent>) => Queue.offerAll(events, all)
       let wakeUp: Effect.Effect<void> = Effect.void
       let isServing = false
+      let isWaiting = false
       let command: Item = {
         id: id('command'),
         status: 'running',
@@ -187,13 +188,15 @@ const driver = (provider: Provider): ProviderDriver => ({
             // Whether a message that was stopped at once had arrived is a matter of milliseconds.
             const heard = before.filter((news) => !news.startsWith('<not_received>'))
             const text = [...heard, message, ...(images.length > 0 ? [`[images: ${images.length}]`] : [])].join('\n\n')
+            const word = text.split(' ', 1)[0]
+            isWaiting = word === 'wait'
             yield* emit({ _tag: 'TurnStarted' })
             if (planning) {
               const content = { _tag: 'Proposal', text: `## Plan\n1. ${text}\n2. Test it` } as const
               yield* emit({ _tag: 'ItemUpdated', item: { id: id('proposal'), status: 'completed', content } })
               return yield* finish('What do you think?')
             }
-            switch (text.split(' ', 1)[0]) {
+            switch (word) {
               case 'wait':
                 return
               case 'slow':
@@ -333,6 +336,13 @@ const driver = (provider: Provider): ProviderDriver => ({
                 if (message.endsWith('Fix what it found.')) appendFileSync(join(cwd, 'fixes.txt'), 'one\n')
                 yield* finish(`${resume === null ? 'Echo' : 'Resumed echo'}: ${text}`)
             }
+          }),
+        steer: (id, text) =>
+          Effect.gen(function* () {
+            if (!isWaiting) return yield* new ProviderError({ message: 'Not now.' })
+            isWaiting = false
+            yield* emit({ _tag: 'Steered', id })
+            yield* finish(`Echo: ${text}`)
           }),
         interrupt: Effect.asVoid(emit({ _tag: 'TurnEnded', failure: null })),
         stopTask: () =>

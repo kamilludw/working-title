@@ -2,7 +2,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, Effect, Queue, RcMap, Schedule, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
-import type { ApprovalId, ItemId } from '../../shared/domain.ts'
+import type { ApprovalId, ItemId, QueuedId } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import { findClaudeSkills } from '../claude/skills.ts'
@@ -61,6 +61,12 @@ const Configured = Schema.Struct({
     mcp_servers: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
   }),
 })
+
+/** A message that `turn/steer` gave the turn, which Codex says once its model gets it. */
+const Steered = Schema.Struct({
+  item: Schema.Struct({ type: Schema.Literal('userMessage'), clientId: Schema.String }),
+})
+const isSteered = Schema.is(Steered)
 
 const CLASH = /mcp_servers\.([\w-]+)/
 
@@ -175,6 +181,8 @@ export const openSession = Effect.fnUntraced(function* (
       changes.set(event.item.id, event.item.content.changes)
     if (event?._tag === 'ApprovalResolved') asks.delete(event.id)
     else if (message.subagent) return open ? subagents.did(message.params, event) : null
+    if (message.method === 'item/completed' && isSteered(message.params))
+      return { _tag: 'Steered', id: message.params.item.clientId as QueuedId } satisfies ProviderEvent
     const named = subagents.named(message.params)
     if (named) return named
 
@@ -225,6 +233,14 @@ export const openSession = Effect.fnUntraced(function* (
     Stream.catchTag('ProviderError', () => Stream.empty),
   )
 
+  const inputOf = Effect.fnUntraced(function* (text: string, images: ReadonlyArray<string>) {
+    return [
+      ...images.map((path) => ({ type: 'localImage', path })),
+      // A blank text says nothing, and Codex refuses an empty one.
+      ...(text.trim() === '' ? [] : yield* messageInput(server, params.cwd, text, tell)),
+    ]
+  })
+
   return {
     providerThreadId: thread.id,
     events: Stream.fromIterable([...notices, ...clashes].map((text): ProviderEvent => ({ _tag: 'Notice', text }))).pipe(
@@ -250,9 +266,7 @@ export const openSession = Effect.fnUntraced(function* (
         stopWanted = false
         const input = [
           ...[...(introduced ? [] : intro), ...before].map((text) => ({ type: 'text', text, text_elements: [] })),
-          ...images.map((path) => ({ type: 'localImage', path })),
-          // A blank text says nothing, and Codex refuses an empty one.
-          ...(text.trim() === '' ? [] : yield* messageInput(server, params.cwd, text, tell)),
+          ...(yield* inputOf(text, images)),
         ]
         const mode = (planning || mayPlan) && {
           collaborationMode: {
@@ -271,6 +285,18 @@ export const openSession = Effect.fnUntraced(function* (
           .request('turn/start', { threadId: thread.id, input, ...turnSettings(settings), ...mode }, Schema.Unknown)
           .pipe(Effect.tapError(() => Effect.sync(() => (open = false))))
         introduced = true
+      }),
+    steer: (id, text, images) =>
+      Effect.gen(function* () {
+        // The next turn may begin with this very message.
+        const expectedTurnId = turnId
+        if (expectedTurnId === null) return yield* new ProviderError({ message: 'There is no turn.' })
+        const input = yield* inputOf(text, images)
+        yield* server.request(
+          'turn/steer',
+          { threadId: thread.id, clientUserMessageId: id, input, expectedTurnId },
+          Schema.Unknown,
+        )
       }),
     interrupt: Effect.suspend(() => {
       if (turnId !== null) return stop(turnId)

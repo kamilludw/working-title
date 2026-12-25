@@ -1,6 +1,6 @@
 import { Effect, Fiber, Stream } from 'effect'
 import type { ProviderEvent, Session } from '../src/backend/Driver.ts'
-import { type Decision, UNSET } from '../src/shared/domain.ts'
+import { type Decision, QueuedId, UNSET } from '../src/shared/domain.ts'
 
 /** Runs one turn to its end and returns what the driver reported, answering every approval the same way. */
 export const runTurn = Effect.fnUntraced(function* (
@@ -56,4 +56,14 @@ export const claudeScenario = Effect.fnUntraced(function* (session: Session) {
       'decline',
     ),
   }
+})
+
+export const STEERED = QueuedId.make('22222222-2222-4222-8222-222222222222')
+
+/** Gives Claude a message while it runs a command that takes long. */
+export const steerScenario = Effect.fnUntraced(function* (session: Session) {
+  // Gives the command time to start.
+  const steer = Effect.delay(Effect.orDie(session.steer(STEERED, 'also this', [])), '3 seconds')
+  const respond: Session['respond'] = (id, answer) => Effect.andThen(session.respond(id, answer), steer)
+  return yield* runTurn({ ...session, respond }, 'run long', 'accept')
 })

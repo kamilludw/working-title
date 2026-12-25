@@ -317,6 +317,8 @@ export const ItemContent = Schema.Union([
     images: Schema.optionalKey(Schema.Array(ImageId)),
     /** Not there when the user sent it. */
     by: Schema.optionalKey(Errand),
+    /** The agent got it while it worked on the message before, with which the files are kept. */
+    during: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.TaggedStruct('AgentMessage', { text: Schema.String }),
   Schema.TaggedStruct('Reasoning', { text: Schema.String }),

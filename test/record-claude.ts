@@ -15,8 +15,9 @@ import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import { openSession } from '../src/backend/claude/ClaudeDriver.ts'
 import { queryOptions } from '../src/backend/claude/config.ts'
 import { makeLauncher } from '../src/backend/claude/process.ts'
+import type { ProviderError, Session } from '../src/backend/Driver.ts'
 import { parseVersion } from '../src/backend/locate.ts'
-import { claudeScenario, runTurn } from './scenario.ts'
+import { claudeScenario, runTurn, steerScenario } from './scenario.ts'
 
 const binary = process.argv[2]
 if (!binary) throw new Error('usage: node test/record-claude.ts <claude binary>')
@@ -50,6 +51,7 @@ const SCRIPTS: Record<string, ReadonlyArray<ReadonlyArray<Block>>> = {
   'run only': [[run('run-2')]],
   'run never': [[slow('slow-1')]],
   'run slowly': [[slow('slow-2')]],
+  'run long': [[slow('slow-3')]],
   delegate: [
     [use('agent', 'Agent', { description: 'Helper', prompt: 'subagent work', subagent_type: 'general-purpose' })],
   ],
@@ -128,7 +130,11 @@ const options = {
   pathToClaudeCodeExecutable: binary,
 }
 
-const record = Effect.fnUntraced(function* (name: string, resume: string | null) {
+const record = Effect.fnUntraced(function* <A>(
+  name: string,
+  resume: string | null,
+  play: (session: Session) => Effect.Effect<A, ProviderError>,
+) {
   const log: Array<string> = []
   const launcher = yield* makeLauncher
   const session = yield* openSession(
@@ -167,7 +173,7 @@ const record = Effect.fnUntraced(function* (name: string, resume: string | null)
     JSON.stringify(JSON.parse(line), (key, value) =>
       /^(commands|models|agents|tools|slash_commands|skills|plugins|available_output_styles)$/.test(key) ? [] : value,
     )
-  const events = resume === null ? yield* claudeScenario(session) : yield* runTurn(session, 'more', 'decline')
+  const events = yield* play(session)
   // Asked beside the conversation, so when is chance.
   const asides = new Set(
     log.flatMap((line) => {
@@ -185,19 +191,22 @@ const record = Effect.fnUntraced(function* (name: string, resume: string | null)
       .filter((line) => !isAside(line))
       .map((line) => line.slice(0, 2) + trim(line.slice(2)))
       .join('\n')
-      .replaceAll(root, '/fixture')}\n`,
+      .replaceAll(root, '/fixture')
+      // What Claude calls the folder's own folders.
+      .replaceAll(root.replace(/[^\w]|_/g, '-'), '-fixture')}\n`,
   )
   return { id: session.providerThreadId, events }
 }, Effect.scoped)
 
 const program = Effect.gen(function* () {
-  const { events, id } = yield* record('turns', null)
-  const resumed = yield* record('resume', id)
-  console.log(JSON.stringify({ ...events, resumed: resumed.events }, null, 1))
+  const { events, id } = yield* record('turns', null, claudeScenario)
+  const resumed = yield* record('resume', id, (session) => runTurn(session, 'more', 'decline'))
+  const steered = yield* record('steer', null, steerScenario)
+  console.log(JSON.stringify({ ...events, resumed: resumed.events, steered: steered.events }, null, 1))
 })
 await Effect.runPromise(
   program.pipe(
-    Effect.timeout('20 seconds'),
+    Effect.timeout('60 seconds'),
     Effect.provide(AgentProcesses.layer(join(root, 'agents')).pipe(Layer.provideMerge(NodeServices.layer))),
   ),
 ).finally(() => {

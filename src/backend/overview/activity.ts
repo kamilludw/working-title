@@ -55,7 +55,7 @@ export const activityOf = (
   { approvals, items }: { readonly items: ReadonlyArray<Item>; readonly approvals: ReadonlyArray<Approval> },
 ): Activity => {
   const at = items.findLast((item) => item.at !== undefined)?.at ?? null
-  const start = items.findLastIndex(({ content }) => content._tag === 'UserMessage')
+  const start = items.findLastIndex(({ content }) => content._tag === 'UserMessage' && !content.during)
   const turn = items.slice(start + 1)
   if (!isActive(state) || state._tag === 'AwaitingApproval') {
     // A question is about this turn: what the agent said before would seem to belong to it.

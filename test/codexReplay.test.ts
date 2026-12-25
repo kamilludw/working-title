@@ -15,7 +15,7 @@ import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { missingFrom, ProviderError, type Session } from '../src/backend/Driver.ts'
 import { makeLogger } from '../src/backend/log.ts'
 import { signInNotice } from '../src/backend/SharedContext.ts'
-import { ApprovalId, ItemId, UNSET } from '../src/shared/domain.ts'
+import { ApprovalId, ItemId, QueuedId, UNSET } from '../src/shared/domain.ts'
 import { SUMMARISED } from '../src/shared/transcript.ts'
 import { runTurn, scenario } from './scenario.ts'
 
@@ -979,6 +979,50 @@ describe('Codex edge cases', () => {
           steps: [{ text: 'Look', status }],
         })),
       )
+    }),
+  )
+
+  it.effect('takes a message while it works, and says when its model got it', () =>
+    Effect.gen(function* () {
+      const { push, requests, server } = yield* scripted({
+        ...signedIn,
+        'turn/steer': ({ input: [{ text }] }: { input: [{ text: string }] }) =>
+          text === 'late' ? new Error('no active turn to steer') : { turnId: '1' },
+      })
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const steer = (text: string) => session.steer(QueuedId.make(text), text, [])
+      yield* session.sendTurn('one', UNSET, [])
+      yield* Effect.flip(steer('early'))
+      assert.lengthOf(requests('turn/steer'), 0)
+      yield* push(started)
+      yield* settle
+      yield* steer('two')
+      assert.deepStrictEqual(
+        requests('turn/steer').map(({ params }) => params),
+        [
+          {
+            threadId: 't',
+            clientUserMessageId: 'two',
+            input: [{ type: 'text', text: 'two', text_elements: [] }],
+            expectedTurnId: '1',
+          },
+        ],
+      )
+      const message = (id: string, clientId: string | null) => ({
+        method: 'item/completed',
+        params: { threadId: 't', turnId: '1', item: { type: 'userMessage', id, clientId, content: [] } },
+      })
+      yield* push(message('1', null))
+      yield* settle
+      assert.notInclude(
+        events.map(({ _tag }) => _tag),
+        'Steered',
+      )
+      yield* push(message('2', 'two'))
+      yield* settle
+      assert.deepStrictEqual(events.at(-1), { _tag: 'Steered', id: QueuedId.make('two') })
+      yield* Effect.flip(steer('late'))
     }),
   )
 

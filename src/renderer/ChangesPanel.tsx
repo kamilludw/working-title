@@ -797,7 +797,7 @@ const ReviewBar = ({
 
 const SCOPES: Record<ChangesScope, { readonly name: string; readonly about?: string }> = {
   uncommitted: { name: 'Uncommitted' },
-  turn: { name: 'Last turn', about: 'Since the newest message, also what you pulled or changed yourself' },
+  turn: { name: 'Last turn', about: 'Since the message that began it, also what you pulled or changed yourself' },
   branch: { name: 'Whole branch' },
   history: { name: 'History' },
 }

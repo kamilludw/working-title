@@ -14,6 +14,7 @@ import type {
   ItemStatus,
   Permission,
   Provider,
+  QueuedId,
   Retry,
   Settings,
   SignInStep,
@@ -58,6 +59,8 @@ export interface ShellCommand {
 export type ProviderEvent =
   | { readonly _tag: 'TurnStarted' }
   | { readonly _tag: 'TurnEnded'; readonly failure: Failure | null }
+  /** The agent has read a message that `steer` gave it. One that this isn't said of when the turn ends, it never gets. */
+  | { readonly _tag: 'Steered'; readonly id: QueuedId }
   | {
       readonly _tag: 'ItemUpdated'
       readonly item: Item
@@ -115,6 +118,8 @@ export interface Session {
     /** Whether the agent may only propose what to do. */
     planning?: boolean,
   ) => Effect.Effect<void, ProviderError>
+  /** Gives a message to the turn that runs, which goes on. Fails when the agent can't take it now, and then never gets it. */
+  readonly steer: (id: QueuedId, text: string, images: ReadonlyArray<string>) => Effect.Effect<void, ProviderError>
   /** Stops the turn. If the provider accepted a turn but has not started it yet, stops it as soon as it starts. */
   readonly interrupt: Effect.Effect<void, ProviderError>
   readonly respond: (id: ApprovalId, answer: Answer) => Effect.Effect<void, ProviderError>
