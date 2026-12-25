@@ -232,8 +232,15 @@ const PLACE: Place = { projectId, threadId: ThreadId.make('chat') }
 /** The terminals of a project with one chat. `screen` is everything a subscriber got. */
 const setup = Effect.fnUntraced(function* (
   files: Readonly<Record<string, string>> = {},
-  port: number | null = null,
-  folderEnv: (folder: string) => EnvChange = () => ({}),
+  {
+    SHELL = '/bin/sh',
+    folderEnv = () => ({}),
+    port = null,
+  }: {
+    readonly SHELL?: string
+    readonly folderEnv?: (folder: string) => EnvChange
+    readonly port?: number | null
+  } = {},
 ) {
   const root = yield* inFolder({ 'src/app.ts': '', ...files })
   const workspace = yield* SubscriptionRef.make({
@@ -251,7 +258,7 @@ const setup = Effect.fnUntraced(function* (
     workIn: <A, E>(_: string, work: Effect.Effect<A, E>) => work,
   }
   const scope = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
-  const env = { PATH: `${root}/bin:/usr/bin:/bin`, HOME: root, SHELL: '/bin/sh', PS1: '$ ' }
+  const env = { PATH: `${root}/bin:/usr/bin:/bin`, HOME: root, SHELL, PS1: '$ ' }
   const api = yield* terminalHandlers.pipe(
     Scope.provide(scope),
     Effect.provide(Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(env))))),
@@ -383,6 +390,38 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
         )
     }),
   )
+
+  for (const SHELL of ['/bin/sh', '/bin/zsh'])
+    live(`ask before a job that is out of sight is stopped, in ${SHELL}`, () =>
+      Effect.gen(function* () {
+        // What a startup file leaves running is not the user's.
+        const startup = 'set -m\ntail -f /dev/null &\n'
+        const { api, list, open, type, watch } = yield* setup({ '.profile': startup, '.zshrc': startup }, { SHELL })
+        const atPrompt = Effect.gen(function* () {
+          const id = yield* open()
+          const { seen } = yield* watch(id)
+          yield* until(() => /[$%] /.test(seen.text))
+          return { id, seen }
+        })
+        const afterTyping = Effect.fnUntraced(function* (line: string) {
+          const { id, seen } = yield* atPrompt
+          yield* type(id, `${line}; echo that was""it\r`)
+          yield* until(() => seen.text.includes('that wasit'))
+          return yield* api.CloseTerminal({ terminalId: id, ask: true })
+        })
+        assert.isNull(yield* afterTyping('cd src'))
+        assert.isNull(yield* afterTyping('sleep 0 & sleep 0.3'))
+        assert.strictEqual(yield* afterTyping('sleep 312 & true'), 'sleep')
+
+        const { id } = yield* atPrompt
+        const nameNow = () => list().find((one) => one.id === id)?.name
+        yield* type(id, 'sleep 312\r')
+        yield* until(() => nameNow() === 'sleep')
+        yield* type(id, '\x1a')
+        yield* until(() => nameNow() !== 'sleep')
+        assert.strictEqual(yield* api.CloseTerminal({ terminalId: id, ask: true }), 'sleep')
+      }),
+    )
 
   live('leave nothing behind when the app quits', () =>
     Effect.gen(function* () {
@@ -695,9 +734,12 @@ describe('the environment of a folder', () => {
         'web/package.json': '{"scripts":{"dev":"x"}}',
         'web/tools/npm': '#!/bin/sh\necho "[$NODE $PORT $NODE_ENV $(printenv HOME || echo gone)]"\n',
       }
-      const { open, root, watch } = yield* setup(files, 41_230, (folder) => ({
-        ...{ PATH: `${folder}/tools:/usr/bin:/bin`, NODE: '20', PORT: '3000', NODE_ENV: 'test', HOME: undefined },
-      }))
+      const { open, root, watch } = yield* setup(files, {
+        port: 41_230,
+        folderEnv: (folder) => ({
+          ...{ PATH: `${folder}/tools:/usr/bin:/bin`, NODE: '20', PORT: '3000', NODE_ENV: 'test', HOME: undefined },
+        }),
+      })
       execFileSync('git', ['init', '-q'], { cwd: root })
       const { seen } = yield* watch(yield* open({ kind: 'script', name: 'dev', folder: 'web' }))
       yield* until(() => seen.text.includes('[20 41230 test gone]'))
@@ -708,7 +750,7 @@ describe('the environment of a folder', () => {
 describe('ports of a worktree', () => {
   live('are known to its programs', () =>
     Effect.gen(function* () {
-      const { open, type, watch } = yield* setup({}, 41_230)
+      const { open, type, watch } = yield* setup({}, { port: 41_230 })
       const id = yield* open()
       const { seen } = yield* watch(id)
       yield* type(id, 'echo "[$PORT]"\r')

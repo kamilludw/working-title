@@ -3,7 +3,7 @@ import { statSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, relative, resolve, sep } from 'node:path'
-import { Cache, Cause, Deferred, Effect, FiberSet, Latch, Semaphore, Stream, SubscriptionRef } from 'effect'
+import { Cache, Cause, Deferred, Effect, Fiber, FiberSet, Latch, Semaphore, Stream, SubscriptionRef } from 'effect'
 import * as pty from 'node-pty'
 import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -20,7 +20,7 @@ import { type Env, type EnvChange, FolderEnv, isLeftover, LoginEnv } from '../Lo
 import { Threads } from '../Threads.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { makeOutputLog, type Reader } from './outputLog.ts'
-import { endTerminal, folderOfProcess, isInForeground } from './processes.ts'
+import { endTerminal, folderOfProcess, isInForeground, listJobs } from './processes.ts'
 import { commandLine, hasCommand, isInstalled, packageCommands, rootCommands } from './projectCommands.ts'
 import { sawPass, testLine } from './testRuns.ts'
 
@@ -62,6 +62,8 @@ interface Open {
   /** Opens when it is closed. */
   readonly closed: Latch.Latch
   typedIn: boolean
+  /** The jobs that the shell had before the user's first line. Null until they type. */
+  startedWith: Fiber.Fiber<ReadonlySet<number>> | null
   /** Where the shell was when that was last looked up. */
   folder: string
   /** Set while the program has to wait. */
@@ -191,7 +193,10 @@ export const terminalHandlers = Effect.gen(function* () {
       if (terminal.ended) return null
       if (terminal.command !== null) return nameOfCommand(terminal.command)
       // Not by name: a script may run in the same shell.
-      return (yield* isInForeground(terminal.process.pid)) ? null : basename(terminal.process.process)
+      if (!(yield* isInForeground(terminal.process.pid))) return basename(terminal.process.process)
+      if (terminal.startedWith === null) return null
+      const startedWith = yield* Fiber.join(terminal.startedWith)
+      return (yield* listJobs(terminal.process.pid)).find(({ pid }) => !startedWith.has(pid))?.name ?? null
     },
     Effect.provideService(Exec, exec),
   )
@@ -240,6 +245,7 @@ export const terminalHandlers = Effect.gen(function* () {
       ended: false,
       closed: Latch.makeUnsafe(false),
       typedIn: false,
+      startedWith: null,
       folder: cwd,
       pause: null,
       nameCheck: null,
@@ -367,13 +373,23 @@ export const terminalHandlers = Effect.gen(function* () {
         }),
       ),
 
-    WriteTerminal: ({ data, terminalId }: Id & { readonly data: string }) =>
-      Effect.sync(() => {
-        const terminal = open.get(terminalId)
-        if (!terminal || terminal.ended) return
-        terminal.typedIn = true
-        terminal.process.write(data)
-      }),
+    WriteTerminal: Effect.fnUntraced(function* ({ data, terminalId }: Id & { readonly data: string }) {
+      const terminal = open.get(terminalId)
+      if (!terminal || terminal.ended) return
+      terminal.typedIn = true
+      const isLine = /[\r\n]/.test(data)
+      // At the first key, so that Enter needs no wait. Not at what the screen answers to a startup file.
+      if (terminal.command === null && (isLine || !data.startsWith('\x1b')))
+        terminal.startedWith ??= run(
+          Effect.map(
+            Effect.provideService(listJobs(terminal.process.pid), Exec, exec),
+            (jobs) => new Set(jobs.map(({ pid }) => pid)),
+          ),
+        )
+      // Once the line runs, its own jobs would be among them.
+      if (isLine && terminal.startedWith) yield* Fiber.join(terminal.startedWith)
+      if (!terminal.ended) terminal.process.write(data)
+    }),
 
     ResizeTerminal: ({ cols, rows, terminalId }: Id & Size) =>
       Effect.try(() => {

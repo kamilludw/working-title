@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import { Effect } from 'effect'
 import { signalGroup } from '../AgentProcesses.ts'
 import { Exec } from '../Exec.ts'
@@ -7,15 +8,25 @@ interface Process {
   readonly parent: number
   readonly group: number
   readonly tty: string
+  readonly name: string
 }
 export const parseProcesses = (ps: string): ReadonlyArray<Process> =>
   ps
     .trim()
     .split('\n')
     .map((line) => {
-      const [pid, parent, group, tty = ''] = line.trim().split(/\s+/)
-      return { pid: Number(pid), parent: Number(parent), group: Number(group), tty }
+      const [pid, parent, group, tty = '', ...path] = line.trim().split(/\s+/)
+      // A login shell has a dash before its name.
+      const name = basename(path.join(' ')).replace(/^-/, '')
+      return { pid: Number(pid), parent: Number(parent), group: Number(group), tty, name }
     })
+const list = Effect.gen(function* () {
+  const { stdout } = yield* (yield* Exec).run('/bin/ps', ['-Ao', 'pid=,ppid=,pgid=,tty=,comm='], {
+    cwd: '/',
+    timeout: 5_000,
+  })
+  return parseProcesses(stdout)
+})
 
 /**
  * Everything that a terminal's first process started and that is still there, and itself. Some programs, such as
@@ -42,9 +53,8 @@ export const groupsOf = (first: number, all: ReadonlyArray<Process>) => {
 
 /** Ends all of it: politely first, then for certain. */
 export const endTerminal = Effect.fnUntraced(function* (first: number) {
-  const exec = yield* Exec
-  const listed = yield* exec.run('/bin/ps', ['-Ao', 'pid=,ppid=,pgid=,tty='], { cwd: '/', timeout: 5_000 }).pipe(
-    Effect.map(({ stdout }) => groupsOf(first, parseProcesses(stdout))),
+  const listed = yield* list.pipe(
+    Effect.map((all) => groupsOf(first, all)),
     // Without the list, at least the first one's own group.
     Effect.orElseSucceed(() => [first]),
   )
@@ -62,6 +72,23 @@ export const endTerminal = Effect.fnUntraced(function* (first: number) {
   for (const group of listed) signalGroup(group, 'SIGKILL')
   yield* areGone
 })
+
+/**
+ * What a shell runs in the background or has stopped. Not what goes by its own name: those are mostly parts of its
+ * prompt.
+ */
+export const jobsOf = (shell: number, all: ReadonlyArray<Process>) => {
+  const own = all.find(({ pid }) => pid === shell)
+  return all.filter(
+    ({ group, name, parent, tty }) =>
+      own !== undefined && parent === shell && tty === own.tty && group !== own.group && name !== own.name,
+  )
+}
+export const listJobs = (shell: number) =>
+  list.pipe(
+    Effect.map((all) => jobsOf(shell, all)),
+    Effect.orElseSucceed(() => []),
+  )
 
 /** Whether a terminal's first process has the keyboard, and not something it started. */
 export const isInForeground = Effect.fnUntraced(function* (first: number) {

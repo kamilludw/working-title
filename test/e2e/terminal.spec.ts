@@ -383,7 +383,8 @@ test('a flood does not freeze the window, and the terminal can fill it', async (
   await page.keyboard.press('Meta+j')
   await expect(screen(hearthside)).toContainText('shop $')
   await enter(hearthside, 'yes')
-  await expect(screen(hearthside)).toContainText('y')
+  // Not the word itself: ⌃C before it runs would be lost.
+  await expect(screen(hearthside)).toContainText('yyy')
   await page.getByRole('button', { name: 'Fill the window' }).click()
   await expect(page.getByLabel('Message', { exact: true })).toBeHidden()
   await page.keyboard.press('Control+c')
