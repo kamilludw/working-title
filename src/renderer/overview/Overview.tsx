@@ -100,7 +100,7 @@ const Totals = (props: { readonly place: Place; readonly working: boolean; reado
   const { added, files, removed } = totals
   return (
     <span
-      className="flex shrink-0 gap-1.5 text-muted tabular-nums @max-[600px]/chat:hidden"
+      className="flex shrink-0 gap-1.5 text-muted tabular-nums @max-[700px]/chat:hidden"
       title="Changes in its folder"
     >
       {files} {files === 1 ? 'file' : 'files'}
@@ -133,9 +133,9 @@ const PullRequestButton = (props: {
     >
       <Icon name={look?.icon ?? 'pullRequest'} className={look?.className ?? ''} />
       <span className="tabular-nums">#{number}</span>
-      {state !== 'open' && <span className={props.canFinish ? '@max-[600px]/chat:hidden' : ''}>{state}</span>}
+      {state !== 'open' && <span className={props.canFinish ? '@max-[700px]/chat:hidden' : ''}>{state}</span>}
       {/* A small window has no room for more than the chat's title. */}
-      {reviewed && <span className={`@max-[600px]/chat:hidden ${reviewed.className}`}>{reviewed.name}</span>}
+      {reviewed && <span className={`@max-[700px]/chat:hidden ${reviewed.className}`}>{reviewed.name}</span>}
     </button>
   )
 }
@@ -207,7 +207,7 @@ const Row = memo(
               <span className={`truncate text-sm ${props.unread ? 'font-semibold' : ''}`} title={`${title}\n${where}`}>
                 {title}
               </span>
-              <span className="min-w-12 flex-1 truncate text-muted @max-[600px]/chat:min-w-0">{where}</span>
+              <span className="min-w-12 flex-1 truncate text-muted @max-[700px]/chat:min-w-0">{where}</span>
             </span>
             {line !== '' && (
               <span className={`block truncate pl-5.5 ${props.failed ? 'text-bad' : 'text-muted'}`} title={line}>
@@ -315,8 +315,8 @@ const GoOn = (props: {
   }
   const isUnsent = obstacle._tag === 'CutOff' && obstacle.unsent
   return (
-    // In a small window below the row, where the title needs the room.
-    <div className="flex empty:hidden @max-[600px]/chat:order-last @max-[600px]/chat:w-full @max-[600px]/chat:pt-1 @max-[600px]/chat:pb-2 @max-[600px]/chat:pl-7.5">
+    // Below the row sooner than the rest gives way, as it is the widest and the title needs the room.
+    <div className="flex empty:hidden @max-[850px]/chat:order-last @max-[850px]/chat:w-full @max-[850px]/chat:pt-1 @max-[850px]/chat:pb-2 @max-[850px]/chat:pl-7.5">
       <GoOnButton
         inRow={{ className: BUTTON, tabIndex: props.tabIndex }}
         obstacle={obstacle}

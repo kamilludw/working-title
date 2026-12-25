@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { checkRun, checksOf, FakeGh, rawPullRequest } from '../fakeGh.ts'
@@ -435,4 +435,43 @@ test('a small window leaves titles their room beside pull requests', async ({ he
   // Finish says as much.
   await expect(page(hearthside).getByText('merged', { exact: true })).toBeHidden()
   await expect(finish).toBeVisible()
+})
+
+test('a stopped chat keeps its title beside all that its row can have', async ({ hearthside }) => {
+  const branch = 'ADPLAT-1852-keep-search'
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'), {
+    pullRequests: [rawPullRequest({ headRefName: branch, number: 466, reviewDecision: 'CHANGES_REQUESTED' })],
+  })
+  hearthside.git('remote', 'add', 'origin', 'git@github.com:acme/shop.git')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  const { app, page: window } = hearthside
+  await expect(window.getByRole('toolbar', { name: 'Panels' })).toBeVisible()
+  await window.getByRole('button', { name: /^Works in/ }).click()
+  await window.getByRole('button', { name: 'New worktree…' }).click()
+  await window.keyboard.type(branch)
+  await window.keyboard.press('Enter')
+  const title = 'Keep the search when going back'
+  await hearthside.send(`write ${title}`)
+  await expect(hearthside.transcript()).toContainText('Wrote it.')
+  const [folder = ''] = /\/\S+(?=.*\[ADPLAT)/.exec(hearthside.git('worktree', 'list')) ?? []
+  for (let at = 0; at < 11; at++) writeFileSync(join(folder, `${at}.ts`), 'const a = 1\n'.repeat(130))
+  await hearthside.send('limit 3600')
+  await expect(window.getByRole('region', { name: 'Plan limit' })).toBeVisible()
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  const address = window.getByLabel('Ticket address')
+  await address.fill('https://example.atlassian.net/browse/{{TICKET}}')
+  await address.press('Enter')
+  await show(hearthside)
+  const row = chat(hearthside, title)
+  await expect(row).toContainText('12 files+1431')
+  await expect(row).toContainText('ADPLAT-1852')
+  await expect(row).toContainText('#466')
+  await expect(row.getByRole('button', { name: /^Continue at/ })).toBeVisible()
+  const text = open(hearthside, title).getByText(title)
+  for (const width of [1300, 1250, 1200, 1150, 1100, 1050]) {
+    await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 800), width)
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(width)
+    expect((await text.boundingBox())?.width, `in a window of ${width}`).toBeGreaterThan(90)
+  }
 })
