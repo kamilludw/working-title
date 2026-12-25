@@ -490,3 +490,30 @@ test('a thought that you read stays in place once it joins the steps before it',
   await expect(log.getByText('ls 10', { exact: true })).toHaveCount(1)
   expect(Math.abs((await box(line)).y - y)).toBeLessThan(2)
 })
+
+test('a picture and a file:// address in a reply lead to their file, and any other says where it points', async ({
+  hearthside,
+}) => {
+  const { page, project } = hearthside
+  hearthside.write('out/login.png', 'x')
+  hearthside.write('src/rates.ts', 'export {}\n')
+  await say(
+    hearthside,
+    `![Login page](${project}/out/login.png), [the report](file://${project}/src/rates.ts:1), ![](https://a.example/b.png), [![build](https://a.example/c.svg)](https://a.example/ci), [settings](vscode://settings/x), [](/tmp/notes.txt) and ![dot](data:image/png;base64,AAAA).`,
+    'and',
+  )
+  const said = reply(hearthside)
+  await expect(said.locator('p')).toHaveText(
+    '[image: Login page], the report, [image: https://a.example/b.png], [image: build], settings, /tmp/notes.txt and [image: dot].',
+  )
+  await expect(said.locator('p').getByRole('link')).toHaveCount(2)
+  await expect(said.getByRole('link', { name: 'b.png' })).toHaveAttribute('title', 'https://a.example/b.png')
+  await expect(said.getByRole('link', { name: 'build' })).toHaveAttribute('title', 'https://a.example/ci')
+  await expect(said.getByTitle('vscode://settings/x')).toHaveText('settings')
+  await expect(said.locator('img')).toHaveCount(0)
+  await said.getByRole('button', { name: 'the report' }).click()
+  const files = page.getByRole('complementary', { name: 'Files' })
+  await expect(files.getByRole('tab', { name: 'rates.ts' })).toBeVisible()
+  await said.getByRole('button', { name: 'Login page' }).click()
+  await expect(files.getByRole('tab', { name: 'login.png' })).toBeVisible()
+})

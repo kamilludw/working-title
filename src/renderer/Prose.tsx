@@ -1,5 +1,5 @@
 import { useAtomValue } from '@effect/atom-react'
-import { memo, useMemo } from 'react'
+import { memo, type ReactNode, useContext, useMemo } from 'react'
 import Markdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Boundary } from './Boundary.tsx'
@@ -29,17 +29,24 @@ const decoded = (href: string) => {
     return path
   }
 }
-const components: Components = {
-  // Opened by the main process in the user's browser.
-  a: ({ children, href = '' }) =>
-    /^(https?|mailto):/.test(href) ? (
-      // Its text may name another place.
-      <a href={href} title={href} target="_blank" rel="noreferrer">
-        <InLink value>{children}</InLink>
-      </a>
-    ) : (
+/** What isn't opened still says where it points. */
+const Address = ({ children, href }: { readonly children: ReactNode; readonly href: string }) => {
+  const inLink = useContext(InLink)
+  return !inLink && /^(https?|mailto):/i.test(href) ? (
+    // Opened by the main process in the user's browser. Its text may name another place.
+    <a href={href} title={href} target="_blank" rel="noreferrer">
+      <InLink value>{children}</InLink>
+    </a>
+  ) : (
+    <span title={inLink ? undefined : decoded(href)}>
       <FileLink text={decoded(href)}>{children}</FileLink>
-    ),
+    </span>
+  )
+}
+/** Everything but a picture in the address itself, which can be megabytes: `Address` knows what may be opened. */
+const addressOf = (url: string) => (/^data:/i.test(url) ? '' : url.replace(/^file:\/\/(?:localhost)?(?=\/)/i, ''))
+const components: Components = {
+  a: ({ children, href = '' }) => <Address href={href}>{children ?? href}</Address>,
   // Only code in a line: `pre` draws the blocks.
   code: ({ children }) =>
     typeof children !== 'string' ? (
@@ -52,7 +59,7 @@ const components: Components = {
       </FileLink>
     ),
   // Loading a remote image would tell its server that, and when, the user read this.
-  img: ({ alt }) => <span>[image: {alt}]</span>,
+  img: ({ alt, src = '' }) => <Address href={String(src)}>[image: {alt || String(src)}]</Address>,
   // A wide one scrolls by itself, as code does.
   table: ({ children }) => (
     <div className="overflow-x-auto">
@@ -99,7 +106,7 @@ export const Prose = (props: {
     <div className="prose">
       {blocks.map((block, at) => (
         <Boundary key={at} of={block} instead={() => <p className="whitespace-pre-wrap">{block}</p>}>
-          <Block remarkPlugins={all} components={components}>
+          <Block remarkPlugins={all} components={components} urlTransform={addressOf}>
             {block}
           </Block>
         </Boundary>
