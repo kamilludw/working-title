@@ -24,6 +24,7 @@ import { draftAtom, revealAtom, terminalTallAtom } from './ui.ts'
 
 export const focusMessage = () => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus()
 
+const NO_PASS = 'No test seen to pass'
 const State = ({ command, state }: Terminal) => {
   if (command === null) return <Icon name="terminal" />
   if (state._tag === 'Running')
@@ -34,10 +35,16 @@ const State = ({ command, state }: Terminal) => {
         <span className="sr-only">Running</span>
       </span>
     )
+  const [icon, colour, label] =
+    state._tag === 'NoPass'
+      ? (['alert', 'text-muted', NO_PASS] as const)
+      : state.code === 0
+        ? (['check', 'text-accent', 'Succeeded'] as const)
+        : (['alert', 'text-bad', 'Failed'] as const)
   return (
     <>
-      <Icon name={state.code === 0 ? 'check' : 'alert'} className={state.code === 0 ? 'text-accent' : 'text-bad'} />
-      <span className="sr-only">{state.code === 0 ? 'Succeeded' : 'Failed'}</span>
+      <Icon name={icon} className={colour} />
+      <span className="sr-only">{label}</span>
     </>
   )
 }
@@ -94,6 +101,8 @@ const SendFailure = (props: { readonly threadId: ThreadId; readonly name: string
 
 /** Where a command belongs, when its name doesn't say so. */
 const whereOf = (command: Command) => (command.kind === 'test' ? command.path : command.folder)
+const titleOf = ({ command, state }: Terminal) =>
+  [command && whereOf(command), state._tag === 'NoPass' && NO_PASS].filter(Boolean).join('\n') || undefined
 /** For the agent, which has no tab to look at. */
 const describe = ({ command, name }: Terminal) =>
   command?.kind !== 'test'
@@ -232,7 +241,7 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
                 role="tab"
                 aria-selected={terminal === active}
                 className="flex items-center gap-1.5 py-1 pl-2"
-                title={(terminal.command && whereOf(terminal.command)) || undefined}
+                title={titleOf(terminal)}
                 onClick={() => {
                   setActive(terminal.id)
                   setFocus(terminal.id)
@@ -257,7 +266,7 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
           onClick={() => void open(null)}
         />
         <IconButton icon="play" label="Run a project command" onClick={() => setChoosing(true)} />
-        {active?.command && active.state._tag === 'Ended' && (
+        {active?.command && active.state._tag !== 'Running' && (
           <IconButton icon="retry" label="Run again" onClick={() => void open(active.command)} />
         )}
         {active?.command && view && active.state._tag === 'Ended' && active.state.code !== 0 && place.threadId && (

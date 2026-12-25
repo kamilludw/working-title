@@ -5,7 +5,7 @@ import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit } from 'effect'
-import { importedRunner, nameFilter, testLine } from '../src/backend/terminal/testRuns.ts'
+import { importedRunner, nameFilter, sawPass, testLine } from '../src/backend/terminal/testRuns.ts'
 import { editorShortcuts, loadLanguage } from '../src/renderer/editor.ts'
 import { allTests, isTestFile, testAt, testOn } from '../src/renderer/tests/testsIn.ts'
 import { failureAsText } from '../src/shared/failure.ts'
@@ -79,6 +79,30 @@ describe(Cart, () => {
     assert.isNull(at('import'))
   })
 
+  it('may be in a group that only running them tells', async () => {
+    const text = `const suiteFor = describe
+suiteFor('cart', () => {
+  it('adds', () => {})
+  describe('empty', () => { it('stays', () => {}) })
+})
+describe('shop', () => {
+  withDb('orders', function () {
+    it('opens', () => {})
+  })
+})
+each([1], () => {
+  it('plain', () => {})
+})
+`
+    assert.deepStrictEqual(await testsOf('a.test.ts', text), [
+      '3 test  > adds',
+      '4 group  > empty',
+      '6 group shop',
+      '8 test shop >  > opens',
+      '12 test plain',
+    ])
+  })
+
   it('are found in Python and Go', async () => {
     const python = `import pytest
 def helper(): pass
@@ -150,6 +174,45 @@ describe('what runs a test', () => {
     assert.isTrue(matches('vitest', false, 'cart (new) > adds 2 items'))
     assert.isFalse(matches('node', false, 'old cart (new) adds 2 items'))
     assert.isTrue(matches('playwright', false, 'chromium a.spec.ts cart (new) adds 2 items @slow'))
+  })
+
+  it('knows the name in what may be a group', () => {
+    const matches = (runner: Parameters<typeof nameFilter>[0], name: string) =>
+      new RegExp(nameFilter(runner, [['shop'], [], ['opens']], false)).test(name)
+    assert.isTrue(matches('vitest', 'shop > orders > opens'))
+    assert.isTrue(matches('vitest', 'shop orders opens'))
+    assert.isTrue(matches('vitest', 'shop > opens'))
+    assert.isTrue(matches('node', 'shop orders opens'))
+    assert.isFalse(matches('jest', 'shop reopens'))
+    assert.isFalse(matches('jest', 'other orders opens'))
+    assert.isFalse(matches('jest', 'shop orders opens twice'))
+  })
+
+  it('has only passed when a test was seen to', () => {
+    // As real runs end, except Jest's and pytest's, which are as their sources have it.
+    const passed = (path: string, ...lines: ReadonlyArray<string>) => sawPass(path, lines.join('\r\n'))
+    const files = ' Test Files  1 passed (1)'
+    assert.isTrue(
+      passed('a.test.ts', files, '\x1b[2m      Tests \x1b[22m \x1b[1m\x1b[32m1 passed\x1b[39m | 2 skipped (3)'),
+    )
+    assert.isTrue(passed('a.test.ts', files, '      Tests  1 expected fail | 2 skipped (3)'))
+    assert.isFalse(passed('a.test.ts', ' Test Files  1 skipped (1)', '      Tests  3 skipped (3)'))
+    assert.isFalse(passed('a.test.ts', files, '      Tests  no tests'))
+    assert.isTrue(passed('a.test.js', 'Test Suites: 1 passed, 1 total', 'Tests:       1 skipped, 10 passed, 11 total'))
+    assert.isFalse(passed('a.test.js', 'Test Suites: 1 passed, 1 total', 'Tests:       1 skipped, 1 total'))
+    assert.isTrue(passed('a.spec.ts', '  ✓  1 a.spec.ts:2:1 › a (0ms)', '', '  1 passed (710ms)'))
+    assert.isTrue(passed('a.spec.ts', '  1 flaky', '    a.spec.ts:2:1 › a'))
+    assert.isFalse(passed('a.spec.ts', '  -  1 a.spec.ts:2:27 › b', '', '  1 skipped'))
+    assert.isTrue(passed('a.test.mjs', '✔ g (1.2ms)', 'ℹ tests 1', 'ℹ suites 1', 'ℹ pass 1', 'ℹ fail 0'))
+    assert.isFalse(passed('a.test.mjs', '✔ g (0.6ms)', 'ℹ tests 1', 'ℹ pass 0', 'ℹ skipped 1'))
+    // Without a test, Node counts the file as one.
+    assert.isFalse(passed('x/a.test.mjs', '✔ x/a.test.mjs (64.1ms)', 'ℹ tests 1', 'ℹ suites 0', 'ℹ pass 1'))
+    assert.isTrue(passed('test_a.py', '====== 1 passed, 2 skipped in 0.01s ======'))
+    assert.isFalse(passed('test_a.py', '====== 2 skipped in 0.01s ======'))
+    assert.isTrue(passed('a_test.go', '=== RUN   TestA', '--- PASS: TestA (0.00s)', 'PASS', 'ok  \tx\t0.4s'))
+    assert.isFalse(passed('a_test.go', '--- SKIP: TestB (0.00s)', 'PASS', 'ok  \tx\t0.3s'))
+    assert.isFalse(passed('a_test.go', 'testing: warning: no tests to run', 'PASS', 'ok  \tx\t0.3s [no tests to run]'))
+    assert.isFalse(passed('a.test.ts', ''))
   })
 
   it('knows the runner by its import', () => {

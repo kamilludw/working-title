@@ -1,5 +1,5 @@
 import { access, readFile } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { TestName, TestRun } from '../../shared/rpc/terminal.ts'
@@ -47,10 +47,35 @@ const patternOf = (name: TestName) => name.map(escaped).join('.*')
 /** What a runner calls a test is all its names, one after the other. */
 export const nameFilter = (runner: Runner, names: ReadonlyArray<TestName>, isGroup: boolean) => {
   // Vitest puts `>` between them since version 5.
-  const name = names.map(patternOf).join(runner === 'vitest' ? '( > | )' : ' ')
+  const between = runner === 'vitest' ? '( > | )' : ' '
+  const name = names
+    .map((name, index) => {
+      if (name.length === 0) return `(.*${between})?`
+      return patternOf(name) + (index === names.length - 1 ? '' : between)
+    })
+    .join('')
   // Playwright has the project and the file in front of it, and tags after it.
   if (runner === 'playwright') return `(^| )${name}${isGroup ? '( |$)' : '( @|$)'}`
   return `^ ?${name}${isGroup ? '( |$)' : '$'}`
+}
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: that is what colours are made of.
+const CONTROLS = /\x1b\[[\d;?]*[A-Za-z]/g
+const PASSED = {
+  python: /\b[1-9]\d* (?:passed|xfailed|xpassed)\b.* in \d/,
+  go: /^[ \t]*--- PASS/m,
+  /** Vitest and Jest, then Playwright. */
+  script: /^[ \t]*(?:Tests:?[ \t].*\b[1-9]\d* (?:passed|expected fail)|[1-9]\d* (?:passed|flaky))\b/m,
+}
+/** Whether a run says that a test of the file passed. All runners also end well when none was run. */
+export const sawPass = (path: string, output: string) => {
+  const text = output.replace(CONTROLS, '')
+  if (path.endsWith('.py')) return PASSED.python.test(text)
+  if (path.endsWith('.go')) return PASSED.go.test(text)
+  if (PASSED.script.test(text)) return true
+  // Where no test ran, Node counts the file as one that passed.
+  const itself = new RegExp(`^✔ (.*/)?${escaped(basename(path))} \\(`, 'm').test(text) ? 1 : 0
+  return Number(/^ℹ pass (\d+)/m.exec(text)?.[1] ?? 0) > itself
 }
 
 /** Whose tests a text has, by what it imports. */

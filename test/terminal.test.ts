@@ -533,6 +533,24 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
     }),
   )
 
+  live('say so when tests end well without one that passed', () =>
+    Effect.gen(function* () {
+      const { api, list } = yield* setup({
+        'package.json': '{"devDependencies":{"vitest":"5"}}',
+        'a.test.ts': '',
+        'node_modules/.bin/vitest': '#!/bin/sh\necho " Tests  1 skipped (1)"\n',
+      })
+      const run = api.OpenTerminal({
+        place: PLACE,
+        command: { kind: 'test', path: 'a.test.ts', tests: { _tag: 'All', names: [] } },
+        ...SIZE,
+      })
+      yield* run
+      const { state } = yield* until(() => list().find((one) => one.state._tag !== 'Running'))
+      assert.deepStrictEqual(state, { _tag: 'NoPass' })
+    }),
+  )
+
   live('find the files that output means, but none outside', () =>
     Effect.gen(function* () {
       const { api, open, root, type } = yield* setup({ 'apps/web/src/page.tsx': '' })

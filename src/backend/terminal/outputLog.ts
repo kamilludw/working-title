@@ -72,6 +72,8 @@ export const makeOutputLog = (limit: number, initial: { readonly cols: number; r
       // Not every time, because it copies all entries.
       if (end - start > limit * 1.25) forget()
     },
+    /** What was printed, as far as it is remembered. */
+    text: () => entries.map(({ event }) => (event._tag === 'Output' ? event.data : '')).join(''),
     reader: (): Reader => {
       let at = -1
       /** Where the replay ends. Null once it has. */

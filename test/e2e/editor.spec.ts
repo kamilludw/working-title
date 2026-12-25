@@ -205,7 +205,7 @@ test('run tests from the editor, and send a failure to the chat', async ({ heart
   hearthside.write('package.json', '{"devDependencies":{"vitest":"1"}}')
   hearthside.write(
     'node_modules/.bin/vitest',
-    '#!/bin/sh\necho >> node_modules/runs\nprintf "%s\\n" "ran $*" "time $(grep -c "" node_modules/runs)"\ngrep -q BROKEN cart.test.ts && exit 1\nexit 0\n',
+    '#!/bin/sh\necho >> node_modules/runs\nprintf "%s\\n" "ran $*" "time $(grep -c "" node_modules/runs)"\ngrep -q BROKEN cart.test.ts && exit 1\n[ $(grep -c "" node_modules/runs) = 1 ] || echo " Tests  1 passed (1)"\n',
   )
   chmodSync(join(project, 'node_modules/.bin/vitest'), 0o755)
   hearthside.write('cart.test.ts', "describe('cart', () => {\n  it('adds', () => {\n  })\n})\n")
@@ -222,8 +222,8 @@ test('run tests from the editor, and send a failure to the chat', async ({ heart
   const output = page.locator('.xterm-rows')
   await expect(output).toContainText('ran run --testNamePattern=^ ?cart( > | )adds$')
   const tabs = page.getByRole('tablist', { name: 'Terminals' }).getByRole('tab')
-  // One that still runs is not started again.
-  await expect(tabs).toHaveText([/^Succeeded.*adds/])
+  // Runners end well without running anything too, say for a name that no test has.
+  await expect(tabs).toHaveText([/^No test seen to pass.*adds/])
   const send = page.getByRole('button', { name: 'Send failure to chat' })
   await expect(send).toBeHidden()
 

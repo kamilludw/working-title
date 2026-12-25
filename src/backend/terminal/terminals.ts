@@ -21,7 +21,7 @@ import { Ports } from '../worktrees/Ports.ts'
 import { makeOutputLog, type Reader } from './outputLog.ts'
 import { endTerminal, folderOfProcess, isInForeground } from './processes.ts'
 import { commandLine, hasCommand, isInstalled, packageCommands, rootCommands } from './projectCommands.ts'
-import { testLine } from './testRuns.ts'
+import { sawPass, testLine } from './testRuns.ts'
 
 /** How much of each terminal's output is kept, in characters. */
 const REMEMBERED = 2 * 1024 * 1024
@@ -76,6 +76,11 @@ const nameOfCommand = (command: Command) => {
     return command.folder === '' ? command.name : `${basename(command.folder)} ${command.name}`
   return command.tests._tag === 'One' ? (command.tests.names.at(-1)?.join('…') ?? '') : basename(command.path)
 }
+/** `code` as shells count signals. */
+const howItEnded = ({ command, log }: Open, code: number): Terminal['state'] =>
+  code === 0 && command?.kind === 'test' && !sawPass(command.path, log.text())
+    ? { _tag: 'NoPass' }
+    : { _tag: 'Ended', code }
 const isSamePlace = (a: Place, b: Place) => a.projectId === b.projectId && a.threadId === b.threadId
 
 /** The file in `root` that a program running in `folder` means by `path`, relative to `root`. Null when there is none. */
@@ -236,8 +241,7 @@ export const terminalHandlers = Effect.gen(function* () {
       if (terminal.pause !== null) clearTimeout(terminal.pause)
       // A shell that ends by itself has something to say about that.
       if (terminal.command === null && terminal.typedIn) run(close(terminal.id))
-      // As shells count signals.
-      else run(patch(terminal.id, { state: { _tag: 'Ended', code: signal ? 128 + signal : exitCode } }))
+      else run(patch(terminal.id, { state: howItEnded(terminal, signal ? 128 + signal : exitCode) }))
     })
     const { command, id, place } = terminal
     const letIn = yield* Deferred.make<void, Rejected>()
@@ -266,7 +270,7 @@ export const terminalHandlers = Effect.gen(function* () {
         here.find((one) => one.command && isSameCommand(one.command, command)) ??
         // Trying one test after the other must not leave a tab for each.
         (command.kind === 'test'
-          ? here.find((one) => one.command?.kind === 'test' && one.state._tag === 'Ended')
+          ? here.find((one) => one.command?.kind === 'test' && one.state._tag !== 'Running')
           : undefined)
       if (earlier?.state._tag === 'Running') return earlier.id
       if (command.kind !== 'test' && !(yield* hasCommand(root, command)))

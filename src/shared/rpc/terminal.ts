@@ -16,7 +16,10 @@ export const ProjectCommand = Schema.Struct({
 })
 export type ProjectCommand = typeof ProjectCommand.Type
 
-/** The parts of a test's name that are known. Between them is what only running it tells. */
+/**
+ * The parts of a test's name that are known. Between them is what only running it tells. Without parts, it isn't known
+ * whether there is a group at all.
+ */
 export const TestName = Schema.Array(Schema.String)
 export type TestName = typeof TestName.Type
 /** Tests of one file. */
@@ -49,7 +52,12 @@ export const Terminal = Schema.Struct({
   name: Schema.String,
   /** Null for a shell. */
   command: Schema.NullOr(Command),
-  state: Schema.Union([Schema.TaggedStruct('Running', {}), Schema.TaggedStruct('Ended', { code: Schema.Number })]),
+  state: Schema.Union([
+    Schema.TaggedStruct('Running', {}),
+    Schema.TaggedStruct('Ended', { code: Schema.Number }),
+    /** Tests that ended well, but none was seen to pass: a wrong name or a skipped test runs nothing. */
+    Schema.TaggedStruct('NoPass', {}),
+  ]),
 })
 export type Terminal = typeof Terminal.Type
 

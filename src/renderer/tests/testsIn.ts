@@ -49,6 +49,9 @@ const GROUPS = ['describe', 'suite']
 /** What looks like a test but is a part of one, or is none yet. */
 const OTHERS = ['step', 'todo', 'extend', 'use', 'fixme']
 
+const argsOf = (call: Node) => childrenOf(call.getChild('ArgList') ?? call).filter(({ name }) => !/^[(),]$/.test(name))
+const isFunction = ({ name }: Node) => name === 'ArrowFunction' || name === 'FunctionExpression'
+
 /** `it('adds', () => …)`, `describe(…)`, and with anything in between, such as `test.each([1, 2])('adds %i', …)`. */
 const scriptTest: Read = (state, node) => {
   if (node.name !== 'CallExpression') return null
@@ -66,15 +69,20 @@ const scriptTest: Read = (state, node) => {
   if (!callee || members.some((member) => OTHERS.includes(member))) return null
   const base = state.sliceDoc(callee.from, callee.to)
   if (!TESTS.includes(base) && !GROUPS.includes(base)) return null
-  const args = childrenOf(node.getChild('ArgList') ?? node).filter(({ name }) => !/^[(),]$/.test(name))
-  const [first, ...rest] = args
+  const [first, ...rest] = argsOf(node)
   const name = first && nameIn(state, first, isTable)
   if (!first || rest.length === 0) return null
   const isGroup = GROUPS.includes(base) || members.includes('describe')
   if (name) return { name, isGroup }
   // `describe(Cart, …)`: its tests still have to be found.
-  const hasBody = rest.some(({ name }) => name === 'ArrowFunction' || name === 'FunctionExpression')
-  return isGroup && hasBody ? { name: ['', ''], isGroup } : null
+  return isGroup && rest.some(isFunction) ? { name: ['', ''], isGroup } : null
+}
+
+/** `withDb('orders', () => …)`: `describe` under another name, or something else around tests. */
+const mayBeGroup = (node: Node) => {
+  if (node.name !== 'CallExpression') return false
+  const [first, ...rest] = argsOf(node)
+  return /String$/.test(first?.name ?? '') && rest.some(isFunction)
 }
 
 const pythonTest: Read = (state, node) => {
@@ -106,6 +114,7 @@ const namesTo = (state: EditorState, read: Read, node: Node, name: TestName): Re
     if (read === pythonTest && parent.name === 'FunctionDefinition') return null
     const around = read(state, parent)
     if (around?.isGroup) names.unshift(around.name)
+    else if (!around && read === scriptTest && mayBeGroup(parent)) names.unshift([])
   }
   return names
 }
