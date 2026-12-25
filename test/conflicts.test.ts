@@ -24,7 +24,6 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { FileVersion, NO_STYLE } from '../src/shared/rpc/files.ts'
 import { Commit, type GitAction, type Repository, type Shown, type WayBack } from '../src/shared/rpc/git.ts'
 
-
 const trashed: Array<string> = []
 const Tools = Layer.mergeAll(
   // An editor would wait for ever.
