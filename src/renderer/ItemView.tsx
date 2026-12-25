@@ -290,7 +290,7 @@ const ItemView = ({
         </Details>
       )
     case 'Plan':
-      return <PlanView id={item.id} steps={content.steps} />
+      return <PlanView id={item.id} steps={content.steps} revealed={revealed} />
     case 'Proposal':
       return (
         <section aria-label="Proposed plan" className="rounded-lg border border-line px-4 py-3">

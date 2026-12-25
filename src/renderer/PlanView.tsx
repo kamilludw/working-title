@@ -12,9 +12,13 @@ const LOOKS: Readonly<Record<PlanStep['status'], { readonly icon: IconName; read
 }
 
 /** One line that says where the agent is, and opens to the whole list. */
-export const PlanView = (props: { readonly id: ItemId; readonly steps: ReadonlyArray<PlanStep> }) => {
+export const PlanView = (props: {
+  readonly id: ItemId
+  readonly steps: ReadonlyArray<PlanStep>
+  readonly revealed: boolean
+}) => {
   const { steps } = props
-  const [open, toggle] = useOpen([props.id], false)
+  const [open, toggle] = useOpen([props.id], props.revealed)
   const stay = useContext(StayContext)
   const done = steps.filter(({ status }) => status === 'completed').length
   const now = steps.find(({ status }) => status === 'running') ?? steps.find(({ status }) => status === 'pending')
@@ -22,6 +26,8 @@ export const PlanView = (props: { readonly id: ItemId; readonly steps: ReadonlyA
     <details aria-label="Plan" className="rounded-lg border border-line text-xs" open={open}>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: a summary is a button, also for the keyboard. */}
       <summary
+        // The list has the step too, and the rest is the app's words.
+        data-repeated
         className="flex cursor-pointer items-center gap-2 px-3 py-1.5"
         onClick={(event) => {
           event.preventDefault()
@@ -39,7 +45,11 @@ export const PlanView = (props: { readonly id: ItemId; readonly steps: ReadonlyA
         {steps.map(({ status, text }, at) => (
           <li key={at} aria-current={status === 'running'} className={`flex gap-2 ${LOOKS[status].text}`}>
             <Icon name={LOOKS[status].icon} className="mt-0.5" />
-            {status === 'completed' && <span className="sr-only">Done:</span>}
+            {status === 'completed' && (
+              <span data-repeated className="sr-only">
+                Done:
+              </span>
+            )}
             {text}
           </li>
         ))}

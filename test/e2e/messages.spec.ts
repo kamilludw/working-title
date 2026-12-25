@@ -517,3 +517,24 @@ test('a picture and a file:// address in a reply lead to their file, and any oth
   await said.getByRole('button', { name: 'Login page' }).click()
   await expect(files.getByRole('tab', { name: 'login.png' })).toBeVisible()
 })
+
+test('a to-do list opens when what you look for is in it', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('work')
+  await expect(hearthside.transcript()).toContainText('running')
+  // Until then the list is above the message box.
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  const plan = hearthside.transcript().getByLabel('Plan')
+  await expect(plan).toContainText('2 of 3:')
+  const find = async (words: string) => {
+    await page.keyboard.press('Meta+f')
+    await page.getByRole('textbox', { name: 'Find in chat' }).fill(words)
+  }
+  await find('Run the tests')
+  await expect(page.getByText('1 of 1', { exact: true })).toBeVisible()
+  await expect(plan.getByRole('listitem').getByText('Run the tests')).toBeVisible()
+  // The line above the list says it too.
+  await find('Fix the price')
+  await expect(page.getByText('1 of 1', { exact: true })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => CSS.highlights.get('find')?.size)).toBe(1)
+})
