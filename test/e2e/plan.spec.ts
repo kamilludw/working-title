@@ -104,6 +104,14 @@ test('a choice that was never sent does not answer a later question with the sam
   await hearthside.send('ask otherwise')
   await expect(card.getByRole('radio', { name: 'Redis' })).toBeVisible()
   await expect(card.getByRole('button', { name: 'Answer' })).toBeDisabled()
+
+  // Code looks like it, but the agent gets its own words back: its reply is Markdown and has them as code.
+  await expect(card.locator('code', { hasText: /^AOF$/ })).toHaveCount(2)
+  await card.getByRole('radio', { name: 'Redis with AOF' }).check()
+  await card.getByRole('checkbox', { name: 'Redis with AOF' }).check()
+  await card.getByRole('button', { name: 'Answer' }).click()
+  await expect(hearthside.transcript().locator('.prose', { hasText: 'You said' }).locator('code')).toHaveCount(2)
+  await expect(hearthside.transcript().locator('dl code')).toHaveText(['AOF', 'AOF'])
 })
 
 test('the icons of a reply stay beside it', async ({ hearthside }) => {

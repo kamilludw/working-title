@@ -542,7 +542,10 @@ const LAYOUTS: Question = {
 }
 
 /** With the same ids, but other options. */
-const OTHER_QUESTIONS = QUESTIONS.map((question) => ({ ...question, options: [{ label: 'Redis', description: '' }] }))
+const OTHER_QUESTIONS = QUESTIONS.map((question) => ({
+  ...question,
+  options: [{ label: 'Redis with `AOF`', description: '' }],
+}))
 
 /** A bit of everything that a transcript can hold. The plan goes on where it was. */
 const work = (id: (name: string) => ItemId) => {

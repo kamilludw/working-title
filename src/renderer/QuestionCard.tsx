@@ -2,6 +2,7 @@ import { useAtom } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
 import { Fragment, useState } from 'react'
 import { type Answer, type Approval, askedBy, type Question, type ThreadId } from '../shared/domain.ts'
+import { InlineCode } from './InlineCode.tsx'
 import { once } from './once.ts'
 
 interface Choice {
@@ -50,7 +51,9 @@ const QuestionField = (props: {
     props.onChange({ labels: isOwn && !many ? [] : choice.labels, own, isOwn })
   return (
     <fieldset className="min-w-0 space-y-1">
-      <legend className="pb-1 font-semibold">{text}</legend>
+      <legend className="pb-1 font-semibold">
+        <InlineCode text={text} />
+      </legend>
       {options.map(({ description, label, preview }) => (
         <Fragment key={label}>
           <label className={ROW}>
@@ -62,8 +65,12 @@ const QuestionField = (props: {
               onChange={({ target }) => toggle(label, target.checked)}
             />
             <span>
-              {label}
-              {description && <span className="block text-xs text-muted">{description}</span>}
+              <InlineCode text={label} />
+              {description && (
+                <span className="block text-xs text-muted">
+                  <InlineCode text={description} />
+                </span>
+              )}
             </span>
           </label>
           {/* Not wrapped, or a sketch would fall apart. */}

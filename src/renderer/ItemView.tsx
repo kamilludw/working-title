@@ -17,6 +17,7 @@ import { useCall } from './call.ts'
 import { FileDiff } from './Diff.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { Icon, IconButton } from './Icon.tsx'
+import { InlineCode } from './InlineCode.tsx'
 import { MessageActions } from './MessageActions.tsx'
 import { todayAtom } from './now.ts'
 import { partsOf, startOf } from './ownText.ts'
@@ -306,8 +307,12 @@ const ItemView = ({
         <dl className="space-y-1">
           {content.answers.map(({ answer, question }) => (
             <div key={question}>
-              <dt className="text-muted">{question}</dt>
-              <dd className={answer === null ? 'text-muted' : 'wrap-anywhere'}>{answer ?? 'Skipped'}</dd>
+              <dt className="text-muted">
+                <InlineCode text={question} />
+              </dt>
+              <dd className={answer === null ? 'text-muted' : 'wrap-anywhere'}>
+                <InlineCode text={answer ?? 'Skipped'} />
+              </dd>
             </div>
           ))}
         </dl>
