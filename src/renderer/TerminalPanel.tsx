@@ -129,7 +129,8 @@ const Screen = ({ threadId, view }: { readonly view: TerminalView; readonly thre
   const ask = () => setFinding((before) => ({ query: '', at: 0, count: 0, match: '', ...before, asked: Date.now() }))
   useAppCommands([{ id: 'find', when: isHere, keysOnly: true, run: ask }])
   return (
-    <div data-screen className="relative min-h-0 flex-1 py-2 pl-3">
+    // Until it is fitted, it has the size of the last place. Not `hidden`, which the focus could still scroll.
+    <div data-screen className="relative min-h-0 flex-1 overflow-clip py-2 pl-3">
       {finding && (
         <FindBar
           key={finding.asked}

@@ -576,3 +576,29 @@ test('a terminal that is hidden or fails before it is there gives the keyboard b
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(message).toBeFocused()
 })
+
+test('a tall terminal never pushes the window out of sight', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.panel('Terminal')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await hearthside.send('approve')
+  await expect(page.getByRole('button', { name: 'Allow once' })).toBeVisible()
+  const lines = () => page.locator('.xterm-screen').evaluate((screen) => screen.clientHeight)
+  await page.getByRole('button', { name: 'Fill the window' }).click()
+  await expect.poll(lines).toBeGreaterThan(500)
+  await page.getByRole('button', { name: 'Overview' }).click()
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(page.locator('.xterm-screen')).toBeVisible()
+  // Before it has fitted itself to its new place, too.
+  const tallest = await page.evaluate(async () => {
+    const { documentElement: window } = document
+    let height = 0
+    for (let frame = 0; frame < 60; frame++) {
+      height = Math.max(height, window.scrollHeight - window.clientHeight)
+      await new Promise(requestAnimationFrame)
+    }
+    return height
+  })
+  expect(tallest).toBe(0)
+  await expect.poll(lines).toBeLessThan(400)
+})
