@@ -223,6 +223,8 @@ interface Live {
   startedAt: number
   /** When the last turn ended. */
   endedAt: number
+  /** What was streamed since it was last saved. */
+  readonly grown: Set<ItemId>
   /** Why the files could not be saved before a message, as the user was told. It may be so for every message. */
   noUndo: string | null
   /** The message after which it has been working without a pause. Null while it is idle. */
@@ -694,6 +696,7 @@ export class Threads extends Context.Service<
           handed: new Set(),
           startedAt: 0,
           endedAt: 0,
+          grown: new Set(),
           noUndo: null,
           workingSince: null,
         }
@@ -731,6 +734,20 @@ export class Threads extends Context.Service<
         for (const old of all.slice(-MOST_SEEN - kept.length, -MOST_SEEN)) yield* images.remove(id, old)
         return { ...item, content: { ...item.content, images: kept } }
       })
+      /** A quit saves what was streamed so far, but a crash or a power cut gives no time for that. */
+      const saveGrown = Effect.suspend(() =>
+        Effect.forEach(
+          [...live.values()].filter(({ grown }) => grown.size > 0),
+          ({ grown, row, transcript }) => {
+            const items = transcript.items.filter(({ id, status }) => status === 'running' && grown.has(id))
+            grown.clear()
+            return Effect.ignoreCause(store.saveItems(row.id, items))
+          },
+          { discard: true },
+        ),
+      )
+      yield* saveGrown.pipe(Effect.repeat(Schedule.spaced('10 seconds')), Effect.forkIn(scope))
+
       const addItem = (thread: Live, content: ItemContent, status: ItemStatus = 'completed') =>
         putItem(thread, { id: ItemId.make(randomUUID()), status, content })
 
@@ -1016,6 +1033,7 @@ export class Threads extends Context.Service<
           }
           case 'ItemDelta':
             yield* goesOn(thread)
+            thread.grown.add(event.itemId)
             return yield* emit(thread, event)
           case 'Notice':
             return yield* addItem(thread, { _tag: 'Notice', text: event.text })

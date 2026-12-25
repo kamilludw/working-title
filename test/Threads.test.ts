@@ -1013,6 +1013,29 @@ describe('Threads', () => {
     }),
   )
 
+  it.effect('saves a long reply now and then, for a crash', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'ItemUpdated', item: reply('running', '') })
+      yield* emit({ _tag: 'ItemDelta', itemId: ItemId.make('r'), text: 'Once upon a time' })
+      yield* snapshotIs(threads, id, ({ items }) => JSON.stringify(items).includes('Once upon a time'))
+      const saved = () => {
+        const db = new DatabaseSync(join(dir, 'data.db'), { readOnly: true })
+        const rows = JSON.stringify(db.prepare('SELECT json FROM items').all())
+        db.close()
+        return rows
+      }
+      assert.notInclude(saved(), 'Once upon a time')
+      yield* TestClock.adjust('10 seconds')
+      assert.include(saved(), 'Once upon a time')
+    }),
+  )
+
   it.live('saves what a quit cuts off before it waits for the agents', () =>
     Effect.gen(function* () {
       const { calls, conversation, dir, emit, launch, ready } = yield* setup
