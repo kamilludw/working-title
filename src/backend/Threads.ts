@@ -1129,12 +1129,11 @@ export class Threads extends Context.Service<
         Effect.forkIn(scope),
       )
 
-      const connect = Effect.fnUntraced(function* (thread: Live) {
+      const connect = Effect.fnUntraced(function* (thread: Live, isStrange: boolean) {
         const { grants } = SubscriptionRef.getUnsafe(workspace)
         const { projectId, permission, providerThreadId, providerThreadOf } = thread.row
         const cwd = yield* folderOf({ projectId, threadId: thread.row.id })
         const port = yield* ports.portOf(projectId, cwd)
-        const isStrange = yield* Effect.provideService(seemsStrange(cwd, thread.session?.isStrange), Exec, exec)
         const { session: open } = thread
         if (open?.grants === grants && open.port === port && open.isStrange === isStrange) return open.api
         // It keeps what it was given when it started.
@@ -1220,15 +1219,21 @@ export class Threads extends Context.Service<
           const { row } = thread
           const isNew = !thread.session && (row.providerThreadId === null || row.providerThreadOf !== row.account)
           const cwd = yield* folderOf({ projectId: row.projectId, threadId: row.id })
+          const isStrange = yield* Effect.provideService(seemsStrange(cwd, thread.session?.isStrange), Exec, exec)
           // Before the agent can read it: what changes in between is then told next time, rather than never.
-          const { news, seen } = yield* memory.check(cwd, row.sharedSeen, thread.transcript.items[0]?.at ?? null)
-          const session = yield* connect(thread).pipe(
+          const { news, seen } = yield* memory.check(
+            cwd,
+            isNew ? null : row.sharedSeen,
+            thread.transcript.items[0]?.at ?? null,
+            isStrange,
+          )
+          const session = yield* connect(thread, isStrange).pipe(
             Effect.catchTag('ProviderError', (error) => {
               if (!error.isLost) return Effect.fail(error)
               // A new one, which is told what was said.
               return Effect.andThen(
                 update(thread, { providerThreadOf: formerly(row.account), providerThreadId: null }),
-                connect(thread),
+                connect(thread, isStrange),
               )
             }),
           )

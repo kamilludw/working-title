@@ -8,7 +8,7 @@ import { frontmatterOf } from '../skillFile.ts'
 /** What Codex reads of its own instructions. */
 const MAX_LENGTH = 32_768
 
-const textOf = (path: string) =>
+export const textOf = (path: string) =>
   readFile(path, 'utf8')
     .then((text) => text.trim())
     .catch(() => '')

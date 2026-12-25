@@ -75,6 +75,8 @@ const setup = Effect.gen(function* () {
   const granted: Array<ReadonlyArray<Grant>> = []
   /** Whether each agent was started for a stranger's code. */
   const strange: Array<boolean> = []
+  /** The same for what each message was checked against. */
+  const checked: Array<boolean> = []
   /** When the only file of the shared memory last changed. */
   const memory = { changed: 0, began: null as number | null, stuck: false, moved: [] as Array<ReadonlyArray<string>> }
   /** What the provider calls the conversation, and how long it takes to close. */
@@ -182,8 +184,9 @@ const setup = Effect.gen(function* () {
           ),
           Layer.provide(
             Layer.succeed(Memory, {
-              check: (_, seen, began) =>
+              check: (_, seen, began, isStrange) =>
                 Effect.sync(() => {
+                  checked.push(isStrange)
                   memory.began = began
                   const news = seen?.a === memory.changed ? null : `news ${memory.changed}`
                   return { seen: { a: memory.changed }, news }
@@ -217,6 +220,7 @@ const setup = Effect.gen(function* () {
     permissions,
     granted,
     strange,
+    checked,
     memory,
     listing,
     login,
@@ -751,7 +755,7 @@ describe('Threads', () => {
 
   it.live('starts the agent anew when the project folder goes to a fork’s branch, or back', () =>
     Effect.gen(function* () {
-      const { calls, dir, emit, launch, ready, strange } = yield* setup
+      const { calls, checked, dir, emit, launch, ready, strange } = yield* setup
       yield* Deferred.succeed(ready, undefined)
       const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
       const { threads } = yield* launch
@@ -776,6 +780,7 @@ describe('Threads', () => {
       git('switch', '-q', 'main')
       yield* send('own again')
       assert.deepStrictEqual(strange, [false, true, false])
+      assert.deepStrictEqual(checked, [false, false, true, true, false])
       assert.deepStrictEqual(
         calls.filter((call) => call.startsWith('start')),
         ['start null', 'start provider-1', 'start provider-1'],
