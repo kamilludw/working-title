@@ -15,12 +15,14 @@ const INSTRUCTIONS = '~/.agents/AGENTS.md'
  */
 export type Seen = Readonly<Record<string, string | number>>
 
+/** Instead of the instructions: the agent goes by those it began with, which may have been removed since. */
+const FIRST_ONES = 0
+
 /** What a chat still knows after its agent went back to what the session started with. */
-export const afterStartingOver = (seen: Seen | null, readsMemory: boolean): Seen | null => {
-  if (seen === null || !readsMemory) return null
-  const { [INSTRUCTIONS]: _, ...memory } = seen
-  return memory
-}
+export const afterStartingOver = (seen: Seen | null, readsMemory: boolean): Seen => ({
+  ...(readsMemory && seen),
+  [INSTRUCTIONS]: FIRST_ONES,
+})
 
 const linesOf = (text: string) => text.split('\n').filter((line) => line.trim() !== '')
 
@@ -64,7 +66,7 @@ const instructionsNews = (before: string | number | undefined, text: string | nu
   if (text === undefined || text === (before ?? '')) return null
   const told =
     text === ''
-      ? 'The user removed the instructions for all agents that you were given at the start. They no longer count.'
+      ? 'The user has no instructions for all agents now. Any that you were given before no longer count.'
       : `These are the user’s instructions for all agents now. They replace the ones you were given before.\n${text}`
   return `<instructions_changed>\n${told}\n</instructions_changed>`
 }
@@ -73,9 +75,10 @@ const instructionsNews = (before: string | number | undefined, text: string | nu
 export const newsOf = (dir: string, seen: Seen | null, now: Seen) => {
   const split = ({ [INSTRUCTIONS]: instructions, ...memory }: Seen) => ({ instructions, memory })
   const [old, current] = [seen && split(seen), split(now)]
+  const knowsMemory = old !== null && (old.instructions !== FIRST_ONES || Object.keys(old.memory).length > 0)
   const news = [
     instructionsNews(old?.instructions, current.instructions),
-    memoryNews(dir, old?.memory ?? null, current.memory),
+    memoryNews(dir, knowsMemory ? old.memory : null, current.memory),
   ]
   return news.filter((part) => part !== null).join('\n\n') || null
 }

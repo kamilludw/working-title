@@ -24,7 +24,7 @@ import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
 import { Drivers } from '../src/backend/Driver.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
 import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
-import { Memory } from '../src/backend/Memory.ts'
+import { afterStartingOver, Memory } from '../src/backend/Memory.ts'
 import { load, memoryKey, repoRoot } from '../src/backend/SharedContext.ts'
 import { soon } from './soon.ts'
 
@@ -382,7 +382,7 @@ describe('Memory', () => {
   it.live('tells the user’s own instructions again once they changed', () =>
     Effect.gen(function* () {
       const memory = yield* Memory
-      yield* load(dir)
+      const { memoryDir } = yield* load(dir)
       const write = (text: string) => writeFileSync(join(process.env.HOME ?? '', '.agents/AGENTS.md'), text)
       write('Be brief.\n')
       const first = yield* memory.check(dir, {})
@@ -396,7 +396,17 @@ describe('Memory', () => {
         /^<instructions_changed>\n[^\n]*replace[^\n]*\nBe kind\.\n<\/instructions_changed>$/,
       )
       write('')
-      assert.include((yield* memory.check(dir, second.seen)).news, 'removed')
+      writeFileSync(join(memoryDir, 'MEMORY.md'), '- a')
+      const third = yield* memory.check(dir, second.seen)
+      assert.include(third.news, 'no longer count')
+      // It went back to the ones it began with, which may be those that were removed.
+      for (const readsMemory of [true, false]) {
+        const again = yield* memory.check(dir, afterStartingOver(third.seen, readsMemory))
+        assert.include(again.news, 'no longer count')
+        assert.strictEqual(again.news?.includes('as it is now.\n'), !readsMemory)
+        assert.notInclude(again.news, 'another chat')
+        assert.isNull((yield* memory.check(dir, again.seen)).news)
+      }
     }).pipe(Effect.provide(Memory.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
   )
 })
