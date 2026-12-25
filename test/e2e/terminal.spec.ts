@@ -308,6 +308,50 @@ test('run what the project offers', async ({ hearthside }) => {
   await expect(page.getByRole('tab', { name: 'Running dev' })).toHaveAttribute('aria-selected', 'true')
 })
 
+test('a command that runs in another chat of the folder is shown there, not started again', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('Makefile', 'dev:\n\t@sleep 311\nbuild:\n\t@echo built\n')
+  const dialog = page.getByRole('dialog', { name: 'Project commands' })
+  const choose = async () => {
+    // In a terminal ⌘K clears it.
+    await page.getByLabel('Message', { exact: true }).click()
+    await page.keyboard.press('Meta+k')
+    await page.keyboard.type('project command')
+    await page.keyboard.press('Enter')
+    await expect(dialog.getByRole('option')).toHaveCount(2)
+  }
+  const heading = page.getByRole('heading', { level: 1 })
+  await hearthside.send('hello')
+  await expect(heading).toHaveText('hello')
+  await choose()
+  await page.keyboard.press('Enter')
+  const dev = page.getByRole('tab', { name: 'Running dev' })
+  await expect(dev).toBeVisible()
+  await page.keyboard.press('Meta+Shift+j')
+  await expect(tabs(hearthside)).toHaveCount(2)
+  await expect(dev).toHaveAttribute('aria-selected', 'false')
+
+  await hearthside.newThread()
+  await expect(tabs(hearthside)).toHaveCount(0)
+  await choose()
+  await expect(dialog.getByRole('option')).toHaveText([/^devmake · runs in “hello”/, 'buildmake'])
+  await page.keyboard.press('Enter')
+  await expect(heading).toHaveText('hello')
+  await expect(tabs(hearthside)).toHaveCount(2)
+  await expect(dev).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+
+  // Where it runs itself, nothing is said about it.
+  await choose()
+  await expect(dialog.getByRole('option')).toHaveText(['devmake', 'buildmake'])
+  await page.keyboard.press('Escape')
+  await hearthside.newThread()
+  await choose()
+  await page.keyboard.press('Meta+Enter')
+  await expect(dev).toBeVisible()
+  await expect(heading).toHaveText('New chat')
+})
+
 test('a flood does not freeze the window, and the terminal can fill it', async ({ hearthside }) => {
   const { page } = hearthside
   await page.keyboard.press('Meta+j')

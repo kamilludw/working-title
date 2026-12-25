@@ -3,12 +3,12 @@ import { Effect, Exit, Stream } from 'effect'
 import { Atom } from 'effect/reactivity'
 import { useCallback, useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
-import type { Command, TerminalId } from '../../shared/rpc/terminal.ts'
+import type { Command, Terminal, TerminalId } from '../../shared/rpc/terminal.ts'
 import { askForFocus } from '../areas.ts'
 import { Backend, type Call } from '../backend.ts'
 import { report } from '../call.ts'
 import { folderAtom } from '../files/state.ts'
-import { terminalAtom, terminalTallAtom } from '../ui.ts'
+import { openedAtom, placeOf, revealAtom, terminalAtom, terminalTallAtom } from '../ui.ts'
 import { likelySize, type Run } from './view.ts'
 
 /** Those of every place. */
@@ -58,6 +58,18 @@ export const useToggleTerminal = () => {
   return (open: boolean) => {
     setFocus(open ? 'any' : null)
     setOpen(open)
+  }
+}
+
+/** Opens the chat or project that a terminal belongs to, with that terminal. */
+export const useShowTerminal = () => {
+  const registry = useContext(RegistryContext)
+  return ({ id, place: { projectId, threadId } }: Terminal) => {
+    registry.set(activeAtom(placeOf(projectId, threadId)), id)
+    registry.set(revealAtom, undefined)
+    registry.set(openedAtom, threadId ?? projectId)
+    registry.set(terminalAtom, true)
+    registry.set(focusAtom, id)
   }
 }
 
