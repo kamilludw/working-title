@@ -33,6 +33,7 @@ import {
 } from '../src/shared/domain.ts'
 import { continuesAt, GO_ON, limitNear, limitReached, obstacleIn, takeOver, unsentIn } from '../src/shared/limits.ts'
 import { dayOf, lastDays, totalOf, usedSince } from '../src/shared/usage.ts'
+import { asBefore } from './oldDatabase.ts'
 
 const HOUR = 3_600_000
 const limit = (percent: number, rest: Partial<UsageLimit> = {}): UsageLimit => ({
@@ -504,6 +505,54 @@ describe('going on after a limit', () => {
       yield* during(
         Effect.gen(function* () {
           for (const one of [id, first, fork]) assert.strictEqual(yield* obstacleOf(one), 'Idle')
+        }),
+      )
+    }),
+  )
+
+  it.effect('is no different for one that a version without Go on cut off, unless it went on since', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      const during = <A, E>(work: Effect.Effect<A, E, Threads>) =>
+        work.pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+      const ids = yield* during(
+        Effect.gen(function* () {
+          const all: Array<ThreadId> = []
+          for (const text of ['wait', 'wait', 'wait', 'hello']) {
+            const id = yield* start(dir, text)
+            yield* until(id, text === 'wait' ? 'Running' : 'Idle')
+            all.push(id)
+          }
+          return all
+        }),
+      )
+      const [quit, crashed, wentOn] = ids
+      assert(quit && crashed && wentOn)
+      yield* during(
+        Effect.gen(function* () {
+          yield* (yield* Threads).sendTurn(wentOn, 'hello')
+          yield* until(wentOn, 'Idle')
+        }),
+      )
+      const obstacle = "json ->> '$.content.obstacle._tag'"
+      asBefore(join(dir, 'data.db'), (db) => {
+        db.exec("UPDATE items SET json = json_remove(json, '$.content.obstacle')")
+        db.prepare(`UPDATE items SET json = json_set(json, '$.content.text', ?)
+          WHERE threadId = ? AND json ->> '$.content._tag' = 'Notice'`).run(
+          'The app stopped while the agent was working.',
+          crashed,
+        )
+        assert.lengthOf(db.prepare(`SELECT 1 FROM items WHERE ${obstacle} IS NOT NULL`).all(), 0)
+      })
+      yield* during(
+        Effect.gen(function* () {
+          const states = yield* Effect.forEach(ids, (id) => Effect.map(threadOf(id), (thread) => thread?.state))
+          assert.deepStrictEqual(states, [
+            { _tag: 'Failed', reason: 'The app was quit while the agent was working.', obstacle: { _tag: 'CutOff' } },
+            { _tag: 'Failed', reason: 'The app stopped while the agent was working.', obstacle: { _tag: 'CutOff' } },
+            { _tag: 'Idle' },
+            { _tag: 'Idle' },
+          ])
         }),
       )
     }),

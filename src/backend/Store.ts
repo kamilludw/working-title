@@ -312,6 +312,14 @@ const MIGRATIONS = {
       SELECT 'halted', json_group_array(threadId) FROM care WHERE pullRequest ->> '$.since' IS NOT NULL
       ON CONFLICT DO NOTHING`
   }),
+  '0031_cut_off': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // What older builds said without an obstacle, and so without Go on.
+    yield* sql`UPDATE items SET json = json_set(json, '$.content.obstacle', json('{"_tag":"CutOff"}'))
+      WHERE json ->> '$.content._tag' = 'Notice' AND json ->> '$.status' = 'failed'
+        AND json ->> '$.content.obstacle' IS NULL AND json ->> '$.content.text' IN
+          ('The app was quit while the agent was working.', 'The app stopped while the agent was working.')`
+  }),
 }
 
 /**
