@@ -354,6 +354,7 @@ describe('Claude edge cases', () => {
         file('lines', `${'é line\n'.repeat(20_000)}THE END\n`),
         file('one', `${'é'.repeat(80_000)}!`),
         file('short', 'all\nof it\n'),
+        file('cut', `${'é'.repeat(80_000)}sa`),
         dir,
         join(dir, 'gone'),
       ]
@@ -366,7 +367,9 @@ describe('Claude edge cases', () => {
         const use = { type: 'tool_use', id, name: 'Bash', input: { command: 'x' } }
         const result = { type: 'tool_result', tool_use_id: id, content: '<persisted-output>' }
         say({ ...about, type: 'assistant', message: { content: [use] } })
-        const value = { stdout: 'start', stderr: '', persistedOutputPath }
+        // Claude tells the size of all of the output, but only saves so much of it.
+        const persistedOutputSize = persistedOutputPath.endsWith('cut') ? 80_000_009 : 10
+        const value = { stdout: 'start', stderr: '', persistedOutputPath, persistedOutputSize }
         say({ ...about, type: 'user', message: { role: 'user', content: [result] }, tool_use_result: value })
       }
       say(idle)
@@ -374,16 +377,18 @@ describe('Claude edge cases', () => {
         Stream.takeUntil((event) => event._tag === 'TurnEnded'),
         Stream.runCollect,
       )
-      const [lines = '', one = '', ...rest] = [...events].flatMap((event) =>
+      const [lines = '', one = '', short, cut = '', ...rest] = [...events].flatMap((event) =>
         event._tag === 'ItemUpdated' && event.item.status === 'completed' && event.item.content._tag === 'Command'
           ? [event.item.content.output]
           : [],
       )
       assert.match(lines, /^\[…\]\n(é line\n)+THE END\n$/)
       assert.match(one, /^\[…\]\né+!$/)
-      for (const text of [lines, one]) assert.isBelow(text.length, 100_000)
-      const cut = 'start\nClaude cut this output off here.'
-      assert.deepStrictEqual(rest, ['all\nof it\n', cut, cut])
+      for (const text of [lines, one, cut]) assert.isBelow(text.length, 100_000)
+      assert.strictEqual(short, 'all\nof it\n')
+      assert.match(cut, /^\[…\]\né+sa\nClaude cut this output off here\.$/)
+      const unread = 'start\nClaude cut this output off here.'
+      assert.deepStrictEqual(rest, [unread, unread])
     }).pipe(Effect.scoped, soon),
   )
 

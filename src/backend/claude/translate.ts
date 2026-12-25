@@ -128,7 +128,7 @@ const contentOf = (name: string, raw: unknown): ItemContent => {
   return { _tag: 'Tool', name: toolName(name, input), input: JSON.stringify(input, null, 2), output: '' }
 }
 
-const CUT = 'Claude cut this output off here.'
+export const CUT = 'Claude cut this output off here.'
 /** Of a command that failed, Claude keeps 30,000 characters and then leaves out all but the first and last 5,000. */
 const lacksEnd = (output: string) =>
   Number(/\n\.\.\. \[(\d+) characters truncated\] \.\.\.\n/.exec(output)?.[1]) >= 20_000
