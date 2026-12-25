@@ -6,6 +6,7 @@ import { type FileKind, type SearchOptions, WHOLE, type Written } from '../../sh
 import type { VersionOf } from '../../shared/rpc/versions.ts'
 import { askForFocus } from '../areas.ts'
 import { Backend, workspaceAtom } from '../backend.ts'
+import { messageOf } from '../call.ts'
 import type { Shown } from '../openFile.ts'
 import { keep } from '../storage.ts'
 import type { Trail } from '../trail.ts'
@@ -178,6 +179,8 @@ export interface Row {
   /** From 1. */
   readonly level: number
   readonly expanded: boolean
+  /** Why it can't show what is in it. */
+  readonly refusal: string | null
 }
 const entriesAtom = Atom.family((of: { readonly place: Place; readonly path: string }) =>
   Backend.runtime.atom((get) => {
@@ -193,13 +196,16 @@ export const treeAtom = Atom.family((place: Place) =>
     const rowsOf = (folder: string, level: number, ignored: boolean): ReadonlyArray<Row> =>
       AsyncResult.getOrElse(get(entriesAtom({ place, path: folder })), () => []).flatMap((entry) => {
         const path = within(folder, entry.name)
+        const expands = entry.kind === 'folder' && expanded.has(path)
+        const inside = expands ? get(entriesAtom({ place, path })) : null
         const row = {
           path,
           name: entry.name,
           kind: entry.kind,
           ignored: ignored || entry.ignored,
           level,
-          expanded: entry.kind === 'folder' && expanded.has(path),
+          expanded: expands,
+          refusal: inside && AsyncResult.isFailure(inside) ? messageOf(inside.cause) : null,
         }
         return row.expanded ? [row, ...rowsOf(path, level + 1, row.ignored)] : [row]
       })

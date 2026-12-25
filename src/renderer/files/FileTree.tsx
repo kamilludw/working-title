@@ -212,7 +212,7 @@ export const FileTree = (props: {
       <div style={{ height: from * HEIGHT }} />
       {rows.slice(from, from + DRAWN).map((row, offset) => {
         const index = from + offset
-        const { expanded, ignored, kind, level, name, path } = row
+        const { expanded, ignored, kind, level, name, path, refusal } = row
         return (
           <div key={path} role="none">
             {/* biome-ignore lint/a11y/useKeyWithClickEvents: the tree has the focus and the keys. */}
@@ -244,6 +244,11 @@ export const FileTree = (props: {
                   className={`truncate ${ignored ? 'text-muted' : ''} ${moving.has(path) ? 'motion-safe:animate-pulse' : ''}`}
                 >
                   {moving.get(path) ?? name}
+                </span>
+              )}
+              {refusal !== null && (
+                <span className="min-w-0 flex-1 truncate text-xs text-muted" title={refusal}>
+                  {refusal}
                 </span>
               )}
             </div>

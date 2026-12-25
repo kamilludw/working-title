@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -619,4 +619,17 @@ test('a file that keeps tests from running comes before one from outside the pro
   hearthside.write('a.test.ts', "it('subtracts', () => {})\n")
   await page.keyboard.press('Meta+Alt+r')
   await expect(panel(hearthside).getByRole('alert')).toContainText('Changed on disk')
+})
+
+test('a folder that may not be read says so in the tree', async ({ hearthside }) => {
+  const locked = join(hearthside.project, 'locked')
+  mkdirSync(locked)
+  chmodSync(locked, 0o000)
+  try {
+    await openWide(hearthside)
+    await item(hearthside, 'locked').click()
+    await expect(panel(hearthside).getByRole('treeitem').first()).toHaveText('lockedYou may not read this folder.')
+  } finally {
+    chmodSync(locked, 0o755)
+  }
 })
