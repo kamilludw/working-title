@@ -1612,7 +1612,8 @@ describe('Threads', () => {
       const working = () => db.prepare("SELECT value FROM settings WHERE key = 'working'").get()?.value
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')
-      assert.strictEqual(working(), JSON.stringify([id]))
+      const [message] = (yield* snapshot(threads, id)).items
+      assert.strictEqual(working(), JSON.stringify([[id, message?.id]]))
       yield* emit({ _tag: 'TurnEnded', failure: null })
       yield* stateIs(threads, id, 'Idle')
       assert.strictEqual(working(), '[]')
@@ -3103,8 +3104,8 @@ describe('Messages', () => {
       const since = (yield* snapshot(first.threads, id)).items[0]?.id
       const heard = yield* Fiber.join(finished).pipe(soon)
       assert.deepStrictEqual(heard, [
-        { threadId: id, since },
-        { threadId: id, since },
+        { threadId: id, since, isDone: true },
+        { threadId: id, since, isDone: true },
       ])
       yield* stateIs(first.threads, id, 'Running')
       yield* first.quit
@@ -3145,6 +3146,7 @@ describe('Messages', () => {
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
       const finished = yield* threads.finished.pipe(
+        Stream.filter(({ isDone }) => isDone),
         Stream.take(1),
         Stream.runCollect,
         Effect.forkChild({ startImmediately: true }),
@@ -3164,7 +3166,7 @@ describe('Messages', () => {
       yield* emit(ended)
       yield* stateIs(threads, id, 'Idle')
       const since = (yield* snapshot(threads, id)).items.find(({ content }) => JSON.stringify(content).includes('two'))
-      assert.deepStrictEqual(yield* Fiber.join(finished).pipe(soon), [{ threadId: id, since: since?.id }])
+      assert.deepStrictEqual(yield* Fiber.join(finished).pipe(soon), [{ threadId: id, since: since?.id, isDone: true }])
     }),
   )
 

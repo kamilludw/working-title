@@ -69,6 +69,7 @@ describe('the address of tickets', () => {
             isLookedAt: () => false,
             isSetUnread: () => false,
             cutOff: [],
+            unfinished: [],
           }),
         ),
         Effect.provide(Store.layer(join(dir, 'data.db'))),

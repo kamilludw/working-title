@@ -717,6 +717,89 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'run after the next turn for what one left that got no further',
+    () =>
+      Effect.gen(function* () {
+        const { folder, launch } = yield* setup
+        const first = yield* launch
+        const { projectId, threads } = first
+        yield* first.care.SetCheckCommand({ projectId, command: 'exit 1' })
+        const change = (name: string) => writeFileSync(join(folder, `${name}.txt`), name)
+        const tagIs = (app: typeof first, id: ThreadId, tag: string) =>
+          app.until(app.threads.findThread(id), ({ state }) => state._tag === tag)
+        const waiting = Effect.fnUntraced(function* (app: typeof first) {
+          const id = yield* app.newThread
+          yield* app.threads.sendTurn(id, 'wait')
+          yield* tagIs(app, id, 'Running')
+          return id
+        })
+        const stopped = yield* waiting(first)
+        change('stopped')
+        yield* threads.interrupt(stopped)
+        yield* first.idle(stopped)
+        yield* Effect.promise(() => setTimeout(300))
+        // Not at once: only the user says that it goes on.
+        assert.deepStrictEqual(yield* first.story(stopped), ['user'])
+        yield* threads.sendTurn(stopped, 'hello')
+        yield* first.lastly(stopped, 'check failed')
+        for (const why of ['crash', 'limit']) {
+          const id = yield* first.newThread
+          yield* threads.sendTurn(id, why)
+          yield* tagIs(first, id, 'Failed')
+          change(why)
+          yield* threads.sendTurn(id, 'hello')
+          yield* first.lastly(id, 'check failed')
+        }
+
+        const unchanged = yield* waiting(first)
+        yield* threads.interrupt(unchanged)
+        yield* first.idle(unchanged)
+        yield* threads.sendTurn(unchanged, 'hello')
+        yield* first.idle(unchanged)
+        const isUnchecked = Effect.fnUntraced(function* (id: ThreadId) {
+          yield* Effect.promise(() => setTimeout(500))
+          assert.isFalse((yield* first.story(id)).some((what) => what.startsWith('check')))
+        })
+        yield* isUnchecked(unchanged)
+        const archived = yield* waiting(first)
+        change('archived')
+        yield* threads.archive(archived, true)
+        yield* threads.archive(archived, false)
+        yield* threads.sendTurn(archived, 'hello')
+        yield* first.idle(archived)
+        yield* isUnchecked(archived)
+
+        const quit = yield* waiting(first)
+        change('quit')
+        yield* first.quit
+        const next = yield* launch
+        yield* Effect.promise(() => setTimeout(300))
+        assert.deepStrictEqual(yield* next.story(quit), ['user', 'The app was quit while the agent was working.'])
+        // Also when the user first starts the app again.
+        yield* next.quit
+        const again = yield* launch
+        yield* again.threads.sendTurn(quit, 'hello')
+        yield* again.lastly(quit, 'check failed')
+
+        const crashed = yield* waiting(again)
+        change('crashed')
+        const db = new DatabaseSync(join(folder, '..', 'data.db'))
+        const read = () => db.prepare("SELECT value FROM settings WHERE key = 'working'").get()?.value ?? ''
+        const working = read()
+        yield* again.quit
+        db.exec("DELETE FROM items WHERE json ->> '$.content.text' LIKE 'The app was quit%'")
+        db.prepare("UPDATE settings SET value = ? WHERE key = 'working'").run(working)
+        db.close()
+        const last = yield* launch
+        assert.deepStrictEqual(yield* last.story(crashed), ['user', 'The app stopped while the agent was working.'])
+        yield* last.threads.sendTurn(crashed, 'hello')
+        yield* last.lastly(crashed, 'check failed')
+        yield* last.quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'are done with once their chat is in the archive',
     () =>
       Effect.gen(function* () {

@@ -170,6 +170,8 @@ const quitDuring = (approvals: ReadonlyArray<Approval>) => {
 
 /** The setting that has the threads with a turn, so that a crash doesn't go unnoticed. */
 const WORKING = 'working'
+/** One of those, with the first message since it was idle. Older builds had only the id. */
+type Working = ThreadId | readonly [ThreadId, ItemId, 'quit'?]
 /** The same for threads whose worktree is being made. */
 const PREPARING = 'preparing'
 /** The setting with what `setUnread` did. */
@@ -221,11 +223,16 @@ interface Live {
 /** Why a message goes that the user isn't sending now. `later`: the user wrote it, only earlier. */
 type Unattended = Errand | 'later'
 
-/** A thread that has nothing more to do, after turns that nothing cut short. */
-export interface Finished {
+/** What a thread did since it was last idle. */
+export interface Work {
   readonly threadId: ThreadId
-  /** The first message since it was last idle. */
+  /** The first message of that. */
   readonly since: ItemId
+}
+/** A thread that has nothing more to do. */
+export interface Finished extends Work {
+  /** Nothing cut it short, nor does only the user say that it goes on. */
+  readonly isDone: boolean
 }
 
 /** A thread's row without what only the backend needs. */
@@ -324,7 +331,10 @@ export class Threads extends Context.Service<
     readonly peek: (id: ThreadId) => Effect.Effect<Transcript.Transcript | null>
     /** Every thread in which something happens, but for text that is streamed. */
     readonly touched: Stream.Stream<ThreadId>
+    /** Not for one that was archived meanwhile. */
     readonly finished: Stream.Stream<Finished>
+    /** What the last quit or a crash cut off. */
+    readonly unfinished: ReadonlyArray<Work>
     /** The threads that were working when the app crashed before this launch. */
     readonly cutOff: ReadonlyArray<ThreadId>
     /**
@@ -435,10 +445,12 @@ export class Threads extends Context.Service<
         const waiting = [...preparing.keys()].map((id) => [id, live.get(id)?.row.worktree?.path ?? null])
         return Effect.ignoreCause(store.saveSetting(PREPARING, JSON.stringify(waiting)), { log: 'Error' })
       })
-      const saveWorking = (ids: ReadonlyArray<ThreadId>) => store.saveSetting(WORKING, JSON.stringify(ids))
-      const noteWorking = Effect.suspend(() =>
-        saveWorking([...live.values()].flatMap(({ row, workingSince }) => (workingSince === null ? [] : [row.id]))),
-      )
+      const saveWorking = (all: ReadonlyArray<Working>) => store.saveSetting(WORKING, JSON.stringify(all))
+      const workingNow = () =>
+        [...live.values()].flatMap(({ row, workingSince }) =>
+          workingSince === null ? [] : [[row.id, workingSince] as const],
+        )
+      const noteWorking = Effect.suspend(() => saveWorking(workingNow()))
 
       // In parallel, or a quit with many sessions would run out of time before it has stopped them all.
       const threadScopes = yield* Scope.fork(scope, 'parallel')
@@ -457,7 +469,7 @@ export class Threads extends Context.Service<
             )
             if (workingSince !== null) yield* saveCutOff(row, quitDuring(transcript.approvals), { _tag: 'CutOff' })
           }
-          yield* saveWorking([])
+          yield* saveWorking(workingNow().map(([id, since]) => [id, since, 'quit']))
         }),
       )
 
@@ -477,8 +489,9 @@ export class Threads extends Context.Service<
           else halted.delete(id)
           return Effect.ignoreCause(store.saveSetting(HALTED, JSON.stringify([...halted])), { log: 'Error' })
         })
-      const working: ReadonlyArray<string> = settingOf(WORKING)
-      const crashed = (yield* store.threads).filter(({ id }) => working.includes(id))
+      const working: ReadonlyArray<Working> = settingOf(WORKING)
+      const lost = working.flatMap((it) => (typeof it === 'string' ? [it] : it[2] === 'quit' ? [] : [it[0]]))
+      const crashed = (yield* store.threads).filter(({ id }) => lost.includes(id))
       for (const row of crashed)
         yield* saveCutOff(row, 'The app stopped while the agent was working.', { _tag: 'CutOff' })
       if (working.length > 0) yield* saveWorking([])
@@ -719,10 +732,16 @@ export class Threads extends Context.Service<
         )
       }
 
+      const tellFinished = ({ row }: Live, since: ItemId | null, isDone: boolean) =>
+        since === null || row.archived
+          ? Effect.void
+          : Effect.asVoid(PubSub.publish(finished, { threadId: row.id, since, isDone }))
+
       /** Ends the turn of a thread that can't be saved, or it would seem to work for ever. */
       const giveUp = Effect.fnUntraced(function* (thread: Live, cause: Cause.Cause<unknown>) {
         yield* Effect.logError('gave up a turn', cause)
         const { id } = thread.row
+        const since = thread.workingSince
         const reason = whyFailed(cause)
         yield* drop(thread)
         // For a turn that is still starting.
@@ -748,6 +767,7 @@ export class Threads extends Context.Service<
         yield* patchThread(id, { queue, handed: [], unread, state: { _tag: 'Failed', reason } })
         yield* setHalted(id, true)
         yield* Effect.ignoreCause(noteWorking)
+        yield* tellFinished(thread, since, false)
         return reason
       })
       const orGiveUp = <A, E>(thread: Live, effect: Effect.Effect<A, E>) =>
@@ -802,8 +822,7 @@ export class Threads extends Context.Service<
           unread,
           state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', ...failure },
         })
-        if (failure === null && !stopped && !(woken && halted.has(id)) && workingSince !== null)
-          yield* PubSub.publish(finished, { threadId: id, since: workingSince })
+        yield* tellFinished(thread, workingSince, failure === null && !stopped && !(woken && halted.has(id)))
       })
 
       const refreshRunning = (thread: Live) => {
@@ -1799,6 +1818,7 @@ export class Threads extends Context.Service<
         touched: Stream.fromPubSub(touched),
         finished: Stream.fromPubSub(finished),
         cutOff: crashed.map(({ id }) => id),
+        unfinished: working.flatMap((it) => (typeof it === 'string' ? [] : [{ threadId: it[0], since: it[1] }])),
         isHalted: (id) => Effect.sync(() => halted.has(id)),
         putItem: (id, item) => Effect.flatMap(open(id), (thread) => putItem(thread, item)),
         appendText: (id, itemId, text) =>

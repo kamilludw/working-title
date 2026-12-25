@@ -7,7 +7,7 @@ import { Exec } from '../Exec.ts'
 import { readBranch, readRemotes } from '../github/branch.ts'
 import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { LATE } from '../steady.ts'
-import { type Finished, Threads } from '../Threads.ts'
+import { type Finished, Threads, type Work } from '../Threads.ts'
 import { isFromFork } from '../worktrees/head.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import type { CareStore } from './CareStore.ts'
@@ -55,7 +55,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
    * An agent that wakes by itself often only says something, and then the last check still holds, also one that the user
    * stopped.
    */
-  const isChecked = Effect.fnUntraced(function* ({ since, threadId }: Finished) {
+  const isChecked = Effect.fnUntraced(function* ({ since, threadId }: Work) {
     if (store.of(threadId).owedSince !== null) return false
     const items = yield* itemsOf(threadId)
     const last = items.findLastIndex(({ content }) => content._tag === 'Check')
@@ -63,7 +63,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     return !items.slice(last).some(({ content }) => /^(FileChange|Command|Subagent)$/.test(content._tag))
   })
 
-  const hasChanged = Effect.fnUntraced(function* ({ since, threadId }: Finished) {
+  const hasChanged = Effect.fnUntraced(function* ({ since, threadId }: Work) {
     const changes = yield* Effect.option(threads.previewRestore(threadId, since))
     if (Option.isSome(changes)) return changes.value.length > 0
     // Outside git only the agent can tell.
@@ -167,7 +167,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       Effect.map(Option.getOrNull),
     )
 
-  const afterTurn = Effect.fnUntraced(function* (finished: Finished) {
+  const afterTurn = Effect.fnUntraced(function* (finished: Work) {
     const { threadId } = finished
     const { projectId } = yield* threads.findThread(threadId)
     const command = store.commandOf(projectId)
@@ -215,7 +215,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     if (!isDealtWith) yield* threads.markUnread(threadId)
   })
 
-  const start = (finished: Finished) =>
+  const start = (finished: Work) =>
     FiberMap.run(
       running,
       finished.threadId,
@@ -227,10 +227,21 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         threads.underway,
       ),
     )
-  yield* threads.finished.pipe(Stream.runForEach(start), Effect.forkScoped({ startImmediately: true }))
+  /** What was left half done may well fail, so it is checked with what comes next. */
+  const oweLater = Effect.fnUntraced(
+    function* ({ since, threadId }: Work) {
+      const { projectId } = yield* threads.findThread(threadId)
+      if (store.commandOf(projectId) !== null && store.of(threadId).owedSince === null) yield* owe(threadId, since)
+    },
+    Effect.catchCause((cause) => Effect.logWarning('no check later', cause)),
+  )
+  yield* threads.finished.pipe(
+    Stream.runForEach((finished: Finished) => (finished.isDone ? Effect.asVoid(start(finished)) : oweLater(finished))),
+    Effect.forkScoped({ startImmediately: true }),
+  )
 
   /** What was still due when the app quit. Not in the middle of a turn that has yet to go on: then it runs after that. */
-  const goOn = Effect.fnUntraced(function* ({ since, threadId }: Finished) {
+  const goOn = Effect.fnUntraced(function* ({ since, threadId }: Work) {
     const { archived, projectId, state } = yield* threads.findThread(threadId)
     if (archived || store.commandOf(projectId) === null) return yield* owe(threadId, null)
     if (state._tag !== 'Idle' || (yield* threads.isHalted(threadId))) return
@@ -243,6 +254,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   })
   for (const owed of store.owing())
     yield* goOn(owed).pipe(Effect.catchCause((cause) => Effect.logWarning('a check did not go on', cause)))
+  for (const work of threads.unfinished) yield* oweLater(work)
 
   return {
     itemsOf,

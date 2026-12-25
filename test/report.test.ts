@@ -78,6 +78,7 @@ const setup = Effect.gen(function* () {
       isLookedAt: () => false,
       isSetUnread: () => false,
       cutOff: [],
+      unfinished: [],
     }),
     Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(env)))),
     Store.layer(join(dir, 'data.db')),

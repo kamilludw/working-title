@@ -317,6 +317,7 @@ describe('what the user hears about', () => {
           Layer.provide(
             Layer.mock(Threads, {
               cutOff: [],
+              unfinished: [],
               workspace: SubscriptionRef.changes(workspace),
               isLookedAt: () => false,
               isSetUnread: ({ unread }) => unread === 1,
