@@ -428,3 +428,30 @@ test('ask GitHub what is merged, and stay out of folders without a repo', async 
   await hearthside.newThread()
   await expect(where(hearthside)).toBeHidden()
 })
+
+test('a long branch gives way before the choices below the message box take a second line', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  const context = page.getByRole('button', { name: /^Context/ })
+  const bottomAt = async (width: number) => {
+    await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 800), width)
+    await expect(context).toBeVisible()
+    const box = await message.boundingBox()
+    return box && box.y + box.height
+  }
+  await hearthside.send('one')
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  const before = [await bottomAt(1440), await bottomAt(1280)]
+  await hearthside.newThread()
+  await page.getByRole('button', { name: /^Works in/ }).click()
+  await page.getByRole('button', { name: 'New worktree…' }).click()
+  await page.keyboard.type('adplat-1852-keep-the-search-when-going-back')
+  await page.keyboard.press('Enter')
+  await hearthside.send('two')
+  await expect(hearthside.transcript()).toContainText('Echo: two')
+  expect([await bottomAt(1440), await bottomAt(1280)]).toEqual(before)
+  await expect(page.getByRole('button', { name: /^Works in/ })).toHaveAttribute(
+    'title',
+    /^adplat-1852-keep-the-search-when-going-back\n/,
+  )
+})

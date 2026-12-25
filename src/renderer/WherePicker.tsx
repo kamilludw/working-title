@@ -284,6 +284,8 @@ export const WherePicker = ({
     )
 
   const { worktree } = thread
+  // A worktree is named after its branch, and there is little room.
+  const isNamed = worktree !== null && head?._tag === 'Branch'
   const free = thread.providerThreadOf === null
   const close = () => menu.current?.hidePopover()
   const folder = worktree ? nameOf(worktree.path) : 'Project folder'
@@ -335,13 +337,13 @@ export const WherePicker = ({
         popoverTarget={id}
         aria-haspopup="dialog"
         aria-label={`Works in: ${folder}, ${labelOf(head)}`}
-        title={path}
+        title={`${labelOf(head)}\n${path}`}
         disabled={free && isActive(thread.state)}
-        className={`flex min-w-0 items-center gap-2 rounded py-1 enabled:hover:text-text ${head?._tag === 'Gone' ? 'text-warn' : ''}`}
+        // Lines break by the basis, so a long name gives way before the choices next to it do.
+        className={`flex min-w-0 ${isNamed ? 'max-w-max grow basis-24' : ''} items-center gap-2 rounded py-1 enabled:hover:text-text ${head?._tag === 'Gone' ? 'text-warn' : ''}`}
       >
         <Icon name="branch" />
-        {/* A worktree is named after its branch, and there is little room. */}
-        {(!worktree || head?._tag !== 'Branch') && <span className="max-w-40 truncate">{folder}</span>}
+        {!isNamed && <span className="max-w-40 truncate">{folder}</span>}
         <span className="max-w-40 truncate">{labelOf(head)}</span>
         <Icon name="chevron" className="rotate-90" />
       </button>
