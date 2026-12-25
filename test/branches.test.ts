@@ -364,6 +364,30 @@ describe('branches', () => {
       assert.strictEqual(text('.env'), 'mine\n')
     }))
 
+  test('are not switched when a file is staged in a folder in place of one that is gone there', ({
+    commit,
+    git,
+    goBack,
+    root,
+    run,
+    text,
+    tip,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      const theirs = tip()
+      const base = commit('Notes', { notes: 'n\n' })
+      git('branch', 'feature', theirs)
+      rmSync(join(root, 'notes'))
+      mkdirSync(join(root, 'notes'))
+      write('notes/mine', 'mine\n')
+      git('add', '.')
+      assert.deepStrictEqual(yield* run(to('feature')), { _tag: 'Blocked', paths: ['notes/mine'], ignored: false })
+      const way = { _tag: 'Tip', branch: 'main', from: base, to: theirs, files: true } as const
+      assert.match(yield* refusal(goBack(way)), /overwrite notes\/mine/)
+      assert.strictEqual(text('notes/mine'), 'mine\n')
+    }))
+
   test('are not switched when a staged file has the name of a folder there, unless it is stashed', ({
     commit,
     git,

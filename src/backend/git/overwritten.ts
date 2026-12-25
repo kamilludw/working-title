@@ -1,8 +1,9 @@
+import { join } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { changedUnseen } from './checkpoints.ts'
 import { commitAt, git, tryGit } from './git.ts'
-import { standingAt } from './standing.ts'
+import { look, standingAt } from './standing.ts'
 
 /** What there is before the first commit. */
 export const emptyTree = (root: string) =>
@@ -17,8 +18,8 @@ interface Written {
   readonly id: string | null
 }
 const RAW = ['--raw', '--no-abbrev', '--no-renames', '-z']
-/** A submodule only gets a folder. */
-const SUBMODULE = /^:\d+ 160000 /
+/** A submodule only gets a folder, and one that goes leaves it. */
+const SUBMODULE = /^:(\d+ )?160000 /
 const readRaw = (said: string): ReadonlyArray<Written> => {
   const fields = said.split('\0')
   return fields.flatMap((path, index) => {
@@ -91,9 +92,15 @@ const findLost = Effect.fnUntraced(function* (root: string, written: ReadonlyArr
 
 /** What going from the last commit to `to` would replace, of all files or of those that git ignores. */
 export const lostTo = Effect.fnUntraced(function* (root: string, to: string) {
-  const args = ['diff-tree', '-r', '--diff-filter=A', ...RAW, yield* treeHere(root), to]
-  const said = yield* git(args, { cwd: root })
-  return yield* findLost(root, readRaw(said))
+  const here = yield* treeHere(root)
+  const differing = (filter: 'A' | 'D') =>
+    Effect.map(git(['diff-tree', '-r', `--diff-filter=${filter}`, ...RAW, here, to], { cwd: root }), readRaw)
+  const gone = yield* differing('D')
+  // Git deletes a folder that is in place of a file, too.
+  const isFolder = yield* Effect.promise(() =>
+    Promise.all(gone.map(async ({ path }) => (await look(join(root, path)))?.isDirectory() === true)),
+  )
+  return yield* findLost(root, [...(yield* differing('A')), ...gone.filter((_, index) => isFolder[index])])
 })
 
 const MAX_NAMED = 3
