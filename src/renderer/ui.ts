@@ -61,6 +61,8 @@ export interface Target {
   readonly itemId: ItemId
   /** On the way to another one: what is folded in it stays that way. */
   readonly passing?: true
+  /** What the user searched for when this was found. */
+  readonly query?: string
 }
 /** The item that the open thread has yet to scroll to. */
 export const targetAtom = Atom.make<Target | null>(null).pipe(Atom.keepAlive)

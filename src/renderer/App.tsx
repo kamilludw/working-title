@@ -470,8 +470,8 @@ export const App = () => {
       {helping && <Shortcuts onChange={() => setSettings('shortcuts')} onClose={() => setHelping(false)} />}
       {searching && (
         <ChatSearch
-          onOpen={(threadId, itemId) => {
-            setTarget(itemId && { threadId, itemId })
+          onOpen={(threadId, itemId, query) => {
+            setTarget(itemId && { threadId, itemId, query })
             setCompared(null)
             openThread(threadId)
           }}

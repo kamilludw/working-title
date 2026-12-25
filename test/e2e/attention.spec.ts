@@ -463,6 +463,43 @@ test('filter many chats, and search in all of them', async ({ hearthside }) => {
   await expect(search).toBeHidden()
 })
 
+test('open what a search found at its words, and go on from there', async ({ hearthside }) => {
+  const { page } = hearthside
+  const lines = 'line\n\n'.repeat(100)
+  await hearthside.send(`Birds\n\n${lines}here an ostrich\n\n${lines}and an \u00f3strich`)
+  await expect(hearthside.transcript()).toContainText('Echo: Birds')
+  for (let nth = 0; nth < 2; nth++) {
+    await hearthside.send(`message ${nth}\n\n${lines}`)
+    await expect(hearthside.transcript()).toContainText(`Echo: message ${nth}`)
+    await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+  }
+  await page.keyboard.press('Meta+Shift+k')
+  await page.keyboard.type('here line ostrich')
+  const found = page.getByRole('dialog', { name: 'Search all chats' }).getByRole('option')
+  await expect(found).toHaveCount(1)
+  await expect(found.locator('mark', { hasText: 'ostrich' })).toBeVisible()
+  await page.keyboard.press('Enter')
+  const reply = hearthside.transcript().locator('[data-item]').filter({ hasText: 'Echo: Birds' })
+  const marked = () => page.evaluate(() => [...(CSS.highlights.get('find-now') ?? [])].map(String))
+  await expect(reply.getByText('here an ostrich')).toBeInViewport()
+  expect(await marked()).toEqual(['ostrich'])
+  await expect(page.getByRole('search')).toBeHidden()
+  await expect.poll(marked).toEqual([])
+  await expect(reply.getByText('here an ostrich')).toBeInViewport()
+
+  await page.keyboard.press('Meta+f')
+  const find = page.getByRole('textbox', { name: 'Find in chat' })
+  await expect(find).toHaveValue('ostrich')
+  await expect(page.getByRole('search')).toContainText('3 of 4')
+  expect(await marked()).toEqual(['ostrich'])
+  await find.press('Shift+Enter')
+  await expect(page.getByRole('search')).toContainText('4 of 4')
+  expect(await marked()).toEqual(['\u00f3strich'])
+  await find.press('Escape')
+  await page.keyboard.press('Meta+f')
+  await expect(find).toHaveValue('')
+})
+
 test('the shortcut for the next chat that waits lands on what it asks', async ({ hearthside }) => {
   const { page } = hearthside
   const message = page.getByLabel('Message', { exact: true })

@@ -15,7 +15,7 @@ import {
 import type { Item, ItemId, ThreadId } from '../shared/domain.ts'
 import { useAppCommands } from './commands.ts'
 import { FindBar } from './FindBar.tsx'
-import { finderFor, rangesIn } from './finding.ts'
+import { finderFor, rangesIn, termFor } from './finding.ts'
 import { Icon } from './Icon.tsx'
 import { RowView, StayContext } from './ItemView.tsx'
 import { ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
@@ -104,6 +104,8 @@ const LazyRow = (props: {
 }
 
 const NOTHING = finderFor('')
+/** How long what was gone to is marked. */
+const FLASH = 2_000
 const isElsewhere = () => document.activeElement?.closest('.cm-editor, [data-screen]') != null
 
 export interface TranscriptControls {
@@ -215,6 +217,7 @@ export const Transcript = ({
 
   /** What the user looks for. Null while they don't. */
   const [query, setQuery] = useState<string | null>(null)
+  const isFinding = query !== null
   /** Which match is in sight. Those that arrive meanwhile come after it. */
   const [at, setAt] = useState(0)
   /** Changes when the user asks for the field again. */
@@ -239,7 +242,8 @@ export const Transcript = ({
       title: 'Find in chat',
       when: () => !isElsewhere(),
       run: () => {
-        setQuery((query) => query ?? '')
+        // What a search in all chats led here for, if it did.
+        setQuery((query) => query ?? finder.query)
         setAsked(Date.now())
       },
     },
@@ -252,7 +256,17 @@ export const Transcript = ({
   const [target, setTarget] = useAtom(targetAtom)
   const [shown, setShown] = useState<Target | null>(null)
   const rowOfShown = useMemo(() => rowOf(shown?.itemId), [rows, shown])
-  if (target?.threadId === threadId && target !== shown && rowOf(target.itemId) >= 0) setShown(target)
+  if (target?.threadId === threadId && target !== shown && rowOf(target.itemId) >= 0) {
+    setShown(target)
+    if (target.query !== undefined) {
+      const index = items.findIndex(({ id }) => id === target.itemId)
+      const item = items[index]
+      const next = finderFor((item && termFor(item, target.query)) ?? '')
+      setQuery(null)
+      setFinder(next)
+      setAt(next.lookIn(items.slice(0, index)).count)
+    }
+  }
   const place = (scroller: Element, log: Element) => {
     const { current: last } = stepped
     // Rows get their real height just after they are gone to, which moves what is in sight.
@@ -291,7 +305,7 @@ export const Transcript = ({
         { outline: '2px solid var(--accent)', outlineOffset },
         { outline: '2px solid transparent', outlineOffset },
       ],
-      2_000,
+      FLASH,
     )
     setTarget(null)
   }, [target, shown])
@@ -311,15 +325,21 @@ export const Transcript = ({
     // Text that streams in, or code that gets its colours, leaves the marks behind.
     const observer = new MutationObserver(mark)
     observer.observe(element, { childList: true, characterData: true, subtree: true })
-    return () => {
+    const unmark = () => {
       observer.disconnect()
       CSS.highlights.clear()
     }
-  }, [match?.item, match?.nth, finder])
+    // Without the bar, for as long as the outline.
+    const timer = isFinding ? undefined : setTimeout(unmark, FLASH)
+    return () => {
+      clearTimeout(timer)
+      unmark()
+    }
+  }, [match?.item, match?.nth, finder, isFinding])
 
   return (
     <div className="@container relative flex min-h-0 flex-1 flex-col">
-      {query !== null && (
+      {isFinding && (
         <FindBar
           key={asked}
           label="Find in chat"

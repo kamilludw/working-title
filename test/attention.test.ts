@@ -948,6 +948,9 @@ describe('search', () => {
     const text = `${'before '.repeat(20)}the Needle here${' after'.repeat(50)}`
     assert.match(snippetOf(text, ['needle']), /^…before before the Needle here after/)
     assert.strictEqual(snippetOf(`${'x'.repeat(100)}needle`, ['needle']), '…needle')
+    const far = ' and so on'.repeat(40)
+    assert.include(snippetOf(`the start${far} an ostrich${far}`, ['the', 'ostrich']), 'an ostrich')
+    assert.include(snippetOf(`an ostrich${far} the ostrich${far}`, ['the', 'ostrich']), 'the ostrich')
   })
 })
 

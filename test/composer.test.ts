@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { diffLines } from '../src/renderer/diffLines.ts'
-import { finderFor } from '../src/renderer/finding.ts'
+import { finderFor, termFor } from '../src/renderer/finding.ts'
 import { filesMatching, mentionAt, mentionFile, putFiles } from '../src/renderer/mentions.ts'
 import { ownMessage, summaryOf, toRows } from '../src/renderer/rows.ts'
 import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
@@ -143,6 +143,14 @@ describe('finding', () => {
   it('counts what a message of the user’s shows, not how its code is marked', () => {
     const items = [item('a', { _tag: 'UserMessage', text: 'see tests\n```ts\ntsc()\n```' })]
     expect(finderFor('ts').lookIn(items).count).toBe(2)
+  })
+  it('goes on with what a search in all chats found', () => {
+    const said = says('a', 'The **big** ostrich ate a caf\u00e9')
+    expect(termFor(said, 'big ostrich')).toBe('big ostrich')
+    expect(termFor(said, '"big ostrich"')).toBe('big ostrich')
+    expect(termFor(said, 'the ostrich kangaroos')).toBe('ostrich')
+    expect(finderFor(termFor(said, 'the cafe') ?? '').lookIn([said]).count).toBe(1)
+    expect(termFor(said, 'basket *')).toBeNull()
   })
   it('only looks again in what has changed', () => {
     let reads = 0

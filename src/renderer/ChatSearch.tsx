@@ -36,7 +36,7 @@ const Marked = ({ query, text }: { readonly query: string; readonly text: string
 
 /** Finds chats by their messages, answers, commands and changed files, their title and project. */
 export const ChatSearch = (props: {
-  readonly onOpen: (thread: ThreadId, item: ItemId | null) => void
+  readonly onOpen: (thread: ThreadId, item: ItemId | null, query: string) => void
   readonly onClose: () => void
 }) => {
   const workspace = useAtomValue(workspaceAtom)
@@ -76,7 +76,7 @@ export const ChatSearch = (props: {
             icon: <ProviderIcon provider={thread.provider} />,
             below: snippet && <Marked query={query} text={snippet} />,
             aside: [more > 0 && `+${more}`, at !== null && when(at)].filter(Boolean).join(' · '),
-            run: () => props.onOpen(threadId, itemId),
+            run: () => props.onOpen(threadId, itemId, query),
           }
         })
       }

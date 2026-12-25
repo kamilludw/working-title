@@ -1,9 +1,10 @@
 import type { Item, ItemId } from '../shared/domain.ts'
+import { fold, wordsIn } from '../shared/search.ts'
 import { partsOf } from './ownText.ts'
 
 /** What Markdown writes differently from how it looks. Without it, the same text is found in both. */
 const LEFT_OUT = /[\s*_`~#]/
-const lettersOf = (text: string) => text.toLowerCase().replace(/[\s*_`~#]+/g, '')
+const lettersOf = (text: string) => fold(text).replace(/[\s*_`~#]+/g, '')
 
 const textOf = ({ content }: Item): string => {
   switch (content._tag) {
@@ -58,6 +59,13 @@ export interface Finder {
     readonly matchAt: (index: number) => Match | null
   }
 }
+/** What to look for in an item that a search in all chats found: all that was typed, or else the longest word it has. */
+export const termFor = (item: Item, query: string): string | null => {
+  const words = wordsIn(query).toSorted((a, b) => b.length - a.length)
+  const isThere = (term: string) => lettersOf(term) !== '' && searchable(item).includes(lettersOf(term))
+  return [query, ...words].find(isThere) ?? null
+}
+
 /** Only counts: one letter can be in a long chat millions of times. Looks in an item once, as a chat changes often. */
 export const finderFor = (query: string): Finder => {
   const wanted = lettersOf(query)
@@ -100,8 +108,10 @@ export const rangesIn = (element: Element, query: string): ReadonlyArray<Range> 
     for (let at = 0; at < node.data.length; at++) {
       const letter = node.data.charAt(at)
       if (LEFT_OUT.test(letter)) continue
-      // Some letters are two in lower case, and then no longer one place each.
-      text += letter.toLowerCase().charAt(0)
+      // Some letters are two in lower case, and then no longer one place each. An accent of its own is none.
+      const plain = (letter < '\u0080' ? letter.toLowerCase() : fold(letter)).charAt(0)
+      if (plain === '') continue
+      text += plain
       places.push([node, at])
     }
   }

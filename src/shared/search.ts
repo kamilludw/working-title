@@ -37,33 +37,54 @@ export interface Place {
   readonly start: number
   readonly end: number
 }
-/** Where the words are in a text on one line, in its order. Of those that overlap, only the first. */
-export const placesOf = (line: string, words: ReadonlyArray<string>): ReadonlyArray<Place> => {
+/** Everywhere that one of the words is in a text on one line, in its order. */
+const matchesIn = (line: string, words: ReadonlyArray<string>): ReadonlyArray<Place & { readonly word: string }> => {
   const { letters, placeOf } = folded(line)
-  const places = words.flatMap((word) => {
-    const wanted = fold(word).replace(/\s+/g, ' ')
-    const found: Array<Place> = []
-    for (let at = letters.indexOf(wanted); at >= 0; at = letters.indexOf(wanted, at + wanted.length))
-      found.push({ start: placeOf(at), end: placeOf(at + wanted.length) })
-    return found
-  })
-  let end = 0
-  return places
-    .sort((a, b) => a.start - b.start || b.end - a.end)
-    .filter((place) => {
-      const isFree = place.start >= end
-      if (isFree) end = place.end
-      return isFree
+  return words
+    .flatMap((word) => {
+      const wanted = fold(word).replace(/\s+/g, ' ')
+      const found: Array<Place & { readonly word: string }> = []
+      for (let at = letters.indexOf(wanted); at >= 0; at = letters.indexOf(wanted, at + wanted.length))
+        found.push({ start: placeOf(at), end: placeOf(at + wanted.length), word })
+      return found
     })
+    .sort((a, b) => a.start - b.start || b.end - a.end)
+}
+/** Where to mark the words. Of those that overlap, only the first. */
+export const placesOf = (line: string, words: ReadonlyArray<string>): ReadonlyArray<Place> => {
+  let end = 0
+  return matchesIn(line, words).filter((place) => {
+    const isFree = place.start >= end
+    if (isFree) end = place.end
+    return isFree
+  })
 }
 
 const LENGTH = 160
 const BEFORE = 24
 
-/** One line of `text` with the first of the words in it, close enough to the start to be seen. */
+/** Where most of the words are close together. With as many, where the longest is: that one says the most. */
+const bestStart = (line: string, words: ReadonlyArray<string>) => {
+  const matches = matchesIn(line, words)
+  let best = { start: 0, count: 0, longest: 0 }
+  for (const [nth, { start }] of matches.entries()) {
+    const near = new Set<string>()
+    for (let at = nth; at < matches.length; at++) {
+      const match = matches[at]
+      if (!match || match.start >= start + LENGTH - BEFORE) break
+      if (match.end <= start + LENGTH - BEFORE) near.add(match.word)
+    }
+    const longest = Math.max(0, ...[...near].map((word) => word.length))
+    if (near.size > best.count || (near.size === best.count && longest > best.longest))
+      best = { start, count: near.size, longest }
+  }
+  return best.start
+}
+
+/** One line of `text` with the words in it, close enough to the start to be seen. */
 export const snippetOf = (text: string, words: ReadonlyArray<string>) => {
   const line = text.replace(/\s+/g, ' ').trim()
-  const first = placesOf(line, words)[0]?.start ?? 0
+  const first = bestStart(line, words)
   if (first <= BEFORE) return line.slice(0, LENGTH)
   const [wordStart, latest] = [line.indexOf(' ', first - BEFORE) + 1, first]
   // Not in the middle of a word, unless that is a long one.
