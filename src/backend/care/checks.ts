@@ -214,6 +214,9 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
           // Its folder goes, and with it what there was to check. A quit doesn't get here.
           Cause.hasInterruptsOnly(cause) ? owe(finished.threadId, null) : Effect.logWarning('no check', cause),
         ),
+        // Whatever came of it. Not when it gives way to the next one, nor at a quit.
+        Effect.exit,
+        Effect.andThen(threads.settle(finished.threadId)),
         threads.underway,
       ),
     )
@@ -236,6 +239,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     Stream.runForEach((finished) => (finished.isDone ? Effect.asVoid(start(finished)) : oweLater(finished))),
     Effect.forkScoped({ startImmediately: true }),
   )
+  // Once somebody listens. While its agent gets what fails, only the check can tell that a thread is done.
+  yield* threads.decideBy(
+    ({ id, projectId }) => store.of(id).fixingSince !== null && store.commandOf(projectId) !== null,
+  )
 
   /** What was still due when the app quit. Not in the middle of a turn that has yet to go on: then it runs after that. */
   const goOn = Effect.fnUntraced(function* ({ since, threadId }: Work) {
@@ -245,7 +252,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     // It may come back, say with a disk.
     if (Option.isNone(yield* Effect.option(threads.folderOf({ projectId, threadId })))) return
     const begun = (yield* itemsOf(threadId)).findLast(({ content }) => /^(UserMessage|Check)$/.test(content._tag))
-    if ((yield* Clock.currentTimeMillis) - (begun?.at ?? 0) <= LATE) return yield* start({ threadId, since })
+    if ((yield* Clock.currentTimeMillis) - (begun?.at ?? 0) <= LATE) {
+      if (store.of(threadId).fixingSince !== null) yield* threads.unsettle(threadId)
+      return yield* start({ threadId, since })
+    }
     yield* owe(threadId, null)
     yield* threads.tell(threadId, LONG_AGO)
   })
@@ -255,7 +265,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   return {
     itemsOf,
     isChecking: (id: ThreadId) => FiberMap.hasUnsafe(running, id),
-    stop: (id: ThreadId) => Effect.andThen(FiberMap.remove(running, id), owe(id, null)),
+    stop: (id: ThreadId) =>
+      Effect.andThen(FiberMap.remove(running, id), owe(id, null)).pipe(Effect.ensuring(threads.settle(id))),
     fix,
   }
 })

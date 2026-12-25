@@ -1,4 +1,4 @@
-import type { Thread, ThreadId } from '../../shared/domain.ts'
+import { isChecking, type Thread, type ThreadId } from '../../shared/domain.ts'
 import { continuesAt, stoppedBy } from '../../shared/limits.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 import { BUSY, limitText, OFFLINE, progressOf, signedOutText } from '../amounts.ts'
@@ -17,6 +17,7 @@ export interface Group {
 /** What a chat's row says, and whether something went wrong. Why it got no further says more than its last step. */
 export const lineOf = ({ activity, thread: { provider, state } }: Chat, now: number) => {
   const { failed = false, line = '' } = activity ?? {}
+  if (isChecking(state)) return { line: 'Checking…', failed: false }
   if (state._tag === 'Running' && state.retry) return { line: progressOf(provider, state), failed }
   if (state._tag !== 'Failed' || state.obstacle?._tag === 'CutOff') return { line, failed }
   const { obstacle, reason } = state
@@ -43,7 +44,7 @@ export const groupsOf = (
       const activity = activities.get(id)
       const chat = { thread, activity }
       if (state._tag === 'AwaitingApproval') return { ...chat, name: 'Needs you', since: state.since }
-      if (state._tag === 'Starting' || state._tag === 'Running' || making.has(id))
+      if (state._tag === 'Starting' || state._tag === 'Running' || isChecking(state) || making.has(id))
         return { ...chat, name: 'Working', since: activity?.startedAt ?? null }
       // Also once it was looked at, or it would seem to be finished.
       if (stoppedBy(thread)) return { ...chat, name: 'Stopped', since: unread ?? activity?.at ?? null }

@@ -8,6 +8,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
+import * as Announcements from '../src/backend/Announcements.ts'
 import { afterFailure } from '../src/backend/care/fixing.ts'
 import { careHandlers } from '../src/backend/care/handlers.ts'
 import { MESSAGES, messageAbout, nextStep, sentTo } from '../src/backend/care/looking.ts'
@@ -17,6 +18,7 @@ import { type RawPullRequest, toPullRequest } from '../src/backend/github/querie
 import { Images } from '../src/backend/Images.ts'
 import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
+import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
@@ -30,6 +32,7 @@ import {
   type ThreadEvent,
   type ThreadId,
 } from '../src/shared/domain.ts'
+import type { ToMain } from '../src/shared/host.ts'
 import type { Check, PullRequest } from '../src/shared/pullRequest.ts'
 import type { Care } from '../src/shared/rpc/care.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
@@ -344,9 +347,13 @@ const setup = Effect.gen(function* () {
 
   const launch = Effect.gen(function* () {
     const scope = yield* Scope.make()
+    const said: Array<ToMain> = []
+    const main = { postMessage: (message: ToMain) => said.push(message), on: () => {}, off: () => {} }
     const context = yield* Layer.buildWithScope(
       Layer.fresh(
-        Threads.layer.pipe(
+        Announcements.layer(main).pipe(
+          Layer.provideMerge(Threads.layer),
+          Layer.provideMerge(Preferences.layer),
           Layer.provide(Accounts.layer(join(dir, 'accounts'))),
           Layer.provide(fakeDriver.layer),
           Layer.provide(
@@ -394,8 +401,10 @@ const setup = Effect.gen(function* () {
       )
     const state = Effect.map(Stream.runHead(care.WatchCare()), (first): Care => Option.getOrThrow(first))
     const lastly = (id: ThreadId, text: string) => until(story(id), (all) => all.at(-1)?.includes(text) === true)
+    /** What macOS was asked to show. */
+    const told = () => said.flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
     return {
-      ...{ threads, care, ports, projectId, itemsOf, story, until, state, lastly },
+      ...{ threads, care, ports, projectId, itemsOf, story, until, state, lastly, told },
       newThread: Effect.map(threads.createThread(projectId), ({ id }) => id),
       idle: (id: ThreadId) => until(threads.findThread(id), (thread) => thread.state._tag === 'Idle'),
       quit: Scope.close(scope, Exit.void),
@@ -575,6 +584,155 @@ describe('checks after a turn', () => {
         writeFileSync(join(folder, '.gitignore'), 'fixes.txt\n')
         yield* threads.sendTurn(id, 'write d.txt')
         yield* lastly(id, 'the agent changed nothing')
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'are told of once while they are fixed, however that ends',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, launch } = yield* setup
+        const { care, idle, lastly, newThread, projectId, quit, story, threads, told, until } = yield* launch
+        const lines = 'wc -l < fixes.txt'
+        const passing = `touch fixes.txt; ${lines}; test $(${lines}) -ge 2`
+        /** What is told from now on, once there is something and nothing more comes. */
+        const news = Effect.fnUntraced(function* (from: number) {
+          yield* until(Effect.sync(told), (all) => all.length > from)
+          yield* Effect.promise(() => setTimeout(500))
+          return told().slice(from)
+        })
+        const begin = Effect.fnUntraced(function* (text: string, command: string | null) {
+          const from = told().length
+          yield* care.SetCheckCommand({ projectId, command: command ?? '' })
+          const id = yield* newThread
+          yield* care.SetFixing({ threadId: id, on: true })
+          yield* threads.sendTurn(id, text)
+          return { from, id }
+        })
+        const passed = yield* begin('write a.txt', passing)
+        assert.lengthOf(yield* news(passed.from), 1)
+        assert.strictEqual((yield* story(passed.id)).at(-1), 'check completed')
+        assert.isNumber((yield* threads.findThread(passed.id)).unread)
+
+        const gaveUp = yield* begin('write b.txt', 'echo no; exit 1')
+        assert.deepStrictEqual(yield* news(gaveUp.from), ['Stopped fixing: the check says the same as before.'])
+        const unchanged = yield* begin('say Nothing to do.', passing)
+        assert.deepStrictEqual(yield* news(unchanged.from), ['Nothing to do.'])
+        const without = yield* begin('say No command.', null)
+        assert.deepStrictEqual(yield* news(without.from), ['No command.'])
+
+        const go = join(folder, '..', 'go')
+        const held = `echo begun; ${waitFor(go)}`
+        const stopped = yield* begin('write c.txt', held)
+        yield* lastly(stopped.id, 'check running')
+        yield* Effect.promise(() => setTimeout(300))
+        assert.lengthOf(told(), stopped.from)
+        assert.isNull((yield* threads.findThread(stopped.id)).unread)
+        yield* care.StopCheck({ threadId: stopped.id })
+        assert.lengthOf(yield* news(stopped.from), 1)
+
+        // The question comes at once, and only the end after it waits for the check.
+        const asked = yield* begin('write d.txt', held)
+        yield* lastly(asked.id, 'check running')
+        yield* threads.sendTurn(asked.id, 'approve this')
+        assert.lengthOf(yield* news(asked.from), 1)
+        const { state } = yield* threads.findThread(asked.id)
+        assert(state._tag === 'AwaitingApproval')
+        yield* threads.respond(asked.id, state.approvalId, 'accept')
+        yield* idle(asked.id)
+        yield* lastly(asked.id, 'check running')
+        assert.lengthOf(told(), asked.from + 1)
+        writeFileSync(go, '')
+        assert.deepStrictEqual(yield* news(asked.from + 1), ['You chose accept'])
+
+        // What the user stops or a crash ends has no check.
+        const crashed = yield* begin('crash', held)
+        assert.deepStrictEqual(yield* news(crashed.from), ['The fake agent crashed.'])
+
+        // Put away and taken out again it isn't stuck.
+        rmSync(go)
+        const archived = yield* begin('write e.txt', held)
+        yield* lastly(archived.id, 'check running')
+        yield* threads.archive(archived.id, true)
+        yield* until(threads.findThread(archived.id), ({ state }) => state._tag === 'Idle' && !state.checking)
+        yield* threads.archive(archived.id, false)
+
+        // Its worktree goes, and the check with it.
+        const path = join(folder, '..', 'three')
+        git('worktree', 'add', '-qb', 'three', path)
+        const from = told().length
+        const { id } = yield* threads.createThread(projectId, { worktree: { path, base: 'basket' } })
+        yield* care.SetFixing({ threadId: id, on: true })
+        yield* threads.sendTurn(id, 'write f.txt')
+        yield* lastly(id, 'check running')
+        yield* threads.vacate(path, Effect.void)
+        assert.lengthOf(yield* news(from), 1)
+
+        // The agent removed its own folder, so nothing can be checked.
+        yield* threads.sendTurn(id, 'wait')
+        yield* until(threads.findThread(id), ({ state }) => state._tag === 'Running')
+        rmSync(path, { recursive: true })
+        yield* threads.queueMessage(id, { text: 'gone', images: [] }, 'now')
+        assert.deepStrictEqual(yield* news(from + 1), ['Echo: gone'])
+
+        // A stranger's code isn't checked.
+        const strange = join(folder, '..', 'four')
+        git('worktree', 'add', '-qb', 'four', strange)
+        yield* Effect.promise(() => markAsFork(strange))
+        const fork = yield* threads.createThread(projectId, { worktree: { path: strange, base: 'basket' } })
+        yield* care.SetFixing({ threadId: fork.id, on: true })
+        const before = told().length
+        yield* threads.sendTurn(fork.id, 'write g.txt')
+        assert.lengthOf(yield* news(before), 1)
+        assert.notInclude(yield* story(fork.id), 'check running')
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'tell after a restart what a quit kept them from',
+    () =>
+      Effect.gen(function* () {
+        const { folder, launch } = yield* setup
+        const go = join(folder, '..', 'go')
+        const first = yield* launch
+        yield* first.care.SetCheckCommand({ projectId: first.projectId, command: waitFor(go) })
+        const id = yield* first.newThread
+        yield* first.care.SetFixing({ threadId: id, on: true })
+        yield* first.threads.sendTurn(id, 'write a.txt')
+        yield* first.lastly(id, 'check running')
+        yield* first.quit
+        assert.deepStrictEqual(first.told(), [])
+        const next = yield* launch
+        yield* next.lastly(id, 'check running')
+        assert.deepStrictEqual(next.told(), [])
+        writeFileSync(go, '')
+        yield* next.lastly(id, 'check completed')
+        yield* next.until(Effect.sync(next.told), (all) => all.length > 0)
+        assert.deepStrictEqual(next.told(), ['Wrote it.'])
+        yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'don’t keep the news back without the switch',
+    () =>
+      Effect.gen(function* () {
+        const { folder, launch } = yield* setup
+        const { care, lastly, newThread, projectId, quit, threads, told, until } = yield* launch
+        const go = join(folder, '..', 'go')
+        yield* care.SetCheckCommand({ projectId, command: `${waitFor(go)}; exit 1` })
+        const id = yield* newThread
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* until(Effect.sync(told), (all) => all.length === 1)
+        yield* lastly(id, 'check running')
+        writeFileSync(go, '')
+        yield* until(Effect.sync(told), (all) => all.length === 2)
+        assert.match(told()[1] ?? '', /^Check failed/)
         yield* quit
       }),
     120_000,

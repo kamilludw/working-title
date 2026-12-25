@@ -1,5 +1,6 @@
 import {
   isActive,
+  isChecking,
   NEW_THREAD,
   type Project,
   type ProjectId,
@@ -42,7 +43,8 @@ export const isAsNew = (thread: Thread) =>
   !thread.settings.ultracode
 
 /** Whether the user can make it unread, to come back to it. One that works or asks something shows that. */
-export const canMarkUnread = ({ archived, state, unread }: Thread) => !archived && unread === null && !isActive(state)
+export const canMarkUnread = ({ archived, state, unread }: Thread) =>
+  !archived && unread === null && !isActive(state) && !isChecking(state)
 
 /** The other chats that work in the same folder. */
 export const sharing = (threads: ReadonlyArray<Thread>, id: ThreadId) => {

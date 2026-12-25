@@ -39,6 +39,7 @@ import {
   ItemId,
   type ItemStatus,
   isActive,
+  isChecking,
   isRefusal,
   type Message,
   NEW_REVIEW,
@@ -131,6 +132,8 @@ const respelled = (path: string) =>
  * a plan limit or being cut off is about the account.
  */
 const ELSEWHERE = { providerThreadId: null, context: null }
+/** For the window, while a check decides. */
+const UNSETTLED = { unread: null, state: { _tag: 'Idle', checking: true } } as const
 /** After this long without a turn an agent is stopped. It takes some 250 MB, and seconds to come back. */
 const IDLE = 30 * 60_000
 
@@ -363,6 +366,15 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<'accept' | 'decline' | Refusal | null, Rejected>
     /** For what the user should hear about in an idle thread, unless they look at it. */
     readonly markUnread: (id: ThreadId) => Effect.Effect<void, Rejected>
+    /**
+     * Which threads a check decides about: the end of a good turn of those is no news before `settle`. Whoever sets this
+     * settles each thread that `finished` tells of. Saved is that it is unread, in case the app doesn't get that far.
+     */
+    readonly decideBy: (isDecided: (thread: Pick<Thread, 'id' | 'projectId'>) => boolean) => Effect.Effect<void>
+    /** For a check that goes on after a restart. */
+    readonly unsettle: (id: ThreadId) => Effect.Effect<void, Rejected>
+    /** Now it is news, unless the thread goes on. */
+    readonly settle: (id: ThreadId) => Effect.Effect<void>
     /** Says something in an idle thread that the user should hear about wherever they are. */
     readonly tell: (id: ThreadId, text: string) => Effect.Effect<void, Rejected>
     /** Only while the thread is idle. `by` when it isn't the user who sends it. */
@@ -415,6 +427,7 @@ export class Threads extends Context.Service<
       /** Those that were last archived by a deletion. */
       const undoable = new Set<ThreadId>()
       const refilled = yield* PubSub.unbounded<ThreadId>()
+      let isDecided: (thread: Pick<Thread, 'id' | 'projectId'>) => boolean = () => false
       let lookedAt: ReadonlyArray<ThreadId> = []
       /** What `setUnread` gave threads as `unread`, since the user last went to another one. */
       const setByUser = new Map<ThreadId, number>()
@@ -831,11 +844,15 @@ export class Threads extends Context.Service<
         const isNews = !(stopped && Date.now() - startedAt < 5_000) && isMissed(thread)
         const unread = isNews ? Date.now() : thread.row.unread
         if (isNews) yield* saveRow(thread, { unread })
-        yield* patchThread(id, {
-          unread,
-          state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', ...failure },
-        })
-        yield* tellFinished(thread, workingSince, failure === null && !stopped && !(woken && halted.has(id)))
+        const isDone = failure === null && !stopped && !(woken && halted.has(id))
+        if (isDone && workingSince !== null && !thread.row.archived && isDecided(thread.row))
+          yield* patchThread(id, UNSETTLED)
+        else
+          yield* patchThread(id, {
+            unread,
+            state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', ...failure },
+          })
+        yield* tellFinished(thread, workingSince, isDone)
       })
 
       const refreshRunning = (thread: Live) => {
@@ -1197,7 +1214,9 @@ export class Threads extends Context.Service<
 
       const markUnread = Effect.fnUntraced(function* (id: ThreadId) {
         const thread = yield* open(id)
-        if (isMissed(thread)) yield* update(thread, { unread: Date.now() })
+        // The window hears of it once the check is done.
+        const change = isChecking(stateOf(id)) ? saveRow : update
+        if (isMissed(thread)) yield* change(thread, { unread: Date.now() })
       })
 
       /** Keeps everything else from starting a turn, or says why there can't be one now. */
@@ -1857,6 +1876,21 @@ export class Threads extends Context.Service<
         appendText: (id, itemId, text) =>
           Effect.flatMap(open(id), (thread) => emit(thread, { _tag: 'ItemDelta', itemId, text })),
         markUnread,
+        decideBy: (is) =>
+          Effect.sync(() => {
+            isDecided = is
+          }),
+        unsettle: Effect.fn('Threads.unsettle')(function* (id) {
+          yield* open(id)
+          yield* patchThread(id, UNSETTLED)
+        }),
+        settle: Effect.fn('Threads.settle')(function* (id) {
+          const thread = live.get(id)
+          if (!thread || !isChecking(stateOf(id))) return
+          const unread = isMissed(thread) ? Date.now() : isSetUnread(thread.row) ? thread.row.unread : null
+          yield* patchThread(id, { unread, state: { _tag: 'Idle' } })
+          yield* Effect.ignoreCause(saveRow(thread, { unread }), { log: 'Error' })
+        }),
         tell: Effect.fn('Threads.tell')(function* (id, text) {
           yield* addItem(yield* open(id), { _tag: 'Notice', text, news: true })
           yield* markUnread(id)

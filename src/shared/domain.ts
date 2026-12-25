@@ -191,7 +191,8 @@ export const Retry = Schema.Union([
 export type Retry = typeof Retry.Type
 
 export const ThreadState = Schema.Union([
-  Schema.TaggedStruct('Idle', {}),
+  /** `checking`: a check decides whether the agent goes on, so it isn't known yet whether this is the end. */
+  Schema.TaggedStruct('Idle', { checking: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.TaggedStruct('Starting', {}),
   Schema.TaggedStruct('Running', { retry: Schema.optionalKey(Retry) }),
   /** `since`, in milliseconds, is when it first had a question. `approvalId` is the oldest one still open. */
@@ -201,6 +202,7 @@ export const ThreadState = Schema.Union([
 export type ThreadState = typeof ThreadState.Type
 
 export const isActive = (state: ThreadState) => state._tag !== 'Idle' && state._tag !== 'Failed'
+export const isChecking = (state: ThreadState) => state._tag === 'Idle' && state.checking === true
 
 /** A folder with its own checkout of the project's repo, next to the project's. */
 export const Worktree = Schema.Struct({

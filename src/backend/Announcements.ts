@@ -1,5 +1,5 @@
 import { Effect, Layer, Option, Stream } from 'effect'
-import { isActive, type Thread, type ThreadId, type Workspace } from '../shared/domain.ts'
+import { isActive, isChecking, type Thread, type ThreadId, type Workspace } from '../shared/domain.ts'
 import type { Answer, BusyChat, ToMain } from '../shared/host.ts'
 import { checkIn, type Transcript } from '../shared/transcript.ts'
 import { Preferences } from './Preferences.ts'
@@ -29,11 +29,16 @@ export const checkFailed = (command: string) => `Check failed: ${command}`
 
 const cut = (text: string) => (text.length <= LONGEST ? text : `${text.slice(0, LONGEST)}…`)
 
-/** What there is to tell about a thread. The same key means the same news. Null when there is nothing. */
+/**
+ * What there is to tell about a thread: the first of these that holds. The same key means the same news. Null when there
+ * is nothing.
+ */
 const newsIn = ({ archived, state, unread }: Thread) => {
   if (archived) return null
   if (state._tag === 'AwaitingApproval') return `question ${state.approvalId}`
-  return unread === null ? null : `finished ${unread}`
+  // Whether it is finished is for the check to say.
+  if (isChecking(state) || unread === null) return null
+  return `finished ${unread}`
 }
 
 export const busyChats = (threads: ReadonlyArray<Thread>): ReadonlyArray<BusyChat> => {
@@ -44,7 +49,7 @@ export const busyChats = (threads: ReadonlyArray<Thread>): ReadonlyArray<BusyCha
   return [
     ...waiting.sort((a, b) => a.since - b.since).map(({ thread }) => chat(thread, true)),
     ...threads
-      .filter(({ state }) => state._tag === 'Starting' || state._tag === 'Running')
+      .filter(({ state }) => state._tag === 'Starting' || state._tag === 'Running' || isChecking(state))
       .map((thread) => chat(thread, false)),
   ]
 }

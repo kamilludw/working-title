@@ -2,6 +2,7 @@ import { useAtom, useAtomValue } from '@effect/atom-react'
 import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import {
   type Account,
+  isChecking,
   type Project,
   type ProjectId,
   SCRATCH,
@@ -34,6 +35,7 @@ const STATUS: Record<ThreadState['_tag'], Status | null> = {
   AwaitingApproval: { label: 'Needs you', className: 'bg-warn' },
   Failed: { label: 'Failed', className: 'bg-bad' },
 }
+const CHECKING: Status = { label: 'Checking', className: 'bg-accent' }
 const UNREAD: Status = { label: 'Unread', className: 'bg-text' }
 const UNSENT: Status = { label: 'Unsent message', className: 'border border-muted' }
 const LIMITED: Status = { label: 'Plan limit reached', className: 'bg-muted' }
@@ -44,6 +46,7 @@ const CUT_OFF: Status = { label: 'Cut off', className: 'bg-muted' }
 const statusOf = ({ archived, queue: [next], state, unread }: Thread): Status | null => {
   if (!archived && next?.at !== undefined && next.at > Date.now())
     return { label: `Goes on at ${momentOf(next.at)}`, className: 'bg-muted' }
+  if (isChecking(state)) return CHECKING
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Limit') return LIMITED
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Busy') return BUSY
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Offline') return OFFLINE
