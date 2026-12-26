@@ -243,6 +243,8 @@ const LEAVING = 'leaving'
  */
 interface Turn {
   at: 'starting' | 'connected' | 'sent'
+  /** Done once the user stops it before the agent has the message, so that nobody waits for that agent. */
+  readonly calledOff: Deferred.Deferred<void>
 }
 
 /** Everything known about a thread that has been opened since launch. */
@@ -1187,7 +1189,7 @@ export class Threads extends Context.Service<
             if (thread.session) thread.session.inTurn = true
             // Not earlier: a conversation without a turn can't be resumed.
             yield* saveProviderThread(thread)
-            thread.turn ??= { at: 'sent' }
+            thread.turn ??= { at: 'sent', calledOff: yield* Deferred.make<void>() }
             // The agent's own, just before it gets the message.
             if (thread.turn.at !== 'sent') return
             yield* markReceived(thread)
@@ -1320,7 +1322,10 @@ export class Threads extends Context.Service<
         Effect.forkIn(scope),
       )
 
+      /** Null when the turn is called off first. */
       const connect = Effect.fnUntraced(function* (thread: Live, turn: Turn, isStrange: boolean) {
+        const orCalledOff = <A, E>(wait: Effect.Effect<A, E>) =>
+          Effect.raceFirst(wait, Effect.as(Deferred.await(turn.calledOff), null))
         const { grants } = SubscriptionRef.getUnsafe(workspace)
         const { projectId, permission, providerThreadId, providerThreadOf } = thread.row
         const cwd = yield* folderOf({ projectId, threadId: thread.row.id })
@@ -1341,7 +1346,8 @@ export class Threads extends Context.Service<
         yield* drop(thread, 'The agent had to start anew, which ended')
         // An old session could still write to the same conversation, or be on its way out of it.
         for (const { stopped, thread: owner } of [...sessions])
-          if (owner === thread.row.id) yield* Deferred.await(stopped)
+          if (owner === thread.row.id) yield* orCalledOff(Deferred.await(stopped))
+        if (yield* Deferred.isDone(turn.calledOff)) return null
         const account = yield* accounts.find(thread.row.account)
         const home = yield* accounts.home(account)
         const sessionScope = yield* Scope.fork(thread.scope)
@@ -1355,7 +1361,7 @@ export class Threads extends Context.Service<
             return Deferred.succeed(session.stopped, undefined)
           }),
         )
-        const api = yield* drivers[account.provider]
+        const starting = yield* drivers[account.provider]
           .start({
             cwd,
             isStrange,
@@ -1370,7 +1376,15 @@ export class Threads extends Context.Service<
           .pipe(
             Scope.provide(sessionScope),
             Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
+            Effect.forkChild,
           )
+        const api = yield* orCalledOff(Fiber.join(starting))
+        if (api === null) {
+          // It may take seconds to go, or have got ready just now.
+          const end = Effect.andThen(Fiber.interrupt(starting), Scope.close(sessionScope, Exit.void))
+          yield* Effect.forkIn(end, scope)
+          return null
+        }
         thread.session = { api, scope: sessionScope, grants, port, isStrange, inTurn: false }
         turn.at = 'connected'
         /** Not after the user picked another agent. */
@@ -1510,6 +1524,12 @@ export class Threads extends Context.Service<
               )
             }),
           )
+          if (session === null) {
+            if (thread.turn !== turn) return
+            // Also when another message came since, which goes next: this one never went.
+            thread.stopped = true
+            return yield* endTurn(thread, null)
+          }
           const isFresh = session !== former
           const seen = isFresh ? asFilesAtFirst(now, now) : now
           // At once, as the agent may start over during this very turn.
@@ -1654,7 +1674,7 @@ export class Threads extends Context.Service<
         isAttended = by === undefined,
       ) {
         const { images, text, upTo } = message
-        const turn: Turn = { at: 'starting' }
+        const turn: Turn = { at: 'starting', calledOff: yield* Deferred.make<void>() }
         thread.turn = turn
         thread.held = !isAttended && thread.row.queue.length > 0
         thread.stopRequested = thread.stopped = false
@@ -1702,6 +1722,8 @@ export class Threads extends Context.Service<
       const stopTurn = Effect.fnUntraced(function* (thread: Live) {
         if (stateOf(thread.row.id)._tag === 'Starting') {
           thread.stopRequested = true
+          // Stopped for another message, it still goes.
+          if (thread.turn && thread.steering.size === 0) yield* Deferred.succeed(thread.turn.calledOff, undefined)
           return
         }
         if (!thread.session) return

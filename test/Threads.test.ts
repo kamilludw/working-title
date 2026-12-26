@@ -97,7 +97,7 @@ const setup = Effect.gen(function* () {
   const leftRunning = { is: false }
   const conversation = { id: 'provider-1', closing: null as Duration.Duration | null }
   /** Whether the agent has lost its old conversations. */
-  const forgotten = { is: false }
+  const forgotten = { is: false, stuck: null as Deferred.Deferred<void> | null }
   /** Whether the agent can copy a conversation. */
   const copying = { fails: false }
   /** What more is installed for the agents. */
@@ -168,6 +168,7 @@ const setup = Effect.gen(function* () {
         })
         yield* Deferred.await(ready)
         if (resume !== null && forgotten.is) return yield* new ProviderError({ message: 'not found', isLost: true })
+        if (forgotten.stuck) yield* Deferred.await(forgotten.stuck)
         events = yield* Queue.make<ProviderEvent, ProviderError>()
         return {
           get providerThreadId() {
@@ -283,6 +284,12 @@ const signingIn = Effect.fnUntraced(function* (threads: Service, id: AccountId) 
   yield* Deferred.await(asked).pipe(soon)
   return fiber
 })
+/** Waits until that is the last thing the agent was asked or did. */
+const callIs = (calls: ReadonlyArray<string>, call: string) =>
+  Effect.suspend(() => (calls.at(-1) === call ? Effect.void : Effect.fail('not yet'))).pipe(
+    Effect.retry(Schedule.spaced('5 millis')),
+    soon,
+  )
 const snapshot = (threads: Service, id: ThreadId) =>
   threads.watch(id).pipe(
     Stream.take(1),
@@ -409,16 +416,114 @@ describe('Threads', () => {
     }),
   )
 
-  it.live('stops a turn that is still starting', () =>
+  /** What the chat shows of its messages, and what Stop left there. */
+  const shownIn = (threads: Service, id: ThreadId) =>
+    Effect.map(snapshot(threads, id), ({ items }) =>
+      items.flatMap(({ content, status }) => ('text' in content ? [`${content.text} ${status}`] : [])),
+    )
+
+  it.live('stops a turn at once whose agent never gets ready, and starts the next after that one is gone', () =>
+    Effect.gen(function* () {
+      const { calls, conversation, dir, launch, ready } = yield* setup
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      conversation.closing = Duration.seconds(1)
+      yield* threads.sendTurn(id, 'a')
+      yield* callIs(calls, 'start null')
+      yield* threads.interrupt(id)
+      yield* stateIs(threads, id, 'Idle')
+      // It didn't wait for the agent to go either.
+      assert.deepStrictEqual(calls, ['start null'])
+      assert.deepStrictEqual(yield* shownIn(threads, id), ['a interrupted', 'Stopped. completed'])
+
+      yield* threads.sendTurn(id, 'b')
+      yield* Deferred.succeed(ready, undefined)
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual(calls.slice(0, 3), ['start null', 'closed', 'start null'])
+      assert.lengthOf(calls, 4)
+      assert.match(calls[3] ?? '', /^turn .*b$/s)
+    }),
+  )
+
+  it.live('stops a turn at once that waits for the agent before it to go', () =>
+    Effect.gen(function* () {
+      const { calls, conversation, dir, launch, ready } = yield* setup
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      conversation.closing = Duration.seconds(1)
+      yield* threads.sendTurn(id, 'a')
+      yield* callIs(calls, 'start null')
+      yield* threads.interrupt(id)
+      yield* stateIs(threads, id, 'Idle')
+      yield* threads.sendTurn(id, 'b')
+      yield* threads.interrupt(id)
+      yield* stateIs(threads, id, 'Idle')
+      yield* Deferred.succeed(ready, undefined)
+      yield* callIs(calls, 'closed')
+      // No agent for the second one.
+      assert.deepStrictEqual(calls, ['start null', 'closed'])
+    }),
+  )
+
+  it.live('ends a turn once when its agent gets ready just as it is stopped', () =>
+    Effect.gen(function* () {
+      for (const isReadyFirst of [true, false]) {
+        const { calls, dir, launch, ready } = yield* setup
+        const { threads } = yield* launch
+        const id = yield* newThread(threads, dir)
+        yield* threads.sendTurn(id, 'a')
+        yield* callIs(calls, 'start null')
+        const both = [Deferred.succeed(ready, undefined), threads.interrupt(id)]
+        yield* Effect.all(isReadyFirst ? both : both.reverse())
+        yield* stateIs(threads, id, 'Idle')
+        yield* Effect.sleep('100 millis')
+        assert.notInclude(calls.join(), 'turn')
+        assert.deepStrictEqual(yield* shownIn(threads, id), ['a interrupted', 'Stopped. completed'])
+      }
+    }),
+  )
+
+  it.live('stops a turn at once that begins a new conversation because the old one is lost', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, forgotten, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.threads.sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(first.threads, id, 'Idle')
+      yield* first.quit
+      calls.length = 0
+      forgotten.is = true
+      forgotten.stuck = yield* Deferred.make<void>()
+      const { threads } = yield* launch
+      yield* threads.sendTurn(id, 'b')
+      yield* callIs(calls, 'start null')
+      yield* threads.interrupt(id)
+      yield* stateIs(threads, id, 'Idle')
+      yield* callIs(calls, 'closed')
+      assert.deepStrictEqual(calls, ['start provider-1', 'closed', 'start null', 'closed'])
+    }),
+  )
+
+  it.live('sends what can’t wait after a Stop, and says that the message before it never went', () =>
     Effect.gen(function* () {
       const { calls, dir, launch, ready } = yield* setup
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
       yield* threads.sendTurn(id, 'a')
+      yield* callIs(calls, 'start null')
       yield* threads.interrupt(id)
+      yield* threads.queueMessage(id, { text: 'b', images: [] }, 'now')
       yield* Deferred.succeed(ready, undefined)
-      yield* stateIs(threads, id, 'Idle')
-      assert.deepStrictEqual(calls, ['start null'])
+      yield* stateIs(threads, id, 'Running')
+      assert.include(yield* shownIn(threads, id), 'a interrupted')
+      assert.lengthOf(
+        calls.filter((call) => call.startsWith('turn')),
+        1,
+      )
     }),
   )
 
@@ -853,6 +958,7 @@ describe('Threads', () => {
       const first = yield* launch
       const id = yield* newThread(first.threads, dir)
       yield* first.threads.sendTurn(id, 'a')
+      yield* callIs(calls, 'start null')
       yield* first.threads.interrupt(id)
       yield* Deferred.succeed(ready, undefined)
       yield* stateIs(first.threads, id, 'Idle')
@@ -3350,15 +3456,16 @@ describe('Accounts', () => {
 
   it.live('hands a copied chat over to an agent that started without a copy, even if one could be made now', () =>
     Effect.gen(function* () {
-      const { app, copying, did, id, say } = yield* copied()
+      const { app, copying, did, id, say, taking } = yield* copied()
       copying.fails = true
+      taking.slow = yield* Deferred.make<void, ProviderError>()
+      yield* Deferred.fail(taking.slow, new ProviderError({ message: 'refused' }))
       yield* app.threads.sendTurn(id, 'first')
-      yield* app.threads.interrupt(id)
-      yield* stateIs(app.threads, id, 'Idle')
-      assert.deepStrictEqual(did().slice(1), ['start null'])
+      yield* stateIs(app.threads, id, 'Failed')
+      assert.deepStrictEqual(did()[1], 'start null')
       copying.fails = false
       yield* say('second')
-      assert.strictEqual(did().length, 3)
+      assert.strictEqual(did().length, 4)
       assert.match(did().at(-1) ?? '', /^turn <earlier_conversation>\n.*Codex: re: one\n.*User: first\n.*second$/s)
     }),
   )
