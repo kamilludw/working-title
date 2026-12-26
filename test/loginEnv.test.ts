@@ -96,6 +96,98 @@ describe('LoginEnv', () => {
       }).pipe(Effect.provide(layer(3_000)))
     }),
   )
+
+  describe('once a startup file has changed', () => {
+    const SOURCED = '[ -e "$HOME/.zshrc" ] && . "$HOME/.zshrc"; exec /bin/sh -c "$2"'
+    const change = (value: string, file = '.zshrc') => writeFileSync(join(dir, file), `export FROM_STARTUP=${value}\n`)
+    const tells = (value: string | undefined) =>
+      fromStartup.pipe(
+        Effect.filterOrFail((now) => now === value),
+        Effect.retry(Schedule.spaced('20 millis')),
+        soon,
+      )
+    const layer = Layer.fresh(LoginEnv.layerWith({ wait: 20_000, limit: 20_000, rest: 50 })).pipe(
+      Layer.provide(NodeServices.layer),
+    )
+
+    it.live('is asked again in the background, and only then', () =>
+      Effect.gen(function* () {
+        change('old')
+        const runs = shell(`[ -e "$0.slow" ] && until [ -e "$0.go" ]; do sleep 0.05; done; ${SOURCED}`)
+        yield* Effect.gen(function* () {
+          yield* tells('old')
+          for (let i = 0; i < 5; i++) yield* Effect.andThen(Effect.sleep('60 millis'), fromStartup)
+          assert.strictEqual(runs(), 1)
+
+          writeFileSync(join(dir, 'shell.slow'), '')
+          change('newer')
+          yield* fromStartup
+          yield* Effect.suspend(() => (runs() === 2 ? Effect.void : Effect.fail('not yet'))).pipe(
+            Effect.retry(Schedule.spaced('20 millis')),
+            soon,
+          )
+          assert.strictEqual(yield* fromStartup, 'old')
+          writeFileSync(join(dir, 'shell.go'), '')
+          yield* tells('newer')
+          rmSync(join(dir, '.zshrc'))
+          yield* tells(undefined)
+          assert.strictEqual(runs(), 3)
+        }).pipe(Effect.provide(layer))
+      }),
+    )
+
+    it.live('keeps the old answer when the file is broken, until it changes once more', () =>
+      Effect.gen(function* () {
+        change('old')
+        const runs = shell(
+          `[ -e "$HOME/.zshrc" ] && . "$HOME/.zshrc"; [ "$FROM_STARTUP" = broken ] && exit 1; ${SOURCED}`,
+        )
+        yield* Effect.gen(function* () {
+          yield* tells('old')
+          change('broken')
+          for (let i = 0; i < 10; i++) yield* Effect.andThen(Effect.sleep('60 millis'), fromStartup)
+          assert.strictEqual(yield* fromStartup, 'old')
+          assert.strictEqual(yield* yield* ShellAnswer, 'given')
+          assert.strictEqual(runs(), 2)
+          change('mended')
+          yield* tells('mended')
+        }).pipe(Effect.provide(layer))
+      }),
+    )
+
+    it.live('looks where the shell has them', () =>
+      Effect.gen(function* () {
+        mkdirSync(join(dir, 'zsh'))
+        change('old', 'zsh/.zshrc')
+        const runs = shell('export ZDOTDIR="$HOME/zsh"; . "$ZDOTDIR/.zshrc"; exec /bin/sh -c "$2"')
+        yield* Effect.gen(function* () {
+          yield* tells('old')
+          for (let i = 0; i < 5; i++) yield* Effect.andThen(Effect.sleep('60 millis'), fromStartup)
+          assert.strictEqual(runs(), 1)
+          change('newer', 'zsh/.zshrc')
+          yield* tells('newer')
+        }).pipe(Effect.provide(layer))
+      }),
+    )
+
+    it.live('is also what a folder gets', () =>
+      Effect.gen(function* () {
+        const shop = join(dir, 'shop')
+        mkdirSync(join(shop, '.git'), { recursive: true })
+        writeFileSync(join(shop, '.nvmrc'), '20')
+        change('old')
+        shell(SOURCED)
+        yield* Effect.gen(function* () {
+          const inShop = Effect.flatMap(FolderEnv, (folderEnv) => folderEnv(shop))
+          yield* tells('old')
+          assert.strictEqual((yield* inShop).FROM_STARTUP, 'old')
+          change('newer')
+          yield* tells('newer')
+          assert.strictEqual((yield* inShop).FROM_STARTUP, 'newer')
+        }).pipe(Effect.provide(layer))
+      }),
+    )
+  })
 })
 
 describe('the environment of a folder', () => {

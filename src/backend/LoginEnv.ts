@@ -52,14 +52,20 @@ export const FolderEnv = Context.Reference<(folder: string) => Effect.Effect<Env
 
 const ENVRC = '.envrc'
 const VERSIONS = ['.nvmrc', '.node-version', '.tool-versions', 'mise.toml', '.mise.toml', ENVRC]
+const changedAt = (path: string) =>
+  stat(path).then(
+    ({ mtimeMs }) => mtimeMs,
+    () => null,
+  )
+/** When the files that a login shell reads as it starts last changed. Not those that they read themselves. */
+const startupAt = async ({ HOME = '', ZDOTDIR = HOME }: Env) => {
+  const zsh = ['.zshenv', '.zprofile', '.zshrc', '.zlogin'].map((name) => join(ZDOTDIR, name))
+  const bash = ['.bash_profile', '.bash_login', '.profile', '.bashrc'].map((name) => join(HOME, name))
+  return (await Promise.all([...zsh, ...bash].map(changedAt))).join()
+}
 /** The files that choose versions or variables for a folder, up to the top of its repo, and when they changed. */
 const chosenIn = async (folder: string, home: string | undefined) => {
   const found: Array<{ readonly name: string; readonly stamp: string }> = []
-  const changedAt = (path: string) =>
-    stat(path).then(
-      ({ mtimeMs }) => mtimeMs,
-      () => null,
-    )
   for (let at = folder; at !== home && at !== dirname(at); at = dirname(at)) {
     for (const name of VERSIONS) {
       const time = await changedAt(join(at, name))
@@ -84,9 +90,20 @@ const parseExport = (json: string): EnvChange =>
  * seconds to get, so whoever needs it waits, and nobody else. Not for ever: on a busy Mac it may come later than `wait`,
  * and is then for whoever asks after that. A shell that fails, or takes longer than `limit`, is asked again when
  * somebody needs it, once per `limit` at most.
+ *
+ * After a change of its startup files it is asked again in the background. Until it answers, the old answer counts, and
+ * if it fails until the next change. They are looked at once per `rest` at most, when somebody needs the environment.
  */
 export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('hearthside/backend/LoginEnv') {
-  static readonly layerWith = ({ limit, wait }: { readonly limit: number; readonly wait: number }) =>
+  static readonly layerWith = ({
+    limit,
+    rest = 5_000,
+    wait,
+  }: {
+    readonly limit: number
+    readonly rest?: number
+    readonly wait: number
+  }) =>
     Layer.effectContext(
       Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -141,16 +158,28 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
             ),
           )
         let told: Env | null = null
+        /** `startupAt` for what was told, or for the last try since. */
+        let toldAt = ''
         let isAsking = false
         let hasFailed = false
         let askedAt = Number.NEGATIVE_INFINITY
         /** Nobody waits for more than the first answer, or every use of git would with a shell that hangs. */
         const waited = yield* Deferred.make<void>()
-        const read = askShell().pipe(
+        const read = Effect.gen(function* () {
+          const before = told ?? own
+          // First, or a change during the question would be missed.
+          const now = yield* Effect.promise(() => startupAt(before))
+          if (told && now === toldAt) return
+          toldAt = now
+          const env = { ...own, ...(yield* askShell()) }
+          if (env.ZDOTDIR !== before.ZDOTDIR) toldAt = yield* Effect.promise(() => startupAt(env))
+          // Their shells read the same files.
+          if (told) yield* Cache.invalidateAll(shells)
+          told = env
+        }).pipe(
           Effect.timeout(limit),
-          Effect.tap((env) => Effect.sync(() => (told = { ...own, ...env }))),
           Effect.catch((error) => {
-            hasFailed = true
+            hasFailed = told === null
             return Effect.logWarning('could not read the login shell environment', error)
           }),
           Effect.ensuring(
@@ -161,7 +190,7 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
           ),
         )
         const ask = Effect.suspend(() => {
-          if (told || isAsking || Date.now() - askedAt < limit) return Effect.void
+          if (isAsking || Date.now() - askedAt < (told ? rest : limit)) return Effect.void
           isAsking = true
           askedAt = Date.now()
           return Effect.forkIn(read, scope)
