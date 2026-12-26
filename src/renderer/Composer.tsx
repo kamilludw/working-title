@@ -30,7 +30,7 @@ import { reporting } from './call.ts'
 import { relativeTo } from './files/links.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { isUsable, readImage } from './imageFile.ts'
-import { isTooEarly, markedIn, withTemplates } from './matching.ts'
+import { isTooEarly, markedIn, typedIn, withTemplates } from './matching.ts'
 import { mentionAt, mentionFile, putFiles } from './mentions.ts'
 import { once } from './once.ts'
 import { Picture } from './Picture.tsx'
@@ -130,10 +130,10 @@ export const Composer = (props: {
     if (box.selectionStart === text.length) box.scrollTop = box.scrollHeight
   }, [text, input])
 
-  const query = closed ? null : (/^\/(\S*)$/.exec(text)?.[1] ?? null)
-  const mention = closed ? null : mentionAt(text, caret)
-  const { commands: skills, isLoading, note } = useCommands({ projectId, accountId: thread.account }, query)
   const own = templates.filter((template) => template.projectId === null || template.projectId === projectId)
+  const mention = closed ? null : mentionAt(text, caret)
+  const typed = closed ? null : typedIn(text, own)
+  const { commands: skills, isLoading, note, query } = useCommands({ projectId, accountId: thread.account }, typed)
   const commands = query === null ? [] : withTemplates(skills, own, query)
   const {
     files,

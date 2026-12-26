@@ -23,8 +23,20 @@ export interface Command {
   readonly detail: string
   readonly template: Template | null
 }
-/** What is typed after `/` ends at a space, so in a name they count as `-`. */
+/** The spaces of a template's name can be typed as they are, or as `-`. */
 const asTyped = (name: string) => name.trim().toLowerCase().replace(/\s+/g, '-')
+
+/** What is typed after `/`, null when that is no name any more. One with spaces has to begin a template's. */
+export const typedIn = (text: string, templates: ReadonlyArray<Template>) => {
+  const typed = /^\/(\S*|\S+ +\S.*)$/.exec(text)?.[1] ?? null
+  if (typed === null || !typed.includes(' ')) return typed
+  return templates.some(({ name }) => asTyped(name).startsWith(asTyped(typed))) ? typed : null
+}
+/** Whether a command is typed in full, and what follows is for that. */
+export const isForCommand = (skills: ReadonlyArray<Skill>, typed: string) => {
+  const [command, rest] = typed.split(' ', 2)
+  return rest !== undefined && [...OWN, ...skills].some(({ name }) => name === command)
+}
 
 /** Puts the user's templates that contain `query` with the skills that do: before them when they start with it. */
 export const withTemplates = (
@@ -32,7 +44,7 @@ export const withTemplates = (
   templates: ReadonlyArray<Template>,
   query: string,
 ): ReadonlyArray<Command> => {
-  const wanted = query.toLowerCase()
+  const wanted = asTyped(query)
   const found = templates.filter(({ name }) => asTyped(name).includes(wanted))
   const starts = ({ name }: Template) => asTyped(name).startsWith(wanted)
   const commands = (some: ReadonlyArray<Template>) =>
@@ -56,7 +68,7 @@ export const markedIn = (
 ) => {
   const at = (wanted: string | null) => commands.findIndex(({ id }) => id === wanted)
   const index = at(moved) === -1 ? at(query) : at(moved)
-  return index === -1 && commands[0] && asTyped(commands[0].name).startsWith(query.toLowerCase()) ? 0 : index
+  return index === -1 && commands[0] && asTyped(commands[0].name).startsWith(asTyped(query)) ? 0 : index
 }
 
 /**

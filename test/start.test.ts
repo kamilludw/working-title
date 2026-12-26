@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isTooEarly, markedIn, withTemplates } from '../src/renderer/matching.ts'
+import { isForCommand, isTooEarly, markedIn, typedIn, withTemplates } from '../src/renderer/matching.ts'
 import { messageFor, titleFor } from '../src/renderer/tickets.ts'
 import { branchOf, repeatsBranch } from '../src/renderer/worktrees.ts'
 import { blankLeft, fill, namesIn, nextBlank } from '../src/shared/placeholders.ts'
@@ -161,6 +161,34 @@ describe('templates in the / menu', () => {
     const found = withTemplates([], [template('Review a PR')], 'review-a')
     expect(found).toHaveLength(1)
     expect(markedIn(found, 'review-a', null)).toBe(0)
+  })
+  it('are found by a name typed with its spaces, and nothing else is', () => {
+    const templates = [template('Review PR')]
+    const marked = (text: string) => {
+      const typed = typedIn(text, templates)
+      const found = typed === null ? [] : withTemplates([], templates, typed)
+      return found[markedIn(found, typed ?? '', null)]?.name
+    }
+    for (const text of ['/review', '/review p', '/review pr', '/Review PR'])
+      expect(marked(text), text).toBe('Review PR')
+    expect(typedIn('/', templates)).toBe('')
+    // A space alone ends the name of a skill.
+    for (const text of [
+      '/review ',
+      '/review 12',
+      '/review pr now',
+      '/review\npr',
+      '/review pr\n',
+      '/ review',
+      'review',
+    ])
+      expect(typedIn(text, templates), text).toBeNull()
+  })
+  it('leave what follows a command to that command', () => {
+    expect(isForCommand([skill('review')], 'review p')).toBe(true)
+    expect(isForCommand([], 'rename t')).toBe(true)
+    expect(isForCommand([skill('review')], 'review')).toBe(false)
+    expect(isForCommand([skill('review-pr')], 'review p')).toBe(false)
   })
 })
 

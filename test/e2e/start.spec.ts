@@ -55,7 +55,11 @@ test('keep prompts as templates, and fill in their blanks', async ({ hearthside 
   await page.keyboard.press('Shift+Tab')
   expect(await selected(hearthside)).toBe('{{hammer}}')
   await expect(box(hearthside)).toHaveValue(filled.replace('{{ticket}}', 'IT-1'))
-  await box(hearthside).fill('/only')
+  await box(hearthside).fill('/only here')
+  await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option')).toHaveText([
+    'Only hereTidy upTemplate',
+  ])
+  await page.screenshot({ path: test.info().outputPath('name.png') })
   await page.keyboard.press('Enter')
   await expect(box(hearthside)).toHaveValue('Tidy up')
 
