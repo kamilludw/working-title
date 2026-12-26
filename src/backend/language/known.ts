@@ -66,19 +66,28 @@ interface Candidate {
 const NO_DOWNLOADS = { disableAutomaticTypeAcquisition: true }
 const JAVASCRIPT = ['typescript', 'typescriptreact', 'javascript', 'javascriptreact']
 
+/** The top of the repo that a folder is in, or else the folder itself. */
+const topOf = async (folder: string) => {
+  for (let at = folder; ; at = dirname(at)) {
+    if (await stat(join(at, '.git')).catch(() => null)) return at
+    if (at === dirname(at)) return folder
+  }
+}
+
 /**
- * Whether the nearest settings are Ruff's, or without any the project has a Ruff of its own. Many use it only to lint,
- * and format with Black.
+ * Whether the nearest settings in the repo are Ruff's, or without any the project has a Ruff of its own. Many use it only
+ * to lint, and format with Black.
  */
 const choseRuff = async (root: string, path: string, file: string) => {
   const textIn = (folder: string, name: string) => readFile(join(folder, name), 'utf8').catch(() => null)
-  for (let at = dirname(join(root, path)); at.length >= root.length; at = dirname(at)) {
+  const top = await topOf(root)
+  for (let at = dirname(join(root, path)); at.length >= top.length; at = dirname(at)) {
     const own = (await textIn(at, '.ruff.toml')) ?? (await textIn(at, 'ruff.toml'))
     const shared = (await textIn(at, 'pyproject.toml')) ?? ''
     if (/^\[tool\.black\]/m.test(shared))
       return own === null ? /^\[tool\.ruff\.format[\].]/m.test(shared) : /^\[format[\].]/m.test(own)
     if (own !== null || /^\[tool\.ruff[\].]/m.test(shared)) return true
-    if (at === root) break
+    if (at === top) break
   }
   return file.startsWith(`${root}/`)
 }

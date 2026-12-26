@@ -693,6 +693,11 @@ describe('language servers', () => {
             assert.deepStrictEqual(yield* format(true), expected, text)
             rmSync(join(root, name))
           }
+          // As at the top of the repo that the project is a folder of.
+          writeFileSync(join(home, 'pyproject.toml'), '[tool.ruff]\n')
+          assert.deepStrictEqual(yield* format(true), [])
+          mkdirSync(join(home, '.git'))
+          assert.deepStrictEqual(yield* format(true), ruled)
           write('pyproject.toml', '[tool.black]\n')
           write('ruff.toml', 'line-length = 100\n')
           assert.deepStrictEqual(yield* format(true), [])
@@ -713,6 +718,10 @@ describe('language servers', () => {
         yield* (yield* opened(handlers, 'a.py', 'one  \n')).until(isReady)
         const format = handlers.FormatDocument({ place, path: 'a.py', tabSize: 4, insertSpaces: true, onSave: true })
         assert.deepStrictEqual(yield* format, [edit(0, 3, 5, '')])
+        mkdirSync(join(home, '.git'))
+        writeFileSync(join(home, 'pyproject.toml'), '[tool.black]\n')
+        assert.deepStrictEqual(yield* format, [])
+        rmSync(join(home, 'pyproject.toml'))
         write('pyproject.toml', '[tool.black]\n')
         assert.deepStrictEqual(yield* format, [])
       }),
