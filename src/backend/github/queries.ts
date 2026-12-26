@@ -8,6 +8,7 @@ import type {
   PullRequestSummary,
   ReviewThread,
 } from '../../shared/pullRequest.ts'
+import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
 import type { Span } from '../../shared/rpc/report.ts'
 import { ticketIn } from '../../shared/ticket.ts'
 import type { Tip } from './branch.ts'
@@ -112,7 +113,7 @@ export const byBranches = (branches: ReadonlyArray<string>, numbers: ReadonlyArr
   repository(owner: $owner, name: $name) { ${asked.join('\n')} }
 }
 fragment Brief on PullRequest {
-  number title state isDraft author { login } reviewDecision headRefName headRefOid headRepository { nameWithOwner }
+  number title state isDraft author { login } reviewDecision headRefName headRefOid headRepository { nameWithOwner } mergeable
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }`,
     variables: Object.fromEntries([
@@ -358,6 +359,7 @@ const RawBrief = Struct({
   headRefName: Text,
   headRefOid: Text,
   headRepository: RawPullRequest.fields.headRepository,
+  mergeable: RawPullRequest.fields.mergeable,
 })
 export type RawBrief = typeof RawBrief.Type
 export const ByBranches = Struct({
@@ -627,7 +629,13 @@ const toSummary = (raw: typeof RawSummary.Type): PullRequestSummary => {
     review: reviewOf(raw),
   }
 }
-export const toBrief = (raw: RawBrief) => ({ ...toSummary(raw), state: stateOf(raw) })
+const CONFLICTS: Readonly<Record<string, BranchPullRequest['conflicts']>> = { CONFLICTING: 'yes', UNKNOWN: 'checking' }
+export const toBrief = (raw: RawBrief) => ({
+  ...toSummary(raw),
+  state: stateOf(raw),
+  // Of one that is merged or closed GitHub never works it out.
+  conflicts: (raw.state === 'OPEN' && CONFLICTS[raw.mergeable]) || ('no' as const),
+})
 
 export const toInbox = (raw: typeof Inbox.Type): PullRequestInbox => {
   const listed = new Set<number>()

@@ -31,6 +31,8 @@ export const BranchPullRequest = Schema.Struct({
   branch: Schema.String,
   ...PullRequestSummary.fields,
   state: PullRequest.fields.state,
+  /** `checking`: GitHub only works it out once somebody asks. */
+  conflicts: Schema.Literals(['yes', 'no', 'checking']),
 })
 export type BranchPullRequest = typeof BranchPullRequest.Type
 

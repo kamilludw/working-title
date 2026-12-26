@@ -458,6 +458,28 @@ describe('the pull request of a branch', () => {
     ),
   )
 
+  it.effect('tells the overview of conflicts, once GitHub knows', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        const projectId = ProjectId.make('p')
+        git('checkout', '-qb', 'basket')
+        commit('basket.ts', 'Add a basket')
+        const conflicts = Effect.fnUntraced(function* (changes: Record<string, unknown>) {
+          gh.set({ pullRequests: [rawPullRequest({ headRefOid: git('rev-parse', 'HEAD'), ...changes })] })
+          const { found } = yield* gitHub.ofBranches([{ projectId, cwd: folder, branch: 'basket' }])
+          return found.map(({ conflicts }) => conflicts)
+        })
+        assert.deepStrictEqual(yield* conflicts({}), ['no'])
+        assert.deepStrictEqual(yield* conflicts({ mergeable: 'CONFLICTING', isDraft: true }), ['yes'])
+        assert.deepStrictEqual(yield* conflicts({ mergeable: 'UNKNOWN' }), ['checking'])
+        // GitHub never works it out for these.
+        assert.deepStrictEqual(yield* conflicts({ mergeable: 'UNKNOWN', state: 'MERGED' }), ['no'])
+        assert.match(gh.calls().at(-1)?.input ?? '', /fragment Brief.* mergeable/)
+      }),
+    ),
+  )
+
   it.live('is found when a tag has the name of the branch', () =>
     run(
       Effect.gen(function* () {

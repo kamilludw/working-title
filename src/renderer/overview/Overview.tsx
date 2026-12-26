@@ -127,6 +127,8 @@ const Totals = (props: { readonly place: Place; readonly working: boolean; reado
   )
 }
 
+const CONFLICTS = { icon: 'close', className: 'text-bad', name: 'conflicts' } as const
+
 const PullRequestButton = (props: {
   readonly pullRequest: BranchPullRequest
   /** Finish is next to it. */
@@ -135,15 +137,18 @@ const PullRequestButton = (props: {
   readonly onClick: () => void
 }) => {
   const { checks, number, review, state, title } = props.pullRequest
+  const conflicts = props.pullRequest.conflicts === 'yes' ? CONFLICTS : null
   const isOpen = state === 'open' || state === 'draft'
-  const look = isOpen ? checks && CHECKS[checks] : null
+  const checked = isOpen ? checks && CHECKS[checks] : null
+  const look = conflicts ?? checked
   const reviewed = isOpen ? review && REVIEWS[review] : null
-  const about = [state !== 'open' && state, look?.name, reviewed?.name].filter(Boolean).join(', ')
+  const word = conflicts ?? reviewed
+  const about = [state !== 'open' && state, conflicts?.name, checked?.name, reviewed?.name].filter(Boolean).join(', ')
   return (
     <button
       type="button"
       tabIndex={props.tabIndex}
-      title={title}
+      title={conflicts ? `${title}\nConflicts` : title}
       aria-label={`Pull request ${number}${about && `, ${about}`}`}
       className="flex shrink-0 items-center gap-1 rounded text-muted hover:text-text"
       onClick={props.onClick}
@@ -152,7 +157,7 @@ const PullRequestButton = (props: {
       <span className="tabular-nums">#{number}</span>
       {state !== 'open' && <span className={props.canFinish ? '@max-[700px]/chat:hidden' : ''}>{state}</span>}
       {/* A small window has no room for more than the chat's title. */}
-      {reviewed && <span className={`@max-[700px]/chat:hidden ${reviewed.className}`}>{reviewed.name}</span>}
+      {word && <span className={`@max-[700px]/chat:hidden ${word.className}`}>{word.name}</span>}
     </button>
   )
 }

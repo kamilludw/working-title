@@ -7,7 +7,9 @@ const MINUTE = 60 * SECOND
 
 /** How long an answer about many branches is good for, in milliseconds. */
 export const allGoodFor = (answer: BranchPullRequests | null) =>
-  answer?.found.some(({ checks }) => checks === 'running') ? 30 * SECOND : 2 * MINUTE
+  answer?.found.some(({ checks, conflicts }) => checks === 'running' || conflicts === 'checking')
+    ? 30 * SECOND
+    : 2 * MINUTE
 
 /**
  * Whether an answer is about another branch than the folder is on. `listed`: the one in the list of changes, null

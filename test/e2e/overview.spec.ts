@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { checkRun, checksOf, FakeGh, rawPullRequest } from '../fakeGh.ts'
+import { checkRun, checksOf, FakeGh, PASSED, rawPullRequest } from '../fakeGh.ts'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const page = ({ page }: Hearthside) => page.getByRole('main')
@@ -492,6 +492,23 @@ test('find a pull request from there', async ({ hearthside }) => {
   await expect(heading(hearthside, 'shop')).toBeVisible()
   const panel = hearthside.page.getByRole('complementary', { name: 'Pull request' })
   await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
+})
+
+test('a pull request with conflicts has no tick', async ({ hearthside }) => {
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'), {
+    pullRequests: [rawPullRequest({ mergeable: 'CONFLICTING', commits: PASSED })],
+  })
+  hearthside.git('remote', 'add', 'origin', 'git@github.com:acme/shop.git')
+  hearthside.git('checkout', '-qb', 'basket')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  await hearthside.send('one')
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  await show(hearthside)
+  const button = chat(hearthside, 'one').getByRole('button', { name: 'Pull request 12, conflicts, checks passed' })
+  await expect(button).toHaveText('#12conflicts')
+  await expect(button).toHaveAttribute('title', 'Add a basket\nConflicts')
+  await expect(button.locator('svg')).toHaveClass(/text-bad/)
 })
 
 test('a small window leaves titles their room beside pull requests', async ({ hearthside }) => {

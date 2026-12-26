@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm'
 import { assert, describe, it } from '@effect/vitest'
 import { AtomRegistry } from 'effect/reactivity'
 import { editsAtom } from '../src/renderer/pullRequestAtoms.ts'
-import { ago, duration, isOfOther, textOfHtml } from '../src/renderer/pullRequests.ts'
+import { ago, allGoodFor, duration, isOfOther, textOfHtml } from '../src/renderer/pullRequests.ts'
 import { placeOf } from '../src/renderer/ui.ts'
 import { askToAddress, askToFix, askToReview } from '../src/shared/asks.ts'
 import type { ProjectId } from '../src/shared/domain.ts'
@@ -16,6 +16,7 @@ import {
   type ReviewThread,
 } from '../src/shared/pullRequest.ts'
 import { backOff, goodFor } from '../src/shared/pullRequestPace.ts'
+import type { BranchPullRequest } from '../src/shared/rpc/overview.ts'
 
 const check: Check = {
   id: '1',
@@ -52,6 +53,15 @@ describe('asking GitHub again', () => {
       [1, 9].map((failures) => backOff(failures, 'offline') / 60_000),
       [2, 2],
     )
+  })
+
+  it('is sooner for many branches while checks run or GitHub looks for conflicts', () => {
+    const all = (changes: Partial<BranchPullRequest>) =>
+      allGoodFor({ found: [{ checks: 'passed', conflicts: 'no', ...changes } as BranchPullRequest], problems: [] })
+    assert.strictEqual(all({}), 120_000)
+    assert.strictEqual(all({ conflicts: 'yes' }), 120_000)
+    assert.strictEqual(all({ checks: 'running' }), 30_000)
+    assert.strictEqual(all({ conflicts: 'checking' }), 30_000)
   })
 })
 
