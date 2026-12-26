@@ -19,6 +19,7 @@ export default defineConfig({
           backend: 'src/backend/index.ts',
           backupWorker: 'src/backend/backupWorker.ts',
           historyWorker: 'src/backend/claude/historyWorker.ts',
+          watchWorker: 'src/backend/watchWorker.ts',
         },
         external: ['node-pty'],
       },

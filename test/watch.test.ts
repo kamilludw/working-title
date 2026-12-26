@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Queue, Stream } from 'effect'
+import { Effect, Fiber, Queue, Stream } from 'effect'
+import { following, Watcher } from '../src/backend/files/Watcher.ts'
 import { isNoise, Watch } from '../src/backend/Watch.ts'
+import { soon } from './soon.ts'
 
 const temporaryFolder = Effect.acquireRelease(
   Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'watch-')))),
@@ -26,6 +28,21 @@ const listen = Effect.fnUntraced(function* (folder: string) {
   yield* Queue.clear(heard)
   return heard
 })
+
+/** Every way to watch a folder, begun and ended. `folder` has a folder `in` with a link to `folder`. */
+const openAndLeave = (folder: string) =>
+  Effect.gen(function* () {
+    yield* Stream.runHead((yield* Watch).changes(folder))
+    yield* (yield* Watcher).changes(folder)
+    yield* (yield* following(join(folder, 'in'), 'link')).look
+    // Of its own, so that it ends at once.
+  }).pipe(Effect.scoped, Effect.provide([Watch.layer, Watcher.layer]))
+const linkedFolder = Effect.tap(temporaryFolder, (folder) =>
+  Effect.sync(() => {
+    mkdirSync(join(folder, 'in'))
+    symlinkSync(folder, join(folder, 'in', 'link'))
+  }),
+)
 
 describe('Watch', () => {
   it('knows what is noise', () => {
@@ -105,5 +122,53 @@ describe('Watch', () => {
       const heard = yield* listen(join(yield* temporaryFolder, 'gone'))
       assert.strictEqual(yield* Queue.size(heard), 0)
     }).pipe(Effect.scoped, Effect.provide(Watch.layer)),
+  )
+
+  it.live('misses nothing when another folder is opened or left right after it', () =>
+    Effect.gen(function* () {
+      const [folder, other] = [yield* temporaryFolder, yield* linkedFolder]
+      const heard = yield* listen(folder)
+      for (let round = 0; round < 20; round++) {
+        writeFileSync(join(folder, `${round}`), '')
+        yield* openAndLeave(other)
+        yield* Queue.take(heard).pipe(soon)
+        yield* pause(200)
+        yield* Queue.clear(heard)
+      }
+    }).pipe(Effect.scoped, Effect.provide(Watch.layer)),
+  )
+})
+
+describe('Watcher', () => {
+  it.live('names every file while other folders are opened and left', () =>
+    Effect.gen(function* () {
+      const [folder, other] = [yield* temporaryFolder, yield* linkedFolder]
+      const named = new Set<string>()
+      yield* (yield* (yield* Watcher).changes(folder)).pipe(
+        Stream.runForEach((paths) => Effect.sync(() => paths.forEach((path) => named.add(path)))),
+        Effect.forkScoped,
+      )
+      yield* pause(600)
+      const written: Array<string> = []
+      const writing = yield* Effect.forkScoped(
+        Effect.forever(
+          Effect.suspend(() => {
+            const name = `${written.length}`
+            writeFileSync(join(folder, name), '')
+            written.push(name)
+            return pause(3)
+          }),
+        ),
+      )
+      for (let round = 0; round < 10; round++) {
+        yield* pause(100)
+        yield* openAndLeave(other)
+      }
+      yield* Fiber.interrupt(writing)
+      const missed = () => written.filter((name) => !named.has(name))
+      yield* pause(50).pipe(Effect.repeat({ until: () => missed().length === 0 }), Effect.timeoutOption('5 seconds'))
+      assert.isAbove(written.length, 20)
+      assert.deepStrictEqual(missed(), [])
+    }).pipe(Effect.scoped, Effect.provide(Watcher.layer)),
   )
 })

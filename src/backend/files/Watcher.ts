@@ -1,7 +1,7 @@
-import { type FSWatcher, watch } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
-import { Context, Effect, Layer, PubSub, Queue, RcMap, type Scope, Stream } from 'effect'
+import { Context, Effect, Layer, PubSub, Queue, RcMap, type Scope, ScopedRef, Stream } from 'effect'
+import { watchFolders } from '../folderEvents.ts'
 import { isInside } from './paths.ts'
 
 /** Whether something at `changed` can mean that `path` is different now. */
@@ -14,37 +14,29 @@ export const concerns = (changed: string, path: string) =>
  */
 export const following = Effect.fnUntraced(function* (root: string, path: string) {
   /** Only for what is outside `root`. Not what is below that folder: it can be the home folder. */
-  let outer: { readonly folder: string; readonly watcher: FSWatcher } | null = null
+  const outer = yield* ScopedRef.make<string | null>(() => null)
   let real = path
   const changes = yield* Queue.unbounded<ReadonlyArray<string>>()
-  const watchOuter = (folder: string | null, from: string) => {
-    if (outer?.folder === folder) return
-    outer?.watcher.close()
-    outer = null
-    if (folder === null) return
-    const watcher = watch(folder, (_, name) => {
-      Queue.offerUnsafe(changes, [name === null ? '' : relative(from, join(folder, name))])
-    })
-    watcher.on('error', () => watcher.close())
-    outer = { folder, watcher }
-  }
-  yield* Effect.addFinalizer(() => Effect.sync(() => watchOuter(null, root)))
+  const watchOuter = (folder: string, from: string) =>
+    Effect.as(
+      watchFolders({ paths: [folder], isDeep: false }, ({ name }) => {
+        Queue.offerUnsafe(changes, [name === null ? '' : relative(from, join(folder, name))])
+      }),
+      folder,
+    )
   return {
     names: () => [path, real],
     /** In folders outside `root`. */
     changes: Stream.fromQueue(changes),
-    look: Effect.promise(async (signal) => {
-      try {
-        const [from, to] = [await realpath(root), await realpath(join(root, path))]
-        real = relative(from, to)
-        const isFolder = (await stat(to)).isDirectory()
-        // Nobody would close it any more.
-        if (signal.aborted) return
-        watchOuter(isInside(from, to) ? null : isFolder ? to : dirname(to), from)
-      } catch {
-        // It is gone for now, and may come back where it was.
-      }
-    }),
+    look: Effect.gen(function* () {
+      const [from, to] = yield* Effect.tryPromise(() => Promise.all([realpath(root), realpath(join(root, path))]))
+      real = relative(from, to)
+      const isFolder = yield* Effect.tryPromise(async () => (await stat(to)).isDirectory())
+      const folder = isInside(from, to) ? null : isFolder ? to : dirname(to)
+      if (folder === ScopedRef.getUnsafe(outer)) return
+      yield* ScopedRef.set(outer, folder === null ? Effect.succeed(null) : watchOuter(folder, from))
+      // It is gone for now, and may come back where it was.
+    }).pipe(Effect.ignore),
   }
 })
 
@@ -65,19 +57,10 @@ export class Watcher extends Context.Service<
       const watched = yield* RcMap.make({
         lookup: Effect.fnUntraced(function* (folder: string) {
           const changes = yield* PubSub.unbounded<string>()
-          yield* Effect.acquireRelease(
-            Effect.try(() => {
-              const watcher = watch(
-                folder,
-                { recursive: true },
-                (_, path) => void PubSub.publishUnsafe(changes, path ?? ''),
-              )
-              watcher.on('error', () => watcher.close())
-              return watcher
-            }),
-            (watcher) => Effect.sync(() => watcher.close()),
-            // A folder that is gone: whoever wants to read it finds out.
-          ).pipe(Effect.ignore)
+          yield* watchFolders(
+            { paths: [folder], isDeep: true },
+            ({ name }) => void PubSub.publishUnsafe(changes, name ?? ''),
+          )
           return changes
         }),
         idleTimeToLive: '10 seconds',

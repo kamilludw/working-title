@@ -710,7 +710,8 @@ describe('watching', () => {
     Effect.gen(function* () {
       mkdirSync(join(home, 'shared'))
       symlinkSync(join(home, 'shared'), join(root, 'shared'))
-      const watchers = () => process.getActiveResourcesInfo().filter((name) => name === 'FSEventWrap').length
+      // Each has a thread, and that a port.
+      const watchers = () => process.getActiveResourcesInfo().filter((name) => name === 'MessagePort').length
       // Those of earlier tests go a moment later.
       yield* Effect.sleep(20).pipe(Effect.repeat({ until: () => watchers() === 0 }), soon)
       const look = (time: number) =>

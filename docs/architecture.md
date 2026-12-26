@@ -69,6 +69,7 @@ flowchart LR
 - A message is `running` until the agent has begun a turn with it (ADR 228). One that it never got is told with the next, like an undo.
 - Git runs in the top folder of a project, worktree or repo. A call in any other folder takes `-c safe.bareRepository=explicit`: a commit can bring a folder that looks like a repository, whose config runs programs.
 - Diffs come from git and are shown with CodeMirror (ADR 32).
+- Each folder is watched in a worker of its own (`src/backend/folderEvents.ts`, ADR 252): in one thread, each that comes or goes loses events of the others.
 
 ## Checks and care for pull requests
 - `Threads.finished` tells of every turn after which a chat has nothing more to do, and whether it ended well. After a good end `src/backend/care/` runs the project's check if files differ from the checkpoint of the first message since the chat was idle, in the user's shell as the setup command, and like that one not for a pull request from a fork. After any other end the check is owed to the next turn. It runs in `Threads.workIn`, so that a worktree is only removed once the check has stopped.

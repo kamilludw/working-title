@@ -1,4 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -687,6 +697,29 @@ test('the tree comes back with its folder', async ({ hearthside }) => {
   renameSync(`${hearthside.project}-away`, hearthside.project)
   await expect(item(hearthside, 'app.ts')).toBeVisible()
   await expect(gone).toBeHidden()
+})
+
+test('a file is shown as it is, whatever is opened right after a tool wrote it', async ({ hearthside }) => {
+  const { page } = hearthside
+  // Each is elsewhere, so it is watched by itself.
+  const elsewhere = Array.from({ length: 20 }, (_, index) => `elsewhere ${index}`)
+  for (const name of elsewhere) {
+    mkdirSync(join(hearthside.home, name))
+    symlinkSync(join(hearthside.home, name), join(hearthside.project, name))
+  }
+  hearthside.write('app.ts', 'start')
+  await openWide(hearthside)
+  await item(hearthside, 'app.ts').click()
+  await expect(editor(hearthside)).toHaveText('start')
+  for (const name of elsewhere) {
+    const row = await item(hearthside, name).elementHandle()
+    // macOS tells of the first at once, and holds back what follows.
+    hearthside.write('other.ts', name)
+    await page.waitForTimeout(20)
+    hearthside.write('app.ts', name)
+    await row?.evaluate((row) => (row as HTMLElement).click())
+    await expect(editor(hearthside)).toHaveText(name)
+  }
 })
 
 test('a folder that may not be read says so in the tree', async ({ hearthside }) => {

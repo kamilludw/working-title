@@ -1,7 +1,7 @@
-import { type FSWatcher, watch } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { Context, Effect, Layer, PubSub, RcMap, Stream } from 'effect'
+import { type Changed, watchFolders } from './folderEvents.ts'
 import { sharedGitDir } from './worktrees/head.ts'
 
 /** How long it must be quiet before subscribers hear about it, and how long they wait at most, in milliseconds. */
@@ -46,47 +46,29 @@ export class Watch extends Context.Service<
           const changed = yield* PubSub.sliding<void>(1)
           const outer = yield* Effect.promise(() => outerGitDir(folder))
           const shared = outer && (yield* Effect.promise(() => sharedGitDir(outer).catch(() => null)))
-          yield* Effect.acquireRelease(
-            Effect.sync(() => {
-              let timer: NodeJS.Timeout | undefined
-              let since: number | null = null
-              const tell = () => {
-                since = null
-                // The unsafe one would tell nobody while a slow subscriber has yet to hear the last one.
-                Effect.runSync(PubSub.publish(changed, undefined))
-              }
-              const onChange = () => {
-                const now = Date.now()
-                since ??= now
-                clearTimeout(timer)
-                timer = setTimeout(tell, Math.max(0, Math.min(QUIET, since + LONGEST - now)))
-              }
-              const watchers: Array<FSWatcher> = []
-              const start = (path: string, matters: (name: string) => boolean) => {
-                try {
-                  // It may be gone, now or later. Then there is nothing more to tell.
-                  const watcher = watch(path, { recursive: true }, (_, name) => {
-                    if (name === null || matters(name)) onChange()
-                  })
-                  watcher.on('error', () => watcher.close())
-                  watchers.push(watcher)
-                } catch {}
-              }
-              start(folder, (name) => !isNoise(name))
-              if (outer) start(outer, (name) => !isNoise(join('.git', name)))
-              // What a push, fetch or stash changes. The other branches there are for other worktrees.
-              if (shared)
-                start(
-                  join(shared, 'refs'),
-                  (name) => (name.startsWith(`remotes${sep}`) || name === 'stash') && !isNoise(join('.git', name)),
-                )
-              return () => {
-                clearTimeout(timer)
-                for (const watcher of watchers) watcher.close()
-              }
-            }),
-            (stop) => Effect.sync(stop),
-          )
+          const refs = shared && join(shared, 'refs')
+          const matters = ({ name, path }: Changed) => {
+            if (name === null) return true
+            if (path === folder) return !isNoise(name)
+            if (isNoise(join('.git', name))) return false
+            // What a push, fetch or stash changes. The other branches there are for other worktrees.
+            return path !== refs || name.startsWith(`remotes${sep}`) || name === 'stash'
+          }
+          let timer: NodeJS.Timeout | undefined
+          let since: number | null = null
+          const tell = () => {
+            since = null
+            // The unsafe one would tell nobody while a slow subscriber has yet to hear the last one.
+            Effect.runSync(PubSub.publish(changed, undefined))
+          }
+          yield* Effect.addFinalizer(() => Effect.sync(() => clearTimeout(timer)))
+          yield* watchFolders({ paths: [folder, outer, refs].filter((path) => path !== null), isDeep: true }, (one) => {
+            if (!matters(one)) return
+            const now = Date.now()
+            since ??= now
+            clearTimeout(timer)
+            timer = setTimeout(tell, Math.max(0, Math.min(QUIET, since + LONGEST - now)))
+          })
           return changed
         }),
         // Moving between panels and chats needn't start it again.
