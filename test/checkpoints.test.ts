@@ -10,6 +10,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -152,6 +153,70 @@ describe('checkpoints', () => {
       assert.strictEqual(git('for-each-ref', 'refs/hearthside').trim().split('\n').length, 1)
       const error = yield* Effect.flip(restore(dir, thread, second, undo))
       assert.match(error.message, /not kept/)
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('leave out the largest new files once all are over 100 MB together, and never touch those', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      const MB = 1024 * 1024
+      const grow = (path: string, size: number) => {
+        write(path, '')
+        // Nothing but zeros, which takes no room.
+        truncateSync(join(dir, path), size)
+      }
+      const inCopy = (message: ItemId) => {
+        const ref = `refs/hearthside/${thread}/${Buffer.from(message).toString('hex')}`
+        return git('ls-tree', '-r', '--name-only', ref).split('\n').filter(Boolean)
+      }
+      write('note.txt', 'mine')
+      write('out/a.bin', 'small')
+      assert.deepStrictEqual(yield* saveCheckpoint(dir, thread, first), [])
+      for (const name of ['c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k']) grow(`out/${name}.bin`, 9 * MB)
+      grow('out/a.bin', 10 * MB)
+      grow('out/b.bin', 10 * MB)
+      grow('out/too big.bin', 11 * MB)
+      write('kept.txt', 'mine\n')
+      // 101 MB and a bit without the one that is too big by itself.
+      assert.deepStrictEqual(yield* saveCheckpoint(dir, thread, second), ['out/a.bin'])
+      assert.notInclude(inCopy(second), 'out/a.bin')
+      assert.includeMembers(inCopy(second), ['kept.txt', 'note.txt', 'out/b.bin', 'out/k.bin'])
+
+      write('kept.txt', 'agent\n')
+      write('note.txt', 'agent')
+      const changes = yield* restore(dir, thread, second, undo)
+      assert.deepStrictEqual(changes, [
+        { path: 'kept.txt', kind: 'update' },
+        { path: 'note.txt', kind: 'update' },
+      ])
+      assert.deepStrictEqual([read('kept.txt'), read('note.txt')], ['mine\n', 'mine'])
+
+      // The first copy has it as it was, but there is none of how it is now.
+      yield* restore(dir, thread, first, undo)
+      assert.strictEqual(read('out/a.bin')?.length, 10 * MB)
+      assert.isNull(read('out/b.bin'))
+
+      // Nor is it deleted when it could be kept by now.
+      yield* restore(dir, thread, second, undo)
+      assert.strictEqual(read('out/a.bin')?.length, 10 * MB)
+      assert.strictEqual(read('out/b.bin')?.length, 10 * MB)
+      assert.isNull(yield* seeFiles(dir))
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('leave out more new files than fit on a command line', () =>
+    Effect.gen(function* () {
+      const { dir, write } = yield* repo
+      const folder = `${'long '.repeat(40)}/${'name '.repeat(40)}`
+      const names = Array.from({ length: 4000 }, (_, index) => `${folder}/${index}`)
+      for (const name of names) {
+        write(name, '')
+        truncateSync(join(dir, name), 11 * 1024 * 1024)
+      }
+      yield* saveCheckpoint(dir, thread, first)
+      write('kept.txt', 'two\n')
+      assert.deepStrictEqual(yield* previewRestore(dir, thread, first), [{ path: 'kept.txt', kind: 'update' }])
+      assert.isFalse(yield* isStill({ root: dir, commit: 'HEAD' }))
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 

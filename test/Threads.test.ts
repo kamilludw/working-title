@@ -10,6 +10,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,7 +27,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory, type Seen } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { scratchHandlers } from '../src/backend/scratch.ts'
-import { Threads } from '../src/backend/Threads.ts'
+import { Threads, UndoPatience } from '../src/backend/Threads.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
 import {
   AccountId,
@@ -3374,6 +3375,41 @@ describe('going back', () => {
       const why = said[1] ?? ''
       assert.match(why, /^No undo for this message: .*"z.txt".*Permission denied$/)
       assert.deepStrictEqual(said, ['one', why, 'two', 'three', 'four', why])
+    }),
+  )
+
+  it.live('says once which new files undo leaves out, and again when they are others', () =>
+    Effect.gen(function* () {
+      const { dir: home, emit, launch, ready } = yield* setup
+      const dir = join(home, 'repo')
+      mkdirSync(dir)
+      yield* Deferred.succeed(ready, undefined)
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+      git('init', '-q')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
+      const add = (name: string) => {
+        writeFileSync(join(dir, name), '')
+        truncateSync(join(dir, name), 10 * 1024 * 1024)
+      }
+      for (let index = 10; index < 21; index++) add(`${index}.bin`)
+      const { threads } = yield* launch.pipe(Effect.provideService(UndoPatience, '1 day'))
+      const id = yield* newThread(threads, dir)
+      for (const text of ['one', 'two', 'three', 'four', 'five']) {
+        if (text === 'three') for (const name of ['21.bin', '22.bin', '23.bin']) add(name)
+        if (text === 'four') for (const name of ['10', '11', '12', '13']) rmSync(join(dir, `${name}.bin`))
+        if (text === 'five') add('10.bin')
+        yield* threads.sendTurn(id, text)
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      }
+      const said = (yield* snapshot(threads, id)).items.flatMap(({ content }) =>
+        'text' in content ? [content.text] : [],
+      )
+      const notice = (names: string) =>
+        `New files add up to over 100 MB, so undo leaves out the largest: ${names}. Ignore them in git if they don’t belong in it.`
+      const [once, more] = [notice('10.bin'), notice('10.bin, 11.bin, 12.bin and 1 more')]
+      assert.deepStrictEqual(said, ['one', once, 'two', 'three', more, 'four', 'five', once])
     }),
   )
 })

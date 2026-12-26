@@ -88,6 +88,7 @@ import {
   restoreCheckpoint,
   saveCheckpoint,
 } from './git/checkpoints.ts'
+import { nameSome } from './git/overwritten.ts'
 import { BACK_IN_PROJECT, cutAt, FILES_AS_NOW, lastKnown, missedBefore, takeUp, WORKS_IN } from './handOver.ts'
 import { Images } from './Images.ts'
 import { legible } from './legible.ts'
@@ -291,8 +292,8 @@ interface Live {
   endedAt: number
   /** What was streamed since it was last saved. */
   readonly grown: Set<ItemId>
-  /** Why the files could not be saved before the last message, as the user was told once. It may be so for every one. */
-  noUndo: string | null
+  /** What undo lacks for the last message, as the user was told once. It may be so for every one. */
+  undoLacks: string | null
   /** The message after which it has been working without a pause. Null while it is idle. */
   workingSince: ItemId | null
   /** The end of an agent took its timer since the last message was sent. */
@@ -822,7 +823,7 @@ export class Threads extends Context.Service<
           startedAt: 0,
           endedAt: 0,
           grown: new Set(),
-          noUndo: null,
+          undoLacks: null,
           workingSince: null,
           lostTimer: false,
         }
@@ -1481,17 +1482,21 @@ export class Threads extends Context.Service<
             duration: undoPatience,
             orElse: () => new Rejected({ message: 'saving the files took too long' }),
           }),
-          Effect.tap(() => Effect.sync(() => (thread.noUndo = null))),
+          Effect.map((over) =>
+            over.length === 0
+              ? null
+              : `New files add up to over 100 MB, so undo leaves out the largest: ${nameSome(over)}. Ignore them in git if they don’t belong in it.`,
+          ),
           Effect.catchCause((cause) => {
             const said = Cause.prettyErrors(cause)[0]?.message.split('\n') ?? []
             // Git warns about other files before it says what is wrong.
             const why = said.find((line) => !line.startsWith('warning: '))?.replace(/^(?:error|fatal): /, '') ?? ''
-            const isTold = thread.noUndo === why
-            thread.noUndo = why
-            return Effect.andThen(
-              Effect.logWarning('no checkpoint', cause),
-              isTold ? Effect.void : addItem(thread, { _tag: 'Notice', text: `No undo for this message: ${why}` }),
-            )
+            return Effect.as(Effect.logWarning('no checkpoint', cause), `No undo for this message: ${why}`)
+          }),
+          Effect.flatMap((lacks) => {
+            const isTold = thread.undoLacks === lacks
+            thread.undoLacks = lacks
+            return lacks === null || isTold ? Effect.void : addItem(thread, { _tag: 'Notice', text: lacks })
           }),
         )
 

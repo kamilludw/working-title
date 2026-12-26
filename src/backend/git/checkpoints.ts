@@ -15,6 +15,8 @@ const refOf = (thread: ThreadId, message: ItemId) => `${refsOf(thread)}/${Buffer
 
 /** Bigger files that git doesn't know yet, such as a database dump, would make every message slow. */
 const MAX_NEW_FILE = 10 * 1024 * 1024
+/** All that git doesn't know yet, together: each copy puts them into the repo. */
+const MAX_NEW_FILES = 100 * 1024 * 1024
 const WHO = Object.fromEntries(
   ['AUTHOR', 'COMMITTER'].flatMap((role) => [
     [`GIT_${role}_NAME`, 'Hearthside'],
@@ -77,8 +79,11 @@ export const isReplaced = async (root: string, path: string) => {
   return false
 }
 
-/** For `git add`: all of the repo but these. */
-const allBut = (left: ReadonlyArray<string>) => ['--', ':/', ...left.map((path) => `:(top,exclude,literal)${path}`)]
+/** For `git add`: there can be more paths than fit on a command line. */
+const FROM_INPUT = ['--pathspec-from-file=-', '--pathspec-file-nul']
+/** Its input for all of the repo but these. */
+const allBut = (left: ReadonlyArray<string>) =>
+  [':/', ...left.map((path) => `:(top,exclude,literal)${path}`)].map((spec) => `${spec}\0`).join('')
 /** Only another repo is listed as a folder. */
 const isRepo = (path: string) => path.endsWith('/')
 
@@ -94,18 +99,29 @@ const listIgnored = Effect.fnUntraced(function* (root: string, env: Record<strin
   return listed.filter((path, index) => !(path.endsWith('/') && listed[index + 1]?.startsWith(path)))
 })
 
-/** Git would give up on all files for one that it can't read. */
-const isKeepable = async (path: string) => {
+/** How much there is to keep of a new file. Null when it is too big, or can't be read: git would give up on all files. */
+const sizeToKeep = async (path: string) => {
   const info = await look(path)
   // Of a link git keeps where it goes, whatever is there.
-  if (!info?.isFile()) return true
-  return (
-    info.size <= MAX_NEW_FILE &&
-    (await access(path, constants.R_OK).then(
-      () => true,
-      () => false,
-    ))
+  if (!info?.isFile()) return 0
+  if (info.size > MAX_NEW_FILE) return null
+  return access(path, constants.R_OK).then(
+    () => info.size,
+    () => null,
   )
+}
+const isKeepable = async (path: string) => (await sizeToKeep(path)) !== null
+
+/** The largest of these files, as many as have to go for the rest to stay within the limit. */
+const largestOver = (files: ReadonlyArray<{ readonly path: string; readonly size: number }>) => {
+  let total = files.reduce((sum, { size }) => sum + size, 0)
+  const over: Array<string> = []
+  for (const { path, size } of files.toSorted((a, b) => b.size - a.size || (a.path < b.path ? -1 : 1))) {
+    if (total <= MAX_NEW_FILES) break
+    over.push(path)
+    total -= size
+  }
+  return over
 }
 
 /** Those of the files in `commit` that are still there, but that git ignores by now. */
@@ -137,35 +153,43 @@ const commitAll = Effect.fnUntraced(function* (
     { concurrency: 2 },
   )
   const untracked = paths(others)
-  const keepable = yield* Effect.promise(() => Promise.all(untracked.map((path) => isKeepable(join(root, path)))))
-  const leftOut = untracked.filter((path, index) => isRepo(path) || !keepable[index])
-  yield* git([...QUIET, 'add', '-A', '--sparse', ...allBut(leftOut)], {
+  const sizes = yield* Effect.promise(() => Promise.all(untracked.map((path) => sizeToKeep(join(root, path)))))
+  const over = largestOver(untracked.map((path, index) => ({ path, size: sizes[index] ?? 0 })))
+  const isOver = new Set(over)
+  const leftOut = untracked.filter((path, index) => isRepo(path) || sizes[index] === null || isOver.has(path))
+  yield* git([...QUIET, 'add', '-A', '--sparse', ...FROM_INPUT], {
     cwd: root,
     env,
+    input: allBut(leftOut),
     timeout: 20_000,
   })
   const hidden = undo?.since ? yield* ignoredSince(root, undo.since, ignored) : []
   if (hidden.length > 0) {
-    const args = ['add', '--force', '--sparse', '--pathspec-from-file=-', '--pathspec-file-nul']
+    const args = ['add', '--force', '--sparse', ...FROM_INPUT]
     const input = hidden.map((path) => `${path}\0`).join('')
     yield* git([...QUIET, ...args], { cwd: root, env: { ...env, GIT_LITERAL_PATHSPECS: '1' }, input })
   }
   const tree = (yield* git(['write-tree'], { cwd: root, env })).trim()
   const input = JSON.stringify({ root, leftOut, ignored } satisfies typeof About.Type)
   const commit = (yield* git([...QUIET, 'commit-tree', tree, '-p', head, '-F', '-'], { cwd: root, env, input })).trim()
-  return { commit, env, leftOut }
+  return { commit, env, leftOut, over }
 })
 const snapshot = (place: Place, since: string | null = null) =>
   commitAll(place, { since }).pipe(
-    Effect.map(({ commit }) => commit),
+    Effect.map(({ commit, over }) => ({ commit, over })),
     Effect.scoped,
   )
 
-/** Remembers how the files were before a message. Does nothing outside git. */
+/**
+ * Remembers how the files were before a message. Does nothing outside git. Returns the new files that it left out only
+ * because all of them together are too big.
+ */
 export const saveCheckpoint = Effect.fn('saveCheckpoint')(function* (cwd: string, thread: ThreadId, message: ItemId) {
   const place = yield* placeOf(cwd)
-  if (place === null) return
-  yield* git([...QUIET, 'update-ref', refOf(thread, message), yield* snapshot(place)], { cwd: place.root })
+  if (place === null) return []
+  const { commit, over } = yield* snapshot(place)
+  yield* git([...QUIET, 'update-ref', refOf(thread, message), commit], { cwd: place.root })
+  return over
 })
 
 const isWorktree = (root: string) => Effect.promise(async () => (await sharedGitDir(await gitDirOf(root))) !== null)
@@ -236,9 +260,9 @@ export const indexSince = Effect.fnUntraced(function* ({ commit, leftOut, root }
   yield* git([...QUIET, 'read-tree', '--reset', commit], { cwd: root, env })
   const inside = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env })).filter(isRepo)
   // Only the names of new files, or git would store what is in them each time.
-  const args = ['add', '--intent-to-add', '--ignore-removal', '--ignore-errors', '--sparse']
+  const args = ['add', '--intent-to-add', '--ignore-removal', '--ignore-errors', '--sparse', ...FROM_INPUT]
   // Whatever it says: an agent at work may delete a file while git looks at it.
-  yield* tryGit([...QUIET, ...args, ...allBut([...leftOut, ...inside])], { cwd: root, env })
+  yield* tryGit([...QUIET, ...args], { cwd: root, env, input: allBut([...leftOut, ...inside]) })
   return env
 })
 
@@ -246,7 +270,7 @@ export const indexSince = Effect.fnUntraced(function* ({ commit, leftOut, root }
 export const indexWith = Effect.fnUntraced(function* (root: string, untracked: ReadonlyArray<string>, theirs?: string) {
   const env = yield* ownIndex(root, theirs)
   const keepable = yield* Effect.promise(() => Promise.all(untracked.map((path) => isKeepable(join(root, path)))))
-  const args = ['add', '--intent-to-add', '--sparse', '--pathspec-from-file=-', '--pathspec-file-nul']
+  const args = ['add', '--intent-to-add', '--sparse', ...FROM_INPUT]
   const input = untracked.flatMap((path, index) => (keepable[index] ? [`${path}\0`] : [])).join('')
   // Whatever it says, as above.
   yield* tryGit([...QUIET, ...args], { cwd: root, env: { ...env, GIT_LITERAL_PATHSPECS: '1' }, input })
@@ -358,7 +382,7 @@ const planRestore = Effect.fnUntraced(function* ({ commit, ignored, leftOut, roo
 const snapshotFor = Effect.fnUntraced(function* ({ commit, root }: Checkpoint) {
   const place = yield* placeOf(root)
   if (place === null) return yield* new Rejected({ message: 'This folder is not in a git repository.' })
-  return yield* snapshot(place, commit)
+  return (yield* snapshot(place, commit)).commit
 })
 
 /** What going back to before a message would do to the files. */
