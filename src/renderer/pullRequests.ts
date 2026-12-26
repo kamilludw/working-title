@@ -1,4 +1,6 @@
+import { branchThen, type PullRequestAnswer } from '../shared/pullRequest.ts'
 import type { BranchPullRequests } from '../shared/rpc/overview.ts'
+import { branchIn, type Head } from '../shared/rpc/worktrees.ts'
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -6,6 +8,17 @@ const MINUTE = 60 * SECOND
 /** How long an answer about many branches is good for, in milliseconds. */
 export const allGoodFor = (answer: BranchPullRequests | null) =>
   answer?.found.some(({ checks }) => checks === 'running') ? 30 * SECOND : 2 * MINUTE
+
+/**
+ * Whether an answer is about another branch than the folder is on. `listed`: the one in the list of changes, null
+ * without one, which doesn't tell whether one is rebased. Either can be the last to know of a switch, so both count.
+ */
+export const isOfOther = (answer: PullRequestAnswer, head: Head | null, listed: string | null) => {
+  const then = branchThen(answer)
+  // A project can be a folder inside the repo: then only the list tells.
+  const isTold = head?._tag === 'Branch' || head?._tag === 'Detached'
+  return (isTold && branchIn(head) !== then) || (listed !== null && listed !== then)
+}
 
 /** `72000` is `1m 12s`. */
 export const duration = (milliseconds: number) => {

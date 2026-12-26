@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm'
 import { assert, describe, it } from '@effect/vitest'
 import { AtomRegistry } from 'effect/reactivity'
 import { editsAtom } from '../src/renderer/pullRequestAtoms.ts'
-import { ago, duration, textOfHtml } from '../src/renderer/pullRequests.ts'
+import { ago, duration, isOfOther, textOfHtml } from '../src/renderer/pullRequests.ts'
 import { placeOf } from '../src/renderer/ui.ts'
 import { askToAddress, askToFix, askToReview } from '../src/shared/asks.ts'
 import type { ProjectId } from '../src/shared/domain.ts'
@@ -52,6 +52,26 @@ describe('asking GitHub again', () => {
       [1, 9].map((failures) => backOff(failures, 'offline') / 60_000),
       [2, 2],
     )
+  })
+})
+
+describe('an answer about a branch', () => {
+  const on = (name: string) => ({ _tag: 'Branch', name }) as const
+  const commit = 'a'.repeat(40)
+  it('is of another one until all that is known of the folder agrees', () => {
+    assert.isFalse(isOfOther(found({}), on('basket'), 'basket'))
+    assert.isTrue(isOfOther(found({}), on('prices'), 'prices'))
+    // Either can be the last to know of a switch.
+    assert.isTrue(isOfOther(found({}), on('prices'), 'basket'))
+    assert.isTrue(isOfOther(found({}), on('basket'), 'prices'))
+  })
+  it('goes by what tells the branch', () => {
+    assert.isFalse(isOfOther(found({}), null, null))
+    assert.isFalse(isOfOther(found({}), on('basket'), null))
+    assert.isFalse(isOfOther(found({}), { _tag: 'NoRepo' }, 'basket'))
+    assert.isTrue(isOfOther(found({}), { _tag: 'NoRepo' }, 'prices'))
+    assert.isFalse(isOfOther(found({}), { _tag: 'Detached', commit, rebasing: 'basket' }, null))
+    assert.isTrue(isOfOther(found({}), { _tag: 'Detached', commit }, null))
   })
 })
 
