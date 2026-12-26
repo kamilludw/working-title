@@ -539,8 +539,7 @@ const ruleInPackages = (chosen: ReadonlyArray<string>, args: ReadonlyArray<strin
 /** What an environment is chosen with. Many tools accept the start of it too. */
 const ENVIRONMENT = ['target', 'environment', 'database', 'stage']
 const PRODUCTION = /^(prod|production|live)$/i
-/** One of the profiles that Maven is given. After `!` or `-` it is switched off. */
-const PRODUCTION_PROFILE = /(^|[,+?])(prod|production|live)(?![a-z])/i
+const namesProduction = (name: string) => name.split(BETWEEN).some((part) => PRODUCTION.test(part))
 /** Where installed programs are, which aren't the project's own. */
 const INSTALLED = /(^|\/)(node_modules\/\.|\.?venv\/|vendor\/)bin\//
 /** Whether a rule is for something that the project itself defines, where a plain word can be an environment. */
@@ -565,15 +564,15 @@ const reachesProduction = (words: ReadonlyArray<string>) => {
   const hasLetter = known.length > 0 && !ONE_WORD.has(programOf(last))
   return words.some((word, index) => {
     const [, profile] = (isMaven && /^(?:-P|--activate-profiles=?)(.*)$/.exec(word)) || []
-    if (profile !== undefined && PRODUCTION_PROFILE.test(profile || (words[index + 1] ?? ''))) return true
+    // After `!` or `-` a profile is switched off.
+    const profiles = profile === undefined ? [] : (profile || (words[index + 1] ?? '')).split(',')
+    if (profiles.some((one) => !/^[!-]/.test(one) && namesProduction(one))) return true
     const [, letter] = (hasLetter && /^-e=?(.*)$/.exec(word)) || []
     if (letter !== undefined && PRODUCTION.test(letter || (words[index + 1] ?? ''))) return true
     const [, name = '', given] = /^(?:-[PD]|--project-prop=|--?|(?=\w+=))([a-z]{2,})(?:=(.*))?$/.exec(word) ?? []
     const [, attached] = (isDbt && /^-[a-su-z]*t=?(.*)$/.exec(word)) || []
     const isChosen = attached !== undefined || (name !== '' && ENVIRONMENT.some((option) => option.startsWith(name)))
-    return (
-      isChosen && (given ?? (attached || (words[index + 1] ?? ''))).split(BETWEEN).some((part) => PRODUCTION.test(part))
-    )
+    return isChosen && namesProduction(given ?? (attached || (words[index + 1] ?? '')))
   })
 }
 /** Where production is only a way to build or to test. */
