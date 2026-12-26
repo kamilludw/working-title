@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { Effect, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
@@ -35,10 +35,15 @@ export const mergeIn = (root: string, args: ReadonlyArray<string>, name: string)
       const gitDir = yield* gitDirAt(root)
       const isThere = (note: string) => Effect.sync(() => existsSync(join(gitDir, note)))
       const hasMoved = yield* watchHead(root)
-      const isOld = yield* isThere('AUTO_MERGE')
+      const writtenAt = Effect.sync(
+        () => statSync(join(gitDir, 'AUTO_MERGE'), { bigint: true, throwIfNoEntry: false })?.mtimeNs,
+      )
+      // An unstash leaves its own there.
+      const old = yield* writtenAt
       // Git notes the result down when all files are written, and then lets go of the index. Hooks run after that.
       const isWritten = Effect.gen(function* () {
-        return !isOld && (yield* isThere('AUTO_MERGE')) && !(yield* isThere('index.lock'))
+        const at = yield* writtenAt
+        return at !== undefined && at !== old && !(yield* isThere('index.lock'))
       })
       // With `merge.autoStash`, the last thing git does is to bring back the user's changes.
       const isSettled = Effect.gen(function* () {

@@ -221,6 +221,23 @@ describe('a Stop', () => {
       isClean(repo)
     }))
 
+  test('ends the hook of a pick at once, also after an earlier unstash', (repo) =>
+    Effect.gen(function* () {
+      const { filesOf, git, hook, root, stopped, write } = repo
+      write('a.txt', 'mine\n')
+      git('stash', 'push', '-qm', 'Mine')
+      git('stash', 'pop', '-q')
+      assert.isTrue(existsSync(join(root, '.git/AUTO_MERGE')))
+      hook('prepare-commit-msg', 'touch .git/began\nsleep 30')
+      const pick: SlowAction = { _tag: 'CherryPick', commit: Commit.make(git('rev-parse', 'feature')) }
+      const end = yield* stopped(pick, there(join(root, '.git/began')))
+      assert.isBelow(end.took, 5_000)
+      assert.isTrue(end.isStopped)
+      assert.strictEqual(filesOf(), 'main')
+      assert.strictEqual(git('status', '--porcelain'), 'M a.txt')
+      assert.isFalse(existsSync(join(root, '.git/CHERRY_PICK_HEAD')))
+    }))
+
   test('of a stash lets all of it get there, and all of it come back', ({ filesOf, git, root, stopped, write }) =>
     Effect.gen(function* () {
       for (const name of NAMES) write(name, 'mine\n')
