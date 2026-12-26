@@ -89,11 +89,15 @@ export interface LanguageDocument {
   /** The text is on screen again. Nobody told what happened to it meanwhile. */
   readonly shown: () => void
   readonly placed: () => ReadonlyArray<Placed> | null
+  /** Tells the servers at once what they don't know yet. */
+  readonly flush: () => Promise<unknown>
   readonly close: () => void
 }
 
 /** By the absolute path of the file. */
 export const openDocuments = new Map<string, LanguageDocument>()
+/** Until the servers have the last text of those that were closed. */
+let leaving: Promise<unknown> = Promise.resolve()
 export const documentStateAtom = Atom.family((_file: string) =>
   Atom.make<DocumentState | null>(null).pipe(Atom.keepAlive),
 )
@@ -141,6 +145,7 @@ export const openDocument = (
       })
     return sending
   }
+  const flush = () => (state === null ? sending : send())
   const onBuffer = (buffer: EditorState | null) => {
     if (state === null || buffer === null || buffer.doc === sent.at(-1)?.doc) return
     clearTimeout(timer)
@@ -162,7 +167,8 @@ export const openDocument = (
     ask: async <A>(request: (client: Client, at: At) => Effect.Effect<A, unknown>): Promise<Answer<A>> => {
       const doc = docNow()
       if (doc === null) return { _tag: 'Failed', why: 'The file is closed.' }
-      await send()
+      // An answer can be about the text of any file.
+      await Promise.all([send(), leaving, ...[...openDocuments.values()].map((other) => other.flush())])
       const exit = await run((client) => request(client, at) as Effect.Effect<A, { readonly message: string }>)
       return Exit.isSuccess(exit)
         ? { _tag: 'Answer', value: exit.value as A, doc }
@@ -179,7 +185,9 @@ export const openDocument = (
       onProblems()
     },
     placed: () => (state === null ? null : placeProblems(sent, state.problems)),
+    flush,
     close: () => {
+      leaving = Promise.all([leaving, flush()])
       clearTimeout(timer)
       end()
       unsubscribe()

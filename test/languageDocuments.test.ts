@@ -6,7 +6,7 @@ import { AtomRegistry } from 'effect/reactivity'
 import { vi } from 'vitest'
 import { bufferOf } from '../src/renderer/files/buffer.ts'
 import { bufferAtom } from '../src/renderer/files/state.ts'
-import { openDocument, placeProblems } from '../src/renderer/language/documents.ts'
+import { openDocument, openDocuments, placeProblems } from '../src/renderer/language/documents.ts'
 import { problemsAsText, selectionAsText } from '../src/renderer/language/useActions.ts'
 import { ProjectId } from '../src/shared/domain.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
@@ -83,6 +83,44 @@ it('answers about the text that was asked about, not what was typed while it wai
   const answer = await asked
   expect(answer._tag === 'Answer' && answer.doc.toString()).toBe('one')
   document.close()
+  vi.unstubAllGlobals()
+})
+
+it('tells the servers what was typed in other files before it asks about one, also when they are gone from the screen', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+  const registry = AtomRegistry.make()
+  const place = { projectId: ProjectId.make('p'), threadId: null }
+  const told: Array<string> = []
+  const known = { servers: ['ls'], triggers: { completion: '', signature: '' }, problems: [] }
+  const open = async (path: string) => {
+    const file = `/w/${path}`
+    registry.set(bufferAtom(file), bufferOf(path, { text: path, version: FileVersion.make('1') }))
+    const client = (request: string, { text }: { readonly text?: string }) =>
+      Effect.sync(() => told.push(request === 'SyncDocument' ? `${text}` : 'asked'))
+    const run = async (request: (of: typeof client) => Effect.Effect<unknown>) => {
+      // As long as the way to the backend.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return Effect.runPromiseExit(request(client))
+    }
+    const document = openDocument(registry, run as never, { place, path, file }, () => {})
+    openDocuments.set(file, document)
+    document.receive(known as never)
+    const type = (insert: string) =>
+      registry.update(bufferAtom(file), (buffer) => buffer?.update({ changes: { from: 0, insert } }).state ?? null)
+    return { document, type, ask: () => document.ask((of) => of('FindDefinition' as never, {} as never) as never) }
+  }
+  const [a, b, c] = [await open('a.ts'), await open('b.ts'), await open('c.ts')]
+  await a.ask()
+  told.length = 0
+  b.type('new ')
+  c.type('last ')
+  c.document.close()
+  openDocuments.delete('/w/c.ts')
+  await a.ask()
+  expect(told.pop()).toBe('asked')
+  expect(told.sort()).toEqual(['last c.ts', 'new b.ts'])
+  for (const { document } of [a, b]) document.close()
+  openDocuments.clear()
   vi.unstubAllGlobals()
 })
 
