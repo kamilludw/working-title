@@ -289,7 +289,7 @@ interface Live {
   endedAt: number
   /** What was streamed since it was last saved. */
   readonly grown: Set<ItemId>
-  /** Why the files could not be saved before a message, as the user was told. It may be so for every message. */
+  /** Why the files could not be saved before the last message, as the user was told once. It may be so for every one. */
   noUndo: string | null
   /** The message after which it has been working without a pause. Null while it is idle. */
   workingSince: ItemId | null
@@ -1469,6 +1469,7 @@ export class Threads extends Context.Service<
             duration: undoPatience,
             orElse: () => new Rejected({ message: 'saving the files took too long' }),
           }),
+          Effect.tap(() => Effect.sync(() => (thread.noUndo = null))),
           Effect.catchCause((cause) => {
             const said = Cause.prettyErrors(cause)[0]?.message.split('\n') ?? []
             // Git warns about other files before it says what is wrong.

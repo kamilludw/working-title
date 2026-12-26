@@ -3156,7 +3156,7 @@ describe('going back', () => {
     120_000,
   )
 
-  it.live.skipIf(process.getuid?.() === 0)('says once why there is no undo', () =>
+  it.live.skipIf(process.getuid?.() === 0)('says why there is no undo, and again only after it worked in between', () =>
     Effect.gen(function* () {
       const { calls, dir: home, emit, launch, ready } = yield* setup
       const dir = join(home, 'repo')
@@ -3175,18 +3175,20 @@ describe('going back', () => {
       writeFileSync(join(dir, 'Before.txt'), 'one\r\n')
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
-      for (const text of ['one', 'two']) {
+      for (const text of ['one', 'two', 'three', 'four']) {
+        chmodSync(file, text === 'three' ? 0o644 : 0)
         yield* threads.sendTurn(id, text)
         yield* stateIs(threads, id, 'Running')
         yield* emit({ _tag: 'TurnEnded', failure: null })
         yield* stateIs(threads, id, 'Idle')
       }
-      assert.strictEqual(calls.at(-1), 'turn two')
-      const notices = (yield* snapshot(threads, id)).items.flatMap(({ content }) =>
-        content._tag === 'Notice' ? [content.text] : [],
+      assert.strictEqual(calls.at(-1), 'turn four')
+      const said = (yield* snapshot(threads, id)).items.flatMap(({ content }) =>
+        'text' in content ? [content.text] : [],
       )
-      assert.lengthOf(notices, 1)
-      assert.match(notices[0] ?? '', /^No undo for this message: .*"z.txt".*Permission denied$/)
+      const why = said[1] ?? ''
+      assert.match(why, /^No undo for this message: .*"z.txt".*Permission denied$/)
+      assert.deepStrictEqual(said, ['one', why, 'two', 'three', 'four', why])
     }),
   )
 })
