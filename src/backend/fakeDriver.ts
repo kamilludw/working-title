@@ -605,10 +605,14 @@ const work = (id: (name: string) => ItemId) => {
     _tag: 'ItemUpdated',
     item: { id: id(name), status, content },
   })
-  const plan = (first: PlanStep['status'], second: PlanStep['status']) =>
-    item(
-      'plan',
-      {
+  // Once, as it has the time in it.
+  const own = id('plan')
+  const plan = (first: PlanStep['status'], second: PlanStep['status']): ProviderEvent => ({
+    _tag: 'ItemUpdated',
+    item: {
+      id: own,
+      status: 'running',
+      content: {
         _tag: 'Plan',
         steps: [
           { text: 'Read the code', status: first },
@@ -616,8 +620,8 @@ const work = (id: (name: string) => ItemId) => {
           { text: 'Run the tests', status: 'pending' },
         ],
       },
-      'running',
-    )
+    },
+  })
   const command = (command: string, output: string): ItemContent => ({ _tag: 'Command', command, output })
   return [
     plan('running', 'pending'),
