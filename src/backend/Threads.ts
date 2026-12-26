@@ -569,14 +569,19 @@ export class Threads extends Context.Service<
         readonly stopped: Deferred.Deferred<void>
       }>()
 
+      const saveUnread = Effect.fnUntraced(function* (row: ThreadRow) {
+        const saved = { ...row, unread: Date.now() }
+        yield* store.saveThread(saved)
+        return saved
+      })
       const saveCutOff = Effect.fnUntraced(function* (row: ThreadRow, text: string, obstacle?: Obstacle) {
         const content = { _tag: 'Notice', text, ...(obstacle && { obstacle }), news: true } as const
         yield* store.saveItems(row.id, [{ id: ItemId.make(randomUUID()), status: 'failed', content }])
-        yield* store.saveThread({ ...row, unread: Date.now() })
+        return yield* saveUnread(row)
       })
       const saveLost = Effect.fnUntraced(function* (row: ThreadRow, how: string, left: Left) {
         yield* store.saveItems(row.id, [lostItem(how, left)])
-        yield* store.saveThread({ ...row, unread: Date.now() })
+        return yield* saveUnread(row)
       })
       /** With the worktree each has until then. */
       const savePreparing = Effect.suspend(() => {
@@ -639,21 +644,23 @@ export class Threads extends Context.Service<
       const setUndoable = setIn(undoable, LEAVING)
       const working: ReadonlyArray<Working> = settingOf(WORKING)
       const lost = working.flatMap((it) => (typeof it === 'string' ? [it] : it[2] === 'quit' ? [] : [it[0]]))
-      const crashed = (yield* store.threads).filter(({ id }) => lost.includes(id))
+      // Read once: with a big memory that takes most of the start. So each is saved here too, or the next one undoes it.
+      const rows = new Map((yield* store.threads).map((row) => [row.id, row]))
+      const crashed = [...rows.values()].filter(({ id }) => lost.includes(id))
       for (const row of crashed)
-        yield* saveCutOff(row, 'The app stopped while the agent was working.', { _tag: 'CutOff' })
+        rows.set(row.id, yield* saveCutOff(row, 'The app stopped while the agent was working.', { _tag: 'CutOff' }))
       if (working.length > 0) yield* saveWorking([])
       const left = new Map<ThreadId, Left>(settingOf(LEFT))
-      for (const row of yield* store.threads) {
+      for (const row of rows.values()) {
         const ended = left.get(row.id)
         if (!ended || working.some((it) => it === row.id || it[0] === row.id)) continue
-        yield* saveLost(row, 'The app stopped, which ended', ended)
+        rows.set(row.id, yield* saveLost(row, 'The app stopped, which ended', ended))
         crashed.push(row)
       }
       const waiting: ReadonlyArray<readonly [string, string | null]> = settingOf(PREPARING)
-      for (const row of yield* store.threads)
+      for (const row of rows.values())
         if (waiting.some(([id, path]) => id === row.id && path === (row.worktree?.path ?? null)))
-          yield* saveCutOff(row, withoutWorktree('stopped'))
+          rows.set(row.id, yield* saveCutOff(row, withoutWorktree('stopped')))
       if (waiting.length > 0) yield* savePreparing
 
       const stopped = yield* store.stopped
@@ -664,7 +671,7 @@ export class Threads extends Context.Service<
           ...project,
           allowed: project.allowed.filter((rule) => isStillRule(rule, project.path)),
         })),
-        threads: (yield* store.threads).map((row) => {
+        threads: [...rows.values()].map((row) => {
           // Of all that can go wrong only this has yet to go on, perhaps the next day.
           const state = stateAtStart(row, (stopped.get(row.id) ?? []).map(failIfUnsent))
           return { ...forWindow(row), state, ...NOTHING_LEFT, handed: [] }
@@ -787,7 +794,7 @@ export class Threads extends Context.Service<
         const existing = live.get(id)
         if (existing) return existing
         yield* findThread(id)
-        const row = (yield* store.threads).find((thread) => thread.id === id)
+        const row = yield* store.thread(id)
         if (!row) return yield* gone
         // Anything still running was cut off when the app last closed.
         const items = (yield* store.items(id)).map(failIfUnsent).map(interruptIfRunning)

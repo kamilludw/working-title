@@ -434,7 +434,9 @@ export class Store extends Context.Service<
     readonly setGrant: (grant: Grant, on: boolean) => Effect.Effect<void>
     readonly projects: Effect.Effect<ReadonlyArray<Project>>
     readonly setAllowed: (id: ProjectId, allowed: ReadonlyArray<string>) => Effect.Effect<void>
+    /** Reads all that every agent was told of the memory: for one chat there is `thread`. */
     readonly threads: Effect.Effect<ReadonlyArray<ThreadRow>>
+    readonly thread: (id: ThreadId) => Effect.Effect<ThreadRow | undefined>
     /** The threads that ask another agent something, for Ask both or a review, and those of schedules. */
     readonly asides: Effect.Effect<ReadonlyArray<ThreadId>>
     readonly setAside: (id: ThreadId) => Effect.Effect<void>
@@ -626,6 +628,12 @@ export class Store extends Context.Service<
           Effect.map((rows) => rows.map(withUltracode)),
           Effect.orDie,
         ),
+        thread: (id) =>
+          sql`SELECT * FROM threads WHERE id = ${id}`.pipe(
+            Effect.flatMap(decodeThreads),
+            Effect.map((rows) => rows.map(withUltracode)[0]),
+            Effect.orDie,
+          ),
         items: (threadId) =>
           sql<{ json: string }>`SELECT json FROM items WHERE threadId = ${threadId} ORDER BY seq`.pipe(
             Effect.flatMap(Effect.forEach((row) => decodeItem(row.json))),

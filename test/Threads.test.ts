@@ -365,6 +365,29 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('reads one chat as it reads them all', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const { quit, threads } = yield* launch
+      const [id] = [yield* newThread(threads, dir), yield* newThread(threads, dir)]
+      yield* quit
+      const file = join(dir, 'data.db')
+      const old = new DatabaseSync(file)
+      old.prepare('UPDATE threads SET settings = ? WHERE id = ?').run(JSON.stringify({ ...UNSET, effort: 'ultra' }), id)
+      old.close()
+      yield* Effect.gen(function* () {
+        const store = yield* Store
+        const one = yield* store.thread(id)
+        assert.isTrue(one?.settings.ultracode)
+        assert.deepStrictEqual(
+          one,
+          (yield* store.threads).find((row) => row.id === id),
+        )
+        assert.isUndefined(yield* store.thread('gone' as ThreadId))
+      }).pipe(Effect.provide(Store.layer(file)))
+    }),
+  )
+
   it.live('has one project of its own, which stays', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup
@@ -4405,6 +4428,43 @@ describe('Accounts', () => {
       yield* Deferred.await(made).pipe(soon)
       db.exec('DROP TRIGGER broken')
       db.close()
+    }),
+  )
+
+  it.live('has every chat that a crash cut off unread at once, and still after the next start', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      const ids = [
+        yield* newThread(first.threads, dir),
+        yield* newThread(first.threads, dir),
+        yield* newThread(first.threads, dir),
+        yield* newThread(first.threads, dir),
+      ] as const
+      const [working, waiting, preparing, idle] = ids
+      yield* first.quit
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      const set = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
+      set.run('working', JSON.stringify([[working, 'm']]))
+      set.run('left', JSON.stringify([[waiting, { isWaiting: true, what: 'the timer' }]]))
+      // One was still working in its old folder.
+      set.run('preparing', JSON.stringify([working, preparing].map((id) => [id, null])))
+      db.close()
+      const unread = Effect.fnUntraced(function* (threads: Service) {
+        const [workspace] = yield* Stream.runCollect(Stream.take(threads.workspace, 1))
+        assert.deepStrictEqual(
+          workspace?.threads.map(({ id }) => id),
+          ids.toReversed(),
+        )
+        return workspace?.threads.flatMap(({ id, unread }) => (unread === null ? [] : id))
+      })
+      const second = yield* launch
+      assert.deepStrictEqual(yield* unread(second.threads), [preparing, waiting, working])
+      assert.isNull((yield* second.threads.findThread(idle)).unread)
+      yield* second.quit
+      const third = yield* launch
+      assert.deepStrictEqual(yield* unread(third.threads), [preparing, waiting, working])
+      yield* third.quit
     }),
   )
 
