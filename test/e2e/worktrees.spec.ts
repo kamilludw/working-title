@@ -118,6 +118,13 @@ test('a new branch has a name to begin with, from the message or the chat', asyn
   await all.getByRole('searchbox').fill('vouchers')
   await all.getByRole('button', { name: 'New branch…' }).click()
   await expect(all.getByLabel('Branch name')).toHaveValue('vouchers')
+  await page.keyboard.press('Escape')
+  // Also when there is one like it.
+  await changes.getByRole('button', { name: 'Branch: ' }).click()
+  await all.getByRole('searchbox').fill('prices')
+  await expect(all.getByRole('listitem').first()).toContainText('prices')
+  await all.getByRole('button', { name: 'New branch…' }).click()
+  await expect(all.getByLabel('Branch name')).toHaveValue('prices')
 })
 
 test('make a worktree for a chat, and send the message when it is ready', async ({ hearthside }) => {

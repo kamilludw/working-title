@@ -317,7 +317,7 @@ const Branches = (props: {
             Show commit {query.trim()}
           </Item>
         )}
-        <Item icon="plus" onPick={() => setMode({ _tag: 'New', name: found.length === 0 ? query : '' })}>
+        <Item icon="plus" onPick={() => setMode({ _tag: 'New', name: query })}>
           New branch…
         </Item>
       </div>
