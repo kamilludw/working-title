@@ -14,6 +14,7 @@ import {
 import {
   type ImageId,
   type Item,
+  isRestoring,
   type Message,
   PROVIDER_NAMES,
   type QueuedMessage,
@@ -84,6 +85,8 @@ export const Composer = (props: {
   readonly children: ReactNode
 }) => {
   const { active, call, input, onAskBoth, thread } = props
+  // Files that are being put back can't be left halfway.
+  const mayStop = active && !isRestoring(thread.state)
   const { background, handed, id: threadId, projectId, provider, queue } = thread
   const preparing = useAtomValue(makingAtom(threadId))
   const making = preparing !== null
@@ -300,7 +303,7 @@ export const Composer = (props: {
     if (blank) {
       event.preventDefault()
       showBlank(event.currentTarget, blank)
-    } else if (key === 'Escape' && active && !event.repeat) {
+    } else if (key === 'Escape' && mayStop && !event.repeat) {
       if (event.timeStamp - escaped.current < TWICE) props.onStop()
       escaped.current = event.timeStamp
     } else if (key === 'ArrowUp' && metaKey && text === '' && images.length === 0) {
@@ -433,7 +436,7 @@ export const Composer = (props: {
             }}
           />
         </div>
-        {active && (
+        {mayStop && (
           <button
             type="button"
             className="h-11 rounded-lg border border-line px-4 hover:bg-panel"
@@ -448,7 +451,7 @@ export const Composer = (props: {
             Stop
           </button>
         )}
-        {(!active || !isEmpty) && (
+        {(!mayStop || !isEmpty) && (
           <button
             type="button"
             disabled={blocked}

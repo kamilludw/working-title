@@ -197,7 +197,8 @@ export type Retry = typeof Retry.Type
 export const ThreadState = Schema.Union([
   /** `checking`: a check decides whether the agent goes on, so it isn't known yet whether this is the end. */
   Schema.TaggedStruct('Idle', { checking: Schema.optionalKey(Schema.Literal(true)) }),
-  Schema.TaggedStruct('Starting', {}),
+  /** `restoring`: no agent starts, the files are put back. */
+  Schema.TaggedStruct('Starting', { restoring: Schema.optionalKey(Schema.Literal(true)) }),
   /** `asks`, in milliseconds, is when it last asked something that it goes on without. */
   Schema.TaggedStruct('Running', { retry: Schema.optionalKey(Retry), asks: Schema.optionalKey(Schema.Number) }),
   /** `since`, in milliseconds, is when it first had a question. `approvalId` is the oldest one still open. */
@@ -213,6 +214,7 @@ export const askedAt = (state: ThreadState) =>
 /** Whether its local model is gone. Only the user starts that again, so it may wait for ever. */
 export const needsModel = ({ provider, state }: Pick<Thread, 'provider' | 'state'>) =>
   provider === 'local' && state._tag === 'Running' && state.retry?._tag === 'Offline'
+export const isRestoring = (state: ThreadState) => state._tag === 'Starting' && state.restoring === true
 export const isChecking = (state: ThreadState) => state._tag === 'Idle' && state.checking === true
 
 /** A folder with its own checkout of the project's repo, next to the project's. */

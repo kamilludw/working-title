@@ -36,6 +36,7 @@ import {
   type ImageId,
   type Item,
   ItemId,
+  isRestoring,
   type Permission,
   SCRATCH,
   type Settings,
@@ -3182,6 +3183,7 @@ describe('going back', () => {
         const count = (yield* snapshot(threads, id)).items.length
         const asking = yield* Effect.forkChild(threads.restoreFiles(id, message.id))
         yield* stateIs(threads, id, 'Starting')
+        assert.isTrue(isRestoring((yield* threads.findThread(id)).state))
         yield* Fiber.interrupt(asking)
         assert.strictEqual(readFileSync(file, 'utf8'), 'one')
         assert.lengthOf((yield* snapshot(threads, id)).items, count + 1)
@@ -3192,6 +3194,7 @@ describe('going back', () => {
         yield* threads.queueMessage(id, { text: 'meanwhile', images: [] }, 'now')
         yield* Fiber.join(again)
         yield* stateIs(threads, id, 'Running')
+        assert.isFalse(isRestoring((yield* threads.findThread(id)).state))
         assert.match(calls.at(-1) ?? '', /^turn .*meanwhile$/s)
         yield* emit({ _tag: 'TurnEnded', failure: null })
         yield* stateIs(threads, id, 'Idle')

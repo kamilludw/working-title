@@ -4,6 +4,7 @@ import {
   type Account,
   askedAt,
   isChecking,
+  isRestoring,
   needsModel,
   type Project,
   type ProjectId,
@@ -39,6 +40,7 @@ const STATUS: Record<ThreadState['_tag'], Status | null> = {
   AwaitingApproval: { label: 'Needs you', className: 'bg-warn' },
   Failed: { label: 'Failed', className: 'bg-bad' },
 }
+const RESTORING: Status = { label: 'Putting files back', className: 'bg-muted' }
 const CHECKING: Status = { label: 'Checking', className: 'bg-accent' }
 const UNREAD: Status = { label: 'Unread', className: 'bg-text' }
 const UNSENT: Status = { label: 'Unsent message', className: 'border border-muted' }
@@ -58,6 +60,7 @@ const statusOf = (thread: Thread): Status | null => {
     return { label: `Goes on at ${momentOf(next.at)}`, className: 'bg-muted' }
   if (askedAt(state) !== null || needsModel(thread)) return STATUS.AwaitingApproval
   if (isChecking(state)) return CHECKING
+  if (isRestoring(state)) return RESTORING
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Limit') return LIMITED
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Busy') return BUSY
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Offline') return OFFLINE

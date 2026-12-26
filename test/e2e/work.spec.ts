@@ -251,6 +251,26 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   expect(gitHub.changes()).toEqual([])
 })
 
+test('the sheet of what I did goes on past midnight', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('config', 'user.email', 'test@example.com')
+  const commit = (subject: string) =>
+    hearthside.git('-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', subject)
+  commit('Before dinner')
+  await page.clock.install()
+  await page.reload()
+  await command(hearthside, 'What I did')
+  const sheet = page.getByRole('dialog', { name: 'What I did' })
+  await expect(sheet).toContainText('Before dinner')
+  commit('Late at night')
+  await page.clock.fastForward('24:00:00')
+  await expect(sheet.getByTitle('Choose a day')).toHaveText('Yesterday')
+  await expect(sheet).toContainText('Late at night')
+  await page.keyboard.press('ArrowRight')
+  await expect(sheet.getByTitle('Choose a day')).toHaveText('Today')
+  await expect(sheet.getByRole('button', { name: 'The day after' })).toBeDisabled()
+})
+
 test('a link says where it goes, whatever its text says', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.send('say See [https://github.com/acme/shop](https://evil.example/login)')

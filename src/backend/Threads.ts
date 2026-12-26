@@ -786,12 +786,10 @@ export class Threads extends Context.Service<
       const setState = (id: ThreadId, state: ThreadState) => patchThread(id, { state })
       const tellHanded = ({ handed, row }: Live) => Effect.suspend(() => patchThread(row.id, { handed: [...handed] }))
       /** Moves an idle thread to `Starting`; false when it is already busy. */
-      const claim = (id: ThreadId) =>
+      const claim = (id: ThreadId, state: ThreadState = { _tag: 'Starting' }) =>
         SubscriptionRef.modify(workspace, (w) => {
           const free = w.threads.some((thread) => thread.id === id && !isActive(thread.state))
-          const threads = w.threads.map((t) =>
-            free && t.id === id ? { ...t, state: { _tag: 'Starting' } as const } : t,
-          )
+          const threads = w.threads.map((t) => (free && t.id === id ? { ...t, state } : t))
           return [free, { ...w, threads }]
         })
       const stateOf = (id: ThreadId): ThreadState =>
@@ -2030,7 +2028,8 @@ export class Threads extends Context.Service<
           )
             yield* lookBeside
           // Before anything else that takes time, or what is sent meanwhile would go to an agent that still sees the old files.
-          if (!(yield* claim(id))) return yield* new Rejected({ message: 'This chat is still working.' })
+          if (!(yield* claim(id, { _tag: 'Starting', restoring: true })))
+            return yield* new Rejected({ message: 'This chat is still working.' })
           // Its check has ended with this, so nothing else would settle it.
           const putBack = Effect.andThen(setState(id, before), settle(id))
           thread.stopped = false

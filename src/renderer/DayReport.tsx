@@ -1,4 +1,4 @@
-import { useAtomValue } from '@effect/atom-react'
+import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Option } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
@@ -12,6 +12,7 @@ import { Backend, workspaceAtom } from './backend.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { useAppCommands } from './commands.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
+import { todayAtom } from './now.ts'
 import { TicketLink, ticketAddressesAtom } from './TicketLink.tsx'
 import { useModal } from './useModal.ts'
 
@@ -129,7 +130,8 @@ const Ticket = (props: {
 
 const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClose: () => void }) => {
   const { close, dialog } = useModal(props.onClose)
-  const [today] = useState(() => addDays(new Date(), 0))
+  const today = addDays(new Date(useAtomValue(todayAtom)), 0)
+  const time = today.getTime()
   const [day, setDay] = useState(today)
   /** Whether it begins with the working day before. */
   const [longer, setLonger] = useState(false)
@@ -145,6 +147,14 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
   const isPassing = key !== wanted
   const local = useAtomValue(workAtom(key))
   const gitHub = useAtomValue(workedOnAtom(key))
+  const again = [useAtomRefresh(workAtom(key)), useAtomRefresh(workedOnAtom(key))]
+  const read = useRef(time)
+  // The day that has just ended may have more by now.
+  useEffect(() => {
+    if (read.current === time) return
+    read.current = time
+    for (const refresh of again) refresh()
+  }, [time])
   const isLooking = isPassing || AsyncResult.isInitial(local) || AsyncResult.isInitial(gitHub)
   const workspace = useAtomValue(workspaceAtom)
   const addresses = useAtomValue(ticketAddressesAtom)
@@ -160,7 +170,7 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
     if (!own && pullRequests.length === 0) return []
     return [{ id, name, used: own?.tokens ?? null, tickets: byTicket(own ?? { commits: [], chats: [] }, pullRequests) }]
   })
-  const isToday = day.getTime() === today.getTime()
+  const isToday = day.getTime() === time
   const name = isToday ? 'Today' : day.getTime() === addDays(today, -1).getTime() ? 'Yesterday' : dateOf(day)
   const title = longer ? `${dateOf(before)} – ${dateOf(day)}` : dateOf(day)
   const cut = known.filter(({ id }) => workedOn?.cut.includes(id)).map(({ name }) => name)
@@ -185,7 +195,7 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
     // Not on the dialog: nothing in it has the focus once the button for the day after is off.
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [day])
+  }, [day, time])
   const problems = [
     ...(work?.problems ?? []),
     ...(workedOn?.problems ?? []),

@@ -71,6 +71,10 @@ test('says that files are being put back, not that the agent starts', async ({ h
   await expect(hearthside.transcript().getByText('Putting files back…')).toBeVisible()
   await expect(putBack).toBeDisabled()
   await expect(hearthside.transcript()).not.toContainText('Starting')
+  await expect(hearthside.sidebar()).toContainText('Putting files back')
+  // It isn't left halfway.
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Queue', exact: true })).toBeVisible()
   rmSync(slow)
   await expect.poll(() => existsSync(file)).toBe(false)
   await expect(hearthside.transcript()).not.toContainText('Putting files back…')
