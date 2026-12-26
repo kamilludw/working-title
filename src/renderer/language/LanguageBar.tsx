@@ -58,8 +58,8 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
   const isFocused = () => views.get(file)?.dom.contains(document.activeElement) ?? false
   const inEditor = { when: isFocused }
   useHalfCommands([
-    { id: 'definition', ...inEditor, run: actions.goToDefinitionHere },
-    { id: 'references', ...inEditor, run: actions.findReferences },
+    { id: 'definition', ...inEditor, showsEditor: true, run: actions.goToDefinitionHere },
+    { id: 'references', ...inEditor, showsEditor: true, run: actions.findReferences },
     { id: 'rename-symbol', ...inEditor, showsEditor: true, run: actions.rename },
     { id: 'quick-fix', ...inEditor, showsEditor: true, run: actions.quickFixes },
     { id: 'format', ...inEditor, showsEditor: true, run: actions.format },

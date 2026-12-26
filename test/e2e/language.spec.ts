@@ -314,6 +314,37 @@ test('shows a definition outside the folder over the file, to read', async ({ he
   await expect(definition).toBeHidden()
 })
 
+test('shows where a name is from, or that nobody knows, when the search covers the file', async ({ hearthside }) => {
+  const { bar, editor, goTo, open, page, panel } = await setUp(hearthside)
+  writeFileSync(join(hearthside.project, '..', 'far.ts'), 'def far\n')
+  hearthside.write('near.ts', 'far away\n')
+  await open('near.ts')
+  await expect(bar).toHaveText('TypeScript')
+  await goTo(1, 1)
+  await panel.getByRole('button', { name: 'Show the chat too' }).click()
+  const command = async (name: string) => {
+    await page.keyboard.press('Meta+Shift+f')
+    await panel.getByLabel('Search in files').fill('away')
+    await expect(editor).toBeHidden()
+    await page.keyboard.press('Meta+k')
+    await page.keyboard.type(name)
+    await page.keyboard.press('Enter')
+  }
+  await command('go to definition')
+  const definition = panel.getByRole('region', { name: 'Definition' })
+  await expect(definition).toBeVisible()
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(definition).toBeHidden()
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Meta+ArrowRight')
+  await command('go to definition')
+  await expect(bar.getByRole('status')).toHaveText('No definition found.')
+  await page.keyboard.press('Meta+ArrowDown')
+  await command('find references')
+  await expect(bar.getByRole('status')).toHaveText('No references found.')
+})
+
 test('says that a linter can’t look, not that there is nothing', async ({ hearthside }) => {
   const { bar, goTo, open, page, panel } = await setUp(hearthside, { command: 'biome', symbols: false })
   await open('price.ts')
