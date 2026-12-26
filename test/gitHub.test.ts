@@ -415,9 +415,23 @@ describe('the pull request of a branch', () => {
         yield* gitHub.read(folder, null)
         const asked = gh
           .calls()
-          .slice(-4)
+          .slice(-3)
           .filter(({ input }) => input.includes('authoredDate'))
         assert.lengthOf(asked, 1)
+      }),
+    ),
+  )
+
+  it.live('is reviewed without asking again for the repo that the list knows', () =>
+    run(
+      Effect.gen(function* () {
+        gh.set({ pullRequests: [rawPullRequest()], inbox: { toReview: [], mine: [], assigned: [] } })
+        yield* makeGitHub().inbox(folder)
+        yield* makeGitHub().source(folder, 12)
+        assert.lengthOf(
+          gh.calls().filter(({ args }) => args[0] === 'repo'),
+          1,
+        )
       }),
     ),
   )
@@ -622,7 +636,7 @@ describe('the pull request of a branch', () => {
         const before = gh.calls().length
         gh.set({ pullRequests: [busy({ state: 'MERGED' })] })
         assert.isFalse((yield* read).isComplete)
-        assert.lengthOf(gh.calls().slice(before), 2)
+        assert.lengthOf(gh.calls().slice(before), 1)
         // Nor for ever, and what GitHub left out may be open.
         gh.set({ pullRequests: [busy({ reviewThreads: { nodes: Array(11).fill(settled).flat() } })] })
         assert.isFalse((yield* read).isComplete)

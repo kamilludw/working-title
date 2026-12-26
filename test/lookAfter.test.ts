@@ -6,9 +6,12 @@ import { assert, describe, it } from '@effect/vitest'
 import { Clock, Effect, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { setup } from './careSetup.ts'
-import { checkRun, checksOf, PASSED, rawPullRequest } from './fakeGh.ts'
+import { checkRun, checksOf, type FakeGh, PASSED, rawPullRequest } from './fakeGh.ts'
 import { asBefore } from './oldDatabase.ts'
 import { sleepingMac } from './sleeping.ts'
+
+/** How often it asked for the pull request, not counting which repo it is: that is remembered between tests. */
+const looksOf = (gitHub: FakeGh) => gitHub.calls().filter(({ args }) => args[0] !== 'repo').length
 
 describe('a chat that looks after its pull request', () => {
   const broken = (sha: string) =>
@@ -41,13 +44,13 @@ describe('a chat that looks after its pull request', () => {
         yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
         yield* first.quit
 
-        const asked = gitHub.calls().length
+        const asked = looksOf(gitHub)
         const next = yield* launch
         assert.strictEqual((yield* next.state).threads[id]?.pullRequest, 12)
         // It has looked again.
         yield* next.until(
-          Effect.sync(() => gitHub.calls().length),
-          (calls) => calls > asked + 1,
+          Effect.sync(() => looksOf(gitHub)),
+          (looks) => looks > asked,
         )
         gitHub.set({ pullRequests: [rawPullRequest({ state: 'MERGED' })] })
         yield* next.care.LookAfter({ threadId: id, pullRequest: 12 })
@@ -391,13 +394,12 @@ describe('a chat that looks after its pull request', () => {
         const mac = yield* sleepingMac
         const { gitHub, launch } = yield* setup
         gitHub.set({ pullRequests: [rawPullRequest({})] })
-        const looked = Effect.sync(() => gitHub.calls().length)
+        const looked = Effect.sync(() => looksOf(gitHub))
         yield* Effect.gen(function* () {
           const { care, lastly, newThread, quit, story, until } = yield* launch
           const id = yield* newThread
           yield* care.LookAfter({ threadId: id, pullRequest: 12 })
-          // It asks which repo it is, and then for the pull request.
-          yield* until(looked, (calls) => calls > 1)
+          yield* until(looked, (looks) => looks > 0)
           // Until it waits for its next look.
           yield* Effect.promise(() => setTimeout(1_000))
           gitHub.set({ pullRequests: [broken('a')] })

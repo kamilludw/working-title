@@ -44,10 +44,13 @@ const MAX_BRANCHES = 100
 /** As git's configuration has it, in small letters. */
 const fullName = ({ name, owner }: Repo) => `${owner}/${name}`.toLowerCase()
 
-export const makeGitHub = () => {
-  /** gh needs to ask GitHub which repo a folder belongs to. It can get another name there while its remotes stay. */
-  const repos = new Map<string, { readonly repo: Repo; readonly until: number }>()
+/**
+ * By its remotes. gh needs to ask GitHub which repo a folder belongs to, so what one part of the app has learnt is for
+ * all. It can get another name there while its remotes stay.
+ */
+const repos = new Map<string, { readonly repo: Repo; readonly until: number }>()
 
+export const makeGitHub = () => {
   const repoOf = Effect.fnUntraced(function* (cwd: string, config: RemoteConfig) {
     const remotes = [...config].filter(([key]) => key.startsWith('remote.'))
     if (remotes.length === 0)

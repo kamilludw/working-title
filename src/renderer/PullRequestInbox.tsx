@@ -29,12 +29,13 @@ export const REVIEWS = {
   changesRequested: { name: 'changes requested', className: 'text-bad' },
   required: null,
 } as const
+const ASKING = 'Asking GitHub…'
 
 const InboxPalette = (props: {
   readonly place: Place
   readonly placeholder: string
   readonly onChoose: (number: number) => void
-  readonly onReview: (number: number) => void
+  readonly onReview: (number: number) => Promise<unknown>
   readonly onClose: () => void
 }) => {
   const atom = pullRequestInboxAtom(props.place)
@@ -45,6 +46,12 @@ const InboxPalette = (props: {
     if (!result.waiting && !AsyncResult.isInitial(result)) refresh()
   }, [atom])
   const inbox = Option.getOrNull(AsyncResult.value(result))
+  const [asking, setAsking] = useState<number | null>(null)
+  const ask = async (number: number) => {
+    setAsking(number)
+    await props.onReview(number)
+    setAsking((now) => (now === number ? null : now))
+  }
   const choiceOf = ({ author, checks, draft, number, review, title }: PullRequestSummary, group: string): Choice => {
     const state = checks && CHECKS[checks]
     return {
@@ -55,8 +62,9 @@ const InboxPalette = (props: {
         .filter(Boolean)
         .join(' · '),
       icon: state ? <Icon name={state.icon} className={state.className} /> : <Icon name="pullRequest" />,
+      aside: number === asking ? ASKING : undefined,
       run: () => props.onChoose(number),
-      other: { icon: 'review', label: 'Review in a new chat', run: () => props.onReview(number) },
+      other: { icon: 'review', label: 'Review in a new chat', run: () => void ask(number), stays: true },
     }
   }
   return (
@@ -72,13 +80,7 @@ const InboxPalette = (props: {
               ),
             )
       }
-      note={
-        AsyncResult.isFailure(result) && !result.waiting
-          ? messageOf(result.cause)
-          : inbox === null
-            ? 'Asking GitHub…'
-            : null
-      }
+      note={AsyncResult.isFailure(result) && !result.waiting ? messageOf(result.cause) : inbox === null ? ASKING : null}
       onClose={props.onClose}
     />
   )
@@ -108,7 +110,12 @@ export const PullRequestInbox = (props: {
         setPanel('pullRequest')
         props.onChoose()
       }}
-      onReview={(number) => void review(number).then((isOpened) => isOpened && props.onChoose())}
+      onReview={async (number) => {
+        const outcome = await review(number)
+        if (outcome === 'opened') props.onChoose()
+        // Or it would lie over what the window says about it.
+        if (outcome === 'failed') setOpen(false)
+      }}
       onClose={() => setOpen(false)}
     />
   )

@@ -320,6 +320,7 @@ test('review a pull request from a fork in a chat and a folder of its own', asyn
   await expect(inbox.getByRole('option')).toHaveCount(1)
   await hearthside.beforeAnswers(async () => {
     await inbox.getByRole('button', { name: 'Review in a new chat' }).click()
+    await page.keyboard.press('Escape')
     await panel.getByRole('button', { name: 'Review in a new chat' }).click()
   })
   await expect(chats).toHaveCount(4)
@@ -332,6 +333,7 @@ test('review a pull request from a fork in a chat and a folder of its own', asyn
   await expect(inbox.getByRole('option')).toHaveCount(1)
   await hearthside.beforeAnswers(async () => {
     await inbox.getByRole('button', { name: 'Review in a new chat' }).click()
+    await page.keyboard.press('Escape')
     await message(hearthside).fill('Half a ')
     await page.keyboard.press('End')
   })
@@ -367,6 +369,57 @@ test('review a pull request from a fork in a chat and a folder of its own', asyn
   await expect(chats).toHaveCount(6)
   await chats.first().click()
   await expect(message(hearthside)).toHaveValue(/^Review pull request #20 by @cat/)
+})
+
+test('the list says that it asks GitHub for a review, until the chat opens or that fails', async ({ hearthside }) => {
+  withRemote(hearthside)
+  hearthside.git('push', '-q', 'origin', 'HEAD:refs/pull/20/head')
+  const summary = { number: 20, title: 'VAT', isDraft: false, author: { login: 'cat' }, commits: { nodes: [] } }
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'), {
+    inbox: { toReview: [summary], mine: [], assigned: [] },
+    pullRequests: [rawPullRequest({ number: 20, title: 'VAT', headRefName: 'vat' })],
+  })
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  const { page } = hearthside
+  const inbox = page.getByRole('dialog', { name: 'Pull requests' })
+  const chats = hearthside.sidebar().getByText('#20 VAT')
+  await expect(message(hearthside)).toBeFocused()
+  /** Asks for a review, of a GitHub that takes until the file it gives is there. */
+  const ask = async (name: string) => {
+    const go = join(hearthside.home, name)
+    await page.keyboard.press('Meta+Shift+p')
+    await expect(inbox.getByRole('option')).toHaveCount(1)
+    // It asks for the list again each time.
+    await expect.poll(() => gitHub.calls().filter(({ input }) => input.includes('toReview')).length).toBe(++lists)
+    gitHub.set({ waitsFor: go })
+    await page.keyboard.press('Meta+Enter')
+    await expect(inbox.getByRole('option')).toContainText('Asking GitHub…')
+    return go
+  }
+  let lists = 0
+
+  const failing = await ask('one')
+  gitHub.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
+  writeFileSync(failing, '')
+  await expect(inbox).toBeHidden()
+  await expect(page.getByRole('alert')).toContainText('GitHub can’t be reached.')
+  await page.keyboard.type('Still here')
+  await expect(message(hearthside)).toHaveValue('Still here')
+
+  gitHub.set({ fail: null })
+  const left = await ask('two')
+  await page.keyboard.press('Escape')
+  await expect(inbox).toBeHidden()
+  writeFileSync(left, '')
+  await expect(chats).toHaveCount(1)
+  await expect(message(hearthside)).toHaveValue('Still here')
+
+  writeFileSync(await ask('three'), '')
+  await expect(page.getByRole('heading', { level: 1, name: '#20 VAT' })).toBeVisible()
+  await expect(inbox).toBeHidden()
+  await expect(message(hearthside)).toBeFocused()
+  await expect(message(hearthside)).toHaveValue(/^Review pull request #20/)
 })
 
 test('a review goes on with what the author pushed since', async ({ hearthside }) => {

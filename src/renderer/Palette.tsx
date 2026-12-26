@@ -20,13 +20,19 @@ export interface Choice {
   readonly keys?: string | undefined
   /** On a second line. */
   readonly below?: ReactNode
-  /** At the end, say when it was. */
+  /** At the end, say when it was, or what is being done with it. */
   readonly aside?: string | undefined
   /** A heading, shown above the first of those that follow each other with the same one. */
   readonly group?: string
   readonly run: () => void
   /** Something else to do with it: a button at the end, or ⌘Enter. */
-  readonly other?: { readonly icon: IconName; readonly label: string; readonly run: () => void }
+  readonly other?: {
+    readonly icon: IconName
+    readonly label: string
+    readonly run: () => void
+    /** It takes a while and closes the list itself, so that the list can say so until then. */
+    readonly stays?: true
+  }
 }
 
 /** A search box over the window. The first choice is marked, and Enter picks what is marked. */
@@ -54,10 +60,10 @@ export const Palette = (props: {
     marked.current?.scrollIntoView({ block: 'nearest' })
   }, [at, query])
 
-  const pick = (choice: Pick<Choice, 'run'> | undefined) => {
+  const pick = (choice: Choice | Choice['other']) => {
     if (!choice) return
     // First, so that the focus is back before the choice moves it.
-    close()
+    if (!('stays' in choice)) close()
     choice.run()
   }
   useEffect(() => {

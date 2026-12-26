@@ -6,6 +6,13 @@ import { openedAtom, settingsAtom } from './ui.ts'
 /** The dialog over the window. There is never a second one. */
 export const openDialogAtom = Atom.make<{ readonly close: () => void } | null>(null).pipe(Atom.keepAlive)
 
+const shut = (dialog: HTMLDialogElement | null) => {
+  if (!dialog?.open) return
+  // Else the caret stays in the dialog when it goes, and what is typed next into the field with the focus is lost.
+  getSelection()?.removeAllRanges()
+  dialog.close()
+}
+
 /**
  * For a `<dialog>` over the window that is there for as long as it is open: until the next one opens, or the window
  * shows another chat or page. `onClose` runs at once: the browser's own event comes later, and a shortcut to open it
@@ -17,9 +24,7 @@ export const useModal = (onClose: () => void) => {
   /** Whether it was still open. The focus is back where it was afterwards. */
   const close = () => {
     if (!ref.current) return false
-    // Else the caret stays in the dialog when it goes, and what is typed next into the field with the focus is lost.
-    getSelection()?.removeAllRanges()
-    ref.current.close()
+    shut(ref.current)
     onClose()
     return true
   }
@@ -35,7 +40,7 @@ export const useModal = (onClose: () => void) => {
     const stops = [registry.subscribe(openedAtom, close), registry.subscribe(settingsAtom, close)]
     return () => {
       for (const stop of stops) stop()
-      current?.close()
+      shut(current)
       registry.update(openDialogAtom, (open) => (open === own ? null : open))
     }
   }, [])
