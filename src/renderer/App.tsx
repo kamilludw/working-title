@@ -247,6 +247,9 @@ export const App = () => {
   const isKnown = known !== null
   useLayoutEffect(() => keepFocus(isSettings ? 'nav' : 'main'), [isSettings, isKnown])
 
+  /** The only chat on screen. Settings hides it. */
+  const alone = isSettings ? null : openedThread
+
   useLostRows()
   const shortcuts = useShortcuts()
   useAppCommands([
@@ -297,23 +300,21 @@ export const App = () => {
       id: `chat-${nth}` as const,
       run: () => openThread(inOrder(groups)[nth - 1]?.id),
     })),
-    ...(openedThread
+    ...(alone
       ? [
           {
             id: 'pin' as const,
-            title: openedThread.pinned ? 'Unpin this chat' : 'Pin this chat',
-            run: () => pinThread(openedThread.id, !openedThread.pinned),
+            title: alone.pinned ? 'Unpin this chat' : 'Pin this chat',
+            run: () => pinThread(alone.id, !alone.pinned),
           },
-          ...(canMarkUnread(openedThread)
-            ? [{ id: 'mark-unread' as const, run: () => markUnread(openedThread.id) }]
-            : []),
+          ...(canMarkUnread(alone) ? [{ id: 'mark-unread' as const, run: () => markUnread(alone.id) }] : []),
           {
             id: 'archive' as const,
-            title: openedThread.archived ? 'Bring this chat back' : 'Archive this chat',
-            run: () => archiveThread(openedThread.id, !openedThread.archived),
+            title: alone.archived ? 'Bring this chat back' : 'Archive this chat',
+            run: () => archiveThread(alone.id, !alone.archived),
           },
-          { id: 'follow-up' as const, run: () => setFollowingUp(openedThread.id) },
-          { id: 'export' as const, run: () => setExported(openedThread.id) },
+          { id: 'follow-up' as const, run: () => setFollowingUp(alone.id) },
+          { id: 'export' as const, run: () => setExported(alone.id) },
         ]
       : []),
   ])

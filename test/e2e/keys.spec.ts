@@ -133,6 +133,27 @@ test('reset shortcuts, one or all', async ({ hearthside }) => {
   await expect(keysOf(hearthside, 'Show Files')).toHaveText('F7')
 })
 
+test('Settings leaves the chat behind it alone', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('hold the line')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await openShortcuts(hearthside)
+  await change(hearthside, 'Archive this chat', 'Meta+Shift+Y')
+  await expect(keysOf(hearthside, 'Archive this chat')).toHaveText('⌘⇧Y')
+  await page.keyboard.press('Meta+Shift+Y')
+  const palette = page.getByRole('dialog', { name: 'Commands' })
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('chat')
+  await expect(palette.getByRole('option', { name: 'New scratch chat' })).toBeVisible()
+  await expect(palette.getByRole('option', { name: /this chat/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('navigation').getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('archive this chat')
+  await expect(palette.getByRole('option', { name: 'Archive this chat' })).toBeVisible()
+})
+
 test('no command gets what the menu has', async ({ hearthside }) => {
   const SIGNS: Record<string, string> = { Cmd: '⌘', Command: '⌘', CmdOrCtrl: '⌘', CommandOrControl: '⌘' }
   const MORE: Record<string, string> = { Control: '⌃', Ctrl: '⌃', Shift: '⇧', Alt: '⌥', Option: '⌥', Plus: '⇧+' }
