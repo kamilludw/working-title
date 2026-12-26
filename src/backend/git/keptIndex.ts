@@ -6,6 +6,9 @@ import { join } from 'node:path'
 /** Each takes as much room as the index it is of. */
 const MAX_KEPT = 4
 
+/** Git's list of new files: its mark, two sizes and the folder it is of. The mark alone could be part of a path. */
+const NEW_FILES = /UNTR.{5,6}Location \//s
+
 /** By the user's index, a copy of it in which git has noted since which files are unchanged. Nobody writes to it. */
 const kept = new Map<string, { readonly stamp: string; readonly folder: string }>()
 process.once('exit', () => {
@@ -53,7 +56,7 @@ export const keepIndex = async (path: string, of: string, stamp: string, began: 
   // Git had nothing to note.
   if ((await stat(path)).mtimeMs < began) return
   // Its list of new files is only right by the time of the index it came from.
-  if ((await readFile(path)).includes('UNTR')) return
+  if (NEW_FILES.test(await readFile(path, 'latin1'))) return
   // Not when git wrote it: a file may have changed after git had read it, but in the same second.
   const second = Math.floor(began / 1000)
   await utimes(path, second, second)

@@ -331,6 +331,10 @@ describe('changes', () => {
         const earlier = new Date(Date.now() - 60_000)
         utimesSync(join(root, path), earlier, earlier)
       }
+      // Its name has the letters by which git marks its list of new files.
+      write('COUNTRY.txt', '')
+      git('add', '.')
+      git('commit', '-qm', 'Country')
       rewrite('a.txt')
       assert.strictEqual((yield* copy).stale, 'a.txt')
       const began = Date.now()
