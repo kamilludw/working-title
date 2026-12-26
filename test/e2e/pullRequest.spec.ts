@@ -925,6 +925,31 @@ test('follow what the chat next to it commits and opens', async ({ gitHub, heart
   await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
 })
 
+test('start a branch from the panel when main is checked out', async ({ gitHub: _, hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('checkout', '-q', 'main')
+  hearthside.write('left.txt', 'x\n')
+  await message(hearthside).fill('Half a ')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Meta+Shift+r')
+  const panel = panelOf(hearthside)
+  await expect(panel).toContainText('Pull requests start from another branch than main.')
+  await page.keyboard.type('thought')
+  await expect(message(hearthside)).toHaveValue('Half a thought')
+
+  await panel.getByRole('button', { name: 'New branch…' }).click()
+  await expect(panel.getByLabel('Branch name')).toBeFocused()
+  await page.keyboard.type('basket')
+  await page.keyboard.press('Enter')
+  await expect(panel.getByRole('alert')).toContainText('basket')
+  await panel.getByLabel('Branch name').fill('prices')
+  await page.keyboard.press('Enter')
+  await expect(panel.getByRole('form', { name: 'New pull request' })).toBeVisible()
+  await expect(panel).toContainText('Nothing is committed yet that main lacks.')
+  expect(hearthside.git('branch', '--show-current')).toBe('prices')
+  expect(hearthside.git('status', '--porcelain')).toBe('?? left.txt')
+})
+
 test('go from the last commit to its pull request', async ({ gitHub: _, hearthside }) => {
   const { page } = hearthside
   // As a branch that was made from it, and main went on meanwhile.

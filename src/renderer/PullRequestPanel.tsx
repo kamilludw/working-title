@@ -1,11 +1,14 @@
 import { useAtom, useAtomValue } from '@effect/atom-react'
 import { Cause, Option } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { isActive, type Place } from '../shared/domain.ts'
 import type { PullRequestAnswer } from '../shared/pullRequest.ts'
 import { goodFor } from '../shared/pullRequestPace.ts'
+import { NewBranch } from './BranchMenu.tsx'
 import { workspaceAtom } from './backend.ts'
+import { useUndisturbed } from './branches.ts'
+import { messageOf } from './call.ts'
 import { useChangesAtom } from './changes.ts'
 import { folderAtom } from './files/state.ts'
 import { Icon, IconButton } from './Icon.tsx'
@@ -15,7 +18,7 @@ import { chosenPullRequestAtom, numberedPullRequestAtom, pullRequestAtom } from 
 import { isOfOther } from './pullRequests.ts'
 import { terminalAtom } from './ui.ts'
 import { useFresh } from './useFresh.ts'
-import { useHandToChat } from './useGit.ts'
+import { useHandToChat, useSlowAction } from './useGit.ts'
 import { headAtom } from './worktrees.ts'
 
 const Problem = (props: { readonly cause: Cause.Cause<unknown> }) => {
@@ -35,6 +38,47 @@ const Problem = (props: { readonly cause: Cause.Cause<unknown> }) => {
         </a>
       )}
     </p>
+  )
+}
+
+/** Says why there can't be a pull request, and makes the branch for one, which takes along what isn't committed. */
+const StartBranch = ({ children, place }: { readonly place: Place; readonly children: string }) => {
+  const { busy, result, run } = useSlowAction(place)
+  const undisturbed = useUndisturbed(place)
+  // Not at once: the form takes the focus.
+  const [naming, setNaming] = useState(false)
+  /** Whether what git says is about this. */
+  const [tried, setTried] = useState(false)
+  return (
+    <div className="space-y-2 px-5 py-3">
+      <p className="text-muted">{children}</p>
+      {naming ? (
+        <div className="-ml-1 max-w-80 text-xs">
+          <NewBranch
+            at={null}
+            base={null}
+            onMake={async (action) => {
+              if (!(await undisturbed())) return
+              setTried(true)
+              await run(action)
+            }}
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="rounded border border-line px-2 py-0.5 text-xs hover:bg-panel"
+          onClick={() => setNaming(true)}
+        >
+          New branch…
+        </button>
+      )}
+      {tried && !busy && AsyncResult.isFailure(result) && (
+        <p role="alert" className="text-xs text-bad">
+          {messageOf(result.cause)}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -137,11 +181,11 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
         <p className="px-5 py-3 text-muted">Finish the rebase of {answer.branch} first.</p>
       )}
       {answer?._tag === 'NoBranch' && (
-        <p className="px-5 py-3 text-muted">
+        <StartBranch place={place}>
           {answer.branch === null
             ? 'No branch is checked out here.'
             : `Pull requests start from another branch than ${answer.branch}.`}
-        </p>
+        </StartBranch>
       )}
     </div>
   )
