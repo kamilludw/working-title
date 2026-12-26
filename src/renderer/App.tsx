@@ -432,6 +432,7 @@ export const App = () => {
                   onMarkUnread={markUnread}
                   onArchive={archiveThread}
                   onExport={setExported}
+                  onFollowUp={setFollowingUp}
                 />
               )}
             </Boundary>

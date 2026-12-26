@@ -392,6 +392,38 @@ test('export a chat to a file and to the clipboard', async ({ hearthside }) => {
   expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toContain('Echo: one')
 })
 
+test('follow up on a chat from there', async ({ hearthside }) => {
+  const { app, page: window } = hearthside
+  for (const title of ['one', 'two']) {
+    if (title === 'two') await hearthside.newThread()
+    await hearthside.send(title)
+    await expect(hearthside.transcript()).toContainText(`Echo: ${title}`)
+  }
+  await show(hearthside)
+  await app.evaluate(({ Menu }) => {
+    Menu.prototype.popup = function (options) {
+      this.items.find((item) => item.label === 'Follow Up…')?.click()
+      options?.callback?.()
+    }
+  })
+  const form = window.getByRole('dialog', { name: 'Follow up' })
+  await open(hearthside, 'one').click({ button: 'right' })
+  await expect(form.getByRole('heading')).toHaveText('Follow up in “one”')
+  await window.keyboard.press('Escape')
+  await expect(form).toBeHidden()
+  await expect(open(hearthside, 'one')).toBeFocused()
+
+  await window.keyboard.press('Meta+k')
+  await window.keyboard.type('follow up')
+  await expect(window.getByRole('option', { name: 'Follow up in “one”…' })).toBeVisible()
+  await window.keyboard.press('Enter')
+  await form.getByLabel('Message').fill('Look again')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await expect(form).toBeHidden()
+  await open(hearthside, 'one').click()
+  await expect(window.getByRole('region', { name: 'Follow-up' })).toContainText('Look again')
+})
+
 test('go back and forward, but indent in the editor', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.send('one')

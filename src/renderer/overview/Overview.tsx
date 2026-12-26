@@ -429,6 +429,7 @@ export const Overview = (props: {
   readonly onMarkUnread: (id: ThreadId) => void
   readonly onArchive: (id: ThreadId, on: boolean) => void
   readonly onExport: (id: ThreadId) => void
+  readonly onFollowUp: (id: ThreadId) => void
 }) => {
   const groups = useAtomValue(overviewAtom)
   const followUps = AsyncResult.getOrElse(useAtomValue(followUpsAtom), () => null)
@@ -523,10 +524,12 @@ export const Overview = (props: {
         const chosen = await window.bridge.itemMenu([
           thread.pinned ? 'unpin' : 'pin',
           ...(canMarkUnread(thread) ? (['unread'] as const) : []),
+          'followUp',
           'archive',
           'export',
         ])
         if (chosen === 'unread') return props.onMarkUnread(id)
+        if (chosen === 'followUp') return props.onFollowUp(id)
         if (chosen === 'export') return props.onExport(id)
         if (chosen === 'archive') return latest.current(id, 'archive')
         if (chosen !== null) return props.onPin(id, chosen === 'pin')
@@ -573,6 +576,11 @@ export const Overview = (props: {
                 },
               ]
             : []),
+          {
+            id: 'follow-up',
+            title: `Follow up in “${thread.title}”…`,
+            run: () => props.onFollowUp(thread.id),
+          },
           { id: 'archive', title: `Archive “${thread.title}”`, run: () => act(thread.id, 'archive') },
           { id: 'export', title: `Export “${thread.title}”`, run: () => props.onExport(thread.id) },
         ]
