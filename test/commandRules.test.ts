@@ -1294,6 +1294,40 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toEqual([])
   })
+  it('asks each time for a migration that may go back', () => {
+    for (const start of [
+      ...['python manage.py', './manage.py', 'uv run manage.py', 'uv run python manage.py', 'uv run django-admin'],
+      ...['php bin/console doctrine:migrations:', 'vendor/bin/phinx'],
+    ]) {
+      const rule = `${start}${start.endsWith(':') ? '' : ' '}migrate`
+      for (const args of ['', 'auth', '--noinput', '-v 2', 'auth --verbosity=2'])
+        expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toEqual([])
+      for (const args of [
+        'shop zero',
+        'shop 0001',
+        'shop 0001_initial --noinput',
+        'first',
+        'prev',
+        '-t 0',
+        '--target=0',
+      ])
+        expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toBeNull()
+    }
+    for (const [rule, args] of [
+      ['pnpm knex', 'migrate:down'],
+      ['pnpm sequelize-cli', 'db:migrate:undo:all'],
+      ['npx sequelize-cli', 'db:seed:undo'],
+      ['bin/goose postgres', 'down-to 0'],
+      ['bin/goose', 'redo'],
+      ['go tool goose', 'down'],
+      ['go tool goose', 'postgres down-to 0'],
+      ['bin/rails', 'db:migrate:redo'],
+    ] as const)
+      expect(missingRules(`${rule} ${args}`, [rule, `${rule} ${args}`], '/repo'), `${rule} ${args}`).toBeNull()
+    expect(missing('pnpm knex migrate:latest', 'pnpm knex')).toEqual([])
+    expect(missing('go tool goose up', 'go tool goose')).toEqual(['go tool goose up'])
+    expect(missing('go tool cover -func=c.out')).toEqual(['go tool cover'])
+  })
   it('names the task of artisan, however it is started', () => {
     for (const tool of ['./artisan', 'php artisan', 'php ./artisan', './vendor/bin/sail artisan']) {
       expect(missing(`${tool} test --filter=a`), tool).toEqual([`${tool} test`])

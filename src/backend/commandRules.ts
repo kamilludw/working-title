@@ -26,7 +26,8 @@ const RUNS_ANYTHING = new Set([
 /** They start what follows, be it a program or, for some, a script of the project. */
 const RUNNERS = new Set('npm pnpm yarn bun npx bunx pnpx uvx uv poetry bundle composer'.split(' '))
 /** With these it is a program for sure, not a script that may have the same name. */
-const RUNS_PROGRAM = /^((npx|bunx|pnpx|uvx) |(npm|pnpm|yarn|bun|bundle|composer) (exec|x|dlx) |(uv|poetry) run )/
+const RUNS_PROGRAM =
+  /^((npx|bunx|pnpx|uvx) |(npm|pnpm|yarn|bun|bundle|composer) (exec|x|dlx) |(uv|poetry) run |go tool )/
 /** After these there is always a program of the project, whatever its name. */
 const RUNS_OWN = /^(go|swift|mix|deno) run /
 /** What npm does that neither installs nor publishes. It also takes shortened and misspelt names for those. */
@@ -136,10 +137,13 @@ const BUNDLE = new Set('exec check doctor help info licenses list outdated platf
 const REACHES_OTHERS =
   /^(vercel|now|np|surge|gh-pages|netlify|heroku|typeorm query|ngrok|localtunnel|pulumi up|cdk (watch|bootstrap|import|gc)|eas (submit|build)|lerna version|sentry-cli|wrangler (kv|r2|d1))( |$)/
 /** The same for the tasks of a script or of a program that nobody knows: what loses data or runs anything. */
-const GRAVE_TASK = /^(dbshell|console|repl|eval|exec|execute|run-operation|apply|down|rm|remove)$/i
+const GRAVE_TASK =
+  /^(dbshell|console|repl|eval|exec|execute|run-operation|apply|down-to|rm|remove|(\S+:)?(down|undo|redo)(:all)?)$/i
 const GRAVE_TASK_PART = /^(shell|tinker|flush|wipe|fresh|downgrade|rollback|revert)$/i
 /** Options with which any task of such a one is grave. dbt also has a letter for the first. */
 const GRAVE_OPTION = /^--?(full-refresh|auto-approve)(=|$)/
+/** What a migration goes to when it may go back: before the first one, or to one by its number. Nothing tells which way. */
+const GOES_BACK = /^(-t|--?[\w-]+=)?(zero|first|prev|(0|\d{4})\w*)$/
 /** What can be nothing but a task, also after an option, where most words are its value. */
 const SURE_TASK = /^(run|build|seed|snapshot|migrate|load|import|sync|start|up)(?![a-z])/i
 /** An option that may take the next word as its value. */
@@ -158,7 +162,7 @@ const PYTHON_MODULE = /^((uv|poetry) run )?((\.\/)?\.?venv\/bin\/)?python3? -m (
 /** What Rails does with any code, template or query. */
 const RAILS_ANYTHING = /^(runner|r|console|c|dbconsole|db|query|new|plugin|d)$/
 /** Tasks of Rails that replace what is in the database, which their names don't say. */
-const REPLACES_DB = /^db:((schema|structure|fixtures):load|setup|seed:replant|environment:set)/
+const REPLACES_DB = /^db:((schema|structure|fixtures):load|setup|seed:replant|migrate:redo|environment:set)/
 /** Its own commands whose options look like those of rake, which gets nearly all the rest. */
 const RAILS_OWN = /^(test(:\w+)?|t|routes|server|s|generate|g|notes)$/
 /** What Composer calls it. It takes any start of these too. */
@@ -475,6 +479,7 @@ const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>)
   const [first = ''] = args
   // As with `cargo test`, the rest are names of tests.
   if (program === 'nextest' && first === 'run') return ruleFrom([...start, first])
+  if (/migrate$/.test(first) && args.some((arg) => GOES_BACK.test(arg))) return null
   const tasks = args.filter((arg, index) => isTask(arg) && !isSelected(program, args, index))
   // After a task, `fresh_orders` is the name of a test or a model.
   if (tasks.some((task) => isGraveTask(task, isTask(first) && task !== first ? /[^a-zA-Z_]+/ : undefined))) return null
