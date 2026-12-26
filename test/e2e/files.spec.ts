@@ -734,3 +734,32 @@ test('a folder that may not be read says so in the tree', async ({ hearthside })
     chmodSync(locked, 0o755)
   }
 })
+
+test('a held key moves one file to the Trash, and opens a folder once', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  for (const name of ['a', 'b', 'c', 'd']) hearthside.write(`${name}.txt`, name)
+  hearthside.write('src/app.ts', '1')
+  await app.evaluate(({ shell }) => {
+    shell.trashItem = async (path) => process.getBuiltinModule('node:fs').rmSync(path)
+  })
+  await openWide(hearthside)
+  await item(hearthside, 'src').click()
+  await expect(item(hearthside, 'app.ts')).toBeVisible()
+  for (const key of ['Enter', 'Space']) {
+    for (let held = 0; held < 4; held++) await page.keyboard.down(key)
+    await page.keyboard.up(key)
+    await expect(item(hearthside, 'app.ts')).toBeVisible({ visible: key === 'Space' })
+  }
+  await page.keyboard.type('a.')
+  await page.keyboard.down('Meta')
+  for (let held = 0; held < 5; held++) {
+    await page.keyboard.down('Backspace')
+    await page.waitForTimeout(300)
+  }
+  const files = panel(hearthside).getByRole('treeitem', { name: '.txt' })
+  await expect(files).toHaveText(['b.txt', 'c.txt', 'd.txt'])
+  await page.keyboard.up('Backspace')
+  await page.keyboard.press('Backspace')
+  await expect(files).toHaveText(['c.txt', 'd.txt'])
+  await page.keyboard.up('Meta')
+})

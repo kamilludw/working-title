@@ -152,7 +152,9 @@ export const FileTree = (props: {
     if (event.metaKey) {
       if (key !== 'Backspace' || !row) return
       event.preventDefault()
-      return void trash(row.path)
+      // The next row is marked by then.
+      if (!event.repeat) void trash(row.path)
+      return
     }
     const go = (to: number) => setMarked(rows[Math.max(0, Math.min(to, rows.length - 1))]?.path ?? null)
     if (key === 'ArrowDown') go(at + 1)
@@ -160,7 +162,7 @@ export const FileTree = (props: {
     else if (key === 'Home') go(0)
     else if (key === 'End') go(rows.length)
     else if (key === 'F2' && row) startRename(row.path)
-    else if ((key === 'Enter' || key === ' ') && row) activate(row)
+    else if ((key === 'Enter' || key === ' ') && row) event.repeat || activate(row)
     else if (key === 'ArrowRight' && row?.kind === 'folder') {
       if (row.expanded) go(at + 1)
       else expand(row.path, true)
