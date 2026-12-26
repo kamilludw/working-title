@@ -170,6 +170,20 @@ describe('LoginEnv', () => {
       }),
     )
 
+    it.live('looks at the .zshenv in HOME that says where the others are', () =>
+      Effect.gen(function* () {
+        const zshenv = (value: string) =>
+          writeFileSync(join(dir, '.zshenv'), `export ZDOTDIR="$HOME/zsh" FROM_STARTUP=${value}\n`)
+        zshenv('old')
+        shell('. "$HOME/.zshenv"; exec /bin/sh -c "$2"')
+        yield* Effect.gen(function* () {
+          yield* tells('old')
+          zshenv('newer')
+          yield* tells('newer')
+        }).pipe(Effect.provide(layer))
+      }),
+    )
+
     it.live('is also what a folder gets', () =>
       Effect.gen(function* () {
         const shop = join(dir, 'shop')

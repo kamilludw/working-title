@@ -60,8 +60,9 @@ const changedAt = (path: string) =>
 /** When the files that a login shell reads as it starts last changed. Not those that they read themselves. */
 const startupAt = async ({ HOME = '', ZDOTDIR = HOME }: Env) => {
   const zsh = ['.zshenv', '.zprofile', '.zshrc', '.zlogin'].map((name) => join(ZDOTDIR, name))
-  const bash = ['.bash_profile', '.bash_login', '.profile', '.bashrc'].map((name) => join(HOME, name))
-  return (await Promise.all([...zsh, ...bash].map(changedAt))).join()
+  // Also .zshenv: ZDOTDIR is usually set there.
+  const home = ['.zshenv', '.bash_profile', '.bash_login', '.profile', '.bashrc'].map((name) => join(HOME, name))
+  return (await Promise.all([...zsh, ...home].map(changedAt))).join()
 }
 /** The files that choose versions or variables for a folder, up to the top of its repo, and when they changed. */
 const chosenIn = async (folder: string, home: string | undefined) => {
