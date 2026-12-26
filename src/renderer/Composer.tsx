@@ -29,7 +29,7 @@ import { CompletionMenu } from './CompletionMenu.tsx'
 import { reporting } from './call.ts'
 import { relativeTo } from './files/links.ts'
 import { Icon, IconButton } from './Icon.tsx'
-import { isUsable, readImage } from './imageFile.ts'
+import { HARD_TO_READ, isPicture, isText, readImage } from './imageFile.ts'
 import { isTooEarly, markedIn, typedIn, withTemplates } from './matching.ts'
 import { mentionAt, mentionFile, putFiles } from './mentions.ts'
 import { once } from './once.ts'
@@ -47,16 +47,6 @@ import { headAtom, makingAtom } from './worktrees.ts'
 export const renameCommand = ({ images, text }: Message) => {
   const [command, ...rest] = text.trim().split(/\s+/)
   return command === '/rename' && images.length === 0 ? rest.join(' ') : null
-}
-
-/** Others are named by their path, which agents can do more with. What was copied from a page has none. */
-const isPicture = (file: File) =>
-  isUsable(file) || (file.type.startsWith('image/') && window.bridge.pathOf(file) === '')
-
-/** A table from a spreadsheet comes with a picture of it. The name of a copied file is no more than that. */
-const isText = (data: DataTransfer) => {
-  const text = data.getData('text/plain')
-  return text !== '' && ![...data.files].some(({ name }) => text.includes(name))
 }
 
 /** How soon a second Escape has to follow, in milliseconds. */
@@ -408,7 +398,7 @@ export const Composer = (props: {
               )}
               {images.some((id) => hardToRead.includes(id)) && (
                 <li role="status" className="w-full text-xs text-muted">
-                  Made much smaller: its text may not be readable.
+                  {HARD_TO_READ}
                 </li>
               )}
             </ul>

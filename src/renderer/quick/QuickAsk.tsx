@@ -1,15 +1,25 @@
-import { useAtom, useAtomValue } from '@effect/atom-react'
-import { Effect } from 'effect'
+import { RegistryContext, useAtom, useAtomValue } from '@effect/atom-react'
+import { Effect, Exit } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { type ClipboardEvent, type KeyboardEvent, useContext, useEffect, useRef, useState } from 'react'
 import { ProjectId, SCRATCH, type ThreadId } from '../../shared/domain.ts'
 import { workspaceAtom } from '../backend.ts'
-import { useCall, useError } from '../call.ts'
+import { reporting, useCall, useError } from '../call.ts'
+import { IconButton } from '../Icon.tsx'
+import { HARD_TO_READ, isPicture, isText, readImage } from '../imageFile.ts'
 import { saved } from '../ui.ts'
 
 const draftAtom = saved('quick-draft', '')
 /** The one asked last. */
 const projectAtom = saved<ProjectId>('quick-project', SCRATCH)
+
+/** A pasted picture, or a part of one. There is no chat yet that could keep it. */
+interface Pasted {
+  readonly key: string
+  readonly base64: string
+  readonly isHardToRead: boolean
+}
+const NONE: ReadonlyArray<Pasted> = []
 
 const BUTTON = 'shrink-0 rounded px-2 py-0.5 disabled:opacity-50'
 
@@ -19,6 +29,10 @@ export const QuickAsk = () => {
   const [chosen, setChosen] = useAtom(projectAtom)
   const call = useCall()
   const error = useError()
+  const registry = useContext(RegistryContext)
+  const [pictures, setPictures] = useState(NONE)
+  /** Pictures that are still being read. */
+  const [reading, setReading] = useState(0)
   const [asking, setAsking] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   // Each time it is shown, whatever had the focus before.
@@ -32,7 +46,7 @@ export const QuickAsk = () => {
   const isReady = AsyncResult.isSuccess(workspace)
   const projects = isReady ? workspace.value.projects.filter(({ id }) => id !== SCRATCH) : []
   const projectId = projects.find(({ id }) => id === chosen)?.id ?? SCRATCH
-  const canAsk = isReady && !asking && draft.trim() !== ''
+  const canAsk = isReady && !asking && reading === 0 && (draft.trim() !== '' || pictures.length > 0)
 
   const ask = async (then: 'close' | 'open') => {
     if (!canAsk) return
@@ -43,8 +57,11 @@ export const QuickAsk = () => {
         const { id: threadId } = yield* projectId === SCRATCH
           ? client('CreateScratchChat', undefined)
           : client('CreateThread', { projectId })
-        yield* client('SendTurn', { threadId, message: { text: draft, images: [] }, when: 'afterTurn' }).pipe(
-          // The text is still here to be sent again.
+        yield* Effect.forEach(pictures, ({ base64 }) => client('AddImage', { threadId, base64 })).pipe(
+          Effect.flatMap((images) =>
+            client('SendTurn', { threadId, message: { text: draft, images }, when: 'afterTurn' }),
+          ),
+          // All of it is still here to be sent again.
           Effect.tapError(() => Effect.ignore(client('DeleteThread', { threadId }))),
         )
         made = threadId
@@ -53,7 +70,27 @@ export const QuickAsk = () => {
     setAsking(false)
     if (made === null) return
     setDraft('')
+    setPictures(NONE)
     await (then === 'open' ? window.bridge.quickAsk.open(made) : window.bridge.quickAsk.close())
+  }
+  const onPaste = async (event: ClipboardEvent) => {
+    const files = [...event.clipboardData.files]
+    if (asking || !files.some(isPicture) || isText(event.clipboardData)) return
+    event.preventDefault()
+    setReading((n) => n + files.length)
+    const report = reporting(registry)
+    const read = await Promise.allSettled(files.map(readImage))
+    const added = read.flatMap((image) =>
+      image.status === 'fulfilled'
+        ? image.value.parts.map((base64) => ({ ...image.value, base64, key: crypto.randomUUID() }))
+        : [],
+    )
+    setPictures((before) => [...before, ...added])
+    setReading((n) => n - files.length)
+    const unread = read.find((image) => image.status === 'rejected')
+    // Once a message has gone, what was wrong with a picture no longer matters.
+    if (unread) report(new Set(['AddImage', 'SendTurn']), Exit.fail(unread.reason))
+    else report(new Set(['AddImage']), Exit.void)
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return
@@ -76,10 +113,16 @@ export const QuickAsk = () => {
         className="min-h-0 flex-1 resize-none bg-transparent px-4 pt-3 text-base outline-none!"
         value={draft}
         onChange={({ target }) => setDraft(target.value)}
+        onPaste={onPaste}
       />
       {error !== null && (
         <p role="alert" className="line-clamp-2 px-4 text-xs text-bad" title={error}>
           {error}
+        </p>
+      )}
+      {pictures.some(({ isHardToRead }) => isHardToRead) && (
+        <p role="status" className="px-4 text-xs text-muted">
+          {HARD_TO_READ}
         </p>
       )}
       <div className="flex items-center gap-1 px-3 pt-1 pb-2.5 text-xs">
@@ -96,6 +139,28 @@ export const QuickAsk = () => {
             </option>
           ))}
         </select>
+        {pictures.length > 0 && (
+          <ul aria-label="Images" className="flex min-w-0 gap-1 overflow-x-auto">
+            {pictures.map(({ base64, key }) => (
+              <li key={key} className="flex shrink-0 items-center">
+                <img
+                  src={`data:;base64,${base64}`}
+                  alt=""
+                  className="size-7 rounded border border-line object-contain"
+                />
+                <IconButton
+                  icon="trash"
+                  label="Remove image"
+                  disabled={asking}
+                  onClick={() => {
+                    setPictures(pictures.filter((it) => it.key !== key))
+                    box.current?.focus()
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="drag flex-1 self-stretch" />
         <button
           type="button"

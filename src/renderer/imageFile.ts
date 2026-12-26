@@ -4,7 +4,19 @@ const NOT_USABLE = 'Only PNG, JPEG, GIF and WebP images of up to 10 MB can be ad
 const TYPES: ReadonlyArray<string> = Object.values(IMAGE_TYPES)
 
 /** Whether it can go along as a picture, as far as its name and size tell. */
-export const isUsable = ({ size, type }: File) => TYPES.includes(type) && size <= MAX_ADDED
+const isUsable = ({ size, type }: File) => TYPES.includes(type) && size <= MAX_ADDED
+
+/** Others are named by their path, which agents can do more with. What was copied from a page has none. */
+export const isPicture = (file: File) =>
+  isUsable(file) || (file.type.startsWith('image/') && window.bridge.pathOf(file) === '')
+
+/** A table from a spreadsheet comes with a picture of it. The name of a copied file is no more than that. */
+export const isText = (data: DataTransfer) => {
+  const text = data.getData('text/plain')
+  return text !== '' && ![...data.files].some(({ name }) => text.includes(name))
+}
+
+export const HARD_TO_READ = 'Made much smaller: its text may not be readable.'
 
 const base64Of = async (image: Blob) => {
   const url = await new Promise<string>((resolve, reject) => {

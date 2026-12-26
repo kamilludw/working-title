@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -116,6 +116,84 @@ test('ask from any app', async ({ hearthside }) => {
 
   await hearthside.restart()
   await expect.poll(() => registered(hearthside)).toEqual(['Alt+Shift+Space'])
+})
+
+test('ask about a pasted picture from any app', async ({ hearthside }) => {
+  const { home, page } = hearthside
+  await openSettings(hearthside, 'General')
+  await page.getByRole('group', { name: 'Quick ask' }).getByText('⌥Space', { exact: true }).click()
+  await expect.poll(() => registered(hearthside)).toEqual(['Alt+Space'])
+  await page.getByRole('button', { name: 'Back' }).click()
+  await press(hearthside, 'Alt+Space')
+  const quick = await quickPage(hearthside)
+  const box = quick.getByLabel('Message')
+  const paste = (height: number, type = 'image/png') =>
+    box.evaluate(
+      async (element, { height, type }) => {
+        const canvas = new OffscreenCanvas(400, height)
+        const context = canvas.getContext('2d')
+        if (!context) return
+        context.fillStyle = 'teal'
+        context.fillRect(0, 0, 400, height)
+        const clipboardData = new DataTransfer()
+        clipboardData.items.add(new File([await canvas.convertToBlob({ type: 'image/png' })], 'a.png', { type }))
+        element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+      },
+      { height, type },
+    )
+  const images = quick.getByRole('list', { name: 'Images' }).getByRole('listitem')
+  const error = quick.getByRole('alert')
+  const bin = images.getByRole('button', { name: 'Remove image' })
+
+  // It is kept with the draft, and goes with the bin.
+  await quick.getByLabel('Project').selectOption('shop')
+  await box.fill('what is this')
+  await paste(9_000)
+  await expect(images).toHaveCount(5)
+  await paste(9_000)
+  await expect(images).toHaveCount(10)
+  await quick.screenshot({ path: test.info().outputPath('quick-many.png') })
+  await expect(quick.getByRole('button', { name: 'Ask ⏎' })).toBeInViewport({ ratio: 1 })
+  for (let left = 9; left > 0; left--) {
+    await bin.first().click()
+    await expect(images).toHaveCount(left)
+  }
+  await expect(box).toBeFocused()
+  await paste(100, 'image/tiff')
+  await expect(error).toContainText('Only PNG, JPEG, GIF and WebP')
+  await expect(images).toHaveCount(1)
+  await quick.screenshot({ path: test.info().outputPath('quick-error.png') })
+  await box.press('Escape')
+  await expect.poll(() => isQuickShown(hearthside)).toBe(false)
+  await press(hearthside, 'Alt+Space')
+  await expect.poll(() => isQuickShown(hearthside)).toBe(true)
+  await expect(images).toHaveCount(1)
+
+  // One that can't be saved leaves no chat, and everything to be sent again.
+  const folder = join(home, 'data/images')
+  rmSync(folder, { recursive: true, force: true })
+  writeFileSync(folder, '')
+  await box.press('Enter')
+  await expect(error).toContainText('could not be saved')
+  await expect(box).toHaveValue('what is this')
+  await expect(images).toHaveCount(1)
+  await expect(hearthside.sidebar()).not.toContainText('what is this')
+  await expect(hearthside.sidebar().getByText('New chat', { exact: true })).toHaveCount(1)
+  rmSync(folder)
+  await box.press('Enter')
+  await expect.poll(() => isQuickShown(hearthside)).toBe(false)
+  await expect(images).toHaveCount(0)
+  await expect(error).toBeHidden()
+  await hearthside.sidebar().getByText('what is this').click()
+  await expect(hearthside.transcript()).toContainText('[images: 1]')
+
+  // Alone.
+  await press(hearthside, 'Alt+Space')
+  await paste(100)
+  await expect(images).toHaveCount(1)
+  await box.press('Meta+Enter')
+  await expect(hearthside.transcript()).toContainText('[images: 1]')
+  await expect(hearthside.transcript()).not.toContainText('what is this')
 })
 
 test('health says what is there, and nothing private', async ({ hearthside }) => {
