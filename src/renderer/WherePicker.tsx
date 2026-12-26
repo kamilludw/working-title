@@ -8,10 +8,11 @@ import { branchIn, type Head, mayHang } from '../shared/rpc/worktrees.ts'
 import { age } from './ages.ts'
 import { MenuSearch, onMenuKey } from './BranchMenu.tsx'
 import type { Call } from './backend.ts'
-import { branchesAtom } from './branches.ts'
+import { useBranches } from './branches.ts'
 import { errorAtom, useCall } from './call.ts'
 import { best } from './fuzzy.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
+import { useBranchName, useSuggestedBranch } from './suggestedBranch.ts'
 import { openedAtom, openedProjectAtom, placeOf } from './ui.ts'
 import { branchOf, headAtom, makingAtom, nameOf, repeatsBranch, worktreesAtom } from './worktrees.ts'
 
@@ -92,20 +93,19 @@ const PickBranch = (props: { readonly branches: ReadonlyArray<Branch>; readonly 
 
 type OnCreate = (branch: string, base: string | null) => Promise<boolean>
 
-const NewWorktree = (props: {
-  readonly projectId: ProjectId
-  readonly initial: string
-  readonly onCreate: OnCreate
-}) => {
-  const input = useRef<HTMLInputElement>(null)
-  const result = useAtomValue(branchesAtom(placeOf(props.projectId, null)))
-  const [name, setName] = useState(props.initial)
+const NewWorktree = (props: { readonly thread: Thread; readonly initial: string; readonly onCreate: OnCreate }) => {
+  const { id, projectId } = props.thread
+  const result = useBranches(placeOf(projectId, null))
+  const suggested = useSuggestedBranch(placeOf(projectId, id), result)
+  const { input, name, setName } = useBranchName(props.initial, suggested)
   /** Null for the default one. */
   const [base, setBase] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    if (!picking) input.current?.focus()
+    if (picking) return
+    input.current?.focus()
+    if (name === suggested) input.current?.select()
   }, [picking])
   const branches = AsyncResult.isSuccess(result) ? result.value : []
   const from = base ?? branches.find(({ isDefault }) => isDefault)?.name
@@ -217,7 +217,7 @@ const Choices = (props: {
         {AsyncResult.isInitial(result) && <p className="px-2 py-1 text-muted">Loading…</p>}
       </div>
       {naming ? (
-        <NewWorktree projectId={project.id} initial={query} onCreate={props.onCreate} />
+        <NewWorktree thread={thread} initial={query} onCreate={props.onCreate} />
       ) : (
         <Item icon="plus" name="New worktree…" onPick={() => setNaming(true)} />
       )}

@@ -4,7 +4,7 @@ import { messageFor, titleFor } from '../src/renderer/tickets.ts'
 import { branchOf, repeatsBranch } from '../src/renderer/worktrees.ts'
 import { fill, namesIn, nextBlank } from '../src/shared/placeholders.ts'
 import { type Template, TemplateId } from '../src/shared/rpc/start.ts'
-import { BRANCH_PATTERN, branchFor, ticketFrom } from '../src/shared/ticket.ts'
+import { BRANCH_PATTERN, branchFor, suggestBranch, ticketFrom } from '../src/shared/ticket.ts'
 
 it('the folder of a worktree says no more than its branch when the app named it', () => {
   const long = 'ORCH-4364-check-market-in-the-gateway-before-it-opens'
@@ -92,6 +92,18 @@ describe('tickets', () => {
     expect(name('ADPLAT-1234', 'feature/{{slug}}')).toBe('feature/adplat-1234')
     expect(name('one two three four five six seven eight nine ten')).toBe('one-two-three-four-five-six-seven-eight')
     expect(name('x'.repeat(100))).toHaveLength(40)
+  })
+  it('suggest a branch that there isn’t yet, or none', () => {
+    const suggest = (text: string, taken: ReadonlyArray<string> = [], pattern = BRANCH_PATTERN) =>
+      suggestBranch(pattern, text.split('\n'), taken)
+    expect(suggest('ADPLAT-12 Round the prices\nto cents')).toBe('ADPLAT-12-round-the-prices')
+    expect(suggest('Why is the total wrong?')).toBe('why-is-the-total-wrong')
+    expect(suggest('```\n\nTypeError: x is undefined\n  at y.ts:3')).toBe('typeerror-x-is-undefined')
+    expect(suggest('Fix it', [], 'kim/{{slug}}')).toBe('kim/fix-it')
+    for (const text of ['', '\n ', '!?', 'https://example.com/a'])
+      expect(suggest(text, [], 'kim/{{slug}}'), text).toBe('')
+    expect(suggest('Fix it', ['main', 'Fix-it'])).toBe('fix-it-2')
+    expect(suggest('Fix it', ['fix-it', 'fix-it-2'])).toBe('fix-it-3')
   })
 })
 

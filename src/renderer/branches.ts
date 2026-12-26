@@ -1,6 +1,7 @@
-import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
+import { useEffect } from 'react'
 import { isActive, type Place } from '../shared/domain.ts'
 import type { BranchAction, BranchEvent } from '../shared/rpc/branches.ts'
 import type { Commit, Repository, WayBack } from '../shared/rpc/git.ts'
@@ -15,6 +16,17 @@ export const branchesAtom = Atom.family((place: Place) =>
     return Backend.use((client) => client('ListBranches', { place }))
   }),
 )
+/** The branches as they are now, and until then those from the last time that somebody looked. */
+export const useBranches = (place: Place) => {
+  const atom = branchesAtom(place)
+  const result = useAtomValue(atom)
+  const refresh = useAtomRefresh(atom)
+  useEffect(() => {
+    if (!AsyncResult.isInitial(result)) refresh()
+  }, [atom])
+  return result
+}
+
 /**
  * What can bring together a branch and its copy on the server that both went on, or null. An update would bring back
  * what was replaced here, and main is never forced.

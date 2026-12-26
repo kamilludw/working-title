@@ -5,9 +5,10 @@ import { useEffect, useState } from 'react'
 import { isActive, type Place } from '../shared/domain.ts'
 import type { PullRequestAnswer } from '../shared/pullRequest.ts'
 import { goodFor } from '../shared/pullRequestPace.ts'
+import type { BranchAction } from '../shared/rpc/branches.ts'
 import { NewBranch } from './BranchMenu.tsx'
 import { workspaceAtom } from './backend.ts'
-import { useUndisturbed } from './branches.ts'
+import { useBranches, useUndisturbed } from './branches.ts'
 import { messageOf } from './call.ts'
 import { useChangesAtom } from './changes.ts'
 import { folderAtom } from './files/state.ts'
@@ -16,6 +17,7 @@ import { NewPullRequest } from './NewPullRequest.tsx'
 import { PullRequestView } from './PullRequestView.tsx'
 import { chosenPullRequestAtom, numberedPullRequestAtom, pullRequestAtom } from './pullRequestAtoms.ts'
 import { isOfOther } from './pullRequests.ts'
+import { useSuggestedBranch } from './suggestedBranch.ts'
 import { terminalAtom } from './ui.ts'
 import { useFresh } from './useFresh.ts'
 import { useHandToChat, useSlowAction } from './useGit.ts'
@@ -41,6 +43,18 @@ const Problem = (props: { readonly cause: Cause.Cause<unknown> }) => {
   )
 }
 
+/** Of its own, as only this needs the list of branches. */
+const NameBranch = (props: { readonly place: Place; readonly onMake: (action: BranchAction) => void }) => (
+  <div className="-ml-1 max-w-80 text-xs">
+    <NewBranch
+      suggested={useSuggestedBranch(props.place, useBranches(props.place))}
+      at={null}
+      base={null}
+      onMake={props.onMake}
+    />
+  </div>
+)
+
 /** Says why there can't be a pull request, and makes the branch for one, which takes along what isn't committed. */
 const StartBranch = ({ children, place }: { readonly place: Place; readonly children: string }) => {
   const { busy, result, run } = useSlowAction(place)
@@ -53,17 +67,14 @@ const StartBranch = ({ children, place }: { readonly place: Place; readonly chil
     <div className="space-y-2 px-5 py-3">
       <p className="text-muted">{children}</p>
       {naming ? (
-        <div className="-ml-1 max-w-80 text-xs">
-          <NewBranch
-            at={null}
-            base={null}
-            onMake={async (action) => {
-              if (!(await undisturbed())) return
-              setTried(true)
-              await run(action)
-            }}
-          />
-        </div>
+        <NameBranch
+          place={place}
+          onMake={async (action) => {
+            if (!(await undisturbed())) return
+            setTried(true)
+            await run(action)
+          }}
+        />
       ) : (
         <button
           type="button"

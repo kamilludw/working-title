@@ -59,6 +59,67 @@ test('choose what a new worktree starts from', async ({ hearthside }) => {
   expect(git('rev-parse', 'child')).toBe(git('rev-parse', 'parent'))
 })
 
+test('a new branch has a name to begin with, from the message or the chat', async ({ hearthside }) => {
+  const { page } = hearthside
+  const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: hearthside.project })
+  git('branch', 'kim/round-the-prices')
+  await openProject(hearthside)
+  await page.getByLabel('Ticket branches').fill('kim/{{slug}}')
+  await page.keyboard.press('Enter')
+  await page.getByRole('navigation').getByText('New chat', { exact: true }).click()
+  const branch = page.getByLabel('Branch', { exact: true })
+  const open = async () => {
+    await where(hearthside).click()
+    await menu(hearthside).getByRole('button', { name: 'New worktree…' }).click()
+  }
+  await open()
+  await expect(branch).toBeFocused()
+  await expect(menu(hearthside).getByRole('button', { name: 'From main' })).toBeVisible()
+  await expect(branch).toHaveValue('')
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Message', { exact: true }).fill('Round the prices\nto cents')
+  await open()
+  await expect(branch).toHaveValue('kim/round-the-prices-2')
+  await page.keyboard.type('mine')
+  await expect(branch).toHaveValue('mine')
+  await page.keyboard.press('Escape')
+
+  // What is typed before the branches are known stays.
+  await where(hearthside).click()
+  await hearthside.beforeAnswers(async () => {
+    await menu(hearthside).getByRole('button', { name: 'New worktree…' }).click()
+    await expect(branch).toBeFocused()
+    await page.keyboard.type('ea')
+  })
+  await expect(menu(hearthside).getByRole('button', { name: 'From main' })).toBeVisible()
+  await page.keyboard.type('rly')
+  await expect(branch).toHaveValue('early')
+  await page.keyboard.press('Escape')
+
+  await open()
+  await expect(branch).toHaveValue('kim/round-the-prices-2')
+  await page.keyboard.press('Enter')
+  await expect(where(hearthside)).toHaveText('kim/round-the-prices-2')
+
+  // The menu of all branches goes by the chat. What was searched for still wins.
+  await hearthside.send('Round the prices')
+  await expect(hearthside.transcript()).toContainText('Echo: Round the prices')
+  const title = await page.getByRole('heading', { level: 1 }).innerText()
+  await page.getByLabel('Message', { exact: true }).fill('Now commit')
+  await hearthside.panel('Changes')
+  const changes = page.getByRole('complementary', { name: 'Changes' })
+  const all = page.getByRole('dialog', { name: 'Branches' })
+  await changes.getByRole('button', { name: 'Branch: ' }).click()
+  await expect(all.getByRole('listitem').first()).toBeVisible()
+  await all.getByRole('button', { name: 'New branch…' }).click()
+  await expect(all.getByLabel('Branch name')).toHaveValue(`kim/${title.toLowerCase().replaceAll(' ', '-')}-3`)
+  await page.keyboard.press('Escape')
+  await changes.getByRole('button', { name: 'Branch: ' }).click()
+  await all.getByRole('searchbox').fill('vouchers')
+  await all.getByRole('button', { name: 'New branch…' }).click()
+  await expect(all.getByLabel('Branch name')).toHaveValue('vouchers')
+})
+
 test('make a worktree for a chat, and send the message when it is ready', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.write('.gitignore', '.env\n')

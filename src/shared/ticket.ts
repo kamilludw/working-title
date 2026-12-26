@@ -101,3 +101,20 @@ export const branchFor = (pattern: string, { key, words }: Pick<Ticket, 'key' | 
       .replace(/^[-./_]+|[-./_]+$/g, '') || 'work'
   )
 }
+
+/**
+ * A name for a new branch, from the first of the texts that has a ticket or a word. Empty when none has. `taken` are
+ * the branches that there are: to the disk of a Mac, capitals make no other name.
+ */
+export const suggestBranch = (pattern: string, texts: ReadonlyArray<string>, taken: ReadonlyArray<string>) => {
+  const ticket = texts
+    .values()
+    .map(ticketFrom)
+    .find(({ key, words }) => key !== null || slugOf(words) !== '')
+  if (!ticket) return ''
+  const name = branchFor(pattern, ticket)
+  const others = new Set(taken.map((branch) => branch.toLowerCase()))
+  let free = name
+  for (let number = 2; others.has(free.toLowerCase()); number++) free = `${name}-${number}`
+  return free
+}

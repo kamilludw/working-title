@@ -1,4 +1,4 @@
-import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type KeyboardEvent, type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
@@ -7,13 +7,14 @@ import type { Branch, BranchAction, Start } from '../shared/rpc/branches.ts'
 import type { Repository } from '../shared/rpc/git.ts'
 import { age, dateOf } from './ages.ts'
 import { workspaceAtom } from './backend.ts'
-import { branchesAtom, useUndisturbed } from './branches.ts'
+import { useBranches, useUndisturbed } from './branches.ts'
 import { errorAtom, messageOf, useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
 import { best } from './fuzzy.ts'
 import { useShowCommit } from './history.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Segments } from './Switch.tsx'
+import { useBranchName, useSuggestedBranch } from './suggestedBranch.ts'
 import { openedAtom } from './ui.ts'
 import { useSlowAction } from './useGit.ts'
 import { nameOf } from './worktrees.ts'
@@ -87,12 +88,12 @@ export const Item = (props: {
 /** Asks for the name of a branch. */
 const NameForm = (props: {
   readonly initial: string
+  readonly suggested?: string
   readonly button: string
   readonly children?: ReactNode
   readonly onSubmit: (name: string) => void
 }) => {
-  const [name, setName] = useState(props.initial)
-  const input = useRef<HTMLInputElement>(null)
+  const { input, name, setName } = useBranchName(props.initial, props.suggested ?? '')
   useEffect(() => input.current?.select(), [])
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -126,16 +127,18 @@ const NameForm = (props: {
 /** Makes a branch and switches to it. `at` is null for where the user can choose between here and `base`. */
 export const NewBranch = (props: {
   readonly initial?: string
+  readonly suggested?: string
   readonly at: Extract<Start, { _tag: 'At' }> | null
   readonly base: string | null
   readonly onMake: (action: BranchAction) => void
 }) => {
-  const { at, base, initial = '', onMake } = props
+  const { at, base, initial = '', onMake, suggested = '' } = props
   const [from, setFrom] = useState<'here' | 'base'>('here')
   const start: Start = at ?? (from === 'base' && base !== null ? { _tag: 'Base', name: base } : { _tag: 'Here' })
   return (
     <NameForm
       initial={initial}
+      suggested={suggested}
       button="Create"
       onSubmit={(name) => onMake({ _tag: 'NewBranch', name, start, stash: false })}
     >
@@ -191,13 +194,8 @@ const Branches = (props: {
   readonly run: (action: BranchAction) => void
 }) => {
   const { onClose, place, repository, run } = props
-  const atom = branchesAtom(place)
-  const result = useAtomValue(atom)
-  const refresh = useAtomRefresh(atom)
-  // It may be from the last time the menu was open.
-  useEffect(() => {
-    if (!AsyncResult.isInitial(result)) refresh()
-  }, [atom])
+  const result = useBranches(place)
+  const suggested = useSuggestedBranch(place, result)
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<Mode>({ _tag: 'List' })
   const search = useRef<HTMLInputElement>(null)
@@ -252,7 +250,8 @@ const Branches = (props: {
     )
   }
 
-  if (mode._tag === 'New') return <NewBranch initial={mode.name} at={null} base={base?.from ?? null} onMake={act} />
+  if (mode._tag === 'New')
+    return <NewBranch initial={mode.name} suggested={suggested} at={null} base={base?.from ?? null} onMake={act} />
   if (mode._tag === 'Rename')
     return (
       <NameForm
