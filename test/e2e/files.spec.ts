@@ -699,6 +699,26 @@ test('the tree comes back with its folder', async ({ hearthside }) => {
   await expect(gone).toBeHidden()
 })
 
+test('the tree and the open file come once the folder is there, also when it wasn’t at the start', async ({
+  hearthside,
+}) => {
+  hearthside.write('src/app.ts', 'const a = 1')
+  await openWide(hearthside)
+  await item(hearthside, 'src').click()
+  await item(hearthside, 'app.ts').click()
+  await expect(editor(hearthside)).toHaveText('const a = 1')
+  await hearthside.app.close()
+  renameSync(hearthside.project, `${hearthside.project}-away`)
+  await hearthside.launch()
+  // In the tree, and for the file.
+  const gone = panel(hearthside).getByText('folder is gone')
+  await expect(gone).toHaveCount(2)
+  renameSync(`${hearthside.project}-away`, hearthside.project)
+  await expect(gone).toHaveCount(0)
+  await expect(item(hearthside, 'app.ts')).toBeVisible()
+  await expect(editor(hearthside)).toHaveText('const a = 1')
+})
+
 test('a file is shown as it is, whatever is opened right after a tool wrote it', async ({ hearthside }) => {
   const { page } = hearthside
   // Each is elsewhere, so it is watched by itself.

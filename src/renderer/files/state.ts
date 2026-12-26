@@ -4,6 +4,7 @@ import { AsyncResult, Atom, type AtomRegistry } from 'effect/reactivity'
 import type { Place, Workspace } from '../../shared/domain.ts'
 import { type FileKind, type SearchOptions, WHOLE, type Written } from '../../shared/rpc/files.ts'
 import type { VersionOf } from '../../shared/rpc/versions.ts'
+import { again } from '../again.ts'
 import { askForFocus } from '../areas.ts'
 import { Backend, workspaceAtom } from '../backend.ts'
 import { messageOf } from '../call.ts'
@@ -187,7 +188,7 @@ const entriesAtom = Atom.family((of: { readonly place: Place; readonly path: str
   const told = Backend.runtime.atom((get) => {
     // A chat can move to another folder.
     get(folderAtom(of.place))
-    return Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFolder', of))))
+    return again(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFolder', of)))))(get)
   })
   return Atom.make((get) =>
     AsyncResult.flatMap(

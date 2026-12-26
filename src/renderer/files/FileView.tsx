@@ -393,7 +393,7 @@ export const FileView = (props: {
     useMemo(
       () =>
         Backend.runtime.atom(
-          Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFile', { place, path })))),
+          again(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFile', { place, path }))))),
         ),
       [place, path],
     ),
