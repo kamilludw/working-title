@@ -13,7 +13,7 @@ import {
 } from '../../shared/rpc/git.ts'
 import { gitDirOf } from '../worktrees/head.ts'
 import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
-import { type Checkpoint, findEarlier, findFirst, indexSince, indexWith } from './checkpoints.ts'
+import { type Checkpoint, findEarlier, findFirst, indexSince, indexWith, ownIndex } from './checkpoints.ts'
 import { commitAt, git, setting, tryGit } from './git.ts'
 import { readStopped } from './stopped.ts'
 
@@ -74,9 +74,10 @@ export const parseStatus = (output: string) => {
   }
 }
 
-export const readStatus = (root: string) =>
+export const readStatus = (root: string, env: Record<string, string> = {}) =>
   git(['status', '--porcelain=v2', '--branch', '-z', '-uall', '--no-renames', '--ignore-submodules=dirty'], {
     cwd: root,
+    env,
   }).pipe(Effect.map(parseStatus))
 
 /** The top folder of the repo that `folder` is in, null when it is in none. */
@@ -178,10 +179,11 @@ export const comparing = (comparison: Comparison) => {
   }
 }
 
+/** `env` names an index of our own, as `git diff` notes down in it what it found, whatever `GIT_OPTIONAL_LOCKS` says. */
 export const readGroup = Effect.fnUntraced(function* (
   root: string,
   comparison: Comparison,
-  env: Record<string, string> = {},
+  env: { readonly GIT_INDEX_FILE: string },
 ) {
   const options = ['--raw', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']
   return parseDiff(yield* git(['diff', ...options, ...comparing(comparison), '--'], { cwd: root, env }))
@@ -192,9 +194,10 @@ const readMoved = Effect.fnUntraced(function* (
   comparison: Comparison,
   deleted: ReadonlySet<string>,
   untracked: ReadonlySet<string>,
+  index: string,
 ) {
   if (deleted.size === 0 || untracked.size === 0 || untracked.size > MAX_COUNTED) return []
-  const files = yield* readGroup(root, comparison, yield* indexWith(root, [...untracked]))
+  const files = yield* readGroup(root, comparison, yield* indexWith(root, [...untracked], index))
   return files.filter(({ from, path }) => from !== null && deleted.has(from) && untracked.has(path))
 }, Effect.scoped)
 const cut = (files: ReadonlyArray<ChangedFile>) => ({
@@ -207,8 +210,8 @@ export const readCommitted = Effect.fnUntraced(function* (
   root: string,
   comparison: Extract<Comparison, { _tag: 'InCommit' }>,
 ) {
-  return { comparison, ...cut(yield* readGroup(root, comparison)) } satisfies ChangedGroup
-})
+  return { comparison, ...cut(yield* readGroup(root, comparison, yield* ownIndex(root))) } satisfies ChangedGroup
+}, Effect.scoped)
 
 /**
  * The messages that asked for something new, newest first, each with those that only made the agent go on with it. These
@@ -297,16 +300,19 @@ const readOnce = Effect.fnUntraced(function* (
   const at = yield* findRoot(folder)
   if (at === null) return { changes: { _tag: 'NoRepository' } satisfies Changes, settled: true }
   const { prefix, root } = at
-  const [status, compared] = yield* Effect.all([readStatus(root), findBase(root, base)], { concurrency: 'unbounded' })
+  const stamp = yield* indexStamp(root)
+  // One for all of it, so that a file which is staged meanwhile isn't in both lists.
+  const env = yield* ownIndex(root)
+  const [status, compared] = yield* Effect.all([readStatus(root, env), findBase(root, base)], {
+    concurrency: 'unbounded',
+  })
   const { branch, commit, conflicted, untracked, upstream } = status
-  // Not before the status: that may write down in the index what it found.
-  const index = yield* indexStamp(root)
   const stopped = yield* readStopped(root, status)
   const replaced = yield* isReplaced(root, status)
 
   const conflicts = new Set(conflicted)
   const group = Effect.fnUntraced(function* (comparison: Comparison) {
-    const tracked = (yield* readGroup(root, comparison))
+    const tracked = (yield* readGroup(root, comparison, env))
       .map((file): ChangedFile => (conflicts.has(file.path) ? { ...file, status: 'conflicted' } : file))
       .filter(({ status }) => comparison._tag !== 'Staged' || status !== 'conflicted')
     const added = comparison._tag === 'Staged' ? [] : untracked
@@ -314,7 +320,7 @@ const readOnce = Effect.fnUntraced(function* (
     const present = new Set(added)
     const known = tracked.filter(({ path }) => !present.has(path))
     const deleted = new Set(known.flatMap(({ path, status }) => (status === 'deleted' ? [path] : [])))
-    const moved = yield* readMoved(root, comparison, deleted, present)
+    const moved = yield* readMoved(root, comparison, deleted, present, env.GIT_INDEX_FILE)
     const inMoved = new Set(moved.flatMap(({ from, path }) => [from, path]))
     const files = [
       ...known.filter(({ path }) => !inMoved.has(path)),
@@ -347,12 +353,6 @@ const readOnce = Effect.fnUntraced(function* (
   const groups: ReadonlyArray<ChangedGroup> = turn
     ? [turn]
     : yield* Effect.forEach(comparisons, group, { concurrency: 'unbounded' })
-  const staged = groups.find(({ comparison }) => comparison._tag === 'Staged')?.files ?? []
-  const present = new Set(untracked)
-  const isSameIndex =
-    index === (yield* indexStamp(root)) &&
-    // One that git was told to forget is in both.
-    !staged.some(({ path, status }) => status !== 'deleted' && present.has(path))
   // Last, as it also tells whether all of this is about one commit.
   const [said, unpushed] =
     commit === null
@@ -372,13 +372,9 @@ const readOnce = Effect.fnUntraced(function* (
       groups: groups.filter(({ files }) => files.length > 0),
       turnKept: turn !== null,
     } satisfies Changes,
-    settled:
-      (commit === null || head === commit) &&
-      isSameIndex &&
-      // Both the status and the lists name the conflicts.
-      groups.every(({ files }) => files.every(({ path, status }) => status !== 'conflicted' || conflicts.has(path))),
+    settled: (commit === null || head === commit) && stamp === (yield* indexStamp(root)),
   }
-})
+}, Effect.scoped)
 
 /** The state of the repo at `folder`. `base` is what the user's branch is meant for, if anybody said. */
 export const readChanges = Effect.fnUntraced(function* (...asked: Parameters<typeof readOnce>) {

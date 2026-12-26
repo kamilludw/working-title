@@ -4,6 +4,7 @@ import { Commit, type GitAction, type GitEvent, type Shown } from '../../shared/
 import { Desktop } from '../Desktop.ts'
 import { isStrange } from '../worktrees/repo.ts'
 import { findTarget, readGroup, readStatus } from './changes.ts'
+import { ownIndex } from './checkpoints.ts'
 import { refuseMarks, takeSide } from './conflicts.ts'
 import { fileIn, makeVersionsReader } from './diff.ts'
 import { commitAt, git, Hookless, loudGit, onPaths, setting, wholeGit } from './git.ts'
@@ -59,8 +60,9 @@ const restore = Effect.fnUntraced(function* (root: string, path: string) {
 
 /** Refuses when there is more to commit than the user saw. What is gone since needs no second look. */
 const checkShown = Effect.fnUntraced(function* (root: string, { open, paths }: Shown) {
+  const env = yield* ownIndex(root)
   const [{ untracked }, ...groups] = yield* Effect.all(
-    [readStatus(root), readGroup(root, { _tag: 'Staged' }), readGroup(root, { _tag: 'Unstaged' })],
+    [readStatus(root, env), readGroup(root, { _tag: 'Staged' }, env), readGroup(root, { _tag: 'Unstaged' }, env)],
     { concurrency: 'unbounded' },
   )
   const changed = groups.flat().flatMap(({ from, path }) => (from === null ? [path] : [from, path]))
@@ -73,7 +75,7 @@ const checkShown = Effect.fnUntraced(function* (root: string, { open, paths }: S
   const isSame = versions.every((version, index) => version === null || version === there[index]?.version)
   if (isSame && (paths === null || now.isSubsetOf(new Set(paths)))) return
   return yield* new Rejected({ message: 'The files changed meanwhile. Look again.' })
-})
+}, Effect.scoped)
 
 const commit = ({ all, amend, message }: Extract<GitAction, { _tag: 'Commit' }>, root: string) => {
   if (message.trim() === '') return Stream.fail(new Rejected({ message: 'Write a message first.' }))

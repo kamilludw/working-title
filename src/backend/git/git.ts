@@ -37,16 +37,19 @@ export const tryGit = Effect.fnUntraced(function* (args: ReadonlyArray<string>, 
   })
 })
 
-/** What git says of a file that became shorter while it read it, as it does for a moment whenever one is written. */
-const MOVING = /^error: short read while indexing /m
+/**
+ * What git says of a file that became shorter while it read it, as it does for a moment whenever one is written, and when
+ * another git, say an agent's, is at work here.
+ */
+const PASSING = /^error: short read while indexing |^fatal: Unable to create '.*\/index\.lock': File exists/m
 /** Runs git and returns its output. Fails with what git says about it. */
 export const git = Effect.fnUntraced(function* (args: ReadonlyArray<string>, options: ExecOptions) {
   // It gave up before it did anything, so nothing is done twice.
   const { code, stderr, stdout } = yield* tryGit(args, options).pipe(
     Effect.repeat({
-      while: (it) => it.code !== 0 && MOVING.test(it.stderr),
-      schedule: Schedule.spaced('50 millis'),
-      times: 5,
+      while: (it) => it.code !== 0 && PASSING.test(it.stderr),
+      schedule: Schedule.spaced('100 millis'),
+      times: 10,
     }),
   )
   if (code === 0) return stdout

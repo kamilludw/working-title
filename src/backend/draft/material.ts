@@ -7,6 +7,7 @@ import type { Commit } from '../../shared/rpc/git.ts'
 import { ticketIn } from '../../shared/ticket.ts'
 import { foldersUpwards } from '../claude/skills.ts'
 import { isBinary, MAX_FILE_SIZE, parseDiff, readStatus } from '../git/changes.ts'
+import { ownIndex } from '../git/checkpoints.ts'
 import { fileIn } from '../git/diff.ts'
 import { commitAt, git, tryGit } from '../git/git.ts'
 import { type Change, type Conventions, isTelling, rulesIn, shorten } from './prompt.ts'
@@ -89,7 +90,11 @@ const readChange = Effect.fnUntraced(function* (
   untracked: ReadonlyArray<string>,
 ) {
   const options = ['-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']
-  const files = parseDiff(yield* git(['diff', '--raw', '--numstat', '-z', ...options, ...what, '--'], { cwd: root }))
+  // `git diff` would lock the user's.
+  const env = yield* ownIndex(root)
+  const files = parseDiff(
+    yield* git(['diff', '--raw', '--numstat', '-z', ...options, ...what, '--'], { cwd: root, env }),
+  )
   const telling = files.filter(({ from, path }) => isTelling(path) && (from === null || isTelling(from)))
   const shown = telling.slice(0, MAX_SHOWN).flatMap(({ from, path }) => (from === null ? [path] : [from, path]))
   const diff =
@@ -97,7 +102,7 @@ const readChange = Effect.fnUntraced(function* (
       ? ''
       : yield* git(['diff', '--no-color', '-U2', ...options, ...what, '--', ...shown], {
           cwd: root,
-          env: { GIT_LITERAL_PATHSPECS: '1' },
+          env: { ...env, GIT_LITERAL_PATHSPECS: '1' },
         })
   const added = yield* Effect.forEach(
     untracked.filter(isTelling).slice(0, MAX_SHOWN),
@@ -120,7 +125,7 @@ const readChange = Effect.fnUntraced(function* (
     files: [...names.slice(0, MAX_NAMED), ...(more > 0 ? [`and ${more} more`] : [])].join('\n'),
     diff: shorten(diff + added.join('')),
   } satisfies Change
-})
+}, Effect.scoped)
 
 /** What a commit would change. `all` and `amend` as in `Commit`. */
 export const readCommit = Effect.fnUntraced(function* (root: string, amend: Commit | null, all: boolean) {

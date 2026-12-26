@@ -146,10 +146,13 @@ export const makeDiffReader = (root: string, of: DiffOf) => {
   return Effect.gen(function* () {
     if (of.submodule) {
       yield* fileIn(root, of.path)
-      const log = yield* git(['diff', '--submodule=log', ...comparing(of.comparison), '--', of.path], {
-        cwd: root,
-        env: { GIT_LITERAL_PATHSPECS: '1' },
-      })
+      const log = yield* git(
+        ['-c', 'diff.autoRefreshIndex=false', 'diff', '--submodule=log', ...comparing(of.comparison), '--', of.path],
+        {
+          cwd: root,
+          env: { GIT_LITERAL_PATHSPECS: '1' },
+        },
+      )
       if (last === log) return null
       last = log
       return { _tag: 'Submodule', log } satisfies Diff

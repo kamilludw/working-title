@@ -242,8 +242,8 @@ export const indexSince = Effect.fnUntraced(function* ({ commit, leftOut, root }
 })
 
 /** The user's index, but it also has the names of these new files, so that `git diff` sees which of them was moved. */
-export const indexWith = Effect.fnUntraced(function* (root: string, untracked: ReadonlyArray<string>) {
-  const env = yield* ownIndex(root)
+export const indexWith = Effect.fnUntraced(function* (root: string, untracked: ReadonlyArray<string>, theirs?: string) {
+  const env = yield* ownIndex(root, theirs)
   const keepable = yield* Effect.promise(() => Promise.all(untracked.map((path) => isKeepable(join(root, path)))))
   const args = ['add', '--intent-to-add', '--sparse', '--pathspec-from-file=-', '--pathspec-file-nul']
   const input = untracked.flatMap((path, index) => (keepable[index] ? [`${path}\0`] : [])).join('')

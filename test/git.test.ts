@@ -8,7 +8,9 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,6 +19,7 @@ import { promisify } from 'node:util'
 import { assert, describe, it } from '@effect/vitest'
 import { Cause, Effect, Exit, Fiber, Layer, type Scope, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
+import { readCommit } from '../src/backend/draft/material.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
 import { parseDiff, readChanges } from '../src/backend/git/changes.ts'
@@ -290,6 +293,37 @@ describe('changes', () => {
         git('reset', '-q')
       }
       assert.deepStrictEqual(twice, [])
+    }))
+
+  test('are read without locking the index, which would stop somebody who commits', ({ diff, read, root, write }) =>
+    Effect.gen(function* () {
+      const index = join(root, '.git/index')
+      // Only its time is another: git would like to note that down.
+      const earlier = new Date(Date.now() - 60_000)
+      utimesSync(join(root, 'a.txt'), earlier, earlier)
+      write('long.txt', 'other\n')
+      const before = statSync(index, { bigint: true })
+      const { groups } = yield* read()
+      yield* diff({ _tag: 'Unstaged' }, 'a.txt')
+      yield* readCommit(root, null, true)
+      const after = statSync(index, { bigint: true })
+      assert.deepStrictEqual([after.ino, after.mtimeNs], [before.ino, before.mtimeNs])
+      assert.deepStrictEqual(
+        groups.flatMap(({ files }) => files.map(({ path }) => path)),
+        ['long.txt'],
+      )
+    }))
+
+  test('wait for another git to be done with the index', ({ git, root, run, write }) =>
+    Effect.gen(function* () {
+      const lock = join(root, '.git/index.lock')
+      write('a.txt', 'other\n')
+      writeFileSync(lock, '')
+      const staging = yield* Effect.forkChild(run({ _tag: 'Stage', paths: ['a.txt'] }))
+      yield* Effect.sleep(300)
+      rmSync(lock)
+      yield* Fiber.join(staging)
+      assert.strictEqual(git('diff', '--cached', '--name-only'), 'a.txt')
     }))
 
   test('work outside a repo, before the first commit and on a loose commit', ({
