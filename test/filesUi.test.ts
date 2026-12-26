@@ -21,11 +21,13 @@ import { candidates, fileIn, relativeTo, shorten } from '../src/renderer/files/l
 import {
   bufferAtom,
   expandedAtom,
+  forgetFiles,
   inHalf,
   moveFiles,
   previewAtom,
   tabsAtom,
   unsavedIn,
+  unsavedOnlyIn,
 } from '../src/renderer/files/state.ts'
 import {
   allOpen,
@@ -183,6 +185,36 @@ describe('what is kept of the files of a folder', () => {
       'unsaved-/m/store/a.ts',
       'unsaved-/m/store/src/b.csv',
     ])
+  })
+
+  it('goes with a deleted project, unless another one has the folder too', () => {
+    vi.useFakeTimers()
+    const others = {
+      'files-/o/shop-api': JSON.stringify(show(NO_TABS, 'a.ts')),
+      'unsaved-/o/shop-api/a.ts': draft('neighbour'),
+      'files-/o/shop/api': JSON.stringify(show(NO_TABS, 'a.ts')),
+      'folders-/o/shop/api': '["src"]',
+      'unsaved-/o/shop/api/a.ts': draft('inside'),
+      'drawn-left-/o/shop/api/a.md': 'true',
+    }
+    const kept = storage({
+      ...others,
+      'files-/o/shop': JSON.stringify(show(NO_TABS, 'b.ts')),
+      'folders-/o/shop': '["src"]',
+      'unsaved-/o/shop/a.ts': draft('without a tab'),
+      'drawn-left-/o/shop/a.md': 'true',
+    })
+    const registry = AtomRegistry.make()
+    // Written in a moment, unless that is called off.
+    registry.set(bufferAtom('/o/shop/b.ts'), typed(start, 'typed '))
+    const gone = [registry, ['/o/shop'], ['/o/shop-api', '/o/shop/api']] as const
+    assert.deepStrictEqual(unsavedOnlyIn(...gone).toSorted(), ['/o/shop/a.ts', '/o/shop/b.ts'])
+    forgetFiles(...gone)
+    vi.advanceTimersByTime(2_000)
+    assert.deepStrictEqual(Object.fromEntries(kept), others)
+    assert.isNull(registry.get(bufferAtom('/o/shop/a.ts')))
+    assert.strictEqual(registry.get(tabsAtom('/o/shop')), NO_TABS)
+    assert.deepStrictEqual(unsavedOnlyIn(...gone), [])
   })
 
   it('leaves text that is unsaved there already, and the old one where it was', () => {

@@ -4,7 +4,7 @@ import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import { isAhead } from '../shared/limits.ts'
 import type { ListedWorktree, WorktreeState } from '../shared/rpc/worktrees.ts'
 import { type Backend, workspaceAtom } from './backend.ts'
-import { bufferAtom, unsavedIn } from './files/state.ts'
+import { forgetFiles, unsavedOnlyIn } from './files/state.ts'
 import { nameOf } from './worktrees.ts'
 
 /** A worktree as the user has seen it, and the chats that work there. */
@@ -41,7 +41,7 @@ export const removeWorktrees = Effect.fnUntraced(function* (
         name: nameOf(path),
         mergedBranch: state.merged ? branch : null,
         ...state.loss,
-        unsaved: unsavedIn(registry, path).length,
+        unsaved: unsavedOnlyIn(registry, [path], []).length,
         chats: chats.length,
         followUps: waiting.filter(({ threadId }) => chats.includes(threadId)).length,
         timers: waking.filter(({ id }) => chats.includes(id)).length,
@@ -61,12 +61,7 @@ export const removeWorktrees = Effect.fnUntraced(function* (
       deleteBranch: answer.deleteBranches && state.merged,
     }).pipe(
       // Or it would come back in a new worktree of the same name.
-      Effect.tap(() =>
-        Effect.sync(() => {
-          for (const path of unsavedIn(registry, worktree.path))
-            registry.set(bufferAtom(`${worktree.path}/${path}`), null)
-        }),
-      ),
+      Effect.tap(() => Effect.sync(() => forgetFiles(registry, [worktree.path], []))),
       Effect.catch(({ message }) => Effect.sync(() => problems.push(`${nameOf(worktree.path)}: ${message}`))),
     )
   }

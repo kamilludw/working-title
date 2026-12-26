@@ -122,27 +122,41 @@ export const inHalf = (side: Side, file: string) => `${side}-${file}`
 export const isTable = (path: string) => /\.(csv|tsv)$/i.test(path)
 /** Whether a file is drawn, as Markdown, a picture or a table, instead of edited. By `inHalf`. */
 export const previewAtom = Atom.family((key: string) => saved(`drawn-${key}`, isTable(key)))
-/** All that is kept of the files in a folder, and in others inside it: by absolute path, and `drawn` by `inHalf`. */
-const keptIn = (registry: AtomRegistry.AtomRegistry, folder: string) => {
+/**
+ * All that is kept of the files in these folders and whatever is inside, by absolute path, and `drawn` by `inHalf`. Not
+ * what is in one of the `others` too, such as a project inside another.
+ */
+const keptIn = (
+  registry: AtomRegistry.AtomRegistry,
+  roots: ReadonlyArray<string>,
+  others: ReadonlyArray<string> = [],
+) => {
   const keys = keptKeys()
   const pathsOf = (start: string) =>
-    keys.flatMap((key) =>
-      key.startsWith(start) && isIn(key.slice(start.length), folder) ? key.slice(start.length) : [],
-    )
-  const folders = new Set([folder, ...pathsOf('files-'), ...pathsOf('folders-')])
+    keys.flatMap((key) => {
+      const path = key.slice(start.length)
+      return key.startsWith(start) && roots.some((root) => isIn(path, root)) ? path : []
+    })
+  const isFree = (file: string) => !others.some((other) => isIn(file, other))
+  const folders = [...new Set([...roots, ...pathsOf('files-'), ...pathsOf('folders-')])].filter(
+    // Those of a project inside another are its own.
+    (folder) => !others.includes(folder),
+  )
   // What is typed is only in the window at first, and stays there when the storage is full.
-  const open = [...folders].flatMap((of) => allOpen(registry.get(tabsAtom(of))).map((path) => within(of, path)))
+  const open = folders.flatMap((of) => allOpen(registry.get(tabsAtom(of))).map((path) => within(of, path)))
   return {
     folders,
-    files: new Set([...open, ...pathsOf('unsaved-')]),
+    files: [...new Set([...open, ...pathsOf('unsaved-')])].filter(isFree),
     drawn: (['left', 'right'] as const).flatMap((side) =>
-      pathsOf(`drawn-${inHalf(side, '')}`).map((path) => ({ side, path })),
+      pathsOf(`drawn-${inHalf(side, '')}`)
+        .filter(isFree)
+        .map((path) => ({ side, path })),
     ),
   }
 }
 /** After a folder got another path. What is open there already stays as it is. */
 export const moveFiles = (registry: AtomRegistry.AtomRegistry, from: string, to: string) => {
-  const { drawn, files, folders } = keptIn(registry, from)
+  const { drawn, files, folders } = keptIn(registry, [from])
   const moved = (path: string) => movedPath(path, from, to)
   for (const file of files) {
     const buffer = registry.get(bufferAtom(file))
@@ -164,6 +178,26 @@ export const moveFiles = (registry: AtomRegistry.AtomRegistry, from: string, to:
     registry.set(previewAtom(inHalf(side, moved(path))), registry.get(previewAtom(inHalf(side, path))))
     registry.set(previewAtom(inHalf(side, path)), isTable(path))
   }
+}
+/** The files whose unsaved text `forgetFiles` would lose. */
+export const unsavedOnlyIn = (
+  registry: AtomRegistry.AtomRegistry,
+  roots: ReadonlyArray<string>,
+  others: ReadonlyArray<string>,
+) => keptIn(registry, roots, others).files.filter((file) => registry.get(unsavedAtom(file)))
+/** Closes all files in folders that no project has any more, also those with unsaved text. */
+export const forgetFiles = (
+  registry: AtomRegistry.AtomRegistry,
+  roots: ReadonlyArray<string>,
+  others: ReadonlyArray<string>,
+) => {
+  const { drawn, files, folders } = keptIn(registry, roots, others)
+  for (const file of files) registry.set(bufferAtom(file), null)
+  for (const folder of folders) {
+    registry.set(tabsAtom(folder), NO_TABS)
+    registry.set(expandedAtom(folder), NONE)
+  }
+  for (const { path, side } of drawn) registry.set(previewAtom(inHalf(side, path)), isTable(path))
 }
 /** Takes what is open along whenever a project gets another path, before anything is drawn with that. */
 export const followProjects = (registry: AtomRegistry.AtomRegistry) => {

@@ -450,12 +450,13 @@ const askTrust = async (window: BrowserWindow, folder: string) => {
   return response === 0
 }
 
-ipcMain.handle('confirm-delete', async (event, name: string, path: string) => {
+ipcMain.handle('confirm-delete', async (event, name: string, path: string, unsaved: number) => {
   if (!isOurs(event) || !window) return false
+  const lost = unsaved > 0 ? `\n\nUnsaved changes in ${count(unsaved, 'file')} are lost.` : ''
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',
     message: `Delete the project “${name}”?`,
-    detail: `This deletes all its chats and stops any that are working. The folder stays as it is:\n${path}`,
+    detail: `This deletes all its chats and stops any that are working. The folder stays as it is:\n${path}${lost}`,
     buttons: ['Delete', 'Cancel'],
     defaultId: 1,
     cancelId: 1,

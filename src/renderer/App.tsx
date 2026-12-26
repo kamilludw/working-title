@@ -29,7 +29,7 @@ import { ExportChat, exportedAtom } from './ExportChat.tsx'
 import { catchTyping } from './earlyTyping.ts'
 import { FollowUpForm, followingUpAtom } from './FollowUp.tsx'
 import { QuickOpen } from './files/QuickOpen.tsx'
-import { followProjects } from './files/state.ts'
+import { followProjects, forgetFiles, unsavedOnlyIn } from './files/state.ts'
 import { IconButton } from './Icon.tsx'
 import { Farewells, useDeleteThread } from './Leaving.tsx'
 import { Overview } from './overview/Overview.tsx'
@@ -331,10 +331,18 @@ export const App = () => {
   const toFollowUp = threads.find(({ id }) => id === followingUp)
 
   const deleteProject = async ({ id, name, path }: Project) => {
-    if (!(await window.bridge.confirmDelete(name, path))) return false
     const chats = threads.filter(({ projectId }) => projectId === id)
+    const worktreesOf = (all: Workspace['threads']) => all.flatMap(({ worktree }) => worktree?.path ?? [])
+    const folders = [path, ...worktreesOf(chats)]
+    const others = [
+      ...projects.flatMap((other) => (other.id === id ? [] : other.path)),
+      ...worktreesOf(threads.filter(({ projectId }) => projectId !== id)),
+    ]
+    const unsaved = unsavedOnlyIn(registry, folders, others).length
+    if (!(await window.bridge.confirmDelete(name, path, unsaved))) return false
     if (!(await call((client) => client('DeleteProject', { projectId: id })))) return false
     for (const gone of [id, ...chats.map((chat) => chat.id)]) forget(gone)
+    forgetFiles(registry, folders, others)
     return true
   }
 

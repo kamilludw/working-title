@@ -65,7 +65,9 @@ const bridge = {
   trustFolder: (path: string): Promise<boolean> => ipcRenderer.invoke('trust-folder', path),
   /** Asks for a folder and for trust in it. Null when the user cancels either. */
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('pick-folder'),
-  confirmDelete: (name: string, path: string): Promise<boolean> => ipcRenderer.invoke('confirm-delete', name, path),
+  /** Asks about a project. `unsaved`: how many files have text that would be lost. */
+  confirmDelete: (name: string, path: string, unsaved: number): Promise<boolean> =>
+    ipcRenderer.invoke('confirm-delete', name, path, unsaved),
   /** Says what goes and what would be lost. Null when the user keeps them. `finishing`: the chat that is archived with its worktree. */
   confirmRemoveWorktrees: (
     worktrees: ReadonlyArray<RemovedWorktree>,

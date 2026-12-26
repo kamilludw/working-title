@@ -414,6 +414,49 @@ test('keep unsaved text when a project gets another folder, or only other capita
   await expect(files.locator('.cm-content')).not.toContainText('mine')
 })
 
+test('deleting a project says what unsaved text is lost, and leaves none', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  hearthside.write('cart.ts', 'const one = 1\n')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Add a cart')
+  hearthside.git('worktree', 'add', '-q', '-b', 'late', '../shop-late')
+  const files = page.getByRole('complementary', { name: 'Files' })
+  const type = async () => {
+    await files.getByRole('treeitem', { name: 'cart.ts', exact: true }).click()
+    await files.locator('.cm-content').click()
+    await page.keyboard.type('mine ')
+    await expect(files.getByRole('tab', { name: /cart\.ts/ })).toBeVisible()
+  }
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await hearthside.panel('Files')
+  await type()
+  await hearthside.newThread()
+  await where(hearthside).click()
+  await menu(hearthside).getByRole('button', { name: 'late' }).click()
+  await expect(where(hearthside)).toHaveText('late')
+  await type()
+  const kept = () =>
+    page.evaluate(() => Object.keys(localStorage).filter((key) => /^(files|folders|unsaved|drawn)-/.test(key)).length)
+  await expect.poll(kept).toBe(4)
+
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = (async (_: unknown, { detail }: { readonly detail: string }) => {
+      Object.assign(globalThis, { asked: detail })
+      return { response: 0, checkboxChecked: false }
+    }) as never
+  })
+  await hearthside.sidebar().getByRole('button', { name: 'Delete shop', exact: true }).press('Enter')
+  await expect(page.getByText('Add a project folder to start.')).toBeVisible()
+  expect(await app.evaluate(() => (globalThis as unknown as { asked: string }).asked)).toContain(
+    'Unsaved changes in 2 files are lost.',
+  )
+  await expect.poll(kept).toBe(0)
+  // Nothing that was still open writes them again.
+  await page.waitForTimeout(500)
+  expect(await kept()).toBe(0)
+})
+
 test('list a worktree made just before looking', async ({ hearthside }) => {
   await openProject(hearthside)
   await expect(hearthside.page.getByRole('main').getByRole('listitem').getByText('main', { exact: true })).toBeVisible()
