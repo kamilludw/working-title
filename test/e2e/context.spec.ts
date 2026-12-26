@@ -166,6 +166,25 @@ test('the index stays in reach after the last note is deleted', async ({ hearths
   expect(readFileSync(file('MEMORY.md'), 'utf8')).toBe('')
 })
 
+test('a long note name ends before the bin in a small window', async ({ hearthside }) => {
+  const { app, home, page } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const memory = join(home, '.agents/memory')
+  const [folder = ''] = readdirSync(memory)
+  const name = 'how the customer statements and invoices are made every month'
+  writeFileSync(join(memory, folder, 'long.md'), `---\nname: ${name}\n---\n`)
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(640, 500))
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(640)
+  const row = page.getByRole('button', { name: new RegExp(`^${name}`) })
+  expect(await row.evaluate((it) => it.scrollWidth <= it.clientWidth)).toBe(true)
+  await expect(row.getByTitle(name)).toBeVisible()
+  const bin = page.getByRole('button', { name: `Delete ${name}` })
+  await bin.scrollIntoViewIfNeeded()
+  await expect(bin).toBeInViewport({ ratio: 1 })
+})
+
 test('copy the notes Claude took outside the app', async ({ hearthside }) => {
   const { home, page, project } = hearthside
   const claude = join(home, '.claude/projects', project.replace(/[^a-zA-Z0-9]/g, '-'), 'memory')

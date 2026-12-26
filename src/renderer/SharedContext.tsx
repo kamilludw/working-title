@@ -34,7 +34,9 @@ const Foldable = (props: {
           onClick={() => setOpen(!open)}
         >
           <Icon name="chevron" className={`text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
-          <span className="shrink-0">{props.title}</span>
+          <span className="min-w-0 truncate" title={props.title}>
+            {props.title}
+          </span>
           <span className={`min-w-0 flex-1 truncate ${props.warning ? 'text-warn' : 'text-muted'}`}>
             {props.warning ?? props.detail}
           </span>
