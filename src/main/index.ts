@@ -369,8 +369,8 @@ const openWindow = () => {
     appendToLog(LOG_FILE, `page stopped: ${reason}`)
     const now = Date.now()
     pageCrashes.push(now)
-    // `showWindow` brings back a hidden one, and one that keeps crashing.
-    if (isHidden() || pageCrashes.filter((at) => at > now - 60_000).length > 3) return
+    // `showWindow` brings back a closed one, and one that keeps crashing. After ⌘H, ⌘Tab shows the window without it.
+    if ((isHidden() && !app.isHidden()) || pageCrashes.filter((at) => at > now - 60_000).length > 3) return
     // Not while Electron still tells of it.
     setImmediate(() => {
       if (!opened.isDestroyed() && opened.webContents.isCrashed()) opened.webContents.reload()

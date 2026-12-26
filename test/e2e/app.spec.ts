@@ -1156,6 +1156,24 @@ test('a page that crashes in view comes back by itself, but not for ever', async
   await expect.poll(contents).toContain('Add a project folder to start.')
 })
 
+test('a page that crashes while the app is hidden is there when it comes back', async () => {
+  await expect(page.getByText('Add a project folder to start.')).toBeVisible()
+  const isVisible = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible())
+  // ⌘H. Nothing tells the app when ⌘Tab brings it back.
+  await app.evaluate(({ app }) => app.hide())
+  await expect.poll(isVisible).toBe(false)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer())
+  await expect
+    .poll(() =>
+      app.evaluate(async ({ BrowserWindow }) => {
+        const page = BrowserWindow.getAllWindows()[0]?.webContents
+        if (!page || page.isCrashed()) return 'crashed'
+        return page.executeJavaScript('document.body.innerText').catch(() => 'crashing')
+      }),
+    )
+    .toContain('Add a project folder to start.')
+})
+
 test('say so when the database is damaged', async () => {
   await app.close()
   writeFileSync(join(dir, 'data/data.db'), 'garbage '.repeat(1000))
