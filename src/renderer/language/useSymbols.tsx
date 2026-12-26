@@ -2,7 +2,7 @@ import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Exit } from 'effect'
 import { useContext, useEffect, useState } from 'react'
 import type { Place } from '../../shared/domain.ts'
-import type { CodeSymbol } from '../../shared/rpc/language.ts'
+import type { CodeSymbol, FoundSymbols } from '../../shared/rpc/language.ts'
 import { Backend } from '../backend.ts'
 import { messageOf } from '../call.ts'
 import { headingsIn, isMarkdown } from '../files/headings.ts'
@@ -89,24 +89,39 @@ export const useSymbols = (place: Place, query: string) => {
     // Half the project has any one letter.
     if (!isServed && asked.length < 2) return say('Type at least two letters.')
     let wanted = true
-    const askOpenFile = async (document: LanguageDocument) => {
-      const answer = await document.ask((client, open) =>
-        scope === 'file' ? client('ListSymbols', open) : client('FindSymbols', { ...open, query: asked }),
-      )
+    const sayFound = (found: FoundSymbols) => {
+      if (found === null) return say(FROM_FORK)
+      const { complete, server, symbols } = found
+      if (symbols.length === 0 && server !== null) return say(`${server} found nothing.`)
+      say(complete ? null : 'There may be more.', symbols)
+    }
+    const askOpenFile = async <A,>(
+      document: LanguageDocument,
+      request: Parameters<typeof document.ask<A>>[0],
+      sayAnswer: (answer: A) => void,
+    ) => {
+      const answer = await document.ask(request)
       if (!wanted) return
       if (answer._tag === 'Failed') say(answer.why)
-      else say(null, answer.value)
+      else sayAnswer(answer.value)
     }
     const askProject = async () => {
       const exit = await search({ place, query: asked })
       if (!wanted) return
-      if (Exit.isFailure(exit)) return say(messageOf(exit.cause))
-      if (exit.value === null) return say(FROM_FORK)
-      const { complete, server, symbols } = exit.value
-      if (symbols.length === 0 && server !== null) return say(`${server} found nothing.`)
-      say(complete ? null : 'There may be more.', symbols)
+      if (Exit.isFailure(exit)) say(messageOf(exit.cause))
+      else sayFound(exit.value)
     }
-    const timer = setTimeout(() => void (known && isServed ? askOpenFile(known) : askProject()), 100)
+    const ask = () => {
+      if (!known || !isServed) return askProject()
+      return scope === 'file'
+        ? askOpenFile(
+            known,
+            (client, open) => client('ListSymbols', open),
+            (symbols) => say(null, symbols),
+          )
+        : askOpenFile(known, (client, open) => client('FindSymbols', { ...open, query: asked }), sayFound)
+    }
+    const timer = setTimeout(() => void ask(), 100)
     return () => {
       wanted = false
       clearTimeout(timer)

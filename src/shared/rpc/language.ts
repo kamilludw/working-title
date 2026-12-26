@@ -113,6 +113,17 @@ export const CodeSymbol = Schema.Struct({
   location: CodeLocation,
 })
 export type CodeSymbol = typeof CodeSymbol.Type
+/** Null: no server may run, as a stranger's code is checked out. */
+export const FoundSymbols = Schema.NullOr(
+  Schema.Struct({
+    symbols: Schema.Array(CodeSymbol),
+    /** Who was asked. Null when no file has it. */
+    server: Schema.NullOr(Schema.String),
+    /** Whether none can be missing. */
+    complete: Schema.Boolean,
+  }),
+)
+export type FoundSymbols = typeof FoundSymbols.Type
 
 /** `path` is relative to the folder of the place. */
 const at = { place: Place, path: Schema.String }
@@ -157,25 +168,12 @@ export const LanguageRpc = RpcGroup.make(
     error: Rejected,
   }),
   Rpc.make('ListSymbols', { payload: at, success: Schema.Array(CodeSymbol), error: Rejected }),
-  /** In the whole project, asked from the servers of an open file. */
-  Rpc.make('FindSymbols', {
-    payload: { ...at, query: Schema.String },
-    success: Schema.Array(CodeSymbol),
-    error: Rejected,
-  }),
+  /** In the whole project, asked from the server of an open file. When that can't tell, as `SearchSymbols`. */
+  Rpc.make('FindSymbols', { payload: { ...at, query: Schema.String }, success: FoundSymbols, error: Rejected }),
   /** The same without an open file: from the servers of the files that have `query` in them. */
   Rpc.make('SearchSymbols', {
     payload: { place: Place, query: Schema.String },
-    /** Null: none may run, as a stranger's code is checked out. */
-    success: Schema.NullOr(
-      Schema.Struct({
-        symbols: Schema.Array(CodeSymbol),
-        /** Who was asked. Null when no file has it. */
-        server: Schema.NullOr(Schema.String),
-        /** Whether none can be missing. */
-        complete: Schema.Boolean,
-      }),
-    ),
+    success: FoundSymbols,
     error: Rejected,
   }),
   Rpc.make('RenameSymbol', {

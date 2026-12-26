@@ -821,7 +821,7 @@ describe('language servers', () => {
           [['Make it GOOD', [{ path: 'a.ts', edits: [edit(1, 0, 3, 'GOOD')] }]]],
         )
         assert.deepStrictEqual(
-          (yield* handlers.FindSymbols({ ...on, query: 'pri' })).map(({ kind, name }) => [name, kind]),
+          (yield* handlers.FindSymbols({ ...on, query: 'pri' }))?.symbols.map(({ kind, name }) => [name, kind]),
           [['price', 'function']],
         )
         // Not opened: nothing starts for it.
@@ -829,6 +829,79 @@ describe('language servers', () => {
         assert.match(other.message, /not open/)
       }),
     )
+  })
+
+  describe('find symbols with an open file', () => {
+    const search = (handlers: Handlers, path: string, query: string) =>
+      Effect.map(
+        handlers.FindSymbols({ place, path, query }),
+        (found) =>
+          found && { ...found, symbols: found.symbols.map(({ location, name }) => `${location.path} ${name}`).sort() },
+      )
+    const TypeScript = { server: 'TypeScript', complete: true }
+
+    it.live('in every package that has the name, and in unsaved text', () => {
+      writePackages()
+      const web = 'packages/web/src/discount.ts'
+      write(web, 'export const discount = 1\n')
+      return live((handlers) =>
+        Effect.gen(function* () {
+          const file = yield* opened(handlers, core, `${read(core)}export const renderProduct = 1\n`)
+          yield* file.until(isReady)
+          assert.deepStrictEqual(yield* search(handlers, core, 'discount'), {
+            ...TypeScript,
+            symbols: [`${web} discount`],
+          })
+          // Which files have it is asked from the disk, and in one piece. There may be others.
+          for (const query of ['renderProduct', 'rndPrd', 'P'])
+            assert.deepInclude(yield* search(handlers, core, query), { complete: false })
+          for (const query of ['renderProduct', 'rndPrd'])
+            assert.include((yield* search(handlers, core, query))?.symbols ?? [], `${core} renderProduct`)
+          assert.deepStrictEqual(yield* search(handlers, core, 'nowhere'), {
+            ...{ server: 'TypeScript', symbols: [], complete: false },
+          })
+          // Visited too, but it stays open as it is on screen.
+          assert.deepInclude(yield* search(handlers, core, 'free'), { symbols: [`${core} free`] })
+          assert.include((yield* search(handlers, core, 'renderProduct'))?.symbols ?? [], `${core} renderProduct`)
+          yield* Effect.promise(() => until(() => leftOpen().open.length === 1))
+        }),
+      )
+    })
+
+    it.live('and say when not all were looked at', () => {
+      const told = installLanguageServer(root)
+      for (let at = 0; at < 31; at++) write(`many${at}.ts`, 'use sale\n')
+      write('a.ts', 'def price\ndef cost\n')
+      write('a.go', 'def cost\n')
+      return live((handlers) =>
+        Effect.gen(function* () {
+          yield* (yield* opened(handlers, 'a.ts', read('a.ts'))).until(isReady)
+          assert.deepStrictEqual(yield* search(handlers, 'a.ts', 'price'), { ...TypeScript, symbols: ['a.ts price'] })
+          // In too many files, and in another language.
+          assert.deepInclude(yield* search(handlers, 'a.ts', 'sale'), { symbols: [], complete: false })
+          assert.isFalse((yield* search(handlers, 'a.ts', 'cost'))?.complete)
+          assert.lengthOf(
+            told().filter(({ method }) => method === 'textDocument/didOpen'),
+            31,
+          )
+        }),
+      )
+    })
+
+    it.live('from another server when that of the file knows none', () => {
+      installLanguageServer(root, { command: 'biome', symbols: false })
+      installLanguageServer(root, { command: 'gopls' })
+      write('a.go', 'def price\n')
+      write('a.css', '')
+      return live((handlers) =>
+        Effect.gen(function* () {
+          yield* (yield* opened(handlers, 'a.css', '')).until(isReady)
+          assert.deepStrictEqual(yield* search(handlers, 'a.css', 'price'), {
+            ...{ server: 'gopls', symbols: ['a.go price'], complete: true },
+          })
+        }),
+      )
+    })
   })
 
   describe('find symbols without an open file', () => {

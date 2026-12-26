@@ -377,19 +377,26 @@ export const languageHandlers = Effect.gen(function* () {
       return yield* new Rejected({ message: `${path} is not open, so nothing is known about it.` })
     return document
   })
+  /** Those that can do this. One that takes long to start doesn't hold up the others. */
+  const ableTo = async (
+    document: Document,
+    method: string,
+    pick: (able: ReadonlyArray<LanguageServer>) => ReadonlyArray<LanguageServer> = (able) => able,
+  ) => {
+    const servers = document.servers.map(({ server }) => server)
+    const ableNow = () => pick(servers.filter((server) => server.supports(method)))
+    if (ableNow().length === 0) await Promise.all(servers.map(({ settled }) => settled))
+    return ableNow()
+  }
   /** What the servers that can do this say. Fails only when none of them has an answer. */
   const ask = (
     document: Document,
     method: string,
     params: (server: LanguageServer) => object,
-    pick: (able: ReadonlyArray<LanguageServer>) => ReadonlyArray<LanguageServer> = (able) => able,
+    pick?: Parameters<typeof ableTo>[2],
   ) =>
     tryTo(async () => {
-      const servers = document.servers.map(({ server }) => server)
-      const ableNow = () => pick(servers.filter((server) => server.supports(method)))
-      // One that takes long to start doesn't hold up the others.
-      if (ableNow().length === 0) await Promise.all(servers.map(({ settled }) => settled))
-      const able = ableNow()
+      const able = await ableTo(document, method, pick)
       const answers = await Promise.allSettled(
         able.map(async (server) => ({ server, answer: await server.request(method, params(server)) })),
       )
@@ -510,6 +517,52 @@ export const languageHandlers = Effect.gen(function* () {
       !isAbsolute(path) && !isPackage(path) && !known.has(path) && !documents.has(join(root, path))
     return { answer, complete: complete && !pathsOf(answer).some((path) => path !== null && isBuilt(path)) }
   })
+  /** The project's symbols, asked while `files` are open. */
+  const symbolsOf = Effect.fnUntraced(function* (
+    root: string,
+    server: LanguageServer,
+    files: ReadonlyArray<string>,
+    query: string,
+  ) {
+    const asked = tryTo(() => server.request('workspace/symbol', { query }))
+    const { answer, complete } = yield* withLoaded(root, server, files, asked, MAX_SEARCHED)
+    const symbols = ownSymbols(root, answer)
+    return {
+      symbols: symbols.slice(0, MAX_SYMBOLS),
+      server: server.name,
+      complete: complete && symbols.length <= MAX_SYMBOLS,
+    }
+  })
+  const searchSymbols = Effect.fnUntraced(
+    function* ({ place, query }: { readonly place: Place; readonly query: string }) {
+      const root = yield* rootOf(place)
+      yield* look(root)
+      const mayRun = () => whose.get(root)?.isStrange === false
+      if (!mayRun()) return null
+      const files = yield* filesWithPart(root, query)
+      if (files.length === 0) return { symbols: [], server: null, complete: true }
+      const families = [...Map.groupBy(files, familyOf).values()].sort((a, b) => b.length - a.length)
+      for (const family of families)
+        for (const file of spread(family, MAX_TRIED).files) {
+          const [found] = yield* findServers(root, file, (program) => running.has(keyOf(root, program)))
+          if (!found) continue
+          const env = yield* login
+          if (!mayRun()) return null
+          const { server } = yield* Effect.acquireRelease(
+            Effect.sync(() => obtain(found, root, env)),
+            (one) => Effect.sync(() => release(one)),
+          )
+          yield* Effect.promise(() => server.settled)
+          // As a linter, when that is all there is. One that failed is asked, and says why.
+          if (server.state()._tag === 'Ready' && !server.supports('workspace/symbol')) continue
+          const answer = yield* symbolsOf(root, server, family, query)
+          return { ...answer, complete: answer.complete && families.length === 1 }
+        }
+      return yield* new Rejected({ message: 'No language server for this project.' })
+    },
+    Effect.scoped,
+    Effect.provideContext(context),
+  )
   return {
     OpenDocument: ({ path, place }: At) =>
       Stream.callback<DocumentState, Rejected>(
@@ -657,46 +710,23 @@ export const languageHandlers = Effect.gen(function* () {
 
     FindSymbols: Effect.fnUntraced(function* ({ query, ...at }: At & { readonly query: string }) {
       const document = yield* documentAt(at)
-      const answers = yield* ask(document, 'workspace/symbol', () => ({ query }))
-      return answers.flatMap(({ answer }) => ownSymbols(document.root, answer)).slice(0, MAX_SYMBOLS)
+      const { file, language, root } = document
+      const [server] = yield* Effect.promise(() => ableTo(document, 'workspace/symbol'))
+      if (!server) return yield* searchSymbols({ place: at.place, query })
+      // Half the project has any one letter.
+      const files = yield* (query.length < 2 ? Effect.succeed([]) : filesWithPart(root, query)).pipe(
+        Effect.provideContext(context),
+        Effect.orElseSucceed(() => []),
+      )
+      const family = files.filter((path) => familyOf(path) === familyOf(file))
+      const isPartial = server.partial || language === 'go'
+      const answer = yield* symbolsOf(root, server, isPartial ? family : [], query)
+      // Without a file there can be one all the same: servers also find letters that aren't next to each other.
+      const isAll = files.length > 0 && family.length === files.length
+      return { ...answer, complete: answer.complete && isAll }
     }),
 
-    SearchSymbols: Effect.fnUntraced(
-      function* ({ place, query }: { readonly place: Place; readonly query: string }) {
-        const root = yield* rootOf(place)
-        yield* look(root)
-        const mayRun = () => whose.get(root)?.isStrange === false
-        if (!mayRun()) return null
-        const files = yield* filesWithPart(root, query)
-        if (files.length === 0) return { symbols: [], server: null, complete: true }
-        const families = [...Map.groupBy(files, familyOf).values()].sort((a, b) => b.length - a.length)
-        for (const family of families)
-          for (const file of spread(family, MAX_TRIED).files) {
-            const [found] = yield* findServers(root, file, (program) => running.has(keyOf(root, program)))
-            if (!found) continue
-            const env = yield* login
-            if (!mayRun()) return null
-            const { server } = yield* Effect.acquireRelease(
-              Effect.sync(() => obtain(found, root, env)),
-              (one) => Effect.sync(() => release(one)),
-            )
-            yield* Effect.promise(() => server.settled)
-            // As a linter, when that is all there is. One that failed is asked, and says why.
-            if (server.state()._tag === 'Ready' && !server.supports('workspace/symbol')) continue
-            const asked = tryTo(() => server.request('workspace/symbol', { query }))
-            const { answer, complete } = yield* withLoaded(root, server, family, asked, MAX_SEARCHED)
-            const symbols = ownSymbols(root, answer)
-            return {
-              symbols: symbols.slice(0, MAX_SYMBOLS),
-              server: server.name,
-              complete: complete && families.length === 1 && symbols.length <= MAX_SYMBOLS,
-            }
-          }
-        return yield* new Rejected({ message: 'No language server for this project.' })
-      },
-      Effect.scoped,
-      Effect.provideContext(context),
-    ),
+    SearchSymbols: searchSymbols,
 
     RenameSymbol: Effect.fnUntraced(function* ({ name, position, ...at }: Where & { readonly name: string }) {
       const document = yield* documentAt(at)

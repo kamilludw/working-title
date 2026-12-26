@@ -246,6 +246,20 @@ test('finds symbols of the project without an open file', async ({ hearthside })
   await expect(dialog.getByRole('status')).toHaveText('From a fork: language servers and formatting are off.')
 })
 
+test('finds symbols of the project that the open file’s server can’t know', async ({ hearthside }) => {
+  const { bar, open, page } = await setUp(hearthside)
+  hearthside.write('a.go', 'def priceless\n')
+  await open('total.ts')
+  await expect(bar).toContainText('TypeScript')
+  const dialog = page.getByRole('dialog')
+  await page.keyboard.press('Meta+t')
+  await page.keyboard.type('price')
+  await expect(dialog.getByRole('option', { name: /price\.ts/ })).toBeVisible()
+  await expect(dialog.getByRole('status')).toHaveText('There may be more.')
+  await page.keyboard.type('y')
+  await expect(dialog.getByRole('status')).toHaveText('TypeScript found nothing.')
+})
+
 test('shows a definition outside the folder over the file, to read', async ({ hearthside }) => {
   const { bar, editor, goTo, open, page, panel } = await setUp(hearthside)
   const far = join(hearthside.project, '..', 'far.ts')
