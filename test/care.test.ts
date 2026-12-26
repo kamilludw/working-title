@@ -1514,6 +1514,25 @@ describe('checks after a turn', () => {
     120_000,
   )
 
+  it.live(
+    'go on when their chat may not put its files back',
+    () =>
+      Effect.gen(function* () {
+        const { begin, finish, itemsOf, lastly, quit, story, threads } = yield* beside
+        const { id, other } = yield* begin()
+        const message = (yield* itemsOf(id)).find(({ content }) => content._tag === 'UserMessage')
+        assert(message)
+        assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id))).message, 'Wait until')
+        yield* Effect.promise(() => setTimeout(300))
+        assert.deepStrictEqual(yield* story(id), ['user', 'check running'])
+        yield* finish
+        yield* threads.interrupt(other)
+        assert.deepStrictEqual(yield* lastly(id, 'check completed'), ['user', 'check completed'])
+        yield* quit
+      }),
+    120_000,
+  )
+
   it.effect(
     'run after an hour, though another chat still works in the folder',
     () =>

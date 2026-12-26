@@ -2011,8 +2011,25 @@ export class Threads extends Context.Service<
           const thread = yield* open(id)
           const item = thread.transcript.items.find((item) => item.id === message)
           if (item?.content._tag !== 'UserMessage' && item?.content._tag !== 'FilesRestored') return yield* gone
+          const lookBeside = Effect.gen(function* () {
+            const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: id })
+            // All of the repo is put back, also what is outside of this folder.
+            const active = SubscriptionRef.getUnsafe(workspace).threads.filter(
+              (other) => other.id !== id && isActive(other.state),
+            )
+            const other = yield* findBeside(cwd, active)
+            if (other)
+              return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in this folder.` })
+            return cwd
+          })
           const before = stateOf(id)
-          // Before anything that takes time, or what is sent meanwhile would go to an agent that still sees the old files.
+          // Its check ends once the chat is taken, and wouldn't start again after a refusal.
+          if (
+            isChecking(before) ||
+            thread.transcript.items.some(({ content, status }) => content._tag === 'Check' && status === 'running')
+          )
+            yield* lookBeside
+          // Before anything else that takes time, or what is sent meanwhile would go to an agent that still sees the old files.
           if (!(yield* claim(id))) return yield* new Rejected({ message: 'This chat is still working.' })
           // Its check has ended with this, so nothing else would settle it.
           const putBack = Effect.andThen(setState(id, before), settle(id))
@@ -2024,14 +2041,7 @@ export class Threads extends Context.Service<
               ? firstLine(item.content.text.replace(SET_BY_AGENT, '')) || NEW_THREAD
               : null
           yield* Effect.gen(function* () {
-            const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: id })
-            // All of the repo is put back, also what is outside of this folder.
-            const active = SubscriptionRef.getUnsafe(workspace).threads.filter(
-              (other) => other.id !== id && isActive(other.state),
-            )
-            const other = yield* findBeside(cwd, active)
-            if (other)
-              return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in this folder.` })
+            const cwd = yield* lookBeside
             yield* restoreCheckpoint(cwd, id, message, undo, (changes) =>
               putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } }),
             ).pipe(Effect.provideService(Exec, exec))
