@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { expect, type Hearthside, test } from './harness.ts'
+import { expect, type Hearthside, test, withHeldGit } from './harness.ts'
 
 const PRICES = ['export const milk = 1', 'export const bread = 2', '', '', '', 'export const eggs = 3', '']
 const prices = (changes: Readonly<Record<number, string>> = {}) =>
@@ -309,4 +309,25 @@ test('lead to the conflicts from a list that has nothing to compare with', async
   await expect(panel.getByRole('button', { name: 'Let the agent solve it' })).toBeVisible()
   await panel.getByRole('button', { name: 'Conflicts in 2 files' }).click()
   await expect(panel.getByRole('region', { name: 'Conflicts', exact: true }).getByRole('listitem')).toHaveCount(2)
+})
+
+test('a side is taken once while git is slow', async ({ hearthside }) => {
+  disagree(hearthside)
+  expect(() => hearthside.git('merge', 'origin/main')).toThrow()
+  const held = await withHeldGit(hearthside, '*checkout-index*--stage=*')
+  const { page } = hearthside
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByRole('button', { name: 'old.txt', exact: false }).first().click()
+  const keep = panel.getByRole('button', { name: 'Keep the file' })
+  const remove = panel.getByRole('button', { name: 'Delete the file' })
+  await expect(keep).toBeEnabled()
+  writeFileSync(held, '')
+  await keep.click()
+  await expect(keep).toBeDisabled()
+  await expect(remove).toBeDisabled()
+  rmSync(held)
+  await expect(keep).toBeHidden()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(read(hearthside, 'old.txt')).toBe('older\n')
 })

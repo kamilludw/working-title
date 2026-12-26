@@ -30,7 +30,7 @@ import { bringUp, bufferAtom, folderAtom, tabsAtom } from './files/state.ts'
 import { allOpen } from './files/tabs.ts'
 import { views } from './files/useBuffers.ts'
 import { Icon, IconButton } from './Icon.tsx'
-import { useGit, useSlowAction } from './useGit.ts'
+import { useGit, useRunning, useSlowAction } from './useGit.ts'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-40'
 
@@ -251,6 +251,7 @@ const WholeFile = (props: {
   const { has, onSolved, path, place, sides } = props
   const git = useGit(place)
   const { busy } = useSlowAction(place)
+  const isTaking = useRunning(place).some((action) => action._tag === 'TakeSide' && action.path === path)
   const take = async (side: ConflictSide) => {
     if (await git({ _tag: 'TakeSide', path, side })) onSolved()
   }
@@ -280,7 +281,7 @@ const WholeFile = (props: {
           <button
             key={side}
             type="button"
-            disabled={busy}
+            disabled={busy || isTaking}
             className="max-w-full truncate rounded-lg border border-line px-3 py-1 hover:bg-panel disabled:opacity-40"
             onClick={() => void take(side)}
           >
