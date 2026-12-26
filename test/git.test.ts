@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -13,6 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { assert, describe, it } from '@effect/vitest'
 import { Cause, Effect, Exit, Fiber, Layer, type Scope, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
@@ -259,6 +260,27 @@ describe('changes', () => {
       git('config', 'core.fsmonitor', 'false')
       assert.strictEqual(message, git('log', '-1', '--format=%B', seen ?? '').trim())
       assert.strictEqual(message, 'Second')
+    }))
+
+  test('are never those from before and after a file was staged at once', ({ git, read, root, write }) =>
+    Effect.gen(function* () {
+      const twice: Array<string> = []
+      // Staged at another moment of the read each time.
+      for (let after = 0; after < 100; after += 4) {
+        write('a.txt', `${after}\n`)
+        write('new.txt', `${after}\n`)
+        const reading = yield* Effect.forkChild(read())
+        yield* Effect.sleep(after)
+        // Git may just be noting what it found.
+        yield* Effect.promise(() =>
+          promisify(execFile)('sh', ['-c', 'until git add . 2>&1; do :; done'], { cwd: root }),
+        )
+        const { groups } = yield* Fiber.join(reading)
+        const [staged = [], unstaged = []] = groups.map(({ files }) => files.map(({ path }) => path))
+        twice.push(...unstaged.filter((path) => staged.includes(path)).map((path) => `${path} after ${after} ms`))
+        git('reset', '-q')
+      }
+      assert.deepStrictEqual(twice, [])
     }))
 
   test('work outside a repo, before the first commit and on a loose commit', ({

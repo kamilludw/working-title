@@ -1,4 +1,4 @@
-import { lstat, readFile } from 'node:fs/promises'
+import { lstat, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect } from 'effect'
 import type { ItemId, ThreadId } from '../../shared/domain.ts'
@@ -11,6 +11,7 @@ import {
   type Comparison,
   type Distance,
 } from '../../shared/rpc/git.ts'
+import { gitDirOf } from '../worktrees/head.ts'
 import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
 import { type Checkpoint, findCheckpoint, findEarlier, indexSince, indexWith } from './checkpoints.ts'
 import { commitAt, git, setting, tryGit } from './git.ts'
@@ -274,6 +275,17 @@ const isReplaced = Effect.fnUntraced(function* (root: string, { branch, upstream
   return past.stdout.split('\n').includes(tip.trim())
 })
 
+/** Another one whenever something is staged or unstaged: git puts a new file in the place of the index. */
+const indexStamp = (root: string) =>
+  Effect.promise(() =>
+    gitDirOf(root)
+      .then((dir) => stat(join(dir, 'index')))
+      .then(
+        ({ ino, mtimeMs }) => `${ino} ${mtimeMs}`,
+        () => null,
+      ),
+  )
+
 const readOnce = Effect.fnUntraced(function* (
   folder: string,
   base: string | null,
@@ -284,6 +296,8 @@ const readOnce = Effect.fnUntraced(function* (
   const { prefix, root } = at
   const [status, compared] = yield* Effect.all([readStatus(root), findBase(root, base)], { concurrency: 'unbounded' })
   const { branch, commit, conflicted, untracked, upstream } = status
+  // Not before the status: that may write down in the index what it found.
+  const index = yield* indexStamp(root)
   const stopped = yield* readStopped(root, status)
   const replaced = yield* isReplaced(root, status)
 
@@ -330,6 +344,12 @@ const readOnce = Effect.fnUntraced(function* (
   const groups: ReadonlyArray<ChangedGroup> = turn
     ? [turn]
     : yield* Effect.forEach(comparisons, group, { concurrency: 'unbounded' })
+  const staged = groups.find(({ comparison }) => comparison._tag === 'Staged')?.files ?? []
+  const present = new Set(untracked)
+  const isSameIndex =
+    index === (yield* indexStamp(root)) &&
+    // One that git was told to forget is in both.
+    !staged.some(({ path, status }) => status !== 'deleted' && present.has(path))
   // Last, as it also tells whether all of this is about one commit.
   const [said, unpushed] =
     commit === null
@@ -351,6 +371,7 @@ const readOnce = Effect.fnUntraced(function* (
     } satisfies Changes,
     settled:
       (commit === null || head === commit) &&
+      isSameIndex &&
       // Both the status and the lists name the conflicts.
       groups.every(({ files }) => files.every(({ path, status }) => status !== 'conflicted' || conflicts.has(path))),
   }
@@ -359,6 +380,6 @@ const readOnce = Effect.fnUntraced(function* (
 /** The state of the repo at `folder`. `base` is what the user's branch is meant for, if anybody said. */
 export const readChanges = Effect.fnUntraced(function* (...asked: Parameters<typeof readOnce>) {
   const first = yield* readOnce(...asked)
-  // Somebody committed or merged meanwhile. Only once more: a rebase goes on for long, and is heard of again when it is done.
+  // Somebody staged, committed or merged meanwhile. Only once more: a rebase goes on for long, and is heard of again when it is done.
   return first.settled ? first.changes : (yield* readOnce(...asked)).changes
 })
