@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -30,8 +31,15 @@ import { unreadable } from '../src/backend/unreadable.ts'
 import { Watch } from '../src/backend/Watch.ts'
 import { type Item, ItemId, type Place, ProjectId, ThreadId } from '../src/shared/domain.ts'
 import type { Rejected } from '../src/shared/rejected.ts'
-import { type FileNow, type SaveResult, type SearchResult, WHOLE } from '../src/shared/rpc/files.ts'
+import { type FileNow, type FolderEntry, type SaveResult, type SearchResult, WHOLE } from '../src/shared/rpc/files.ts'
 import { soon } from './soon.ts'
+
+type Listed = Result.Result<ReadonlyArray<FolderEntry>, Rejected>
+type Listing = Stream.Stream<Listed, Rejected>
+const namesIn = Result.match({
+  onSuccess: (entries: ReadonlyArray<FolderEntry>) => entries.map(({ name }) => name).join(' '),
+  onFailure: ({ message }: Rejected) => message,
+})
 
 let home: string
 let root: string
@@ -242,10 +250,11 @@ describe('what may not be read', () => {
       const { WatchFolder } = yield* filesHandlers
       const look = (path: string) =>
         // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
-        (WatchFolder as any)({ path, place: { projectId: ProjectId.make('p'), threadId: null } }).pipe(
+        ((WatchFolder as any)({ path, place: { projectId: ProjectId.make('p'), threadId: null } }) as Listing).pipe(
+          Stream.mapEffect(Effect.fromResult),
           Stream.runHead,
           Effect.flip,
-        ) as Effect.Effect<Rejected, unknown>
+        )
       chmodSync(join(root, 'locked'), 0o000)
       chmodSync(join(root, 'fixed.ts'), 0o400)
       const { message } = yield* look('locked').pipe(
@@ -543,7 +552,7 @@ describe('watching', () => {
       // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
       const { WatchFile, WatchFolder, WatchSearch } = handlers as any
       const file = yield* collect(WatchFile(at('src/a.ts')) as Stream.Stream<FileNow>)
-      const folder = yield* collect(WatchFolder(at('src')) as Stream.Stream<ReadonlyArray<{ name: string }>>)
+      const folder = yield* collect(WatchFolder(at('src')) as Listing)
       const search = yield* collect(
         WatchSearch({
           ...at(''),
@@ -572,14 +581,37 @@ describe('watching', () => {
         file.map(({ content }) => ('text' in content ? content.text : content._tag)),
         ['one', 'two', 'Missing'],
       )
-      assert.deepStrictEqual(
-        folder.map((entries) => entries.map(({ name }) => name)),
-        [['a.ts'], [], ['new.ts']],
-      )
+      assert.deepStrictEqual(folder.map(namesIn), ['a.ts', '', 'new.ts'])
       assert.deepStrictEqual(
         search.map(Result.match({ onSuccess: ({ matches }) => matches.length, onFailure: ({ message }) => message })),
         [0, 1, 'src is not there any more.', 0],
       )
+    }).pipe(provided),
+  )
+
+  it.live('lists the folder of a place again once it is back', () =>
+    Effect.gen(function* () {
+      write('a.ts', '')
+      // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
+      const { WatchFolder } = (yield* filesHandlers) as any
+      const seen: Array<string> = []
+      const place = { projectId: ProjectId.make('p'), threadId: null } satisfies Place
+      yield* Effect.forkChild(
+        Stream.runForEach(WatchFolder({ place, path: '' }) as Listing, (it) =>
+          Effect.sync(() => seen.push(namesIn(it))),
+        ),
+      )
+      const until = (last: string) => Effect.sleep(20).pipe(Effect.repeat({ until: () => seen.at(-1) === last }), soon)
+      const gone = 'The folder is not there any more.'
+      yield* until('a.ts')
+      renameSync(root, `${root}-away`)
+      yield* until(gone)
+      renameSync(`${root}-away`, root)
+      yield* until('a.ts')
+      rmSync(root, { recursive: true })
+      yield* until(gone)
+      write('b.ts', '')
+      yield* until('b.ts')
     }).pipe(provided),
   )
 
@@ -628,14 +660,10 @@ describe('watching', () => {
       const watched = Effect.fnUntraced(function* (path: string, isFolder = false) {
         const seen: Array<string> = []
         const at = { place: { projectId: ProjectId.make('p'), threadId: null } satisfies Place, path }
-        const stream: Stream.Stream<{ content: { text?: string } } | ReadonlyArray<{ name: string }>> = (
-          isFolder ? WatchFolder : WatchFile
-        )(at)
+        const stream: Stream.Stream<{ content: { text?: string } } | Listed> = (isFolder ? WatchFolder : WatchFile)(at)
         yield* Effect.forkChild(
           Stream.runForEach(stream, (it) =>
-            Effect.sync(() =>
-              seen.push('map' in it ? it.map(({ name }) => name).join(' ') : (it.content.text ?? 'none')),
-            ),
+            Effect.sync(() => seen.push('content' in it ? (it.content.text ?? 'none') : namesIn(it))),
           ),
         )
         const is = (...wanted: ReadonlyArray<string>) =>

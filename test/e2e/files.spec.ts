@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -674,6 +674,19 @@ test('a file that keeps tests from running comes before one from outside the pro
   hearthside.write('a.test.ts', "it('subtracts', () => {})\n")
   await page.keyboard.press('Meta+Alt+r')
   await expect(panel(hearthside).getByRole('alert')).toContainText('Changed on disk')
+})
+
+test('the tree comes back with its folder', async ({ hearthside }) => {
+  hearthside.write('src/app.ts', '')
+  await hearthside.panel('Files')
+  await item(hearthside, 'src').click()
+  await expect(item(hearthside, 'app.ts')).toBeVisible()
+  renameSync(hearthside.project, `${hearthside.project}-away`)
+  const gone = panel(hearthside).getByText('The folder is not there any more.')
+  await expect(gone).toBeVisible()
+  renameSync(`${hearthside.project}-away`, hearthside.project)
+  await expect(item(hearthside, 'app.ts')).toBeVisible()
+  await expect(gone).toBeHidden()
 })
 
 test('a folder that may not be read says so in the tree', async ({ hearthside }) => {

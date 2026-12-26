@@ -1,5 +1,5 @@
 import type { EditorState } from '@codemirror/state'
-import { Effect, Stream } from 'effect'
+import { Effect, Result, Stream } from 'effect'
 import { AsyncResult, Atom, type AtomRegistry } from 'effect/reactivity'
 import type { Place, Workspace } from '../../shared/domain.ts'
 import { type FileKind, type SearchOptions, WHOLE, type Written } from '../../shared/rpc/files.ts'
@@ -183,13 +183,22 @@ export interface Row {
   /** Why it can't show what is in it. */
   readonly refusal: string | null
 }
-const entriesAtom = Atom.family((of: { readonly place: Place; readonly path: string }) =>
-  Backend.runtime.atom((get) => {
+const entriesAtom = Atom.family((of: { readonly place: Place; readonly path: string }) => {
+  const told = Backend.runtime.atom((get) => {
     // A chat can move to another folder.
     get(folderAtom(of.place))
     return Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFolder', of))))
-  }),
-)
+  })
+  return Atom.make((get) =>
+    AsyncResult.flatMap(
+      get(told),
+      Result.match({
+        onSuccess: (entries) => AsyncResult.success(entries),
+        onFailure: (error) => AsyncResult.fail(error),
+      }),
+    ),
+  )
+})
 /** The tree as lines from top to bottom. Follows the disk for the folders that are open. */
 export const treeAtom = Atom.family((place: Place) =>
   Atom.make((get): AsyncResult.AsyncResult<ReadonlyArray<Row>, unknown> => {

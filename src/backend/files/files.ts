@@ -213,10 +213,12 @@ export const filesHandlers = Effect.gen(function* () {
         (changed, path) => concerns(changed, path) || parentOf(changed) === path || changed.endsWith('.gitignore'),
         (root) =>
           listFolder(root, path).pipe(
-            // Tools remove a folder and make it again, so keep looking. Without the place's own folder there is nothing.
+            // Tools remove a folder and make it again. Without the place's own folder there is nothing.
             Effect.catch((error) =>
               path !== '' && isGone(error) ? Effect.succeed([]) : Effect.fail(unlisted(path)(error)),
             ),
+            // Not the end of the stream, so that it keeps looking.
+            Effect.result,
           ),
       ),
     WatchFile: ({ path, place }) => watching({ path, place }, concerns, (root) => io(path, () => readNow(root, path))),

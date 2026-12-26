@@ -147,8 +147,13 @@ export type ReplaceResult = typeof ReplaceResult.Type
 
 /** The files of a place. */
 export const FilesRpc = RpcGroup.make(
-  /** What is in a folder, folders first, now and whenever that changes. */
-  Rpc.make('WatchFolder', { payload: at, success: Schema.Array(FolderEntry), error: Rejected, stream: true }),
+  /** What is in a folder, folders first, now and whenever that changes. One that can't be listed may be back later. */
+  Rpc.make('WatchFolder', {
+    payload: at,
+    success: Schema.Result(Schema.Array(FolderEntry), Rejected),
+    error: Rejected,
+    stream: true,
+  }),
   /** Tells again after each write by the app, also what it told before: somebody may have put that back at once. */
   Rpc.make('WatchFile', { payload: at, success: FileNow, error: Rejected, stream: true }),
   Rpc.make('SaveFile', {
