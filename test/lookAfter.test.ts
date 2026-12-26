@@ -303,6 +303,40 @@ describe('a chat that looks after its pull request', () => {
   )
 
   it.live(
+    'hears nothing by itself after a turn that could not be saved, also after a restart, until the user writes',
+    () =>
+      Effect.gen(function* () {
+        const { folder, gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const first = yield* launch
+        const id = yield* first.newThread
+        yield* first.threads.sendTurn(id, 'wait')
+        yield* first.until(first.threads.findThread(id), ({ state }) => state._tag === 'Running')
+        const db = new DatabaseSync(join(folder, '..', 'data.db'))
+        db.exec(
+          "CREATE TRIGGER broken BEFORE INSERT ON items BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END",
+        )
+        yield* first.threads.interrupt(id)
+        yield* first.until(first.threads.findThread(id), ({ state }) => state._tag === 'Failed')
+        db.exec('DROP TRIGGER broken')
+        db.close()
+        assert.isTrue(yield* first.threads.isHalted(id))
+        yield* first.quit
+
+        const next = yield* launch
+        yield* next.care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* next.until(next.story(id), (all) => all.some((what) => /has news|^pullRequest$/.test(what)))
+        assert.notInclude(yield* next.story(id), 'pullRequest')
+        yield* next.threads.sendTurn(id, 'hello')
+        yield* next.idle(id)
+        yield* next.care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* next.lastly(id, 'pullRequest')
+        yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'hears nothing by itself after an update from a version that never noted what was stopped',
     () =>
       Effect.gen(function* () {

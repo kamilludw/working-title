@@ -4,15 +4,19 @@ import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
+import { vi } from 'vitest'
 import { Exec } from '../src/backend/Exec.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { type NewSchedule, Schedules } from '../src/backend/Schedules.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
+import { refreshTimeZone } from '../src/backend/timeZone.ts'
 import { AccountId, isActive } from '../src/shared/domain.ts'
 import { nextRun, ScheduleId, type When } from '../src/shared/schedule.ts'
 import { pretending } from './agents.ts'
 import { sleepingMac } from './sleeping.ts'
+
+vi.mock('../src/backend/timeZone.ts', { spy: true })
 
 const at = (text: string) => new Date(text).getTime()
 
@@ -419,6 +423,65 @@ describe('Schedules', () => {
         assert.match((yield* titles)?.[0] ?? '', /24/)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
+  )
+
+  it.effect('look up the time zone of the Mac while the app runs', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      const { TZ } = process.env
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.mocked(refreshTimeZone).mockReset()
+          if (TZ === undefined) delete process.env.TZ
+          else process.env.TZ = TZ
+        }),
+      )
+      process.env.TZ = 'Europe/London'
+      yield* TestClock.setTime(at('2026-12-23T08:00Z'))
+      yield* Effect.gen(function* () {
+        const { id: projectId } = yield* (yield* Threads).addProject(dir)
+        const { all, save } = yield* Schedules
+        const when = { _tag: 'Weekly', days: [0, 1, 2, 3, 4, 5, 6], time: '23:30' } as const
+        const account = AccountId.make('codex')
+        yield* save({ id: null, projectId, name: 'Look', message: 'look', account, permission: 'ask', on: true, when })
+        // The Mac travels, which Node only sees when it is asked to look.
+        vi.mocked(refreshTimeZone).mockImplementation(() => {
+          process.env.TZ = 'America/New_York'
+        })
+        yield* TestClock.adjust('21 hours')
+        yield* untilCount(1)
+        const [[saved] = []] = yield* Stream.runCollect(Stream.take(all, 1))
+        assert.strictEqual(saved?.since, at('2026-12-24T04:30Z'))
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('don’t make up for what they missed while they were switched off', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const { id: projectId } = yield* (yield* Threads).addProject(dir)
+        const { all, save } = yield* Schedules
+        const when = { _tag: 'Weekly', days: [0, 1, 2, 3, 4, 5, 6], time: '09:30' } as const
+        const [id, account] = [ScheduleId.make('Look'), AccountId.make('codex')]
+        const look = { id, projectId, name: 'Look', message: 'look', account, permission: 'ask', when } as const
+        yield* save({ ...look, on: true })
+        yield* save({ ...look, on: false })
+        yield* TestClock.adjust('2 hours')
+        yield* save({ ...look, on: true })
+        yield* TestClock.adjust('1 minute')
+        assert.deepStrictEqual(yield* titles, [])
+        const [[saved] = []] = yield* Stream.runCollect(Stream.take(all, 1))
+        assert.strictEqual(saved?.since, at('2026-12-23T10:00'))
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
   )
 
   it.effect('come once a day also when the app was closed on the journey, unless they get another time', () =>

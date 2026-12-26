@@ -96,8 +96,8 @@ const setup = Effect.gen(function* () {
   const taking = { slow: null as Deferred.Deferred<void, ProviderError> | null }
   /** What a running agent says of its plan. Null for one that can't. */
   const plan = { told: null as Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError> | null }
-  /** Whether the agent left something running. */
-  const leftRunning = { is: false }
+  /** Whether the agent left something running, and what it takes to find that out. */
+  const leftRunning = { is: false, looking: Effect.void }
   const conversation = { id: 'provider-1', closing: null as Duration.Duration | null }
   /** Whether the agent has lost its old conversations. */
   const forgotten = { is: false, stuck: null as Deferred.Deferred<void> | null }
@@ -195,7 +195,7 @@ const setup = Effect.gen(function* () {
           interrupt: Effect.sync(() => void calls.push('interrupt')),
           ...(plan.told && { usage: plan.told }),
           stopTask: (task) => Effect.sync(() => void calls.push(`stop ${task}`)),
-          isNeeded: Effect.sync(() => leftRunning.is),
+          isNeeded: Effect.suspend(() => Effect.map(leftRunning.looking, () => leftRunning.is)),
           respond: (id, answer) => Effect.sync(() => void calls.push(`respond ${id} ${JSON.stringify(answer)}`)),
         }
       }),
@@ -2161,6 +2161,34 @@ describe('Threads', () => {
       assert.strictEqual(stops(), 1)
       yield* turn('d')
       assert.deepStrictEqual(calls.slice(-2), ['start provider-1', 'turn d'])
+      yield* quit
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('keeps an agent that got a message while it was asked whether it is done', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, leftRunning, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      const [asked, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+      leftRunning.looking = Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(answer))
+      yield* TestClock.adjust('31 minutes')
+      yield* Deferred.await(asked)
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      yield* Deferred.succeed(answer, undefined)
+      yield* TestClock.adjust('1 second')
+      assert.notInclude(calls, 'closed')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      assert.strictEqual(calls.at(-1), 'turn b')
       yield* quit
     }).pipe(Effect.scoped),
   )
@@ -4931,6 +4959,19 @@ describe('Messages', () => {
           ['later', undefined],
         ],
       )
+    }),
+  )
+
+  it.live('keeps the queue when the turn fails after it has read a message that can’t wait', () =>
+    Effect.gen(function* () {
+      const { calls, emit, id, queueIs, read, threads } = yield* atWork
+      yield* threads.queueMessage(id, say('b'), 'now')
+      yield* read('b')
+      yield* queueIs('later')
+      yield* emit({ _tag: 'TurnEnded', failure: { reason: 'no' } })
+      yield* stateIs(threads, id, 'Failed')
+      yield* queueIs('later')
+      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'steer b'])
     }),
   )
 
