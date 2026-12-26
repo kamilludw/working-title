@@ -350,6 +350,44 @@ test('ask both agents the same, and keep one', async ({ hearthside }) => {
   expect(branchIn(second)).toBe('ADPLAT-9-write-codex')
 })
 
+test('what is passed on to a compared chat is there to see', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('the older one')
+  await expect(hearthside.transcript()).toContainText('Echo: the older one')
+  await hearthside.newThread()
+  await hearthside.send('the third one')
+  await expect(hearthside.transcript()).toContainText('Echo: the third one')
+  await hearthside.newThread()
+  await box(hearthside).fill('compare us')
+  await page.getByRole('button', { name: 'Ask both' }).click()
+  const side = (name: string) => page.getByRole('region', { name, exact: true })
+  for (const name of ['Claude', 'Codex']) await expect(side(name)).toContainText('Echo: compare us')
+
+  const chat = (title: string) => hearthside.sidebar().getByRole('button', { name: `Claude ${title}` })
+  const passOn = async (from: string, to: string) => {
+    await chat(from).click()
+    await expect(hearthside.transcript()).toContainText(`Echo: ${from}`)
+    await page.getByRole('button', { name: 'Pass on to another chat' }).last().click()
+    await page.keyboard.type(to)
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { level: 1, name: to })).toBeVisible()
+  }
+  // To another chat, it leaves the comparison as it is.
+  await passOn('the older one', 'the third one')
+  await expect(box(hearthside)).toHaveValue(/From the chat “the older one”/)
+  await chat('compare us').click()
+  await expect(side('Codex')).toBeVisible()
+  await chat('the older one').click()
+  await page.getByRole('button', { name: 'Pass on to another chat' }).last().click()
+  await page
+    .getByRole('dialog', { name: 'Pass on to' })
+    .getByRole('option', { name: 'compare us' })
+    .filter({ has: page.getByLabel('Claude') })
+    .click()
+  await expect(box(hearthside)).toHaveCount(1)
+  await expect(box(hearthside)).toHaveValue(/From the chat “the older one”/)
+})
+
 test('ask both takes no room from the message box', async ({ hearthside }) => {
   const { page } = hearthside
   const message = await box(hearthside).boundingBox()

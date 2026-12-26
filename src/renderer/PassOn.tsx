@@ -9,6 +9,7 @@ import { IconButton } from './Icon.tsx'
 import { Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { addToDraft } from './review.ts'
+import { comparedAtom } from './startAtoms.ts'
 import { draftAtom, openedAtom } from './ui.ts'
 
 const Chats = (props: { readonly from: ThreadId; readonly text: string; readonly onClose: () => void }) => {
@@ -22,6 +23,8 @@ const Chats = (props: { readonly from: ThreadId; readonly text: string; readonly
   const pass = (id: ThreadId) => {
     const said = `From the chat “${here?.title}”:\n${quoted(props.text)}`
     registry.update(draftAtom(id), (draft) => addToDraft(draft, said))
+    // A comparison has no message box.
+    registry.update(comparedAtom, (compared) => (compared === id ? null : compared))
     registry.set(openedAtom, id)
   }
   const choices = threads
