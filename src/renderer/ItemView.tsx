@@ -10,6 +10,7 @@ import {
   type ItemStatus,
   type ThreadId,
 } from '../shared/domain.ts'
+import { printed } from '../shared/printed.ts'
 import { isWaiting } from '../shared/transcript.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
@@ -26,7 +27,6 @@ import { PassOn } from './PassOn.tsx'
 import { Picture } from './Picture.tsx'
 import { PlanView } from './PlanView.tsx'
 import { Prose } from './Prose.tsx'
-import { printed } from './printed.ts'
 import { lineOf, onlyStep, type Row, summaryOf } from './rows.ts'
 import { StayContext } from './stay.ts'
 

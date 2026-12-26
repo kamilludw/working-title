@@ -10,6 +10,7 @@ import {
   Provider,
   type ThreadEvent,
 } from './domain.ts'
+import { printed } from './printed.ts'
 
 export interface Transcript {
   readonly items: ReadonlyArray<Item>
@@ -299,18 +300,20 @@ const withoutOurTags = (text: string) => text.replace(/<(?=\s*\/?\s*(?:output|ea
 
 /** The end of what the last commands and checks printed, in blocks to put under their lines. The newest that failed comes first. */
 const outputsOf = (items: ReadonlyArray<Item>, room: number) => {
-  const printed = items
+  const ended = items
     .flatMap(({ content, id, status }) =>
       (content._tag === 'Command' || content._tag === 'Check') && content.output.trim() !== ''
-        ? [{ id, status, output: content.output.trimEnd() }]
+        ? [{ id, status, output: content.output }]
         : [],
     )
     .reverse()
-  const failed = printed.find(({ status }) => status === 'failed')
+  const failed = ended.find(({ status }) => status === 'failed')
   const blocks = new Map<ItemId, string>()
   let left = room
-  for (const it of [...(failed ? [failed] : []), ...printed.filter((it) => it !== failed)].slice(0, MOST_OUTPUTS)) {
-    const end = it.output.length > MAX_OUTPUT ? `[…]\n${it.output.slice(-MAX_OUTPUT).toWellFormed()}` : it.output
+  for (const it of [...(failed ? [failed] : []), ...ended.filter((it) => it !== failed)].slice(0, MOST_OUTPUTS)) {
+    const shown = printed(it.output).trimEnd()
+    if (shown === '') continue
+    const end = shown.length > MAX_OUTPUT ? `[…]\n${shown.slice(-MAX_OUTPUT).toWellFormed()}` : shown
     const block = `\n<output>\n${withoutOurTags(end)}\n</output>`
     if (block.length > left) continue
     blocks.set(it.id, block)

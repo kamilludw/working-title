@@ -7,6 +7,7 @@ import {
   type PathChange,
   type PlanStep,
 } from './domain.ts'
+import { printed } from './printed.ts'
 
 /** Of a command or a tool, when the rest is left out. */
 const LONGEST = 160
@@ -46,7 +47,10 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
     did: line,
     more: isFull ? more.filter((text) => text !== '').join('\n\n') : '',
   })
-  const output = (text: string) => (text.trim() === '' ? '' : block(text))
+  const output = (text: string) => {
+    const shown = printed(text)
+    return shown.trim() === '' ? '' : block(shown)
+  }
   switch (content._tag) {
     case 'UserMessage': {
       if (content.by !== undefined) return did(errandLine(content.by, status), block(content.text))

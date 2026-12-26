@@ -352,6 +352,10 @@ describe('a failed command', () => {
     assert.include(text, 'line 499')
     assert.notInclude(text, 'line 379\n')
   })
+  it('goes there as a terminal leaves it, before it is cut', () => {
+    const bar = Array.from({ length: 5_000 }, (_, at) => `${at} of 5000`).join('\r')
+    assert.include(failureAsText('x', `\u001b[31mbroken\u001b[0m\n${bar}`), '```\nbroken\n4999 of 5000\n```')
+  })
 })
 
 describe('shortcuts of the editor', () => {

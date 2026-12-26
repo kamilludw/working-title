@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { finderFor } from '../src/renderer/finding.ts'
-import { printed } from '../src/renderer/printed.ts'
 import { ItemId } from '../src/shared/domain.ts'
+import { printed } from '../src/shared/printed.ts'
 
 describe('what a command printed', () => {
   it('has no codes', () => {

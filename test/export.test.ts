@@ -79,6 +79,16 @@ Thanks
     assert.include(text, '- Ran `cat a.ts`\n\n  ````text\n  one\n  ```\n  two\n  ````\n\n- Used')
     assert.include(text, '  ```diff\n  -1\n  +2\n  ```')
   })
+  it('has output as the chat shows it, and a diff as it is', () => {
+    const items = [
+      item({ _tag: 'Command', command: 'make', output: '\u001b[31mred\u001b[0m\n10%\r 50%\r100%\n' }),
+      item({ _tag: 'Tool', name: 'x', input: '', output: '\u001b[2J' }),
+      item({ _tag: 'FileChange', changes: [{ path: 'a', kind: 'update', diff: '-1\r\n+2\r\n' }] }),
+    ]
+    const text = toMarkdown({ title: 'x', items }, { full: true })
+    assert.include(text, '- Ran `make`\n\n  ```text\n  red\n  100%\n  ```\n\n- Used `x`\n')
+    assert.include(text, '  -1\r\n  +2\r\n')
+  })
   it('says that a file was changed only once it was', () => {
     const change = (status: Item['status']) =>
       item({ _tag: 'FileChange', changes: [{ path: 'a.ts', kind: 'update', diff: '' }] }, status)

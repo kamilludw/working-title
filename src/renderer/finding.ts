@@ -1,8 +1,8 @@
 import type { Item, ItemId } from '../shared/domain.ts'
+import { printed } from '../shared/printed.ts'
 import { fold, wordsIn } from '../shared/search.ts'
 import { drawnText } from './drawnText.ts'
 import { partsOf } from './ownText.ts'
-import { printed } from './printed.ts'
 
 /** What Markdown writes differently from how it looks. Without it, the same text is found in both. */
 const LEFT_OUT = /[\s*_`~#]/
