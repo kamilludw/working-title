@@ -201,6 +201,25 @@ const pythonLine = async (root: string, { path, tests }: TestRun): Promise<Line>
   return { file: 'pytest', args: [target], cwd }
 }
 
+/** Tags that Go sets by itself, or that nobody builds with. Set by hand, one of a system would take in its files. */
+const GO_TAGS = new Set(
+  'aix android darwin dragonfly freebsd illumos ios js linux netbsd openbsd plan9 solaris wasip1 windows unix 386 amd64 arm arm64 loong64 mips mips64 mips64le mipsle ppc64 ppc64le riscv64 s390x wasm cgo gc gccgo race msan asan ignore'.split(
+    ' ',
+  ),
+)
+/** Those that a file needs to be built at all. None when it has a choice, or may not have one. */
+const goTags = (text: string) => {
+  const [head = ''] = text.split(/^package\s/m)
+  const words =
+    /^\/\/go:build (.*)$/m
+      .exec(head)?.[1]
+      ?.trim()
+      .split(/\s*&&\s*/) ?? []
+  // One with a dot is a version of Go or an experiment.
+  return words.every((word) => /^[\w.]+$/.test(word))
+    ? words.filter((word) => !GO_TAGS.has(word) && !word.includes('.'))
+    : []
+}
 const goLine = async (root: string, { path, tests }: TestRun): Promise<Line> => {
   const module = await firstWith(root, foldersUp(path), ['go.mod'])
   const cwd = join(root, module?.folder ?? '')
@@ -208,7 +227,15 @@ const goLine = async (root: string, { path, tests }: TestRun): Promise<Line> => 
   const folder = relative(cwd, dirname(join(root, path)))
   if (tests.names.length === 0) throw refuse('No tests found in this file.')
   const names = tests.names.map(patternOf).join('|')
-  return { file: 'go', args: ['test', '-v', `-run=^(${names})$`, folder === '' ? '.' : `./${folder}`], cwd }
+  const tags = goTags((await textOf(join(root, path))) ?? '')
+  return {
+    file: 'go',
+    args: [
+      ...['test', '-v', ...(tags.length === 0 ? [] : [`-tags=${tags.join(',')}`])],
+      ...[`-run=^(${names})$`, folder === '' ? '.' : `./${folder}`],
+    ],
+    cwd,
+  }
 }
 
 /** What to start for some tests of a file: the runner that the file's own package has. */

@@ -319,6 +319,24 @@ describe('what runs a test', () => {
         './shop',
       ])
 
+      for (const [text, tags] of [
+        ['//go:build integration\n\npackage shop\n', ['-tags=integration']],
+        ['// About it.\n\n//go:build integration && slow\n\npackage shop\n', ['-tags=integration,slow']],
+        ['//go:build darwin && integration\r\n\r\npackage shop\r\n', ['-tags=integration']],
+        ['//go:build linux\n\npackage shop\n', []],
+        ['//go:build go1.21 && arm64\n\npackage shop\n', []],
+        ['//go:build ignore\n\npackage shop\n', []],
+        ['//go:build !windows\n\npackage shop\n', []],
+        ['//go:build integration || e2e\n\npackage shop\n', []],
+        ['//go:build (integration)\n\npackage shop\n', []],
+        ['package shop\n\n//go:build integration\n', []],
+        ['package shop\n', []],
+      ] as const) {
+        write('go/shop/b_test.go', text)
+        const [, , ...args] = yield* line(one('go/shop/b_test.go', 'TestAdd'))
+        assert.deepStrictEqual(args, ['test', '-v', ...tags, '-run=^(TestAdd)$', './shop'], text)
+      }
+
       assert.include(yield* refusal(file('gone.test.ts')), 'not there any more')
       assert(Exit.isFailure(yield* Effect.exit(testLine(root, file('../a.test.js')))))
       write('notes.md')
