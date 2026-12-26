@@ -8,8 +8,11 @@ import { useCall } from './call.ts'
 import { chosenPullRequestAtom } from './pullRequestAtoms.ts'
 import { draftsAtom, openedAtom, panelAtom, placeOf, revealAtom } from './ui.ts'
 
-/** What came of it: a chat that is only `made` isn't shown, as the user went on with something else. */
-type Outcome = 'opened' | 'made' | 'failed'
+/** What came of it. A chat that is only `Made` isn't shown, as the user went on with something else. */
+export type Outcome =
+  | { readonly _tag: 'Opened' }
+  | { readonly _tag: 'Made'; readonly open: () => void }
+  | { readonly _tag: 'Failed'; readonly wentOn: boolean }
 
 /** Those that GitHub is asked about, by project and number. For the whole window: the list and the panel both ask. */
 const asked = new Map<string, { mayOpen: () => boolean; readonly outcome: Promise<Outcome> }>()
@@ -30,24 +33,30 @@ export const useReviewInNewChat = (projectId: ProjectId) => {
       return already.outcome
     }
     const make = async () => {
-      let outcome: Outcome = 'failed'
+      let made: Outcome | null = null
       await call((client) =>
         client('ReviewPullRequest', { projectId, number }).pipe(
           Effect.tap(({ thread: { id }, ...pullRequest }) =>
             Effect.sync(() => {
-              outcome = 'made'
               registry.set(draftsAtom, { id, message: { text: askToReview({ number, ...pullRequest }), images: [] } })
               // Its worktree, and with it the branch, takes a while.
               registry.set(chosenPullRequestAtom(placeOf(projectId, id)), number)
-              if (!asked.get(key)?.mayOpen()) return
-              outcome = 'opened'
-              registry.set(panelAtom, 'pullRequest')
-              registry.set(revealAtom, undefined)
-              registry.set(openedAtom, id)
+              const open = () => {
+                registry.set(panelAtom, 'pullRequest')
+                registry.set(revealAtom, undefined)
+                registry.set(openedAtom, id)
+              }
+              if (!asked.get(key)?.mayOpen()) {
+                made = { _tag: 'Made', open }
+                return
+              }
+              made = { _tag: 'Opened' }
+              open()
             }),
           ),
         ),
       )
+      const outcome: Outcome = made ?? { _tag: 'Failed', wentOn: !asked.get(key)?.mayOpen() }
       asked.delete(key)
       return outcome
     }

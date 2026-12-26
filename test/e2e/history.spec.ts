@@ -386,34 +386,56 @@ test('the list says that it asks GitHub for a review, until the chat opens or th
   const chats = hearthside.sidebar().getByText('#20 VAT')
   await expect(message(hearthside)).toBeFocused()
   /** Asks for a review, of a GitHub that takes until the file it gives is there. */
-  const ask = async (name: string) => {
+  const ask = async (name: string, fail: { code: number; stderr: string } | null = null) => {
     const go = join(hearthside.home, name)
+    gitHub.set({ fail: null })
     await page.keyboard.press('Meta+Shift+p')
     await expect(inbox.getByRole('option')).toHaveCount(1)
     // It asks for the list again each time.
     await expect.poll(() => gitHub.calls().filter(({ input }) => input.includes('toReview')).length).toBe(++lists)
-    gitHub.set({ waitsFor: go })
+    // Both before it starts, as it reads them only once.
+    gitHub.set({ waitsFor: go, fail })
     await page.keyboard.press('Meta+Enter')
     await expect(inbox.getByRole('option')).toContainText('Asking GitHub…')
     return go
   }
   let lists = 0
+  const unreachable = { code: 1, stderr: 'error connecting to api.github.com' }
 
-  const failing = await ask('one')
-  gitHub.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
+  const failing = await ask('one', unreachable)
   writeFileSync(failing, '')
   await expect(inbox).toBeHidden()
   await expect(page.getByRole('alert')).toContainText('GitHub can’t be reached.')
   await page.keyboard.type('Still here')
   await expect(message(hearthside)).toHaveValue('Still here')
 
-  gitHub.set({ fail: null })
   const left = await ask('two')
   await page.keyboard.press('Escape')
   await expect(inbox).toBeHidden()
   writeFileSync(left, '')
   await expect(chats).toHaveCount(1)
   await expect(message(hearthside)).toHaveValue('Still here')
+
+  // Who goes on in the list keeps it, and it says what came of the review.
+  const search = inbox.getByRole('combobox')
+  const typed = await ask('typed', unreachable)
+  await search.pressSequentially('VA')
+  writeFileSync(typed, '')
+  await expect(inbox.getByRole('option')).toContainText('Failed')
+  await search.pressSequentially('T')
+  await expect(search).toHaveValue('VAT')
+  await page.keyboard.press('Escape')
+  await expect(message(hearthside)).toHaveValue('Still here')
+
+  const moved = await ask('moved')
+  await page.keyboard.press('ArrowDown')
+  writeFileSync(moved, '')
+  await expect(inbox.getByRole('option')).toContainText('Chat made')
+  await expect(chats).toHaveCount(2)
+  await page.keyboard.press('Meta+Enter')
+  await expect(inbox).toBeHidden()
+  await expect(message(hearthside)).toHaveValue(/^Review pull request #20/)
+  await expect(chats).toHaveCount(2)
 
   writeFileSync(await ask('three'), '')
   await expect(page.getByRole('heading', { level: 1, name: '#20 VAT' })).toBeVisible()

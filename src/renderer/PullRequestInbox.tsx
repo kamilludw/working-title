@@ -10,7 +10,7 @@ import { best } from './fuzzy.ts'
 import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
 import { chosenPullRequestAtom, pullRequestInboxAtom } from './pullRequestAtoms.ts'
-import { useReviewInNewChat } from './reviewInNewChat.ts'
+import { type Outcome, useReviewInNewChat } from './reviewInNewChat.ts'
 import { openedAtom, panelAtom } from './ui.ts'
 
 const GROUPS: ReadonlyArray<readonly [keyof Inbox, string]> = [
@@ -30,12 +30,15 @@ export const REVIEWS = {
   required: null,
 } as const
 const ASKING = 'Asking GitHub…'
+const OUTCOMES = { Opened: undefined, Made: 'Chat made', Failed: 'Failed' } as const
 
 const InboxPalette = (props: {
   readonly place: Place
   readonly placeholder: string
   readonly onChoose: (number: number) => void
-  readonly onReview: (number: number) => Promise<unknown>
+  readonly onReview: (number: number) => Promise<Outcome>
+  /** Another chat is shown, made for a review. */
+  readonly onOpened: () => void
   readonly onClose: () => void
 }) => {
   const atom = pullRequestInboxAtom(props.place)
@@ -46,14 +49,15 @@ const InboxPalette = (props: {
     if (!result.waiting && !AsyncResult.isInitial(result)) refresh()
   }, [atom])
   const inbox = Option.getOrNull(AsyncResult.value(result))
-  const [asking, setAsking] = useState<number | null>(null)
+  const [reviews, setReviews] = useState<ReadonlyMap<number, Outcome | 'asking'>>(new Map())
   const ask = async (number: number) => {
-    setAsking(number)
-    await props.onReview(number)
-    setAsking((now) => (now === number ? null : now))
+    const note = (review: Outcome | 'asking') => setReviews((all) => new Map(all).set(number, review))
+    note('asking')
+    note(await props.onReview(number))
   }
   const choiceOf = ({ author, checks, draft, number, review, title }: PullRequestSummary, group: string): Choice => {
     const state = checks && CHECKS[checks]
+    const asked = reviews.get(number)
     return {
       id: `${number}`,
       title,
@@ -62,9 +66,19 @@ const InboxPalette = (props: {
         .filter(Boolean)
         .join(' · '),
       icon: state ? <Icon name={state.icon} className={state.className} /> : <Icon name="pullRequest" />,
-      aside: number === asking ? ASKING : undefined,
+      aside: asked === 'asking' ? ASKING : asked && OUTCOMES[asked._tag],
       run: () => props.onChoose(number),
-      other: { icon: 'review', label: 'Review in a new chat', run: () => void ask(number), stays: true },
+      other:
+        asked !== undefined && asked !== 'asking' && asked._tag === 'Made'
+          ? {
+              icon: 'review',
+              label: 'Open the review',
+              run: () => {
+                asked.open()
+                props.onOpened()
+              },
+            }
+          : { icon: 'review', label: 'Review in a new chat', run: () => void ask(number), stays: true },
     }
   }
   return (
@@ -112,10 +126,12 @@ export const PullRequestInbox = (props: {
       }}
       onReview={async (number) => {
         const outcome = await review(number)
-        if (outcome === 'opened') props.onChoose()
-        // Or it would lie over what the window says about it.
-        if (outcome === 'failed') setOpen(false)
+        if (outcome._tag === 'Opened') props.onChoose()
+        // Or it would lie over what the window says about it. Not under the hands of who goes on in it.
+        if (outcome._tag === 'Failed' && !outcome.wentOn) setOpen(false)
+        return outcome
       }}
+      onOpened={props.onChoose}
       onClose={() => setOpen(false)}
     />
   )
