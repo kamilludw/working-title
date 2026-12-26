@@ -137,6 +137,35 @@ test('a wrong note goes to the Trash, with its line in the index and what was ty
   expect(await kept()).toBe(0)
 })
 
+test('the index stays in reach after the last note is deleted', async ({ hearthside }) => {
+  const { app, home, page } = hearthside
+  await app.evaluate(({ shell }) => {
+    shell.trashItem = async (path) => process.getBuiltinModule('node:fs').rmSync(path)
+  })
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const memory = join(home, '.agents/memory')
+  const [folder = ''] = readdirSync(memory)
+  const file = (name: string) => join(memory, folder, name)
+  const line = '- [Wrong](wrong.md), see [docs](https://example.com)\n'
+  writeFileSync(file('wrong.md'), 'Nonsense.')
+  writeFileSync(file('MEMORY.md'), line)
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  const index = page.getByRole('button', { name: 'Index What agents see first' })
+  await index.click()
+  await page.getByLabel('MEMORY.md').fill('Typed')
+  await page.getByRole('button', { name: 'Delete wrong' }).press('Enter')
+  await expect(page.getByText('None', { exact: true })).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ has: index }).locator(':focus')).toBeVisible()
+  await expect(page.getByLabel('MEMORY.md')).toHaveValue('Typed')
+  await page.getByRole('button', { name: 'Reload' }).click()
+  await expect(page.getByLabel('MEMORY.md')).toHaveValue(line)
+  await page.getByLabel('MEMORY.md').fill('')
+  await page.getByLabel('MEMORY.md').press('Meta+s')
+  await expect(index).toBeHidden()
+  expect(readFileSync(file('MEMORY.md'), 'utf8')).toBe('')
+})
+
 test('copy the notes Claude took outside the app', async ({ hearthside }) => {
   const { home, page, project } = hearthside
   const claude = join(home, '.claude/projects', project.replace(/[^a-zA-Z0-9]/g, '-'), 'memory')

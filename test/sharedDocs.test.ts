@@ -105,7 +105,8 @@ describe('shared docs', () => {
       write('memory/a.md', '---\nname: tea\ndescription: "How to make it"\nmetadata:\n  type: user\n---\nname: no\n')
       write('.agents/skills/pdf/SKILL.md', '')
       write('.agents/skills/empty/README.md', '')
-      const notes = yield* listMemory(join(dir, 'memory'))
+      const { hasIndex, notes } = yield* listMemory(join(dir, 'memory'))
+      assert.isTrue(hasIndex)
       assert.deepStrictEqual(
         notes.map(({ changedAt: _, ...note }) => note),
         [{ file: 'a.md', name: 'tea', description: 'How to make it' }],

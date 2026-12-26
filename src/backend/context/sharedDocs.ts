@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Effect, Semaphore } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import type { MemoryNote, SharedDoc, SharedSkill } from '../../shared/rpc/context.ts'
+import type { ProjectMemory, SharedDoc, SharedSkill } from '../../shared/rpc/context.ts'
 import { readSkill } from '../skillFile.ts'
 
 const INDEX = 'MEMORY.md'
@@ -140,9 +140,9 @@ const field = (text: string, name: string) =>
     .exec(/^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? '')?.[1]
     ?.replace(/^(["'])(.*)\1$/, '$2') ?? ''
 
-/** The notes of a project, the newest first. */
+/** The memory of a project, the newest note first. */
 export const listMemory = (dir: string) =>
-  attempt('read the memory', async (): Promise<ReadonlyArray<MemoryNote>> => {
+  attempt('read the memory', async (): Promise<ProjectMemory> => {
     const files = (await readdir(dir)).filter((file) => file.endsWith('.md') && file !== INDEX)
     const notes = await Promise.all(
       files.map(async (file) => {
@@ -160,7 +160,11 @@ export const listMemory = (dir: string) =>
         ]
       }),
     )
-    return notes.flat().sort((a, b) => b.changedAt - a.changedAt)
+    const index = await readFile(join(dir, INDEX), 'utf8').catch(missing)
+    return {
+      notes: notes.flat().sort((a, b) => b.changedAt - a.changedAt),
+      hasIndex: index !== null && index.trim() !== '',
+    }
   })
 
 /** Seen with Codex. */

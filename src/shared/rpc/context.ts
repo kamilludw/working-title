@@ -24,6 +24,13 @@ export const MemoryNote = Schema.Struct({
 })
 export type MemoryNote = typeof MemoryNote.Type
 
+export const ProjectMemory = Schema.Struct({
+  notes: Schema.Array(MemoryNote),
+  /** Whether the index says anything. It can without a note. */
+  hasIndex: Schema.Boolean,
+})
+export type ProjectMemory = typeof ProjectMemory.Type
+
 export const McpServerInfo = Schema.Struct({
   name: Schema.String,
   /** The command line or address. */
@@ -47,7 +54,7 @@ export const ContextRpc = RpcGroup.make(
   Rpc.make('ReadDoc', { payload: { doc: SharedDoc }, success: DocText, error: Rejected }),
   /** `version` is what `ReadDoc` or the last save returned. */
   Rpc.make('SaveDoc', { payload: { doc: SharedDoc, ...DocText.fields }, success: DocText, error: Rejected }),
-  Rpc.make('ListMemory', { payload: { projectId: ProjectId }, success: Schema.Array(MemoryNote), error: Rejected }),
+  Rpc.make('ListMemory', { payload: { projectId: ProjectId }, success: ProjectMemory, error: Rejected }),
   /** To the Trash, with its line in the index. `changedAt` is what `ListMemory` told. */
   Rpc.make('DeleteMemory', {
     payload: { projectId: ProjectId, file: Schema.String, changedAt: Schema.Number },

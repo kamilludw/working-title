@@ -80,13 +80,15 @@ const ClaudeNotes = ({ onBrought, projectId }: { readonly onBrought: () => void;
 /** What the agents remember about a project. */
 export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) => {
   const atom = memoryAtom(projectId)
-  const notes = useAtomValue(atom)
+  const result = useAtomValue(atom)
   const refresh = useAtomRefresh(atom)
   const registry = useContext(RegistryContext)
   const call = useCall()
-  if (AsyncResult.isFailure(notes)) return <p className="text-bad">{messageOf(notes.cause)}</p>
-  if (!AsyncResult.isSuccess(notes)) return 'Loading…'
   const docOf = (file: string) => same({ _tag: 'Memory', projectId, file })
+  const typed = useAtomValue(editedAtom(docOf('MEMORY.md')))
+  if (AsyncResult.isFailure(result)) return <p className="text-bad">{messageOf(result.cause)}</p>
+  if (!AsyncResult.isSuccess(result)) return 'Loading…'
+  const { hasIndex, notes } = result.value
   const edit = (file: string) => <DocEditor doc={docOf(file)} label={file} onSaved={refresh} />
   const remove = async ({ changedAt, file }: MemoryNote) => {
     const isGone = await call((client) => client('DeleteMemory', { projectId, file, changedAt }))
@@ -94,18 +96,11 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
     for (const changed of [file, 'MEMORY.md']) registry.refresh(docAtom(docOf(changed)))
     refresh()
   }
-  const more = <ClaudeNotes projectId={projectId} onBrought={refresh} />
-  if (notes.value.length === 0)
-    return (
-      <>
-        <p>None</p>
-        {more}
-      </>
-    )
   return (
     <>
+      {notes.length === 0 && <p>None</p>}
       <ul data-keep>
-        {notes.value.map((note) => (
+        {notes.map((note) => (
           <Foldable
             key={note.file}
             title={note.name}
@@ -116,11 +111,13 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
             {() => edit(note.file)}
           </Foldable>
         ))}
-        <Foldable title="Index" detail="What agents see first">
-          {() => edit('MEMORY.md')}
-        </Foldable>
+        {(notes.length > 0 || hasIndex || typed) && (
+          <Foldable title="Index" detail="What agents see first">
+            {() => edit('MEMORY.md')}
+          </Foldable>
+        )}
       </ul>
-      {more}
+      <ClaudeNotes projectId={projectId} onBrought={refresh} />
     </>
   )
 }
