@@ -1,5 +1,6 @@
 import { Effect, Latch, Option, Queue, Stream } from 'effect'
 import type { Item, ItemId, Place, ThreadId } from '../../shared/domain.ts'
+import { isOwnWords } from '../../shared/limits.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { FileStyle, FileVersion } from '../../shared/rpc/files.ts'
 import type { DiffOf, QuickAction } from '../../shared/rpc/git.ts'
@@ -65,13 +66,13 @@ export const wantedBase =
 
 /**
  * The messages that ask for something new. Not one that is still on its way, as nothing is kept for it yet, nor what the
- * app sends so that the agent mends what came of the last one, or goes on with it.
+ * app sends so that the agent mends what came of the last one, or goes on with it, nor Go on.
  */
 const asksAnew = ({ content, status }: Item) =>
   content._tag === 'UserMessage' &&
   !content.during &&
   status !== 'running' &&
-  (content.by === undefined || content.by === 'followUp')
+  (content.by === 'followUp' || isOwnWords(content))
 /** The messages that asked a chat's agent for something new, newest first, and again with every next one. */
 export const askedIn = (threads: Pick<Threads['Service'], 'watch'>, id: ThreadId) =>
   threads.watch(id).pipe(

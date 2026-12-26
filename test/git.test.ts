@@ -28,6 +28,7 @@ import { slowGitHandlers } from '../src/backend/git/slowHandlers.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { type Errand, type Item, ItemId, type Place, ProjectId, ThreadId } from '../src/shared/domain.ts'
+import { GO_ON } from '../src/shared/limits.ts'
 import { notInIt } from '../src/shared/pullRequest.ts'
 import { type ChangedFile, Commit, type Comparison, type GitAction, type Repository } from '../src/shared/rpc/git.ts'
 import { textDiff } from './textDiff.ts'
@@ -116,16 +117,24 @@ describe('git', () => {
 })
 
 describe('the last turn', () => {
-  it.effect('goes on while the app has the agent mend what came of it', () =>
+  it.effect('goes on while the agent mends what came of it, or only goes on', () =>
     Effect.gen(function* () {
-      const message = (id: string, by?: typeof Errand.Type): Item => ({
+      const message = (id: string, by?: typeof Errand.Type, text = 'x'): Item => ({
         id: ItemId.make(id),
         status: 'completed',
-        content: { _tag: 'UserMessage', text: '', ...(by && { by }) },
+        content: { _tag: 'UserMessage', text, ...(by && { by }) },
       })
-      const later = [message('4', 'pullRequest'), message('5', 'followUp'), message('6', 'check'), message('7')]
+      const goOn = (id: string) => message(id, undefined, GO_ON.text)
+      const later = [
+        ...[message('4', 'pullRequest'), message('5', 'followUp'), message('6', 'check')],
+        ...[goOn('8'), message('9', 'limit'), message('7')],
+      ]
       const events = Stream.make(
-        { _tag: 'Snapshot' as const, items: [message('1'), message('2'), message('3', 'check')], approvals: [] },
+        {
+          _tag: 'Snapshot' as const,
+          items: [message('1'), message('2'), message('3', 'check'), goOn('0')],
+          approvals: [],
+        },
         ...later.map((item) => ({ _tag: 'ItemUpserted' as const, item })),
       )
       const began = yield* Stream.runCollect(askedIn({ watch: () => events }, ThreadId.make('t')))
