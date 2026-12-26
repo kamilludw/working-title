@@ -149,7 +149,7 @@ const lastOwnCommit = Effect.fnUntraced(function* (cwd: string, branch: string) 
     const [, commit = '', what = ''] = /^(\S+) (.*)$/.exec(line) ?? []
     // A rebase makes the commits anew, unless the base had all of them.
     const onto = /\brebase\b.* onto ([0-9a-f]+)$/.exec(what)?.[1]
-    if (/^(commit|cherry-pick|am)\b/.test(what) || (onto && onto !== commit)) return commit
+    if (/^(commit|cherry-pick|am|squash)\b/.test(what) || (onto && onto !== commit)) return commit
   }
   return null
 })

@@ -19,12 +19,13 @@ import { Effect, Layer, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
-import { inspectBranch } from '../src/backend/git/branches.ts'
+import { inspectBranch, runBranchAction } from '../src/backend/git/branches.ts'
 import { readChanges } from '../src/backend/git/changes.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { isFromFork, markAsFork, readHead } from '../src/backend/worktrees/head.ts'
 import { copyIncluded, reaches } from '../src/backend/worktrees/include.ts'
 import * as Repo from '../src/backend/worktrees/repo.ts'
+import { Commit } from '../src/shared/rpc/git.ts'
 import { branchIn } from '../src/shared/rpc/worktrees.ts'
 import { ticketIn } from '../src/shared/ticket.ts'
 
@@ -592,6 +593,18 @@ describe('worktrees', () => {
         commit(shop, { 'r.txt': 'edited since' })
         push()
         assert.isTrue(yield* merged(rebased))
+
+        const joined = yield* add('joined')
+        commit(joined, { 'j.txt': '1' })
+        const oldest = Commit.make(git(joined, 'rev-parse', 'HEAD'))
+        commit(joined, { 'j.txt': '2' })
+        const tip = Commit.make(git(joined, 'rev-parse', 'HEAD'))
+        const squash = runBranchAction(joined, { _tag: 'Squash', oldest, tip, message: 'Joined' })
+        yield* Stream.runDrain(squash)
+        git(shop, 'merge', '-q', '--ff-only', 'joined')
+        commit(shop, { 'j.txt': 'edited since' })
+        push()
+        assert.isTrue(yield* merged(joined))
       }).pipe(Effect.provide(tools))
     }),
   )
