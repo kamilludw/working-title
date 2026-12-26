@@ -6,15 +6,15 @@ import { Commit, type GitAction, type Stopped, type WayBack } from '../../shared
 import { addsNothing, PARENT } from '../worktrees/repo.ts'
 import { readStatus } from './changes.ts'
 import { isReplaced, ownIndex, QUIET } from './checkpoints.ts'
-import { commitAt, git, loudGit, setting, tryGit } from './git.ts'
+import { commitAt, git, halfway, inStash, loudGit, setting, tryGit, watchHead, wholeGit } from './git.ts'
 import { refuseLoss, refuseLossOfAbort, refuseLossOfMerge, refuseLossOfRepeat } from './overwritten.ts'
 import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
 
 const COMMANDS = { merge: 'merge', rebase: 'rebase', cherryPick: 'cherry-pick', revert: 'revert' } as const
 
 /** Stopping at conflicts is no failure: the user goes on from there. */
-export const untilConflicts = (root: string, args: ReadonlyArray<string>) =>
-  loudGit(args, { cwd: root }).pipe(
+export const untilConflicts = (root: string, output: ReturnType<typeof loudGit>) =>
+  output.pipe(
     Stream.catch((error) =>
       Stream.unwrap(
         Effect.map(
@@ -23,6 +23,44 @@ export const untilConflicts = (root: string, args: ReadonlyArray<string>) =>
         ),
       ),
     ),
+  )
+
+/**
+ * Runs git where it brings the changes of `name` into the files and moves the branch: a merge, a pick or a revert. A
+ * Stop before it has moved takes them out again.
+ */
+export const mergeIn = (root: string, args: ReadonlyArray<string>, name: string) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const gitDir = yield* gitDirAt(root)
+      const isThere = (note: string) => Effect.sync(() => existsSync(join(gitDir, note)))
+      const hasMoved = yield* watchHead(root)
+      const isOld = yield* isThere('AUTO_MERGE')
+      // Git notes the result down when all files are written, and then lets go of the index. Hooks run after that.
+      const isWritten = Effect.gen(function* () {
+        return !isOld && (yield* isThere('AUTO_MERGE')) && !(yield* isThere('index.lock'))
+      })
+      // With `merge.autoStash`, the last thing git does is to bring back the user's changes.
+      const isSettled = Effect.gen(function* () {
+        return (yield* hasMoved) ? !(yield* isThere('MERGE_AUTOSTASH')) : yield* isWritten
+      })
+      const onStopped = Effect.fnUntraced(function* (isSettled: boolean) {
+        const isDone = yield* hasMoved
+        const isStashed = yield* isThere('MERGE_AUTOSTASH')
+        // Forgets a merge that is done, or that never got to its hooks, and puts what git set aside into the stash.
+        if (isDone || isStashed) yield* tryGit(['merge', '--quit'], { cwd: root })
+        const why = [...(isDone || isSettled ? [] : [halfway(name)]), ...(isStashed ? [inStash('autostash')] : [])]
+        if (why.length > 0) return yield* new Rejected({ message: why.join('\n') })
+        if (isDone) return
+        // Leaves alone what isn't staged, and does nothing when that is in its way.
+        yield* Effect.mapError(
+          git(['reset', '--merge'], { cwd: root, timeout: 600_000 }),
+          () => new Rejected({ message: halfway(name) }),
+        )
+        return yield* Effect.interrupt
+      })
+      return wholeGit(args, { cwd: root, isSettled, onStopped })
+    }),
   )
 
 /** Where `base`, as in `Distance`, is in this repo, and how to get what is new there. */
@@ -104,12 +142,12 @@ export const update = Effect.fnUntraced(function* (
       return yield* new Rejected({ message: `This folder is on ${now} by now, so nothing was updated.` })
     if (how === 'merge') {
       yield* refuseLossOfMerge(root, ref, null)
-      return untilConflicts(root, ['merge', '-m', message, ref])
+      return untilConflicts(root, mergeIn(root, ['merge', '-m', message, ref], base))
     }
     const start = yield* startOf(root, branch, ref)
     yield* refuseLoss(root, ref)
     yield* refuseLossOfRepeat(root, `${start}..HEAD`)
-    return untilConflicts(root, ['rebase', '--onto', ref, start])
+    return untilConflicts(root, loudGit(['rebase', '--onto', ref, start], { cwd: root }))
   })
   return { fetched: fetch ? loudGit(fetch, { cwd: root }) : Stream.empty, joined: Stream.unwrap(join) }
 })
@@ -153,7 +191,7 @@ export const goOn = Effect.fnUntraced(function* (root: string) {
   const { code } = yield* tryGit(['diff', '--cached', '--quiet', 'HEAD', '--'], { cwd: root })
   // When the solution is what was there already, a pick has nothing left to commit, and git asks what to do.
   const isEmpty = code === 0 && (kind === 'cherryPick' || kind === 'revert')
-  const rest = untilConflicts(root, [COMMANDS[kind], isEmpty ? '--skip' : '--continue'])
+  const rest = untilConflicts(root, loudGit([COMMANDS[kind], isEmpty ? '--skip' : '--continue'], { cwd: root }))
   const solved = code !== 0 && (kind === 'rebase' || kind === 'cherryPick') ? yield* commitSolved(root, kind) : null
   if (solved === null) return rest
   return Stream.concat(

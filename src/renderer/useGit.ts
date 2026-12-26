@@ -6,7 +6,7 @@ import type { QuickAction } from '../shared/rpc/git.ts'
 import type { SlowAction } from '../shared/rpc/slowGit.ts'
 import { useUndisturbed } from './branches.ts'
 import { useCall } from './call.ts'
-import { joiningAtom, slowActionAtom } from './changes.ts'
+import { joiningAtom, slowActionAtom, stoppingAtom } from './changes.ts'
 import { addToDraft } from './review.ts'
 import { draftAtom, revealAtom } from './ui.ts'
 
@@ -31,11 +31,13 @@ export const useSlowAction = (place: Place) => {
     if (registry.get(slowActionAtom(place)).waiting) return
     start(action)
   }
-  const stop = () => {
-    start(Atom.Interrupt)
-    void call((client) => client('StopRunning', { place }))
+  const [isStopping, setStopping] = useAtom(stoppingAtom(place))
+  // Still listens: how it ends may be something to know.
+  const stop = async () => {
+    setStopping(true)
+    if (!(await call((client) => client('StopRunning', { place })))) setStopping(false)
   }
-  return { result, run, stop, dismiss: () => start(Atom.Reset), busy: result.waiting }
+  return { result, run, stop, isStopping, dismiss: () => start(Atom.Reset), busy: result.waiting }
 }
 
 /** Puts something from a panel in the message box, and shows that. */

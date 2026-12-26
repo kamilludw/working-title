@@ -68,12 +68,21 @@ const TIMEOUT = 60 * 60_000
 /** Of a long story, the end says what went wrong. */
 const MAX_REASON = 8_000
 
-/** Runs git and emits what it and the repo's hooks print. Fails with the same. */
-export const loudGit = (args: ReadonlyArray<string>, options: { readonly cwd: string; readonly input?: string }) =>
-  Stream.callback<string, Rejected, Effect.Services<ReturnType<typeof git>>>((queue) =>
+interface LoudOptions {
+  readonly cwd: string
+  readonly input?: string
+}
+type Ran = ReturnType<typeof tryGit>
+const loudly = (
+  args: ReadonlyArray<string>,
+  options: LoudOptions,
+  /** Null when it was stopped, but had done all that matters. */
+  untilStopped: (ran: Ran) => Effect.Effect<Effect.Success<Ran> | null, Rejected, Effect.Services<Ran>>,
+) =>
+  Stream.callback<string, Rejected, Effect.Services<Ran>>((queue) =>
     Effect.gen(function* () {
       let said = ''
-      const { code } = yield* tryGit(args, {
+      const run = tryGit(args, {
         ...options,
         // Unlike ours, the tools in hooks need to read more than ASCII.
         // Nobody could answer an editor, so messages stay as git proposes them.
@@ -86,10 +95,70 @@ export const loudGit = (args: ReadonlyArray<string>, options: { readonly cwd: st
           Queue.offerUnsafe(queue, text)
         },
       })
-      if (code !== 0) return yield* new Rejected({ message: said.trim() || `git ${args[0]} failed.` })
+      const ran = yield* untilStopped(run)
+      if (ran !== null && ran.code !== 0)
+        return yield* new Rejected({ message: said.trim() || `git ${args[0]} failed.` })
       Queue.endUnsafe(queue)
     }),
   )
+/** Runs git and emits what it and the repo's hooks print. Fails with the same. */
+export const loudGit = (args: ReadonlyArray<string>, options: LoudOptions) => loudly(args, options, (ran) => ran)
+
+/** How a step hears that the user wants to stop it. Until it takes over, it is simply interrupted. */
+export const Stopping = Context.Reference<{
+  /** From now on it has to end by itself, soon after `asked`. Interrupts when that was already. */
+  readonly takeOver: Effect.Effect<void>
+  readonly asked: Effect.Effect<void>
+  /** When nobody would wait any longer: a filter may hang on the network. */
+  readonly givenUp: Effect.Effect<void>
+}>('hearthside/backend/Stopping', {
+  defaultValue: () => ({ takeOver: Effect.void, asked: Effect.never, givenUp: Effect.never }),
+})
+
+/**
+ * The same for git that writes the user's files, which would be left half written when it is stopped. After a Stop it
+ * goes on until it ends or `isSettled`, such as when only a hook still runs. Then, or when that takes too long, it is
+ * stopped, and `onStopped` says what that means: when it doesn't fail, the step counts as done.
+ */
+export const wholeGit = (
+  args: ReadonlyArray<string>,
+  {
+    cwd,
+    isSettled = Effect.succeed(false),
+    onStopped,
+  }: {
+    readonly cwd: string
+    readonly isSettled?: Effect.Effect<boolean, Rejected, Exec>
+    readonly onStopped: (isSettled: boolean) => Effect.Effect<void, Rejected, Exec>
+  },
+) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const { asked, givenUp, takeOver } = yield* Stopping
+      yield* takeOver
+      const settled = isSettled.pipe(
+        // Not being able to look is no reason to stop it halfway.
+        Effect.orElseSucceed(() => false),
+        Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('100 millis') }),
+      )
+      const enough = Effect.andThen(asked, Effect.raceFirst(settled, Effect.as(givenUp, false)))
+      return loudly(args, { cwd }, (ran) =>
+        Effect.raceFirst(ran, enough).pipe(
+          Effect.flatMap((end) => (typeof end === 'boolean' ? Effect.as(onStopped(end), null) : Effect.succeed(end))),
+        ),
+      )
+    }),
+  )
+
+/** Tells whether another commit or branch is checked out since. Git only notes that down once all files are written. */
+export const watchHead = Effect.fnUntraced(function* (root: string) {
+  const read = tryGit(['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD'], { cwd: root })
+  const { stdout: before } = yield* read
+  return Effect.map(read, ({ code, stdout }) => code === 0 && stdout !== before)
+})
+
+export const halfway = (name: string) => `Stopped halfway. Some files are already those of ${name}.`
+export const inStash = (name: string) => `Your changes are in the stash “${name}”.`
 
 /** Runs git on exactly these files, whatever characters are in their names. */
 export const onPaths = (root: string, args: ReadonlyArray<string>, paths: ReadonlyArray<string>) =>

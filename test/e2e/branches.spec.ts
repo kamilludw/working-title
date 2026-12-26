@@ -144,6 +144,47 @@ test('switch, make, rename and delete branches', async ({ hearthside }) => {
   expect(branch(hearthside)).toBe('vouchers')
 })
 
+test('stop a switch, and what a hook of it does', async ({ hearthside }) => {
+  const { page } = hearthside
+  const files = (text: string) =>
+    Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`f${index}.txt`, `${text}\n`]))
+  commit(hearthside, 'Files', files('main'))
+  hearthside.git('checkout', '-qb', 'basket')
+  commit(hearthside, 'Other files', files('basket'))
+  hearthside.git('checkout', '-q', 'main')
+  hearthside.git('config', 'filter.slow.smudge', 'sleep 0.1; cat')
+  hearthside.git('config', 'filter.slow.clean', 'cat')
+  hearthside.write('.git/info/attributes', 'f*.txt filter=slow\n')
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  const name = panel.getByRole('button', { name: 'Branch: ' })
+  const git = panel.getByRole('region', { name: 'Git' })
+  await name.click()
+  await page.getByRole('dialog', { name: 'Branches' }).getByRole('button', { name: 'basket' }).first().click()
+  await expect(git).toContainText('Switching…')
+  await expect.poll(() => hearthside.git('diff', '--name-only')).not.toBe('')
+  await git.getByRole('button', { name: 'Stop' }).click()
+  // Git first finishes the files.
+  await expect(git.getByRole('button', { name: 'Stopping…' })).toBeDisabled()
+  await expect(name).toHaveText('basket', { timeout: 30_000 })
+  await expect(git).toBeHidden()
+  expect(hearthside.git('status', '--porcelain')).toBe('')
+
+  hearthside.write('.git/hooks/pre-commit', '#!/bin/sh\necho checking\nsleep 60\n')
+  hearthside.git('config', 'core.hooksPath', '.git/hooks')
+  execFileSync('chmod', ['+x', join(hearthside.project, '.git/hooks/pre-commit')])
+  hearthside.write('README.md', '# Mine\n')
+  await expect(panel.getByRole('button', { name: 'Commit all 1' })).toBeVisible()
+  const message = panel.getByRole('textbox', { name: 'Commit message' })
+  await message.fill('Mine')
+  await message.press('Meta+Enter')
+  await expect(git).toContainText('checking')
+  await git.getByRole('button', { name: 'Stop' }).click()
+  await expect(git).toBeHidden()
+  await expect(message).toHaveValue('Mine')
+  expect(hearthside.git('log', '-1', '--format=%s')).toBe('Other files')
+})
+
 test('not without asking while an agent works there', async ({ hearthside }) => {
   hearthside.git('branch', 'basket')
   await hearthside.panel('Changes')

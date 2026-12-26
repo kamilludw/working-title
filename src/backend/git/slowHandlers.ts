@@ -1,4 +1,4 @@
-import { Effect, Exit, Fiber, Scope, Stream, SubscriptionRef } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Scope, Stream, SubscriptionRef } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import type { Rejected } from '../../shared/rejected.ts'
 import { isBranchAction } from '../../shared/rpc/branches.ts'
@@ -9,6 +9,7 @@ import { Threads } from '../Threads.ts'
 import { runAction } from './actions.ts'
 import { runBranchAction } from './branches.ts'
 import { requireRoot } from './changes.ts'
+import { Stopping } from './git.ts'
 import { inTurn } from './turns.ts'
 
 interface Progress {
@@ -28,8 +29,10 @@ const withEvent = (now: Progress, event: SlowEvent): Progress =>
 interface Running {
   readonly action: SlowAction
   readonly progress: SubscriptionRef.SubscriptionRef<Progress>
-  readonly fiber: Fiber.Fiber<unknown>
+  readonly stop: Effect.Effect<void>
 }
+/** How long git may go on writing files after a Stop. */
+const PATIENCE = '1 minute'
 
 /** For somebody who comes back to the window. Later, the files and the commits have to say it. */
 const UNTOLD = '1 hour'
@@ -71,6 +74,8 @@ export const slowGitHandlers = Effect.gen(function* () {
   const start = Effect.fnUntraced(function* (place: Place, action: SlowAction) {
     const key = keyOf(place)
     const progress = yield* SubscriptionRef.make(NOTHING)
+    const asked = yield* Deferred.make<void>()
+    let hasTakenOver = false
     const work = Effect.gen(function* () {
       const root = yield* Effect.flatMap(threads.folderOf(place), requireRoot)
       const events: Stream.Stream<SlowEvent, Rejected, Exec | Desktop> = isBranchAction(action)
@@ -82,6 +87,15 @@ export const slowGitHandlers = Effect.gen(function* () {
     }).pipe(
       Effect.onExit((end) => SubscriptionRef.update(progress, (now) => ({ ...now, end }))),
       Effect.provideContext(services),
+      Effect.provideService(Stopping, {
+        asked: Deferred.await(asked),
+        takeOver: Effect.suspend(() => {
+          if (Deferred.isDoneUnsafe(asked)) return Effect.interrupt
+          hasTakenOver = true
+          return Effect.void
+        }),
+        givenUp: Effect.sleep(PATIENCE),
+      }),
     )
     // Not a part of the request, which ends with the window.
     const fiber = yield* Effect.forkIn(
@@ -90,8 +104,17 @@ export const slowGitHandlers = Effect.gen(function* () {
         Effect.andThen(Effect.sync(() => forget(key, one))),
       ),
       scope,
+      // Stopped before its first step, it would never tell that it ended.
+      { startImmediately: true },
     )
-    const one: Running = { action, progress, fiber }
+    const stop = Effect.gen(function* () {
+      yield* Deferred.succeed(asked, undefined)
+      // It tells by itself how it ends.
+      if (hasTakenOver) return
+      yield* Fiber.interrupt(fiber)
+      forget(key, one)
+    })
+    const one: Running = { action, progress, stop }
     running.set(key, one)
     return follow(key, one)
   })
@@ -106,10 +129,6 @@ export const slowGitHandlers = Effect.gen(function* () {
         return one ? follow(keyOf(place), one) : Stream.empty
       }),
     StopRunning: ({ place }: { readonly place: Place }) =>
-      Effect.suspend(() => {
-        const one = running.get(keyOf(place))
-        running.delete(keyOf(place))
-        return one ? Fiber.interrupt(one.fiber) : Effect.void
-      }),
+      Effect.suspend(() => running.get(keyOf(place))?.stop ?? Effect.void),
   }
 })

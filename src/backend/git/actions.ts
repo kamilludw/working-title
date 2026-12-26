@@ -6,8 +6,8 @@ import { isStrange } from '../worktrees/repo.ts'
 import { findTarget, readGroup, readStatus } from './changes.ts'
 import { refuseMarks, takeSide } from './conflicts.ts'
 import { fileIn, makeVersionsReader } from './diff.ts'
-import { commitAt, git, Hookless, loudGit, onPaths, setting } from './git.ts'
-import { abort, findDropped, goOn, update } from './operations.ts'
+import { commitAt, git, Hookless, loudGit, onPaths, setting, wholeGit } from './git.ts'
+import { abort, findDropped, goOn, mergeIn, update } from './operations.ts'
 import { refuseLossOfMerge, refuseLossOfStash } from './overwritten.ts'
 import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
 
@@ -139,10 +139,17 @@ const pull = (root: string) => {
     // Git says itself what is wrong when there is not exactly one thing to pull.
     if (mark !== '' || next?.[1] === '') return loudGit(['pull', '--ff-only'], { cwd: root })
     yield* refuseLossOfMerge(root, commit, null)
-    return loudGit(['pull', '--ff-only', '.', commit], { cwd: root })
+    return mergeIn(root, ['pull', '--ff-only', '.', commit], commit.slice(0, 7))
   })
   return Stream.concat(loudGit(['fetch'], { cwd: root }), Stream.unwrap(join))
 }
+
+/** Halfway, some of the changes would be in the folder and some only in the stash. */
+const stash = (root: string, args: ReadonlyArray<string>) =>
+  wholeGit(['stash', ...args], {
+    cwd: root,
+    onStopped: () => new Rejected({ message: 'Stopped halfway. Look at the changes and the stashes.' }),
+  })
 
 type Emits<A> = Stream.Stream<A, Rejected, Desktop | Effect.Services<ReturnType<typeof git>>>
 
@@ -172,11 +179,11 @@ const run = (root: string, action: Exclude<GitAction, { _tag: 'Update' }>): Emit
       return commit(action, root)
     case 'Stash': {
       const name = action.name.trim()
-      const args = ['stash', 'push', '--include-untracked', ...(name === '' ? [] : [`--message=${name}`])]
+      const args = ['push', '--include-untracked', ...(name === '' ? [] : [`--message=${name}`])]
       const check = Effect.gen(function* () {
         if ((yield* commitAt(root, 'HEAD')) !== null) yield* refuseLossOfStash(root)
       })
-      return Stream.unwrap(Effect.as(check, loudGit(args, { cwd: root })))
+      return Stream.unwrap(Effect.as(check, stash(root, args)))
     }
     case 'Unstash':
       return Stream.unwrap(
@@ -184,13 +191,13 @@ const run = (root: string, action: Exclude<GitAction, { _tag: 'Update' }>): Emit
           Effect.andThen(findStash(root, action.commit), refuseLossOfMerge(root, action.commit, `${action.commit}^1`)),
           Stream.concat(
             // By its hash, which stays the same whatever other worktrees do meanwhile.
-            loudGit(['stash', 'apply', '--index', action.commit], { cwd: root }),
+            stash(root, ['apply', '--index', action.commit]),
             action.drop ? quiet(dropStash(root, action.commit)) : Stream.empty,
           ).pipe(
             // Git did nothing yet. The stash stays, as only that still knows what was staged.
             Stream.catch((error) =>
               error.message.includes('Try without --index')
-                ? loudGit(['stash', 'apply', action.commit], { cwd: root })
+                ? stash(root, ['apply', action.commit])
                 : Stream.fail(error),
             ),
           ),

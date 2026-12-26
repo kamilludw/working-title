@@ -116,6 +116,8 @@ interface Join {
   readonly _tag: 'Join'
   readonly action: SlowAction
 }
+/** Whether the user stopped it, and it has yet to end: git first finishes the files it is writing. */
+export const stoppingAtom = Atom.family((_: Place) => Atom.make(false).pipe(Atom.keepAlive))
 /** Runs what can take minutes, also while the panel is closed. Its value is what is running and what that printed. */
 export const slowActionAtom = Atom.family((place: Place) =>
   Backend.runtime
@@ -123,6 +125,7 @@ export const slowActionAtom = Atom.family((place: Place) =>
       const action = asked._tag === 'Join' ? asked.action : asked
       // Where it began, also when the chat moves meanwhile.
       const here = get.registry.get(placeInAtom(place))
+      get.set(stoppingAtom(place), false)
       if (isBranchAction(action)) get.set(blockedAtom(here), null)
       const forget = Effect.sync(() => {
         const used = action._tag === 'Commit' ? action.message : action._tag === 'Stash' ? action.name : null

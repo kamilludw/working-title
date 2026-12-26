@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { Effect, Schedule, Stream } from 'effect'
+import { Cause, Effect, Option, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Branch, BranchAction, BranchEvent, Replaced } from '../../shared/rpc/branches.ts'
 import { Commit, type WayBack } from '../../shared/rpc/git.ts'
@@ -9,8 +9,8 @@ import { branchFrom, defaultBranch, forgetFork, hasForksCode, isIn, isStrange, n
 import { dropStash } from './actions.ts'
 import { readStatus } from './changes.ts'
 import { QUIET } from './checkpoints.ts'
-import { commitAt, git, Hookless, loudGit, setting, tryGit } from './git.ts'
-import { findBranch, untilConflicts } from './operations.ts'
+import { commitAt, git, Hookless, halfway, inStash, loudGit, setting, tryGit, watchHead, wholeGit } from './git.ts'
+import { findBranch, mergeIn, untilConflicts } from './operations.ts'
 import { emptyTree, lostTo, lostToStash, NOTHING, refuseLoss, refuseLossOfMerge } from './overwritten.ts'
 import { readStopped } from './stopped.ts'
 
@@ -214,6 +214,18 @@ const bringsForksCode = Effect.fnUntraced(function* (root: string, source: strin
   return true
 })
 
+/** Runs `git switch`. Once the branch is there, a Stop only ends the hooks. */
+const checkOut = (root: string, args: ReadonlyArray<string>, name: string) =>
+  Stream.unwrap(
+    Effect.map(watchHead(root), (isSettled) =>
+      wholeGit(args, {
+        cwd: root,
+        isSettled,
+        onStopped: (isThere) => (isThere ? Effect.void : fail(halfway(name))),
+      }),
+    ),
+  )
+
 /**
  * Runs `git switch` to `to`, unless that is where it is. When changes are in its way, `stash` puts them away first, and
  * brings them back if that is no help.
@@ -241,7 +253,7 @@ const switchTo = Effect.fnUntraced(function* (
     const isAlone = (yield* count(root, old, '--not', '--branches', '--tags', ...PUSHED)) > 0
     return isAlone ? ({ _tag: 'Loose', commit: old } satisfies WayBack) : null
   })
-  const change = loudGit(['switch', ...args], { cwd: root }).pipe(Stream.provideService(Hookless, hookless))
+  const change = checkOut(root, ['switch', ...args], name).pipe(Stream.provideService(Hookless, hookless))
   const run = Stream.concat(said(change), done(way))
   if (!stash)
     return run.pipe(
@@ -259,21 +271,38 @@ const switchTo = Effect.fnUntraced(function* (
     return line === undefined ? null : Commit.make(line.slice(0, line.indexOf(' ')))
   })
   const before = yield* newest
-  const push = loudGit(['stash', 'push', '--include-untracked', `--message=${message}`], { cwd: root })
+  const push = wholeGit(['stash', 'push', '--include-untracked', `--message=${message}`], {
+    cwd: root,
+    onStopped: () => fail('Stopped halfway.'),
+  })
+  /** Whether nothing is left in the stash that belongs here. */
   const bringBack = Effect.gen(function* () {
     const made = yield* newest
     // When only the repo's hook failed, the other branch is there already, where they may not fit.
-    if (made === null || made === before || (yield* readBranch(root)) !== branch) return
+    if (made === null || made === before || (yield* readBranch(root)) !== branch) return true
     // A stopped git takes a moment to let go.
     yield* Effect.retry(git(['stash', 'apply', '--index', made], { cwd: root, timeout: TIMEOUT }), {
       times: 10,
       schedule: Schedule.spaced('200 millis'),
     })
-    yield* dropStash(root, made)
-  })
-  return Stream.concat(
-    said(push),
-    run.pipe(Stream.onExit((exit) => (exit._tag === 'Failure' ? Effect.ignore(bringBack) : Effect.void))),
+    yield* Effect.ignore(dropStash(root, made))
+    return true
+  }).pipe(Effect.orElseSucceed(() => false))
+  let isBack = true
+  return Stream.concat(said(push), run).pipe(
+    // Not after the failure, as quitting the app has no after.
+    Stream.onExit((exit) =>
+      exit._tag === 'Failure'
+        ? Effect.map(bringBack, (is) => {
+            isBack = is
+          })
+        : Effect.void,
+    ),
+    Stream.catchCause((cause) => {
+      if (isBack) return Stream.failCause(cause)
+      const why = Option.match(Cause.findErrorOption(cause), { onNone: () => '', onSome: (it) => `${it.message}\n` })
+      return Stream.fail(fail(why + inStash(message)))
+    }),
   )
 })
 
@@ -377,7 +406,7 @@ const pick = Effect.fnUntraced(function* (root: string, command: 'revert' | 'che
     )
   })
   return Stream.concat(
-    said(untilConflicts(root, [...args, commit])).pipe(
+    said(untilConflicts(root, mergeIn(root, [...args, commit], commit.slice(0, 7)))).pipe(
       Stream.catch((error) => Stream.unwrap(Effect.as(unlessEmpty(error), Stream.empty))),
     ),
     done(
@@ -434,13 +463,14 @@ const goBack = Effect.fnUntraced(function* (root: string, way: WayBack) {
       const args = ['switch', ...(branch === null ? ['--detach'] : ['--no-track', '-C', branch]), to]
       if (files) {
         yield* refuseLoss(root, to)
-        yield* git([...QUIET, ...args], { cwd: root, timeout: TIMEOUT })
-      } else yield* moveTip(root, from, to, `undo: moving to ${to}`)
+        return Stream.concat(said(checkOut(root, [...QUIET, ...args], to.slice(0, 7))), nothing)
+      }
+      yield* moveTip(root, from, to, `undo: moving to ${to}`)
       return nothing
     }
     case 'Loose':
       yield* refuseLoss(root, way.commit)
-      return Stream.concat(said(loudGit(['switch', '--detach', way.commit], { cwd: root })), nothing)
+      return Stream.concat(said(checkOut(root, ['switch', '--detach', way.commit], way.commit.slice(0, 7))), nothing)
     case 'Deleted': {
       const { commit, name, settings } = way
       yield* git(['branch', '--no-track', '--', name, commit], { cwd: root })

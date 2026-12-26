@@ -616,7 +616,7 @@ const SendFailure = ({ text, threadId }: { readonly text: string; readonly threa
 
 /** What git says while it works, and why it failed. */
 const Progress = ({ place }: { readonly place: Place }) => {
-  const { busy, dismiss, result, stop } = useSlowAction(place)
+  const { busy, dismiss, isStopping, result, stop } = useSlowAction(place)
   const output = useRef<HTMLPreElement>(null)
   const failure =
     !busy && AsyncResult.isFailure(result) && !AsyncResult.isInterrupted(result) ? messageOf(result.cause) : null
@@ -642,10 +642,11 @@ const Progress = ({ place }: { readonly place: Place }) => {
         {busy ? (
           <button
             type="button"
-            className="rounded border border-line px-2 text-xs leading-6 hover:bg-panel"
+            className="rounded border border-line px-2 text-xs leading-6 hover:bg-panel disabled:opacity-40"
+            disabled={isStopping}
             onClick={stop}
           >
-            Stop
+            {isStopping ? 'Stopping…' : 'Stop'}
           </button>
         ) : (
           <>
