@@ -1,4 +1,4 @@
-import { Effect, Exit, Fiber, Scope, Semaphore, Stream, SubscriptionRef } from 'effect'
+import { Effect, Exit, Fiber, Scope, Stream, SubscriptionRef } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import type { Rejected } from '../../shared/rejected.ts'
 import { isBranchAction } from '../../shared/rpc/branches.ts'
@@ -9,7 +9,7 @@ import { Threads } from '../Threads.ts'
 import { runAction } from './actions.ts'
 import { runBranchAction } from './branches.ts'
 import { requireRoot } from './changes.ts'
-import { turnOf } from './turns.ts'
+import { inTurn } from './turns.ts'
 
 interface Progress {
   /** The end of what was printed. */
@@ -78,7 +78,7 @@ export const slowGitHandlers = Effect.gen(function* () {
         : runAction(root, action)
       yield* Stream.runForEach(events, (event) =>
         SubscriptionRef.update(progress, (now) => withEvent(now, event)),
-      ).pipe(Semaphore.withPermit(turnOf(root)))
+      ).pipe(inTurn(root))
     }).pipe(
       Effect.onExit((end) => SubscriptionRef.update(progress, (now) => ({ ...now, end }))),
       Effect.provideContext(services),

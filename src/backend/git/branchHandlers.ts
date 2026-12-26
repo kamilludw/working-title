@@ -1,4 +1,4 @@
-import { Effect, Semaphore } from 'effect'
+import { Effect } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import type { Rejected } from '../../shared/rejected.ts'
 import type { Commit, DiffOf } from '../../shared/rpc/git.ts'
@@ -10,7 +10,7 @@ import { countLater, findCommit, inspectBranch, listBranches, listUnpushed, read
 import { requireRoot } from './changes.ts'
 import { Hookless } from './git.ts'
 import { applyParts, putBack } from './parts.ts'
-import { turnOf } from './turns.ts'
+import { inTurn } from './turns.ts'
 
 /** What answers `BranchRpc` and `PartsRpc`. */
 export const branchHandlers = Effect.gen(function* () {
@@ -23,7 +23,7 @@ export const branchHandlers = Effect.gen(function* () {
     look(place, (root) =>
       isStrange(root).pipe(
         Effect.flatMap((hookless) => Effect.provideService(work(root), Hookless, hookless)),
-        Semaphore.withPermit(turnOf(root)),
+        inTurn(root),
       ),
     )
 

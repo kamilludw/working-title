@@ -1,4 +1,4 @@
-import { Effect, Option, Semaphore, Stream } from 'effect'
+import { Effect, Latch, Option, Queue, Stream } from 'effect'
 import type { Item, ItemId, Place, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { FileStyle, FileVersion } from '../../shared/rpc/files.ts'
@@ -11,16 +11,20 @@ import { runAction } from './actions.ts'
 import { findRoot, readChanges, requireRoot } from './changes.ts'
 import { readConflict, saveConflict } from './conflicts.ts'
 import { makeDiffReader, makeVersionsReader } from './diff.ts'
-import { turnOf } from './turns.ts'
+import { inTurn, listen } from './turns.ts'
 
 /** In milliseconds. A Mac that is busy for a moment is no reason to show what is long gone. */
 const LONGEST_REST = 5_000
-/** Rests twice as long as the last time took. An agent can change files all the time, and a big repo is slow to read. */
-export const unhurried = <A, E, R>(read: Effect.Effect<A, E, R>) => {
+/**
+ * Rests twice as long as the last time took. An agent can change files all the time, and a big repo is slow to read.
+ * `hurry` ends the rest, or the next one when it is opened during a read.
+ */
+export const unhurried = <A, E, R>(read: Effect.Effect<A, E, R>, hurry = Latch.makeUnsafe()) => {
   // Not the time of day, which may be set back.
   let next = 0
   return Effect.gen(function* () {
-    yield* Effect.sleep(Math.max(0, next - performance.now()))
+    yield* Effect.race(Effect.sleep(Math.max(0, next - performance.now())), hurry.await)
+    hurry.closeUnsafe()
     const started = performance.now()
     const result = yield* read
     const ended = performance.now()
@@ -28,6 +32,24 @@ export const unhurried = <A, E, R>(read: Effect.Effect<A, E, R>) => {
     return result
   })
 }
+
+/** Reads at each of these moments, unhurried, but at once after what the app itself did in the repo: the user waits. */
+export const readAt = <A, E, R>(root: string, moments: Stream.Stream<void>, read: Effect.Effect<A, E, R>) =>
+  Stream.suspend(() => {
+    const hurry = Latch.makeUnsafe()
+    const acts = Stream.callback<void>((queue) =>
+      listen(root, () => {
+        hurry.openUnsafe()
+        Queue.offerUnsafe(queue, undefined)
+      }),
+    )
+    const next = unhurried(read, hurry)
+    return Stream.merge(moments, acts).pipe(
+      // One read for all that happens during another.
+      Stream.buffer({ capacity: 1, strategy: 'sliding' }),
+      Stream.mapEffect(() => next),
+    )
+  })
 
 /** What a chat's worktree was started from. Null when nobody said. */
 export const wantedBase =
@@ -85,10 +107,8 @@ export const gitHandlers = Effect.gen(function* () {
           Effect.map(findRoot(folder), (at) => [folder, base, at?.root ?? folder] as const),
         ),
         Effect.map(([folder, base, root]) => {
-          const reading = (scope: Parameters<typeof readChanges>[2]) => {
-            const read = unhurried(readChanges(folder, base, scope))
-            return Stream.mapEffect(watch.changes(root), () => read)
-          }
+          const reading = (scope: Parameters<typeof readChanges>[2]) =>
+            readAt(root, watch.changes(root), readChanges(folder, base, scope))
           const { threadId: thread } = place
           const changes =
             scope !== 'turn'
@@ -107,29 +127,23 @@ export const gitHandlers = Effect.gen(function* () {
     WatchDiff: ({ place, diff }: { readonly place: Place; readonly diff: DiffOf }) =>
       Effect.gen(function* () {
         const root = yield* rootOf(place)
-        const read = unhurried(makeDiffReader(root, diff))
+        const read = makeDiffReader(root, diff)
         // A commit never changes.
-        const moments = diff.comparison._tag === 'InCommit' ? Stream.succeed<void>(undefined) : watch.changes(root)
-        return moments.pipe(
-          Stream.mapEffect(() => read),
-          Stream.filter((diff) => diff !== null),
-        )
+        const diffs =
+          diff.comparison._tag === 'InCommit' ? Stream.fromEffect(read) : readAt(root, watch.changes(root), read)
+        return Stream.filter(diffs, (diff) => diff !== null)
       }).pipe(Stream.unwrap, Stream.provideContext(services)),
     WatchVersions: ({ diffs, place }: { readonly place: Place; readonly diffs: ReadonlyArray<DiffOf> }) =>
       Effect.gen(function* () {
         const root = yield* rootOf(place)
-        const read = unhurried(makeVersionsReader(root, diffs))
-        return watch.changes(root).pipe(
-          Stream.mapEffect(() => read),
+        return readAt(root, watch.changes(root), makeVersionsReader(root, diffs)).pipe(
           Stream.changesWith((a, b) => a.join() === b.join()),
         )
       }).pipe(Stream.unwrap, Stream.provideContext(services)),
     WatchConflict: ({ path, place }: { readonly place: Place; readonly path: string }) =>
       Effect.gen(function* () {
         const root = yield* rootOf(place)
-        const read = unhurried(readConflict(root, path))
-        return watch.changes(root).pipe(
-          Stream.mapEffect(() => read),
+        return readAt(root, watch.changes(root), readConflict(root, path)).pipe(
           Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
         )
       }).pipe(Stream.unwrap, Stream.provideContext(services)),
@@ -142,14 +156,12 @@ export const gitHandlers = Effect.gen(function* () {
     }) =>
       Effect.gen(function* () {
         const root = yield* rootOf(it.place)
-        return yield* saveConflict(root, it.path, it.text, it.version, it.style).pipe(
-          Semaphore.withPermit(turnOf(root)),
-        )
+        return yield* saveConflict(root, it.path, it.text, it.version, it.style).pipe(inTurn(root))
       }).pipe(Effect.provideContext(services)),
     RunGit: ({ place, action }: { readonly place: Place; readonly action: QuickAction }) =>
       Effect.gen(function* () {
         const root = yield* rootOf(place)
-        yield* Stream.runDrain(runAction(root, action)).pipe(Semaphore.withPermit(turnOf(root)))
+        yield* Stream.runDrain(runAction(root, action)).pipe(inTurn(root))
       }).pipe(Effect.provideContext(services)),
   }
 })
