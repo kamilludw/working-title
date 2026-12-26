@@ -29,6 +29,17 @@ const rightClick = async (
   return ((await offered()) ?? []).filter((label) => label !== 'Paste')
 }
 
+/** Types a misspelt word and has it corrected. */
+const mend = (hearthside: Hearthside, box: Locator) =>
+  expect(async () => {
+    // Words are checked a moment after they were typed, and not again once a click came first.
+    await box.fill('')
+    await box.pressSequentially('I recieve it ')
+    await box.page().waitForTimeout(500)
+    expect(await rightClick(hearthside, box, { x: ON_WORD, pick: 'receive' })).toContain('receive')
+    await expect(box).toHaveValue('I receive it ', { timeout: 2_000 })
+  }).toPass()
+
 test('right-click on text', async ({ hearthside }) => {
   const { app, page } = hearthside
   const box = page.getByLabel('Message', { exact: true })
@@ -37,13 +48,7 @@ test('right-click on text', async ({ hearthside }) => {
   await reply.selectText()
   expect(await rightClick(hearthside, reply)).toEqual(['Copy'])
 
-  await box.pressSequentially('I recieve it ')
-  // The words are checked a moment after they were typed.
-  await expect(async () => {
-    expect(await rightClick(hearthside, box, { x: ON_WORD })).toContain('receive')
-  }).toPass()
-  await rightClick(hearthside, box, { x: ON_WORD, pick: 'receive' })
-  await expect(box).toHaveValue('I receive it ')
+  await mend(hearthside, box)
   expect(await rightClick(hearthside, box, { x: ON_WORD })).toEqual(['Cut', 'Copy'])
 
   // The app’s own menu, and only that.
@@ -64,12 +69,7 @@ test('right-click in Quick ask', async ({ hearthside }) => {
   await expect.poll(() => found() !== undefined).toBe(true)
   const box = found()?.getByLabel('Message')
   if (!box) throw new Error('no window')
-  await box.pressSequentially('I recieve it ')
-  await expect(async () => {
-    expect(await rightClick(hearthside, box, { x: ON_WORD })).toContain('receive')
-  }).toPass()
-  await rightClick(hearthside, box, { x: ON_WORD, pick: 'receive' })
-  await expect(box).toHaveValue('I receive it ')
+  await mend(hearthside, box)
 })
 
 test('right-click in a terminal and in a file', async ({ hearthside }) => {
