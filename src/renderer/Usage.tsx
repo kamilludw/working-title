@@ -130,9 +130,11 @@ export const UsageDetails = ({ account }: { readonly account: Account }) => {
     <ul aria-label={`Usage of ${account.name}`} className="space-y-1 text-muted">
       {usage.map((limit) => (
         <li key={`${limit.period} ${limit.model}`} className="flex flex-wrap items-center gap-x-4">
-          <span className="w-28 shrink-0 truncate">{limitName(limit)}</span>
-          <Meter label={describe(limit)} percent={limit.percent} className="min-w-10 flex-1" />
-          <span className="w-10 text-right tabular-nums">{Math.round(limit.percent)}%</span>
+          <span className="flex min-w-0 grow basis-56 items-center gap-4">
+            <span className="w-28 truncate">{limitName(limit)}</span>
+            <Meter label={describe(limit)} percent={limit.percent} className="min-w-10 flex-1" />
+            <span className="w-10 shrink-0 text-right tabular-nums">{Math.round(limit.percent)}%</span>
+          </span>
           <span className="ml-auto w-44 whitespace-nowrap text-right">
             {limit.resetsAt !== null && `resets ${momentOf(limit.resetsAt)}`}
           </span>

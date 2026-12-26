@@ -191,8 +191,17 @@ test('with large text in a narrow window, nothing of Changes, Shortcuts and plan
   for (const zoom of [1.25, 1.5]) {
     await enlarge(zoom)
     expect.soft(await beyond(limits.locator('span')), `Limits at ${zoom}`).toBe(0)
-    for (const meter of await limits.getByRole('meter').all())
-      expect.soft((await meter.boundingBox())?.width, `Meter at ${zoom}`).toBeGreaterThan(30)
+    for (const limit of await limits.getByRole('listitem').all()) {
+      const meter = await limit.getByRole('meter').boundingBox()
+      const percent = await limit.getByText(/^\d+%$/).boundingBox()
+      if (!meter || !percent) throw new Error('A limit is not in sight.')
+      expect.soft(meter.width, `Meter at ${zoom}`).toBeGreaterThan(30)
+      expect.soft(percent.x, `Beside its meter at ${zoom}`).toBeGreaterThanOrEqual(meter.x + meter.width)
+    }
+    const cutNames = limits
+      .locator('span')
+      .evaluateAll((all) => all.filter((it) => it.scrollWidth > it.clientWidth).length)
+    expect.soft(await cutNames, `Names of limits at ${zoom}`).toBe(0)
   }
 })
 
