@@ -82,8 +82,8 @@ export interface LanguageDocument {
   readonly settled: () => Promise<DocumentState | null>
   /** There is no server for such a file. */
   readonly end: () => void
-  /** Asks about the text as it is now. By the time of the answer there can be another one. */
-  readonly ask: <A>(request: (client: Client, at: At) => Effect.Effect<A, unknown>) => Promise<Answer<A>>
+  /** Asks about the text as it is now. By the time of the answer there can be another one. `runIt` is for one that can be ended. */
+  readonly ask: <A>(request: (client: Client, at: At) => Effect.Effect<A, unknown>, runIt?: Run) => Promise<Answer<A>>
   /** What the user, or the disk, did to the text on screen. */
   readonly changed: (changes: ChangeDesc) => void
   /** The text is on screen again. Nobody told what happened to it meanwhile. */
@@ -164,12 +164,12 @@ export const openDocument = (
     isPending: () => isPending,
     settled: () => told.then(() => state),
     end,
-    ask: async <A>(request: (client: Client, at: At) => Effect.Effect<A, unknown>): Promise<Answer<A>> => {
+    ask: async <A>(request: (client: Client, at: At) => Effect.Effect<A, unknown>, runIt = run): Promise<Answer<A>> => {
       const doc = docNow()
       if (doc === null) return { _tag: 'Failed', why: 'The file is closed.' }
       // An answer can be about the text of any file.
       await Promise.all([send(), leaving, ...[...openDocuments.values()].map((other) => other.flush())])
-      const exit = await run((client) => request(client, at) as Effect.Effect<A, { readonly message: string }>)
+      const exit = await runIt((client) => request(client, at) as Effect.Effect<A, { readonly message: string }>)
       return Exit.isSuccess(exit)
         ? { _tag: 'Answer', value: exit.value as A, doc }
         : { _tag: 'Failed', why: messageOf(exit.cause) }

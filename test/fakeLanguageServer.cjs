@@ -1,6 +1,6 @@
 /**
  * A language server in which every word is a symbol, and `def word` its definition. BAD is an error, MEH a warning and
- * CRASH the end. It logs what it is told, one JSON message a line. Uses and moves wait while there is a file with the
+ * CRASH the end. It logs what it is told, one JSON message a line. Uses, moves and symbols of the project wait while there is a file with the
  * log's name and `.hold`. As gopls does, it leaves out other Go modules, unless there is a `go.work`. Without `formats` it says it can format, and then answers null, as Biome does when that is off. Without `symbols` it can't tell where any name is, as linters can't.
  */
 const { appendFileSync, existsSync, readdirSync, readFileSync } = require('node:fs')
@@ -219,7 +219,8 @@ process.stdin.on('data', (piece) => {
     buffer = buffer.subarray(end + 4 + length)
     if (method) appendFileSync(log, JSON.stringify({ pid: process.pid, method, params }) + '\n')
     const answer = () => {
-      if (/references|willRename/.test(method) && existsSync(`${log}.hold`)) return setTimeout(answer, 20)
+      if (/references|willRename|workspace\/symbol/.test(method) && existsSync(`${log}.hold`))
+        return setTimeout(answer, 20)
       send(
         answers[method]
           ? { id, result: answers[method](params) }

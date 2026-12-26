@@ -1,9 +1,10 @@
 import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Exit } from 'effect'
+import { Atom } from 'effect/reactivity'
 import { useContext, useEffect, useState } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { CodeSymbol, FoundSymbols } from '../../shared/rpc/language.ts'
-import { Backend } from '../backend.ts'
+import { Backend, type Call } from '../backend.ts'
 import { messageOf } from '../call.ts'
 import { headingsIn, isMarkdown } from '../files/headings.ts'
 import {
@@ -24,10 +25,8 @@ import type { Choice } from '../Palette.tsx'
 import { type LanguageDocument, openDocuments } from './documents.ts'
 import { FROM_FORK } from './state.ts'
 
-/** A newer search ends the one before it. */
-const searchSymbolsAtom = Backend.runtime.fn((asked: { readonly place: Place; readonly query: string }) =>
-  Backend.use((client) => client('SearchSymbols', asked)),
-)
+/** A newer search ends the one before it: the server takes them in turn, and other questions wait for that too. */
+const searchAtom = Backend.runtime.fn((request: Call) => Backend.use(request))
 
 /** By the level of a heading. */
 const INDENTS = ['', '', 'ml-4', 'ml-8', 'ml-12', 'ml-16', 'ml-20']
@@ -40,7 +39,7 @@ export const useSymbols = (place: Place, query: string) => {
   const { shown } = tabs
   /** Asks again once the text of the file is there. */
   const isOpen = useAtomValue(isOpenAtom(`${folder}/${shown}`))
-  const search = useAtomSet(searchSymbolsAtom, { mode: 'promiseExit' })
+  const search = useAtomSet(searchAtom, { mode: 'promiseExit' })
   const scope = query.startsWith('@') ? 'file' : query.startsWith('#') ? 'project' : null
   const [answered, setFound] = useState<{
     readonly scope: typeof scope
@@ -100,16 +99,16 @@ export const useSymbols = (place: Place, query: string) => {
       request: Parameters<typeof document.ask<A>>[0],
       sayAnswer: (answer: A) => void,
     ) => {
-      const answer = await document.ask(request)
+      const answer = await document.ask(request, search)
       if (!wanted) return
       if (answer._tag === 'Failed') say(answer.why)
       else sayAnswer(answer.value)
     }
     const askProject = async () => {
-      const exit = await search({ place, query: asked })
+      const exit = await search((client) => client('SearchSymbols', { place, query: asked }))
       if (!wanted) return
       if (Exit.isFailure(exit)) say(messageOf(exit.cause))
-      else sayFound(exit.value)
+      else sayFound(exit.value as FoundSymbols)
     }
     const ask = () => {
       if (!known || !isServed) return askProject()
@@ -125,6 +124,7 @@ export const useSymbols = (place: Place, query: string) => {
     return () => {
       wanted = false
       clearTimeout(timer)
+      registry.set(searchAtom, Atom.Interrupt)
     }
   }, [scope, asked, place, folder, shown, isOpen, registry, search, settled])
 

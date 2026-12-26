@@ -260,6 +260,27 @@ test('finds symbols of the project that the open file’s server can’t know', 
   await expect(dialog.getByRole('status')).toHaveText('TypeScript found nothing.')
 })
 
+test('a search for symbols ends with the next one, and with the window', async ({ hearthside }) => {
+  const { bar, goTo, open, page, told } = await setUp(hearthside)
+  await open('total.ts')
+  await expect(bar).toContainText('TypeScript')
+  await goTo(1, 5)
+  const hold = join(hearthside.project, '..', 'typescript-language-server.log.hold')
+  writeFileSync(hold, '')
+  const asked = () => told().flatMap(({ method, params }) => (method === 'workspace/symbol' ? [params.query] : []))
+  await page.keyboard.press('Meta+t')
+  await page.keyboard.type('pri')
+  await expect.poll(asked).toEqual(['pri'])
+  await page.keyboard.type('ce')
+  // The server still has no answer to the first.
+  await expect.poll(asked).toEqual(['pri', 'price'])
+  await page.keyboard.press('Escape')
+  await expect(page.locator('dialog')).toHaveCount(0)
+  await page.keyboard.press('Shift+F12')
+  await expect.poll(() => told().some(({ method }) => method === 'textDocument/references')).toBe(true)
+  rmSync(hold)
+})
+
 test('shows a definition outside the folder over the file, to read', async ({ hearthside }) => {
   const { bar, editor, goTo, open, page, panel } = await setUp(hearthside)
   const far = join(hearthside.project, '..', 'far.ts')
