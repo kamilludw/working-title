@@ -64,6 +64,29 @@ describe('SQL', () => {
   })
 })
 
+it.each([
+  ...['Makefile', 'src/makefile', 'GNUmakefile', 'rules.mk', 'justfile', '.gitignore', 'web/.dockerignore'],
+  ...['.worktreeinclude', 'requirements.txt', 'requirements-dev.txt', '.github/CODEOWNERS'],
+])('%s has comments, though no language', async (path) => {
+  let state = await stateOf(path, '\tone')
+  const toggle = () =>
+    toggleComment({
+      state,
+      dispatch: (transaction) => {
+        state = transaction.state
+      },
+    })
+  toggle()
+  assert.strictEqual(state.doc.toString(), '\t# one')
+  toggle()
+  assert.strictEqual(state.doc.toString(), '\tone')
+  assert.isFalse(isCode(path))
+})
+it('other text has no comments', async () => {
+  for (const path of ['notes.txt', 'my-requirements.txt', 'Makefile.txt'])
+    assert.isFalse(toggleComment({ state: await stateOf(path, 'one'), dispatch: () => {} }), path)
+})
+
 it('files of a shell and of Terraform have colours', async () => {
   for (const path of [
     '.env',

@@ -239,11 +239,16 @@ export const editorSetup: Extension = [
   keymap.of(KEYS),
 ]
 
+/** Files without a language here, but with comments that begin with `#`. */
+const HASHED =
+  /(?:^|\/)(?:(?:GNUm|M|m)akefile|[^/]+\.mk|justfile|requirements[^/]*\.txt|CODEOWNERS|\.worktreeinclude|\.[^/]*ignore)$/
+const hashes = EditorState.languageData.of(() => [{ commentTokens: { line: '#' } }])
 const describe = (path: string) => LanguageDescription.matchFilename(languages, path.slice(path.lastIndexOf('/') + 1))
 /** Whether files with this name have a language of their own. */
 export const isCode = (path: string) => describe(path) !== null
-/** Loads the highlighting for a file, by its name. */
-export const loadLanguage = async (path: string): Promise<Extension> => (await describe(path)?.load()) ?? []
+/** Loads the highlighting for a file, by its name, and how its comments begin. */
+export const loadLanguage = async (path: string): Promise<Extension> =>
+  (await describe(path)?.load()) ?? (HASHED.test(path) ? hashes : [])
 
 /** What a language is usually indented with. Make understands nothing but tabs. */
 const usualIndentation = (path: string) =>
