@@ -15,8 +15,8 @@ export const allGoodFor = (answer: BranchPullRequests | null) =>
  */
 export const isOfOther = (answer: PullRequestAnswer, head: Head | null, listed: string | null) => {
   const then = branchThen(answer)
-  // A project can be a folder inside the repo: then only the list tells.
-  const isTold = head?._tag === 'Branch' || head?._tag === 'Detached'
+  // What git puts in the file when it keeps its branches as a reftable: no branch can be called that.
+  const isTold = head?._tag === 'Detached' || (head?._tag === 'Branch' && head.name !== '.invalid')
   return (isTold && branchIn(head) !== then) || (listed !== null && listed !== then)
 }
 

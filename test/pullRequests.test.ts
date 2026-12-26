@@ -72,6 +72,9 @@ describe('an answer about a branch', () => {
     assert.isTrue(isOfOther(found({}), { _tag: 'NoRepo' }, 'prices'))
     assert.isFalse(isOfOther(found({}), { _tag: 'Detached', commit, rebasing: 'basket' }, null))
     assert.isTrue(isOfOther(found({}), { _tag: 'Detached', commit }, null))
+    // With reftables.
+    assert.isFalse(isOfOther(found({}), on('.invalid'), 'basket'))
+    assert.isTrue(isOfOther(found({}), on('.invalid'), 'prices'))
   })
 })
 

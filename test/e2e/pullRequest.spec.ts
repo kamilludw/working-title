@@ -617,6 +617,17 @@ test('nothing of the branch before after the folder switched', async ({ gitHub, 
   await expect(title).toBeHidden()
 })
 
+test('a repo whose HEAD file does not name the branch', async ({ gitHub, hearthside }) => {
+  hearthside.git('refs', 'migrate', '--ref-format=reftable')
+  gitHub.set({ pullRequests: [rawPullRequest()] })
+  // Until the app has read the file.
+  await expect(hearthside.page.getByRole('main').getByText('.invalid', { exact: true }).first()).toBeVisible()
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Push', exact: true })).toBeVisible()
+})
+
 test('say why GitHub has no answer, and notice when it has', async ({ gitHub, hearthside }) => {
   gitHub.set({ fail: { code: 4, stderr: 'To get started with GitHub CLI, please run:  gh auth login' } })
   await hearthside.panel('Pull request')
