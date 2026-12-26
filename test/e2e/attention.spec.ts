@@ -431,7 +431,7 @@ test('mark a chat as unread, to come back to it', async ({ hearthside }) => {
   await inOverview.click({ button: 'right' })
   await expect
     .poll(() => hearthside.app.evaluate(() => (globalThis as unknown as { offered: unknown }).offered))
-    .toEqual(['Pin', 'Archive', 'Export…'])
+    .toEqual(['Pin', 'Follow Up…', 'Archive', 'Export…'])
   expect(await notifications(hearthside)).toEqual([])
 })
 
