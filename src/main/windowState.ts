@@ -99,7 +99,12 @@ export const makeWindowState = () => {
       window.on('resize', later)
       window.on('move', later)
       window.on('enter-full-screen', () => change({ fullScreen: true }))
-      window.on('leave-full-screen', () => isClosing() || change({ fullScreen: false }))
+      window.on('leave-full-screen', () => {
+        if (isClosing()) return
+        change({ fullScreen: false })
+        // The size it gets back is from before, maybe with smaller text.
+        fit(window, state.zoom)
+      })
     },
     appearance: (): Appearance => ({ theme: state.theme, zoom: state.zoom }),
     setAppearance: (window: BrowserWindow, { theme, zoom }: Appearance) => {

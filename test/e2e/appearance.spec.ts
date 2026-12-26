@@ -238,3 +238,22 @@ test('a low window grows with the text, so that what waits for you stays in sigh
   await hearthside.launch()
   await expect.poll(size).toEqual([640, 665])
 })
+
+test('a low window grows after full screen, where the text became larger', async ({ hearthside }) => {
+  const { app } = hearthside
+  const size = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getSize())
+  const isFull = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isFullScreen())
+  const fill = (on: boolean) =>
+    app.evaluate(({ BrowserWindow }, on) => BrowserWindow.getAllWindows()[0]?.setFullScreen(on), on)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(640, 400))
+  await expect.poll(size).toEqual([640, 400])
+  await fill(true)
+  await expect.poll(isFull).toBe(true)
+  await app.evaluate(({ Menu }) => {
+    const view = Menu.getApplicationMenu()?.items.find(({ label }) => label === 'View')
+    for (const _ of [1.1, 1.25, 1.5]) view?.submenu?.items.find(({ label }) => label === 'Zoom In')?.click()
+  })
+  await fill(false)
+  await expect.poll(isFull).toBe(false)
+  await expect.poll(size).toEqual([640, 665])
+})
