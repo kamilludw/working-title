@@ -244,6 +244,17 @@ describe('looking after a pull request', () => {
       // On the next pull request of the branch.
       assert.strictEqual(left({ ...pullRequest, number: 13, threads }, message), 'Ask')
     })
+    it('knows a comment by its text whatever its line ends, as a message box has only one kind', () => {
+      const pullRequest = pullRequestOf(threadWith(['team', 'c1']))
+      const threads = pullRequest.threads.map((thread) => ({
+        ...thread,
+        code: '-a\r\n+b\r',
+        comments: thread.comments.map((it) => ({ ...it, body: 'Two\r\nlines' })),
+      }))
+      const text = `${askToAddress(pullRequest, threads)}\n\n${PUSH_IT}`
+      const typed = `${text}\n\nThanks`.replace(/\r\n?/g, '\n')
+      for (const message of [text, typed]) assert.strictEqual(left({ ...pullRequest, threads }, sent(message)), 'Wait')
+    })
   })
 
   it('asks again when a check that was run again fails on the same commit', () => {

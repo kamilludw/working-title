@@ -6,7 +6,8 @@ import { type Check, linesOf, type PullRequest, type ReviewThread } from './pull
 export const quoted = (text: string) => {
   const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map(([run]) => run.length))
   const fence = '`'.repeat(longest + 1)
-  return `${fence}text\n${text.trim()}\n${fence}`
+  // GitHub gives `\r\n`. A message box makes that `\n` once the user types, and Look after compares the two.
+  return `${fence}text\n${text.replace(/\r\n?/g, '\n').trim()}\n${fence}`
 }
 /** Where `text` has this as lines of its own: not in the middle of one, nor in a text of others that it quotes. */
 export const placesOf = (text: string, lines: string) => {
