@@ -105,7 +105,9 @@ test('a rebase from elsewhere is seen, handed to the agent and taken back', asyn
 
   expect(() => hearthside.git('rebase', 'origin/main')).toThrow()
   await expect(panel).toContainText('Rebasing basket onto origin/main 1 of 1')
-  await panel.getByRole('button', { name: 'prices.ts', exact: false }).first().click()
+  // While git is still at it, the file is a change like any other.
+  const conflicts = panel.getByRole('region', { name: 'Conflicts', exact: true })
+  await conflicts.getByRole('button', { name: 'prices.ts', exact: false }).first().click()
   const view = panel.getByRole('region', { name: 'Conflicts in src/prices.ts' })
   // What git calls ours is the base here.
   await expect(view.locator('.cm-side-current').first()).toContainText('origin/main')

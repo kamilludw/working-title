@@ -181,8 +181,11 @@ test('a long note name ends before the bin in a small window', async ({ hearthsi
   expect(await row.evaluate((it) => it.scrollWidth <= it.clientWidth)).toBe(true)
   await expect(row.getByTitle(name)).toBeVisible()
   const bin = page.getByRole('button', { name: `Delete ${name}` })
-  await bin.scrollIntoViewIfNeeded()
-  await expect(bin).toBeInViewport({ ratio: 1 })
+  // What is above it may still be loading.
+  await expect(async () => {
+    await bin.scrollIntoViewIfNeeded()
+    await expect(bin).toBeInViewport({ ratio: 1, timeout: 500 })
+  }).toPass()
 })
 
 test('copy the notes Claude took outside the app', async ({ hearthside }) => {
