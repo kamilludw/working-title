@@ -312,7 +312,7 @@ const Branches = (props: {
                   icon="trash"
                   label={`Delete ${name}`}
                   title="Delete"
-                  pending={removing === name}
+                  pending={removing !== null}
                   onClick={() => void remove(branch)}
                 />
               )}

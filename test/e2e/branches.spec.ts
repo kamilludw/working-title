@@ -149,6 +149,7 @@ test('the menu waits with a branch that git looks at, and asks nothing once it i
   hearthside.git('checkout', '-qb', 'basket')
   commit(hearthside, 'Add a basket', { 'README.md': '# Basket\n' })
   hearthside.git('checkout', '-q', 'main')
+  hearthside.git('branch', 'vouchers')
   const held = await withHeldGit(hearthside, '*refs/heads/basket*')
   const { page } = hearthside
   await hearthside.panel('Changes')
@@ -173,6 +174,8 @@ test('the menu waits with a branch that git looks at, and asks nothing once it i
   writeFileSync(held, '')
   await bin.click()
   await expect(bin).toHaveAttribute('aria-disabled', 'true')
+  // One at a time, or the answer for the first would drop the second without a word.
+  await expect(menu.getByRole('button', { name: 'Delete vouchers' })).toHaveAttribute('aria-disabled', 'true')
   rmSync(held)
   await hearthside.asked()
   await expect(menu).toBeHidden()
