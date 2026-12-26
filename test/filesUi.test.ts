@@ -3,7 +3,7 @@ import { SearchQuery } from '@codemirror/search'
 import { EditorState, Text, type TransactionSpec } from '@codemirror/state'
 import { assert, describe, it } from '@effect/vitest'
 import { AtomRegistry } from 'effect/reactivity'
-import { vi } from 'vitest'
+import { afterEach, vi } from 'vitest'
 import { indentationOf } from '../src/renderer/editor.ts'
 import { countOf } from '../src/renderer/editorFind.ts'
 import {
@@ -18,7 +18,15 @@ import {
 } from '../src/renderer/files/buffer.ts'
 import { makeFinder, parseLocation, partShown } from '../src/renderer/files/find.ts'
 import { candidates, fileIn, relativeTo, shorten } from '../src/renderer/files/links.ts'
-import { bufferAtom, tabsAtom, unsavedIn } from '../src/renderer/files/state.ts'
+import {
+  bufferAtom,
+  expandedAtom,
+  inHalf,
+  moveFiles,
+  previewAtom,
+  tabsAtom,
+  unsavedIn,
+} from '../src/renderer/files/state.ts'
 import {
   allOpen,
   close,
@@ -113,6 +121,87 @@ describe('unsaved text', () => {
       bufferOf('a', { text: 'a\r\nb\nc\rd', version: v('1'), style: NO_STYLE }).doc.toString(),
       'a\r\nb\nc\rd',
     )
+  })
+})
+
+describe('what is kept of the files of a folder', () => {
+  const start = bufferOf('a.ts', { text: 'one\n', version: v('1'), style: NO_STYLE })
+  const draft = (text: string) => JSON.stringify({ text, version: '1', style: NO_STYLE })
+  const storage = (kept: Record<string, string>) => {
+    const all = new Map(Object.entries(kept))
+    vi.stubGlobal('window', { bridge: { flushStorage: () => {} } })
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return all.size
+      },
+      key: (at: number) => [...all.keys()][at] ?? null,
+      getItem: (key: string) => all.get(key) ?? null,
+      setItem: (key: string, text: string) => all.set(key, text),
+      removeItem: (key: string) => all.delete(key),
+    })
+    return all
+  }
+  afterEach(() => vi.useRealTimers())
+
+  it('goes along when a project gets another folder', () => {
+    vi.useFakeTimers()
+    const tabs = JSON.stringify(show(show(NO_TABS, 'a.ts'), 'src/b.csv'))
+    const kept = storage({
+      'files-/m/shop': tabs,
+      'folders-/m/shop': '["src"]',
+      'unsaved-/m/shop/a.ts': draft('mine'),
+      'drawn-right-/m/shop/src/b.csv': 'false',
+      'files-/m/shop-old': tabs,
+      'unsaved-/m/shop-old/a.ts': draft('old'),
+      'drawn-left-/m/shop-old/a.md': 'true',
+      'draft-/m/shop': 'x',
+    })
+    const registry = AtomRegistry.make()
+    // Not written yet, with a history.
+    registry.set(bufferAtom('/m/shop/src/b.csv'), typed(start, 'typed '))
+    // As whoever draws first does.
+    assert.isNull(registry.get(bufferAtom('/m/store/a.ts')))
+    assert.strictEqual(registry.get(tabsAtom('/m/store')), NO_TABS)
+
+    moveFiles(registry, '/m/shop', '/m/store')
+    assert.deepStrictEqual([...unsavedIn(registry, '/m/store')].sort(), ['a.ts', 'src/b.csv'])
+    assert.strictEqual(registry.get(tabsAtom('/m/store')).shown, 'src/b.csv')
+    assert.deepStrictEqual(registry.get(expandedAtom('/m/store')), ['src'])
+    assert.isFalse(registry.get(previewAtom(inHalf('right', '/m/store/src/b.csv'))))
+    let back = registry.get(bufferAtom('/m/store/src/b.csv')) as EditorState
+    undo({ state: back, dispatch: (transaction) => (back = transaction.state) })
+    assert.strictEqual(back.doc.toString(), 'one\n')
+    vi.advanceTimersByTime(2_000)
+    assert.deepStrictEqual([...kept.keys()].sort(), [
+      'draft-/m/shop',
+      'drawn-left-/m/shop-old/a.md',
+      'drawn-right-/m/store/src/b.csv',
+      'files-/m/shop-old',
+      'files-/m/store',
+      'folders-/m/store',
+      'unsaved-/m/shop-old/a.ts',
+      'unsaved-/m/store/a.ts',
+      'unsaved-/m/store/src/b.csv',
+    ])
+  })
+
+  it('leaves text that is unsaved there already, and the old one where it was', () => {
+    vi.useFakeTimers()
+    const kept = storage({
+      'files-/n/shop': JSON.stringify(show(show(NO_TABS, 'b.ts'), 'a.ts')),
+      'unsaved-/n/shop/a.ts': draft('old'),
+      'unsaved-/n/shop/b.ts': draft('mine'),
+      'files-/n/Shop': JSON.stringify(show(NO_TABS, 'a.ts')),
+      'unsaved-/n/Shop/a.ts': draft('new'),
+    })
+    const registry = AtomRegistry.make()
+    moveFiles(registry, '/n/shop', '/n/Shop')
+    vi.advanceTimersByTime(2_000)
+    assert.strictEqual(registry.get(bufferAtom('/n/Shop/a.ts'))?.doc.toString(), 'new')
+    assert.strictEqual(kept.get('unsaved-/n/shop/a.ts'), draft('old'))
+    // It has a tab, or nobody would know of it.
+    assert.deepStrictEqual(unsavedIn(registry, '/n/Shop'), ['a.ts', 'b.ts'])
+    assert.isFalse(kept.has('unsaved-/n/shop/b.ts') || kept.has('files-/n/shop'))
   })
 })
 

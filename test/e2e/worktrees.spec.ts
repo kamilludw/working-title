@@ -373,6 +373,47 @@ test('go on in a project whose folder was moved', async ({ hearthside }) => {
   await expect(hearthside.transcript()).toContainText('User: hello')
 })
 
+test('keep unsaved text when a project gets another folder, or only other capitals', async ({ hearthside }) => {
+  const { app, page, project } = hearthside
+  hearthside.write('cart.ts', 'const one = 1\n')
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await hearthside.panel('Files')
+  const files = page.getByRole('complementary', { name: 'Files' })
+  await files.getByRole('treeitem', { name: 'cart.ts', exact: true }).click()
+  await files.locator('.cm-content').click()
+  await page.keyboard.type('mine ')
+  const drafts = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((key) => /^(files|unsaved)-/.test(key))
+        .sort(),
+    )
+  const kept = (folder: string) => [`files-${folder}`, `unsaved-${folder}/cart.ts`]
+  await expect.poll(drafts).toEqual(kept(project))
+
+  const moved = sibling(hearthside, 'store')
+  renameSync(project, moved)
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  }, moved)
+  await page.getByRole('button', { name: 'Choose folder…' }).click()
+  await expect(page.getByText('folder is gone: shop')).toBeHidden()
+  await expect(files.getByRole('tab', { name: /cart\.ts/ })).toBeVisible()
+  await expect(files.locator('.cm-content')).toContainText('mine')
+  await expect.poll(drafts).toEqual(kept(moved))
+
+  const respelled = sibling(hearthside, 'Store')
+  renameSync(moved, respelled)
+  await hearthside.send('still there?')
+  await expect(hearthside.transcript()).toContainText('still there?')
+  await expect.poll(drafts).toEqual(kept(respelled))
+  await expect(files.locator('.cm-content')).toContainText('mine')
+  await files.locator('.cm-content').click()
+  await page.keyboard.press('ControlOrMeta+Z')
+  await expect(files.locator('.cm-content')).not.toContainText('mine')
+})
+
 test('list a worktree made just before looking', async ({ hearthside }) => {
   await openProject(hearthside)
   await expect(hearthside.page.getByRole('main').getByRole('listitem').getByText('main', { exact: true })).toBeVisible()

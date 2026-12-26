@@ -29,6 +29,7 @@ import { ExportChat, exportedAtom } from './ExportChat.tsx'
 import { catchTyping } from './earlyTyping.ts'
 import { FollowUpForm, followingUpAtom } from './FollowUp.tsx'
 import { QuickOpen } from './files/QuickOpen.tsx'
+import { followProjects } from './files/state.ts'
 import { IconButton } from './Icon.tsx'
 import { Farewells, useDeleteThread } from './Leaving.tsx'
 import { Overview } from './overview/Overview.tsx'
@@ -163,6 +164,7 @@ export const App = () => {
         ),
       ),
     )
+  useEffect(() => followProjects(registry), [registry])
   const known = AsyncResult.isSuccess(workspace) ? workspace.value.projects : null
   useEffect(() => {
     if (known === null) return

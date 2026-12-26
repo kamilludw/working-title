@@ -1,7 +1,7 @@
 import type { EditorState } from '@codemirror/state'
 import { Effect, Result, Stream } from 'effect'
 import { AsyncResult, Atom, type AtomRegistry } from 'effect/reactivity'
-import type { Place, Workspace } from '../../shared/domain.ts'
+import type { Place, ProjectId, Workspace } from '../../shared/domain.ts'
 import { type FileKind, type SearchOptions, WHOLE, type Written } from '../../shared/rpc/files.ts'
 import type { VersionOf } from '../../shared/rpc/versions.ts'
 import { again } from '../again.ts'
@@ -9,12 +9,12 @@ import { askForFocus } from '../areas.ts'
 import { Backend, workspaceAtom } from '../backend.ts'
 import { messageOf } from '../call.ts'
 import type { Shown } from '../openFile.ts'
-import { keep } from '../storage.ts'
+import { keep, keptKeys } from '../storage.ts'
 import type { Trail } from '../trail.ts'
 import { saved } from '../ui.ts'
 import { whileVisible } from '../visible.ts'
 import { baseOf, type Draft, isUnsaved, restored } from './buffer.ts'
-import { allOpen, NO_TABS, nameOf, type Side, show, type Tabs, within } from './tabs.ts'
+import { allOpen, isIn, movedPath, NO_TABS, nameOf, type Side, show, type Tabs, within } from './tabs.ts'
 
 /** What a file can be compared with. */
 export type Against =
@@ -122,6 +122,66 @@ export const inHalf = (side: Side, file: string) => `${side}-${file}`
 export const isTable = (path: string) => /\.(csv|tsv)$/i.test(path)
 /** Whether a file is drawn, as Markdown, a picture or a table, instead of edited. By `inHalf`. */
 export const previewAtom = Atom.family((key: string) => saved(`drawn-${key}`, isTable(key)))
+/** All that is kept of the files in a folder, and in others inside it: by absolute path, and `drawn` by `inHalf`. */
+const keptIn = (registry: AtomRegistry.AtomRegistry, folder: string) => {
+  const keys = keptKeys()
+  const pathsOf = (start: string) =>
+    keys.flatMap((key) =>
+      key.startsWith(start) && isIn(key.slice(start.length), folder) ? key.slice(start.length) : [],
+    )
+  const folders = new Set([folder, ...pathsOf('files-'), ...pathsOf('folders-')])
+  // What is typed is only in the window at first, and stays there when the storage is full.
+  const open = [...folders].flatMap((of) => allOpen(registry.get(tabsAtom(of))).map((path) => within(of, path)))
+  return {
+    folders,
+    files: new Set([...open, ...pathsOf('unsaved-')]),
+    drawn: (['left', 'right'] as const).flatMap((side) =>
+      pathsOf(`drawn-${inHalf(side, '')}`).map((path) => ({ side, path })),
+    ),
+  }
+}
+/** After a folder got another path. What is open there already stays as it is. */
+export const moveFiles = (registry: AtomRegistry.AtomRegistry, from: string, to: string) => {
+  const { drawn, files, folders } = keptIn(registry, from)
+  const moved = (path: string) => movedPath(path, from, to)
+  for (const file of files) {
+    const buffer = registry.get(bufferAtom(file))
+    if (!buffer || registry.get(bufferAtom(moved(file)))) continue
+    registry.set(bufferAtom(moved(file)), buffer)
+    registry.set(bufferAtom(file), null)
+  }
+  for (const folder of folders) {
+    const tabs = registry.get(tabsAtom(folder))
+    registry.update(tabsAtom(moved(folder)), (now) =>
+      now.shown === null ? tabs : { ...now, open: [...new Set([...now.open, ...allOpen(tabs)])] },
+    )
+    registry.set(tabsAtom(folder), NO_TABS)
+    const expanded = registry.get(expandedAtom(folder))
+    registry.update(expandedAtom(moved(folder)), (now) => [...new Set([...now, ...expanded])])
+    registry.set(expandedAtom(folder), NONE)
+  }
+  for (const { path, side } of drawn) {
+    registry.set(previewAtom(inHalf(side, moved(path))), registry.get(previewAtom(inHalf(side, path))))
+    registry.set(previewAtom(inHalf(side, path)), isTable(path))
+  }
+}
+/** Takes what is open along whenever a project gets another path, before anything is drawn with that. */
+export const followProjects = (registry: AtomRegistry.AtomRegistry) => {
+  let before: ReadonlyMap<ProjectId, string> = new Map()
+  return registry.subscribe(
+    workspaceAtom,
+    (workspace) => {
+      if (!AsyncResult.isSuccess(workspace)) return
+      const paths = new Map(workspace.value.projects.map(({ id, path }) => [id, path]))
+      for (const [id, from] of before) {
+        const to = paths.get(id)
+        if (to !== undefined && to !== from) moveFiles(registry, from, to)
+      }
+      before = paths
+    },
+    { immediate: true },
+  )
+}
 /** What a file is compared with there, instead of edited. */
 export const comparedAtom = Atom.family((_: string) => Atom.make<Against | null>(null).pipe(Atom.keepAlive))
 
