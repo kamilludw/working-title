@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -167,4 +167,45 @@ test('start by itself again while nobody looks', async ({ hearthside }) => {
   await expect.poll(async () => ![before, null].includes(await pid())).toBe(true)
   await app.evaluate(({ app }) => void app.emit('activate'))
   await expect(page.getByRole('navigation')).toContainText('shop')
+})
+
+test('a second quit waits for the first one', async ({ hearthside }) => {
+  const { app, page, project } = hearthside
+  await hearthside.send('wait here')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await page.keyboard.press('Meta+j')
+  await expect(page.locator('.xterm-screen')).toBeVisible()
+  await page.keyboard.type(`sh -c 'trap "" HUP TERM; echo $$ > pid; while :; do sleep 0.2; done'`)
+  await page.keyboard.press('Enter')
+  const file = join(project, 'pid')
+  await expect.poll(() => existsSync(file) && Number(readFileSync(file, 'utf8'))).toBeGreaterThan(0)
+  const pid = Number(readFileSync(file, 'utf8'))
+  // Typed just before.
+  await page.getByLabel('Message', { exact: true }).fill('half a thought')
+
+  const closed = app.waitForEvent('close')
+  await app.evaluate(({ app }) => void setTimeout(() => app.quit()))
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  const visible = () =>
+    app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((window) => window.isVisible()))
+  const wasVisible = await visible()
+  // Whoever clicks the Dock icon now would get a window that can do nothing.
+  await app.evaluate(({ app }) => void app.emit('activate'))
+  const cameBack = await visible()
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  await app.evaluate(({ app }) => void setTimeout(() => app.quit())).catch(() => {})
+  await closed
+  const isAlive = () => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  const survived = isAlive()
+  if (survived) process.kill(pid, 'SIGKILL')
+  await hearthside.launch()
+  expect({ survived, wasVisible, cameBack }).toEqual({ survived: false, wasVisible: false, cameBack: false })
+  await expect(hearthside.transcript()).toContainText('The app was quit while the agent was working.')
+  await expect(hearthside.page.getByLabel('Message', { exact: true })).toHaveValue('half a thought')
 })

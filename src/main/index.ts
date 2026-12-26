@@ -62,6 +62,8 @@ let window: BrowserWindow | null = null
 let tray: Tray | null = null
 let backend: UtilityProcess | null = null
 let quitting = false
+/** Only then may the app go: a second ⌘Q meanwhile would leave programs behind that the backend is ending. */
+let isBackendDown = false
 const crashes: Array<number> = []
 /** The same of the page. */
 const pageCrashes: Array<number> = []
@@ -173,6 +175,8 @@ const hideWindow = (closing: BrowserWindow) => {
 }
 
 const showWindow = () => {
+  // It could do nothing any more.
+  if (quitting) return
   if (window?.isMinimized()) window.restore()
   if (window) {
     if (window.webContents.isCrashed()) window.webContents.reload()
@@ -804,11 +808,17 @@ if (!app.requestSingleInstanceLock()) {
     if (app.isReady()) showWindow()
   })
   app.on('before-quit', (event) => {
-    if (quitting) return
+    if (isBackendDown) return
     event.preventDefault()
+    if (quitting) return
     quitting = true
     attention.reset()
-    void stopBackend().then(() => app.quit())
+    // Hiding a full screen window leaves a black screen behind.
+    for (const open of BrowserWindow.getAllWindows()) if (!open.isFullScreen()) open.hide()
+    void stopBackend().then(() => {
+      isBackendDown = true
+      app.quit()
+    })
   })
   void app.whenReady().then(() => {
     session.defaultSession.setPermissionRequestHandler((_, __, allow) => allow(false))
