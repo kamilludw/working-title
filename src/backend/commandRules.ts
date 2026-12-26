@@ -137,7 +137,7 @@ const REACHES_OTHERS =
   /^(vercel|now|np|surge|gh-pages|netlify|heroku|typeorm query|ngrok|localtunnel|pulumi up|cdk (watch|bootstrap|import|gc)|eas (submit|build)|lerna version|sentry-cli|wrangler (kv|r2|d1))( |$)/
 /** The same for the tasks of a script or of a program that nobody knows: what loses data or runs anything. */
 const GRAVE_TASK = /^(dbshell|console|repl|eval|exec|execute|run-operation|apply|down|rm|remove)$/i
-const GRAVE_TASK_PART = /^(shell|tinker|flush|wipe|fresh|downgrade|rollback)$/i
+const GRAVE_TASK_PART = /^(shell|tinker|flush|wipe|fresh|downgrade|rollback|revert)$/i
 /** Options with which any task of such a one is grave. dbt also has a letter for the first. */
 const GRAVE_OPTION = /^--?(full-refresh|auto-approve)(=|$)/
 /** What can be nothing but a task, also after an option, where most words are its value. */
@@ -522,6 +522,41 @@ const ruleInPackages = (chosen: ReadonlyArray<string>, args: ReadonlyArray<strin
   return inside && ['pnpm', ...chosen, ...inside.split(' ').slice(1)].join(' ')
 }
 
+/** What an environment is chosen with. Many tools accept the start of it too. */
+const ENVIRONMENT = ['target', 'environment', 'database']
+const PRODUCTION = /^(prod|production|live)$/i
+/** Whether an option chooses production. Gradle has its own way to write one, and dbt a letter. */
+const reachesProduction = (words: ReadonlyArray<string>) => {
+  const isDbt = words.some((word) => programOf(word) === 'dbt')
+  return words.some((word, index) => {
+    const [, name = '', given] = /^(?:-P|--?)([a-z]{2,})(?:=(.*))?$/.exec(word) ?? []
+    const [, attached] = (isDbt && /^-[a-su-z]*t=?(.*)$/.exec(word)) || []
+    const isChosen = attached !== undefined || (name !== '' && ENVIRONMENT.some((option) => option.startsWith(name)))
+    return (
+      isChosen && (given ?? (attached || (words[index + 1] ?? ''))).split(BETWEEN).some((part) => PRODUCTION.test(part))
+    )
+  })
+}
+/** Where production is only a way to build or to test. */
+const BUILDS = /^(build|bundle|test|tst|t|e2e|lint)(?![a-z])/i
+/** Those whose tasks work on a database, whatever they are called. */
+const ON_DATABASE = /^(dbt|artisan)$/
+const isBuild = (rule: string, words: ReadonlyArray<string>) => {
+  const known = rule.split(' ').map(programOf)
+  if (known.some((word) => ON_DATABASE.test(word))) return false
+  // Each argument of these is one more task.
+  const more = words.some((word) => OWN_TASKS.test(programOf(word))) ? words.slice(known.length) : []
+  return (
+    (known.includes('webpack') || BUILDS.test(known.at(-1) ?? '')) &&
+    more.every((word) => word.startsWith('-') || BUILDS.test(word))
+  )
+}
+/** The rule for a command, or null when it can't have one. */
+const ruleFor = (words: ReadonlyArray<string>) => {
+  const rule = ruleOf(words)
+  return rule !== null && reachesProduction(words) && !isBuild(rule, words) ? null : rule
+}
+
 /** The first words of a command that say what it does, or null when saying yes to those would say yes to anything. */
 const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   const [second = '', third = ''] = args
@@ -531,6 +566,8 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
     const start = [tool, ...args].slice(0, count)
     if (start.every((word) => !word.includes(' ')) && PYTHON_MODULE.test(start.join(' '))) return start.join(' ')
   }
+  // With that it no longer asks before it changes production.
+  if (isArtisan(tool) && /^(migrate|db:seed)/.test(second) && args.some((arg) => arg.startsWith('--f'))) return null
   if (isArtisan(tool))
     return isTask(second) && !isGraveTask(second) && !ARTISAN.test(second) ? rule(tool, second) : null
   if (tool === 'php' && isArtisan(second)) {
@@ -638,7 +675,7 @@ export const missingRules = (
   const rules = parts
     .filter((part) => !isHarmless(part, folder))
     .map(({ words }) => {
-      const rule = ruleOf(words)
+      const rule = ruleFor(words)
       if (rule === null || REACH.has(words[0] ?? '')) return rule
       const known = rule.split(' ')
       const args = words.slice(known.length)
@@ -683,7 +720,7 @@ export const isFinal = (pattern: string) => {
   if (tool === 'git') return !GIT.has(second)
   if (tool === 'gh') return !GH.has(third)
   // Claude often names only what starts it, as in `npm run *`.
-  if (TWO_WORDS.has(tool)) return ruleOf(words) === null || isTaskless(words)
-  if (RUNS_ANYTHING.has(tool) || GROUP.test(words.join(' '))) return true
+  if (TWO_WORDS.has(tool)) return ruleFor(words) === null || isTaskless(words)
+  if (RUNS_ANYTHING.has(tool) || GROUP.test(words.join(' ')) || reachesProduction(words)) return true
   return words.some((word) => !WRAPPERS.has(word) && (GRAVE.test(word) || isGraveTask(word)))
 }

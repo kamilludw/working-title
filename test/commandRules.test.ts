@@ -1058,7 +1058,7 @@ describe('missingRules', () => {
   })
   it('asks for another task than the one that is allowed, and each time for a grave one', () => {
     for (const [line, rule] of [
-      ['uv run dbt run --target prod', 'uv run dbt test'],
+      ['uv run dbt run --target dev', 'uv run dbt test'],
       ['./manage.py migrate', './manage.py test'],
       ['uv run manage.py loaddata x', 'uv run manage.py'],
     ] as const)
@@ -1175,7 +1175,7 @@ describe('missingRules', () => {
       expect(missing(`${rule} ${options}`, rule), `${rule} ${options}`).toBeNull()
     }
     for (const [rule, options] of [
-      ['node scripts/seed.mjs', '--no-reset --env=production --verbose'],
+      ['node scripts/seed.mjs', '--no-reset --env=staging --verbose'],
       ['node scripts/seed.mjs', '--config=scripts/reset.json --only=drop'],
       ['./build.sh', '--release'],
       ['./build.sh', '-r -d -v --force'],
@@ -1194,6 +1194,57 @@ describe('missingRules', () => {
       ['go run ./cmd/x', '-port=8080 --debug'],
     ] as const)
       expect(missing(`${rule} ${options}`, rule), `${rule} ${options}`).toEqual([])
+  })
+  it('asks each time for a task on production', () => {
+    for (const [line, rule] of [
+      ['uv run dbt run --target prod', 'uv run dbt run'],
+      ['uv run dbt run --target=prod_eu', 'uv run dbt run'],
+      ['uv run dbt run -t prod', 'uv run dbt run'],
+      ['uv run dbt run -tprod', 'uv run dbt run'],
+      ['uv run dbt run -xt=prod', 'uv run dbt run'],
+      ['uv run dbt build --target prod', 'uv run dbt build'],
+      ['uv run dbt test --target prod', 'uv run dbt test'],
+      ['uv run dbt seed --target prod', 'uv run dbt seed'],
+      ['php artisan migrate --env=production', 'php artisan migrate'],
+      ['php artisan migrate --database=prod', 'php artisan migrate'],
+      ['php artisan migrate --data prod', 'php artisan migrate'],
+      ['php artisan migrate --force', 'php artisan migrate'],
+      ['php artisan db:seed --force', 'php artisan db:seed'],
+      ['./vendor/bin/sail artisan migrate --force', './vendor/bin/sail artisan migrate'],
+      ['php artisan test --env=production', 'php artisan test'],
+      ['./manage.py migrate --database=prod', './manage.py migrate'],
+      ['go run ./cmd/migrate up --env prod', 'go run ./cmd/migrate up'],
+      ['go run ./cmd/migrate up -env live', 'go run ./cmd/migrate up'],
+      ['./gradlew flywayMigrate -Penv=prod', './gradlew flywayMigrate'],
+      ['./gradlew flywayMigrate -Penvironment=Production', './gradlew flywayMigrate'],
+      ['./gradlew build flywayMigrate -Penv=prod', './gradlew build'],
+      ['npm run migrate -- --env production', 'npm run migrate'],
+      ['npx nx migrate-db --env=prod', 'npx nx'],
+      ['node scripts/seed.mjs --env=production', 'node scripts/seed.mjs'],
+      ['cargo sqlx migrate revert', 'cargo sqlx migrate'],
+      ['npx typeorm migration:revert', 'npx typeorm'],
+    ] as const)
+      expect(missingRules(line, [rule], '/repo'), line).toBeNull()
+    expect(isFinal('uv run dbt run --target prod *')).toBe(true)
+    expect(isFinal('./manage.py migrate --database=prod *')).toBe(true)
+  })
+  it('goes on allowing other targets, builds and tests with the settings of production', () => {
+    for (const [line, rule] of [
+      ['uv run dbt run --target dev', 'uv run dbt run'],
+      ['uv run dbt run --select products --target dev', 'uv run dbt run'],
+      ['uv run dbt run -t products', 'uv run dbt run'],
+      ['php artisan migrate --env=testing', 'php artisan migrate'],
+      ['npx webpack --env production', 'npx webpack'],
+      ['npm run build -- --env=production', 'npm run build'],
+      ['npm run build:web -- --env=production', 'npm run build:web'],
+      ['node scripts/build.mjs --env=production', 'node scripts/build.mjs'],
+      ['./gradlew build -Penv=prod', './gradlew build'],
+      ['docker build --target production .', 'docker build'],
+      ['npm test -- --env=production', 'npm test'],
+      ['./build.sh --force', './build.sh'],
+      ['git revert abc', 'git revert'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
   })
   it('takes the name of a test or a model after a task for what it is', () => {
     for (const [rule, args] of [
