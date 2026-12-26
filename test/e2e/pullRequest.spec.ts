@@ -283,6 +283,56 @@ test('hand failing checks and review comments to the agent', async ({ gitHub, he
   await expect(panel.getByRole('button', { name: 'Merge when ready…' })).toBeVisible()
 })
 
+test('nothing is done twice while GitHub is asked for the new state', async ({ gitHub, hearthside }) => {
+  gitHub.set(BUSY)
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  const button = (name: string) => panel.getByRole('button', { name, exact: true })
+  await expect(button('Run failed again')).toBeEnabled()
+  let round = 0
+  /** Does something, and `meanwhile` before GitHub answers with the new state. */
+  const holding = async (act: () => Promise<void>, meanwhile: () => Promise<void>) => {
+    const answers = join(hearthside.home, `answers-${++round}`)
+    const before = gitHub.changes().length
+    gitHub.set({ viewWaitsFor: answers })
+    await act()
+    await expect.poll(() => gitHub.changes().length).toBe(before + 1)
+    // The change is done by now, and only its result is missing.
+    await expect.poll(() => gitHub.calls().at(-1)?.args[1]).toBe('graphql')
+    await meanwhile()
+    writeFileSync(answers, '')
+    await expect(button('Refresh')).toBeEnabled()
+    expect(gitHub.changes()).toHaveLength(before + 1)
+  }
+  await button('Review…').click()
+  await holding(
+    () => button('Run failed again').click(),
+    async () => {
+      await expect(button('Run failed again')).toBeDisabled()
+      await expect(button('Merge when ready…')).toBeDisabled()
+      await expect(button('Resolve').first()).toBeDisabled()
+      await expect(button('Reply').first()).toBeEnabled()
+      await panel.getByLabel('Your review').fill('This loses one.')
+      await expect(button('Request changes')).toBeEnabled()
+    },
+  )
+  await expect(panel.getByRole('region', { name: 'Failing' })).toBeHidden()
+
+  gitHub.set({ pullRequests: [rawPullRequest()] })
+  await button('Refresh').click()
+  await expect(button('Merge…')).toBeEnabled()
+  await hearthside.answer(0)
+  // GitHub refuses. Then it can be tried again, but not before what it says now is there.
+  gitHub.set({ noMerge: 'Head branch was modified.' })
+  const isMergeOff = () => expect(button('Merge…')).toBeDisabled()
+  await holding(() => button('Merge…').click(), isMergeOff)
+  await expect(hearthside.page.getByRole('alert')).toContainText('Head branch was modified.')
+  await expect(button('Merge…')).toBeEnabled()
+  gitHub.set({ noMerge: null })
+  await holding(() => button('Merge…').click(), isMergeOff)
+  await expect(panel.getByText('Merged', { exact: true })).toBeVisible()
+})
+
 test('Enter after Fix or Address sends it, once', async ({ gitHub, hearthside }) => {
   const { page } = hearthside
   gitHub.set(BUSY)

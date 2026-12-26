@@ -122,6 +122,8 @@ export interface GitHubState {
   readonly fail?: { readonly code: number; readonly stderr: string } | null
   /** A file: gh does nothing until it is there. */
   readonly waitsFor?: string | null
+  /** The same, but only when it is asked for all of a pull request. */
+  readonly viewWaitsFor?: string | null
   /** What gh says after a mutation that GitHub did. */
   readonly late?: string | null
   /** Whether GitHub never got that mutation. */
@@ -136,6 +138,8 @@ export interface GitHubState {
   readonly branches?: ReadonlyArray<string>
   /** What `gh run rerun` says of these runs, by their number. */
   readonly noRerun?: Readonly<Record<string, string>>
+  /** What `gh pr merge` says instead of merging. */
+  readonly noMerge?: string | null
   readonly moreChecks?: ReturnType<typeof checksOf>
   readonly login?: string
   readonly workedOn?: Record<'opened' | 'merged' | 'reviewed', ReadonlyArray<unknown>>
@@ -163,8 +167,8 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
       : process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value))
   const save = () => fs.writeFileSync(file, JSON.stringify(state))
   const flag = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
-  while (state.waitsFor && !fs.existsSync(state.waitsFor))
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+  const waitsFor = state.waitsFor ?? (input.includes('reviewThreads') ? state.viewWaitsFor : null)
+  while (waitsFor && !fs.existsSync(waitsFor)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
   if (state.fail) return refuse(state.fail.stderr, state.fail.code)
   if (state.ignores && input.includes('mutation')) return refuse(state.late)
   const command = args.slice(0, 2).join(' ')
@@ -189,6 +193,7 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
   if (command === 'pr diff') return say(state.diff ?? '')
   if (command === 'pr ready') pullRequest.isDraft = args.includes('--undo')
   else if (command === 'pr merge') {
+    if (state.noMerge) return refuse(state.noMerge)
     if (args.includes('--disable-auto')) pullRequest.autoMergeRequest = null
     else if (args.includes('--auto')) pullRequest.autoMergeRequest = { mergeMethod: 'SQUASH' }
     else pullRequest.state = 'MERGED'

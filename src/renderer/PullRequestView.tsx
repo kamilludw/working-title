@@ -1,7 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Fragment, type KeyboardEvent, type ReactNode, useMemo, useState } from 'react'
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { askToAddress, askToFix } from '../shared/asks.ts'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import {
@@ -204,6 +204,8 @@ const Thread = (props: {
   readonly url: string
   /** Whether the files of the pull request are those of the chat. */
   readonly isHere: boolean
+  /** While what came of the user's last step isn't known. */
+  readonly isSettling: boolean
   readonly address: (() => Promise<boolean>) | null
   readonly act: (action: PullRequestAction) => Promise<boolean>
 }) => {
@@ -310,7 +312,7 @@ const Thread = (props: {
                 </button>
               )}
               {thread.canResolve && (
-                <button type="button" className={BUTTON} disabled={busy} onClick={resolve}>
+                <button type="button" className={BUTTON} disabled={busy || props.isSettling} onClick={resolve}>
                   Resolve
                 </button>
               )}
@@ -430,6 +432,8 @@ const ReviewBox = (props: {
 const Checks = (props: {
   readonly checks: ReadonlyArray<Check>
   readonly fix: ((check: Check) => Promise<boolean>) | null
+  /** While what came of the user's last step isn't known. */
+  readonly isSettling: boolean
   /** Null when the user may not. */
   readonly runAgain: ((runs: ReadonlyArray<number>) => Promise<boolean>) | null
 }) => {
@@ -464,7 +468,7 @@ const Checks = (props: {
           <button
             type="button"
             className={BUTTON}
-            disabled={busy}
+            disabled={busy || props.isSettling}
             onClick={async () => {
               setBusy(true)
               await runAgain(runs)
@@ -507,6 +511,12 @@ export const PullRequestView = (props: {
   const thread = useAtomValue(openedThreadAtom)
   const reviewInNewChat = useReviewInNewChat(place.projectId)
   const [busy, setBusy] = useState(false)
+  const [acted, setActed] = useState(false)
+  useEffect(() => {
+    if (!props.refreshing) setActed(false)
+  }, [props.refreshing])
+  /** Whether what is shown is from before the user's last step, which must not be done again. */
+  const isSettling = acted && props.refreshing
   const [draft, setDraft] = useAtom(reviewAtom(pullRequest.url))
   const [isNewDraft, setNewDraft] = useState(false)
   const [picked, setPicked] = useState<MergeMethod | null>(null)
@@ -522,12 +532,16 @@ export const PullRequestView = (props: {
   const missing = repository && notInIt(repository)
   const branch = repository?.branch ?? null
 
+  const refresh = () => {
+    setActed(true)
+    props.onRefresh()
+  }
   const act = async (action: PullRequestAction) => {
     setBusy(true)
     const done = await call((client) => client('ChangePullRequest', { place, number, action }))
     setBusy(false)
     // Also after a failure: it may be that things had changed.
-    props.onRefresh()
+    refresh()
     return done
   }
   const merge = async (method: MergeMethod, auto: boolean) => {
@@ -540,7 +554,7 @@ export const PullRequestView = (props: {
     setBusy(true)
     await call((client) => client('CatchUp', { place, number }))
     setBusy(false)
-    props.onRefresh()
+    refresh()
   }
   const review = async () => {
     setBusy(true)
@@ -617,7 +631,7 @@ export const PullRequestView = (props: {
                     type="button"
                     aria-label={`Ask ${name} again`}
                     className="ml-1.5 text-accent disabled:opacity-50"
-                    disabled={busy}
+                    disabled={busy || isSettling}
                     onClick={() => act({ _tag: 'AskAgain', reviewer: name })}
                   >
                     Ask again
@@ -639,7 +653,7 @@ export const PullRequestView = (props: {
         {isOpen && pullRequest.isHere && pullRequest.hasLatest === false && (
           <p className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted">
             The latest commit isn’t in this folder.
-            <button type="button" className={BUTTON} disabled={busy} onClick={pull}>
+            <button type="button" className={BUTTON} disabled={busy || isSettling} onClick={pull}>
               Pull
             </button>
           </p>
@@ -669,7 +683,7 @@ export const PullRequestView = (props: {
               <button
                 type="button"
                 className={BUTTON}
-                disabled={busy}
+                disabled={busy || isSettling}
                 onClick={() => act({ _tag: 'SetDraft', draft: false })}
               >
                 Mark ready
@@ -678,12 +692,22 @@ export const PullRequestView = (props: {
             {state === 'open' && method && autoMerge !== 'on' && mergeability !== 'queued' && (
               <>
                 {canMerge && (
-                  <button type="button" className={BUTTON} disabled={busy} onClick={() => merge(method, false)}>
+                  <button
+                    type="button"
+                    className={BUTTON}
+                    disabled={busy || isSettling}
+                    onClick={() => merge(method, false)}
+                  >
                     Merge…
                   </button>
                 )}
                 {canMergeLater && (
-                  <button type="button" className={BUTTON} disabled={busy} onClick={() => merge(method, true)}>
+                  <button
+                    type="button"
+                    className={BUTTON}
+                    disabled={busy || isSettling}
+                    onClick={() => merge(method, true)}
+                  >
                     Merge when ready…
                   </button>
                 )}
@@ -703,7 +727,12 @@ export const PullRequestView = (props: {
               </>
             )}
             {autoMerge === 'on' && canUpdate && (
-              <button type="button" className={BUTTON} disabled={busy} onClick={() => act({ _tag: 'CancelAutoMerge' })}>
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy || isSettling}
+                onClick={() => act({ _tag: 'CancelAutoMerge' })}
+              >
                 Don’t merge by itself
               </button>
             )}
@@ -711,7 +740,7 @@ export const PullRequestView = (props: {
               <button
                 type="button"
                 className={BUTTON}
-                disabled={busy}
+                disabled={busy || isSettling}
                 onClick={() => act({ _tag: 'SetDraft', draft: true })}
               >
                 Back to draft
@@ -751,6 +780,7 @@ export const PullRequestView = (props: {
       </div>
       <Checks
         checks={pullRequest.checks}
+        isSettling={isSettling}
         fix={askAgent && isOpen ? fix : null}
         runAgain={canUpdate && isOpen ? (runs) => act({ _tag: 'RunAgain', runs }) : null}
       />
@@ -770,6 +800,7 @@ export const PullRequestView = (props: {
                 isResolved={answering.includes(thread)}
                 url={pullRequest.url}
                 isHere={pullRequest.isHere}
+                isSettling={isSettling}
                 address={answering.includes(thread) ? null : address([thread])}
                 act={act}
               />
