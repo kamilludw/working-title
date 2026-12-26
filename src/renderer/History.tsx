@@ -92,8 +92,8 @@ export const CommitList = ({ place, repository }: { readonly place: Place; reado
   const value = Option.getOrNull(AsyncResult.value(result))
   const failure = AsyncResult.isFailure(result) ? result.cause : null
   const hasMore = value !== null && !value.done && failure === null
-  // The old list stays until the new one is as long, so that the user stays where they are in it.
-  const isShorter = hasMore && value.items.length < (last.current?.items.length ?? 0)
+  // The old list stays until the new one is as long, so that the user stays where they are in it. Git can fail before.
+  const isShorter = value !== null && !value.done && value.items.length < (last.current?.items.length ?? 0)
   if (value && !isShorter) last.current = { path, items: value.items }
   const items = last.current?.items ?? null
 

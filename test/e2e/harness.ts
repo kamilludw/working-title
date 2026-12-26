@@ -156,8 +156,8 @@ const withOtherGit = async (hearthside: Hearthside, which: string, instead: (fil
   return file
 }
 export const withBreakableGit = (hearthside: Hearthside, which: string) =>
-  withOtherGit(hearthside, which, (file) => `[ -e '${file}' ] && echo broken >&2 && exit 1`)
-/** It waits instead, and notes each start in the file's `.log`. */
+  withOtherGit(hearthside, which, (file) => `echo "$*" >> '${file}.log'; [ -e '${file}' ] && echo broken >&2 && exit 1`)
+/** It waits instead. */
 export const withHeldGit = (hearthside: Hearthside, which: string) =>
   withOtherGit(hearthside, which, (file) => `echo "$*" >> '${file}.log'; while [ -e '${file}' ]; do sleep 0.1; done`)
 

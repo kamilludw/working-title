@@ -247,6 +247,32 @@ test('the history goes on by itself after git failed', async ({ hearthside }) =>
   }).toPass({ timeout: 20_000 })
 })
 
+test('the history stays as long as it was when git fails again on the way', async ({ hearthside }) => {
+  const broken = await withBreakableGit(hearthside, '*--skip=[12]00*')
+  addCommits(hearthside.project, 230)
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'History' }).click()
+  const commits = panel.getByRole('list', { name: 'Commits' }).getByRole('listitem')
+  await expect(commits).toHaveCount(101)
+  await panel.getByText('140', { exact: true }).scrollIntoViewIfNeeded()
+  await expect(commits).toHaveCount(201)
+  writeFileSync(broken, '')
+  const old = panel.getByText('40', { exact: true })
+  await old.scrollIntoViewIfNeeded()
+  const problem = panel.getByText('broken')
+  await expect(problem).toBeAttached()
+  // The first page comes again, but not the second.
+  const seconds = () => readFileSync(`${broken}.log`, 'utf8').split('--skip=100').length - 1
+  await expect.poll(seconds, { timeout: 20_000 }).toBe(2)
+  await expect(problem).toBeAttached()
+  await expect(commits).toHaveCount(200)
+  await expect(old).toBeInViewport()
+  rmSync(broken)
+  await expect(problem).toBeHidden({ timeout: 20_000 })
+  await expect(panel.getByText('First', { exact: true })).toBeAttached({ timeout: 20_000 })
+})
+
 test('put changes away and take them back', async ({ hearthside }) => {
   hearthside.write('README.md', '# Shop\n\nHalf an idea\n')
   hearthside.write('idea.ts', 'export {}\n')
