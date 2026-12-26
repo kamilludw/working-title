@@ -5,7 +5,7 @@ import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
-import { afterFailure, isForPullRequest } from '../src/backend/care/fixing.ts'
+import { afterFailure, isForPullRequest, wasFixing } from '../src/backend/care/fixing.ts'
 import { MESSAGES, messageAbout, nextStep, sentTo } from '../src/backend/care/looking.ts'
 import { type RawPullRequest, toPullRequest } from '../src/backend/github/queries.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
@@ -18,6 +18,7 @@ import {
   type ThreadEvent,
   type ThreadId,
 } from '../src/shared/domain.ts'
+import { GO_ON } from '../src/shared/limits.ts'
 import type { Check, PullRequest } from '../src/shared/pullRequest.ts'
 import { WAITING, WAITING_FOR_CHAT } from '../src/shared/transcript.ts'
 import { setup, waitFor } from './careSetup.ts'
@@ -31,6 +32,7 @@ const item = (content: ItemContent, status: ItemStatus = 'completed', at = 100):
   at,
 })
 const said = (by?: Errand, at?: number) => item({ _tag: 'UserMessage', text: 'x', ...(by && { by }) }, 'completed', at)
+const clickedGoOn = () => item({ _tag: 'UserMessage', text: GO_ON.text })
 const failed = (output: string, at?: number) => item({ _tag: 'Check', command: 'pnpm test', output }, 'failed', at)
 
 describe('a check that failed', () => {
@@ -65,6 +67,31 @@ describe('a check that failed', () => {
     assert.isFalse(isForPullRequest([...rounds, said(), failed('b')]))
     assert.isFalse(isForPullRequest([...rounds, said(), failed('b'), said('check'), failed('c')]))
     assert.isFalse(isForPullRequest([]))
+  })
+  it('still belongs to it after a limit, however the agent went on', () => {
+    for (const goOn of [said('limit'), clickedGoOn()]) {
+      assert.isTrue(isForPullRequest([said('pullRequest'), goOn, failed('a')]))
+      assert.isFalse(isForPullRequest([said('pullRequest'), said(), goOn, failed('a')]))
+    }
+    assert.isFalse(isForPullRequest([said('pullRequest'), said('followUp'), failed('a')]))
+  })
+  it('counts on over a limit, unless the user made the agent go on', () => {
+    const after = (goOn: Item) => [
+      said(),
+      failed('a'),
+      said('check'),
+      failed('b'),
+      said('check'),
+      goOn,
+      failed('c'),
+      said('check'),
+      failed('d'),
+    ]
+    assert.strictEqual(afterFailure(after(said('limit')), 0)?._tag, 'GiveUp')
+    assert.strictEqual(afterFailure(after(clickedGoOn()), 0)?._tag, 'Fix')
+    assert.isTrue(wasFixing([said('check'), said('limit')]))
+    assert.isFalse(wasFixing([said('check'), said()]))
+    assert.isFalse(wasFixing([said(), said('limit')]))
   })
 })
 

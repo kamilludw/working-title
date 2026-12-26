@@ -1,4 +1,5 @@
 import type { Item, ItemContent } from '../../shared/domain.ts'
+import { isGoingOn } from '../../shared/limits.ts'
 import { checkIn } from '../../shared/transcript.ts'
 
 /** How often in a row an agent gets a check that fails. */
@@ -7,15 +8,14 @@ export const TRIES = 3
 type Said = Extract<ItemContent, { _tag: 'UserMessage' }>
 const messageIn = ({ content }: Item): Said | null => (content._tag === 'UserMessage' ? content : null)
 
-/** Where the last message is that wasn't about a failed check. */
-const findRequest = (items: ReadonlyArray<Item>) =>
-  items.findLastIndex((item) => {
+/** What came after the last message that wasn't about a failed check, nor sent by itself after a limit. */
+const roundsOf = (items: ReadonlyArray<Item>, since: number) => {
+  const start = items.findLastIndex((item) => {
     const message = messageIn(item)
-    return message !== null && message.by !== 'check'
+    return message !== null && message.by !== 'check' && message.by !== 'limit'
   })
-/** What came after that, but not before the moment `since`. */
-const roundsOf = (items: ReadonlyArray<Item>, since: number) =>
-  items.slice(findRequest(items) + 1).filter(({ at = 0 }) => at >= since)
+  return items.slice(start + 1).filter(({ at = 0 }) => at >= since)
+}
 const isSent = (item: Item) => messageIn(item)?.by === 'check'
 
 /** What it says apart from how long it took, and when, which is never the same. */
@@ -45,14 +45,17 @@ export const afterFailure = (items: ReadonlyArray<Item>, since: number): AfterFa
   return { _tag: 'Fix', command, output }
 }
 
-/** Whether the agent was working on a check that failed. */
+/** Whether the agent was working on a check that failed, also when a limit came in between. */
 export const wasFixing = (items: ReadonlyArray<Item>) => {
-  const last = items.findLast((item) => messageIn(item) !== null)
+  const last = items.findLast((item) => {
+    const message = messageIn(item)
+    return message !== null && message.by !== 'limit'
+  })
   return last !== undefined && isSent(last)
 }
 
-/** Whether it all began with news of a pull request. */
+/** Whether it all began with news of a pull request. Going on is about what was asked before, also by a click. */
 export const isForPullRequest = (items: ReadonlyArray<Item>) => {
-  const request = items[findRequest(items)]
-  return request !== undefined && messageIn(request)?.by === 'pullRequest'
+  const request = items.map(messageIn).findLast((message) => message && message.by !== 'check' && !isGoingOn(message))
+  return request?.by === 'pullRequest'
 }

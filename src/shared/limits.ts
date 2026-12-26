@@ -148,6 +148,9 @@ export const GO_ON: Message = { text: 'Go on where you stopped.', images: [] }
 /** Whether a message says what the user wants. Go on only takes a click. */
 export const isOwnWords = ({ by, text }: { readonly by?: Errand; readonly text: string }) =>
   by === undefined && text !== GO_ON.text
+/** Whether a message only makes the agent go on with what it was asked before, by itself after a limit or by a click. */
+export const isGoingOn = ({ by, text }: { readonly by?: Errand; readonly text: string }) =>
+  by === 'limit' || (by === undefined && text === GO_ON.text)
 
 /** Makes another agent go on. When none has done anything yet, nothing is handed over, so it gets the messages again. */
 export const takeOver = (items: ReadonlyArray<Item>): Message => {

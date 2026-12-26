@@ -63,6 +63,38 @@ describe('a chat that looks after its pull request', () => {
   )
 
   it.live(
+    'has what mends it pushed also when a limit came in between',
+    () =>
+      Effect.gen(function* () {
+        const { folder, gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [rawPullRequest({})] })
+        const { care, itemsOf, lastly, newThread, projectId, quit, threads, until } = yield* launch
+        const lines = 'wc -l < fixes.txt'
+        // Fails with other words each time.
+        yield* care.SetCheckCommand({ projectId, command: `touch fixes.txt; ${lines}; false` })
+        for (const by of ['limit', undefined] as const) {
+          const id = yield* newThread
+          yield* care.SetFixing({ threadId: id, on: true })
+          yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+          yield* threads.sendTurn(id, 'limit 3600', [], 'pullRequest')
+          yield* until(threads.findThread(id), ({ state }) => state._tag === 'Failed')
+          writeFileSync(join(folder, 'a.txt'), `half ${by}`)
+          yield* threads.continueAfterLimit(id, by)
+          yield* threads.sendQueued(id, by)
+          yield* lastly(id, 'Stopped fixing')
+          const fixes = (yield* itemsOf(id)).flatMap(({ content }) =>
+            content._tag === 'UserMessage' && content.by === 'check' ? [content.text] : [],
+          )
+          assert.lengthOf(fixes, 3)
+          for (const fix of fixes) assert.include(fix, 'push this branch')
+          yield* care.LookAfter({ threadId: id, pullRequest: null })
+        }
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'hears nothing by itself after a turn that was stopped or cut off, but the user hears once that there is news',
     () =>
       Effect.gen(function* () {
