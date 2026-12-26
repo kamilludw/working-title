@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { checkRun, checksOf, FakeGh, type GitHubState, rawPullRequest, reviewThread } from '../fakeGh.ts'
 import { test as base, expect, type Hearthside } from './harness.ts'
 
@@ -770,10 +770,47 @@ test('go on after the pull request that was chosen is merged', async ({ gitHub, 
   const panel = panelOf(hearthside)
   await expect(panel.getByText('Open', { exact: true })).toBeVisible()
   await expect(panel.getByRole('button', { name: 'This branch' })).toBeHidden()
-  gitHub.set({ pullRequests: [rawPullRequest({ state: 'MERGED' })] })
+  // Without the last commit of the folder.
+  gitHub.set({ pullRequests: [rawPullRequest({ state: 'MERGED', history: [] })] })
   await panel.getByRole('button', { name: 'Refresh' }).click()
   await expect(panel.getByText('Merged', { exact: true })).toBeVisible()
   await panel.getByRole('button', { name: 'This branch' }).click()
+  await expect(panel.getByLabel('Title')).toBeVisible()
+})
+
+test('finish a review once its pull request is merged, but not when the branch went on', async ({
+  gitHub,
+  hearthside,
+}) => {
+  const { page } = hearthside
+  const headRefOid = hearthside.git('rev-parse', 'HEAD')
+  hearthside.git('push', '-q', 'origin', 'basket', 'basket:refs/pull/12/head')
+  hearthside.git('checkout', '-q', 'main')
+  gitHub.set({ pullRequests: [rawPullRequest({ headRefOid })] })
+  const summary = { number: 12, title: 'Add a basket', isDraft: false, author: { login: 'ana' } }
+  gitHub.set({ inbox: { toReview: [{ ...summary, commits: { nodes: [] } }], mine: [], assigned: [] } })
+  await page.keyboard.press('Meta+Shift+p')
+  await expect(page.getByRole('dialog').getByRole('option')).toHaveCount(1)
+  await page.keyboard.press('Meta+Enter')
+  const panel = panelOf(hearthside)
+  const finish = panel.getByRole('button', { name: 'Finish' })
+  const toOwn = panel.getByRole('button', { name: 'This branch' })
+  await expect(page.getByRole('button', { name: /^Works in/ })).toContainText('basket')
+  await expect(panel.getByText('Open', { exact: true })).toBeVisible()
+  await expect(finish).toBeHidden()
+  gitHub.set({ pullRequests: [rawPullRequest({ headRefOid, state: 'MERGED' })] })
+  await panel.getByRole('button', { name: 'Refresh' }).click()
+  await expect(finish).toBeVisible()
+  await expect(toOwn).toBeHidden()
+
+  const folder = join(dirname(hearthside.project), 'shop-basket')
+  const identity = ['-c', 'user.name=T', '-c', 'user.email=t@e']
+  execFileSync('git', [...identity, 'commit', '-q', '--allow-empty', '-m', 'More'], { cwd: folder })
+  await expect(toOwn).toBeVisible()
+  await expect(finish).toBeHidden()
+  await expect(panel.getByText('Merged', { exact: true })).toBeVisible()
+  await toOwn.click()
+  await expect(panel.getByLabel('Title')).toBeVisible()
 })
 
 test('push for as long as the hooks of the repo take', async ({ gitHub: _, hearthside }) => {

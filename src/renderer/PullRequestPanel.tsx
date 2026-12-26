@@ -53,6 +53,8 @@ const Problem = (props: { readonly cause: Cause.Cause<unknown> }) => {
   )
 }
 
+const NOT_ASKED: ReturnType<typeof pullRequestAtom> = Atom.make(AsyncResult.initial())
+
 /** Changes with what the chat does that GitHub may know of: a turn, a commit, a push. Null while that isn't known. */
 const useMoment = (place: Place) => {
   const workspace = useAtomValue(workspaceAtom)
@@ -66,10 +68,11 @@ const useMoment = (place: Place) => {
 
 export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
   const [chosen, setChosen] = useAtom(chosenPullRequestAtom(place))
+  const moment = useMoment(place)
   const [result, refresh] = useFresh(
     chosen === null ? pullRequestAtom(place) : numberedPullRequestAtom({ place, number: chosen }),
     goodFor,
-    useMoment(place),
+    moment,
   )
   const askAgent = useAskAgent(place)
   const known: PullRequestAnswer | null = Option.getOrNull(AsyncResult.value(result))
@@ -84,8 +87,14 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
   const answer = isStale && chosen === null ? null : known
   const found = answer?._tag === 'Found' ? answer.pullRequest : null
   const shown = found && isStale ? { ...found, isHere: false } : found
-  // An open one is what the branch has anyway. After a merged one, the branch can get another.
-  const isOfBranch = shown?.isHere && (shown.state === 'open' || shown.state === 'draft')
+  // After a merged one the branch can have gone on. Only the answer about the branch itself tells.
+  const isMerged = chosen !== null && shown?.isHere === true && shown.state === 'merged'
+  const [ofBranch] = useFresh(isMerged ? pullRequestAtom(place) : NOT_ASKED, goodFor, moment)
+  const own = Option.getOrNull(AsyncResult.value(ofBranch))
+  const isLast =
+    isMerged && own?._tag === 'Found' && own.pullRequest.number === chosen && own.pullRequest.state === 'merged'
+  // An open one is what the branch has anyway.
+  const isOfBranch = isLast || (shown?.isHere && (shown.state === 'open' || shown.state === 'draft'))
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       {chosen !== null && !isOfBranch && (
@@ -125,7 +134,7 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
           refreshing={result.waiting}
           // The files in the chat's folder belong to another branch.
           askAgent={shown.isHere ? askAgent : null}
-          isOwn={chosen === null && shown.isHere}
+          isOwn={isLast || (chosen === null && shown.isHere)}
           onRefresh={refresh}
         />
       )}
