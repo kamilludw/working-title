@@ -5,7 +5,16 @@ import type { Branch, BranchAction, BranchEvent, Replaced } from '../../shared/r
 import { Commit, type WayBack } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
 import { gitDirOf, isFromFork, sharedGitDir } from '../worktrees/head.ts'
-import { branchFrom, defaultBranch, forgetFork, hasForksCode, isIn, isStrange, noteFork } from '../worktrees/repo.ts'
+import {
+  branchFrom,
+  defaultBranch,
+  forgetFork,
+  hasForksCode,
+  isIn,
+  isStrange,
+  noteFork,
+  deleteBranch as removeBranch,
+} from '../worktrees/repo.ts'
 import { dropStash } from './actions.ts'
 import { readStatus } from './changes.ts'
 import { QUIET } from './checkpoints.ts'
@@ -379,8 +388,8 @@ const deleteBranch = Effect.fnUntraced(function* (root: string, name: string, co
     return yield* fail(`${name} has changed since. Nothing was deleted.`)
   if (name === (yield* defaultName(root))) return yield* fail(`${name} is the main branch.`)
   const settings = yield* settingsOf(root, name)
-  yield* git(['branch', '-D', '--', name], { cwd: root })
-  return { _tag: 'Deleted', name, commit, settings } satisfies WayBack
+  const pull = yield* removeBranch(root, name)
+  return { _tag: 'Deleted', name, commit, settings, pull } satisfies WayBack
 })
 
 /** Makes one commit, as the user, that takes back or repeats what another one did. */
@@ -473,10 +482,12 @@ const goBack = Effect.fnUntraced(function* (root: string, way: WayBack) {
       yield* refuseLoss(root, way.commit)
       return Stream.concat(said(checkOut(root, ['switch', '--detach', way.commit], way.commit.slice(0, 7))), nothing)
     case 'Deleted': {
-      const { commit, name, settings } = way
+      const { commit, name, pull, settings } = way
       yield* git(['branch', '--no-track', '--', name, commit], { cwd: root })
       for (const [key, value] of settings)
         yield* git(['config', '--local', '--add', `branch.${name}.${key}`, value], { cwd: root })
+      // Unless it was fetched again since.
+      if (pull) yield* tryGit(['update-ref', pull.ref, pull.commit, ''], { cwd: root })
       return nothing
     }
     case 'Pushed':

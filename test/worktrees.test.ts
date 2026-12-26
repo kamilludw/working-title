@@ -1141,6 +1141,42 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('forgets a fork’s pull request with its last branch', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      commit(join(dir, 'colleague'), { 'b.txt': '' })
+      git(join(dir, 'colleague'), 'push', '-q', 'origin', 'HEAD:refs/pull/8/head')
+      const source = { number: 8, remote: 'origin', base: 'main', head: 'patch', isFork: true }
+      const pulls = () => git(shop, 'for-each-ref', '--format=%(refname)', 'refs/pull')
+      yield* Effect.gen(function* () {
+        const checkOut = Effect.map(
+          Repo.checkOutPullRequest(shop, source, Effect.void),
+          ({ worktree }) => worktree.path,
+        )
+        const remove = Effect.flatMap(checkOut, (path) => Repo.removeWorktree(shop, path, false))
+        yield* remove
+        assert.strictEqual(pulls(), 'refs/pull/8/head')
+        yield* Repo.deleteBranch(shop, 'pr-8-patch')
+        assert.strictEqual(pulls(), '')
+
+        // Another branch follows it, though it has none of its commits yet.
+        yield* remove
+        git(shop, 'branch', '-q', 'later', 'main')
+        git(shop, 'config', 'branch.later.merge', 'refs/pull/8/head')
+        yield* Repo.deleteBranch(shop, 'pr-8-patch')
+        assert.strictEqual(pulls(), 'refs/pull/8/head')
+        git(shop, 'branch', '-q', '-D', 'later')
+
+        // It is checked out without a branch.
+        yield* remove
+        git(shop, 'worktree', 'add', '-q', '--detach', '../loose', 'refs/pull/8/head')
+        yield* Repo.deleteBranch(shop, 'pr-8-patch')
+        assert.strictEqual(pulls(), 'refs/pull/8/head')
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('leaves what the user fetched to the user', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools } = yield* setup

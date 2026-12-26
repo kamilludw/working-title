@@ -207,11 +207,15 @@ export const WayBack = Schema.Union([
   }),
   /** A loose commit that no branch has. */
   Schema.TaggedStruct('Loose', { commit: Commit }),
-  /** `settings` are those that git keeps for the branch, by the end of their names, such as `remote`. */
+  /**
+   * `settings` are those that git keeps for the branch, by the end of their names, such as `remote`. `pull` is what was
+   * fetched of its pull request, if that went too.
+   */
   Schema.TaggedStruct('Deleted', {
     name: Schema.String,
     commit: Commit,
     settings: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+    pull: Schema.NullOr(Schema.Struct({ ref: Schema.String, commit: Commit })),
   }),
   /** What the server had before a forced push, and has now. */
   Schema.TaggedStruct('Pushed', { branch: Schema.String, before: Commit, now: Commit }),

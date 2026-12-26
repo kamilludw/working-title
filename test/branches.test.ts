@@ -731,4 +731,36 @@ echo signature
       yield* refusal(run({ _tag: 'Squash', oldest, tip: last, message: 'Both' }))
       assert.deepStrictEqual([git('log', '-1', '--format=%s %P'), tip() === last], [`Theirs ${last}`, false])
     }))
+
+  test('of a fork go with what was fetched of the pull request, and come back with it', ({
+    commit,
+    git,
+    goBack,
+    root,
+    step,
+  }) =>
+    Effect.gen(function* () {
+      git('switch', '-qc', 'pr-8-fix')
+      const theirs = commit('Theirs', { 'a.txt': 'theirs\n' })
+      const pull = 'refs/pull/8/head'
+      git('update-ref', pull, theirs)
+      git('config', 'branch.pr-8-fix.merge', pull)
+      const mine = commit('Mine', { 'a.txt': 'mine\n' })
+      git('switch', '-q', 'main')
+      const remove = step({ _tag: 'DeleteBranch', name: 'pr-8-fix', commit: mine })
+      const way = yield* remove
+      assert.strictEqual(git('for-each-ref', 'refs/pull'), '')
+      assert.notInclude(git('log', '--all', '--format=%s'), 'Theirs')
+      yield* goBack(way)
+      assert.strictEqual(git('rev-parse', pull), theirs)
+      assert.strictEqual(git('config', 'branch.pr-8-fix.merge'), pull)
+      assert.deepStrictEqual(yield* inspectBranch(root, 'pr-8-fix'), { unmerged: 2, alone: 1 })
+
+      // Not from under others, whose commits would then count as not pushed.
+      git('branch', '-q', 'copy', theirs)
+      yield* goBack(yield* remove)
+      yield* remove
+      assert.strictEqual(git('rev-parse', pull), theirs)
+      assert.deepStrictEqual(yield* inspectBranch(root, 'copy'), { unmerged: 1, alone: 0 })
+    }))
 })

@@ -7,7 +7,7 @@ import { branchIn, type ListedWorktree, type TicketPlace, type WorktreeState } f
 import { hasTicket, ticketIn } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
 import { changedUnseen } from '../git/checkpoints.ts'
-import { FETCH, git, Hookless, NO_HOOKS, tryGit } from '../git/git.ts'
+import { commitAt, FETCH, git, Hookless, NO_HOOKS, setting, tryGit } from '../git/git.ts'
 import { lostTo, NOTHING, nameSome } from '../git/overwritten.ts'
 import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
@@ -841,6 +841,28 @@ export const removeWorktree = Effect.fnUntraced(function* (cwd: string, path: st
   })
 })
 
-/** Forced, as git doesn't see that a squashed branch is merged. */
-export const deleteBranch = (cwd: string, branch: string) =>
-  withoutTheirHooks(git(['branch', '-D', '--', branch], { cwd }), cwd)
+/** Whether a branch follows `pull`, or a branch or checkout has commits that only it says are on a server. */
+const isNeeded = Effect.fnUntraced(function* (cwd: string, pull: string) {
+  const follows = yield* tryGit(['config', '--get-regexp', '^branch\\..*\\.merge$', `^${pull}$`], { cwd })
+  if (follows.code === 0) return true
+  const heads = (yield* readWorktrees(cwd)).map(({ commit }) => commit)
+  const count = (...others: ReadonlyArray<string>) =>
+    tryGit(['rev-list', '--count', pull, '--not', '--remotes', ...others, '--'], { cwd })
+  const [all, rest] = yield* Effect.all([count(), count('--branches', ...heads)])
+  // It fails for a worktree without a commit.
+  return rest.code !== 0 || rest.stdout !== all.stdout
+})
+
+/**
+ * Forced, as git doesn't see that a squashed branch is merged. What `fetchPull` got for it goes too, once nothing needs
+ * it, or a stranger's commits would stay in `git log --all` for good. Returns what that was.
+ */
+export const deleteBranch = Effect.fnUntraced(function* (cwd: string, branch: string) {
+  const ref = yield* setting(cwd, `branch.${branch}.merge`)
+  const commit = /^refs\/pull\/\d+\/head$/.test(ref) ? yield* commitAt(cwd, ref) : null
+  yield* git(['branch', '-D', '--', branch], { cwd })
+  // The branch is gone by now, so not being able to look is no failure.
+  if (commit === null || (yield* Effect.orElseSucceed(isNeeded(cwd, ref), () => true))) return null
+  const { code } = yield* tryGit(['update-ref', '-d', ref, commit], { cwd })
+  return code === 0 ? { ref, commit } : null
+}, withoutTheirHooks)
