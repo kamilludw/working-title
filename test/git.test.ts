@@ -23,7 +23,7 @@ import { readCommit } from '../src/backend/draft/material.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
 import { parseDiff, readChanges } from '../src/backend/git/changes.ts'
-import { saveCheckpoint } from '../src/backend/git/checkpoints.ts'
+import { ownIndex, saveCheckpoint } from '../src/backend/git/checkpoints.ts'
 import { fileIn, makeDiffReader, makeVersionsReader } from '../src/backend/git/diff.ts'
 import { git } from '../src/backend/git/git.ts'
 import { askedIn } from '../src/backend/git/handlers.ts'
@@ -312,6 +312,70 @@ describe('changes', () => {
         groups.flatMap(({ files }) => files.map(({ path }) => path)),
         ['long.txt'],
       )
+    }))
+
+  test('compare a file that was only written again once, and miss nothing for that', ({ git, read, root, write }) =>
+    Effect.gen(function* () {
+      const files = Effect.map(read(), listed)
+      /** What git would have to read again, and the time by which it doubts a file. */
+      const copy = Effect.gen(function* () {
+        const env = yield* ownIndex(root)
+        const stale = execFileSync('git', ['diff-files', '--name-only'], {
+          cwd: root,
+          encoding: 'utf8',
+          env: { ...process.env, ...env },
+        })
+        return { stale: stale.trim(), at: statSync(env.GIT_INDEX_FILE).mtimeMs }
+      }).pipe(Effect.scoped)
+      const rewrite = (path: string) => {
+        const earlier = new Date(Date.now() - 60_000)
+        utimesSync(join(root, path), earlier, earlier)
+      }
+      rewrite('a.txt')
+      assert.strictEqual((yield* copy).stale, 'a.txt')
+      const began = Date.now()
+      assert.deepStrictEqual(yield* files, {})
+      const kept = yield* copy
+      assert.strictEqual(kept.stale, '')
+      // Not when git wrote it: a file may have changed after git had read it, but in the same second.
+      assert.isAtMost(kept.at, began)
+
+      write('a.txt', 'one\nTWO\n')
+      assert.deepStrictEqual(yield* files, { Unstaged: ['modified a.txt +1 -1'] })
+      write('a.txt', 'one\ntwo\n')
+      assert.deepStrictEqual(yield* files, {})
+      write('a.txt', 'ONE\ntwo\n')
+      assert.deepStrictEqual(yield* files, { Unstaged: ['modified a.txt +1 -1'] })
+
+      // An agent stages: what was kept is of another index.
+      rewrite('long.txt')
+      git('add', 'a.txt')
+      assert.deepStrictEqual(yield* files, { Staged: ['modified a.txt +1 -1'] })
+      git('rm', '-q', '--cached', 'gone.txt')
+      assert.deepStrictEqual(yield* files, {
+        Staged: ['modified a.txt +1 -1', 'deleted gone.txt +0 -1'],
+        Unstaged: ['untracked gone.txt +1 -0'],
+      })
+    }))
+
+  test('are not read by a list of new files that git kept for another time', ({ git, read, root, write }) =>
+    Effect.gen(function* () {
+      git('config', 'core.untrackedCache', 'true')
+      git('config', 'status.showUntrackedFiles', 'all')
+      git('add', '.')
+      write('notes/old', '')
+      // Git doubts its list of a folder that changed in the same second as the index.
+      yield* Effect.sleep(1020 - (Date.now() % 1000))
+      write('notes/new', '')
+      rmSync(join(root, 'notes/new'))
+      git('status')
+      git('status')
+      renameSync(join(root, 'notes/old'), join(root, 'notes/new'))
+      yield* Effect.sleep(1100)
+      utimesSync(join(root, 'a.txt'), new Date(), new Date())
+      const wanted = { Unstaged: ['untracked notes/new +0 -0'] }
+      assert.deepStrictEqual(listed(yield* read()), wanted)
+      assert.deepStrictEqual(listed(yield* read()), wanted)
     }))
 
   test('wait for another git to be done with the index', ({ git, root, run, write }) =>

@@ -1,4 +1,4 @@
-import { lstat, readFile, stat } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect } from 'effect'
 import type { ItemId, ThreadId } from '../../shared/domain.ts'
@@ -12,10 +12,10 @@ import {
   type Distance,
   MAX_COUNTED,
 } from '../../shared/rpc/git.ts'
-import { gitDirOf } from '../worktrees/head.ts'
 import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
-import { type Checkpoint, findEarlier, findFirst, indexSince, indexWith, ownIndex } from './checkpoints.ts'
+import { type Checkpoint, findEarlier, findFirst, findIndex, indexSince, indexWith, ownIndex } from './checkpoints.ts'
 import { commitAt, git, setting, tryGit } from './git.ts'
+import { keepIndex, stampOf } from './keptIndex.ts'
 import { readStopped } from './stopped.ts'
 
 const SUBMODULE = '160000'
@@ -280,17 +280,6 @@ const isReplaced = Effect.fnUntraced(function* (root: string, { branch, upstream
   return past.stdout.split('\n').includes(tip.trim())
 })
 
-/** Another one whenever something is staged or unstaged: git puts a new file in the place of the index. */
-const indexStamp = (root: string) =>
-  Effect.promise(() =>
-    gitDirOf(root)
-      .then((dir) => stat(join(dir, 'index')))
-      .then(
-        ({ ino, mtimeMs }) => `${ino} ${mtimeMs}`,
-        () => null,
-      ),
-  )
-
 const readOnce = Effect.fnUntraced(function* (
   folder: string,
   base: string | null,
@@ -299,9 +288,11 @@ const readOnce = Effect.fnUntraced(function* (
   const at = yield* findRoot(folder)
   if (at === null) return { changes: { _tag: 'NoRepository' } satisfies Changes, settled: true }
   const { prefix, root } = at
-  const stamp = yield* indexStamp(root)
+  const index = yield* findIndex(root)
+  const began = Date.now()
+  const stamp = yield* Effect.promise(() => stampOf(index))
   // One for all of it, so that a file which is staged meanwhile isn't in both lists.
-  const env = yield* ownIndex(root)
+  const env = yield* ownIndex(root, index)
   const [status, compared] = yield* Effect.all([readStatus(root, env), findBase(root, base)], {
     concurrency: 'unbounded',
   })
@@ -361,6 +352,11 @@ const readOnce = Effect.fnUntraced(function* (
           { concurrency: 2 },
         )
   const [head = '', ...message] = said.split('\n')
+  const isSame = stamp === (yield* Effect.promise(() => stampOf(index)))
+  if (isSame && stamp !== null)
+    yield* Effect.uninterruptible(
+      Effect.promise(() => keepIndex(env.GIT_INDEX_FILE, index, stamp, began).catch(() => {})),
+    )
   return {
     changes: {
       ...{ _tag: 'Repository', branch, commit, message: message.join('\n').trim(), stopped, prefix },
@@ -371,7 +367,7 @@ const readOnce = Effect.fnUntraced(function* (
       groups: groups.filter(({ files }) => files.length > 0),
       turnKept: turn !== null,
     } satisfies Changes,
-    settled: (commit === null || head === commit) && stamp === (yield* indexStamp(root)),
+    settled: (commit === null || head === commit) && isSame,
   }
 }, Effect.scoped)
 

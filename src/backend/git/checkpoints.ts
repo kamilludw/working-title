@@ -1,11 +1,11 @@
-import { access, constants, cp, mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { access, constants, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect, Schema, Semaphore } from 'effect'
 import type { ItemId, PathChange, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { gitDirOf, sharedGitDir } from '../worktrees/head.ts'
 import { git, NO_HOOKS, tryGit } from './git.ts'
+import { copyIndex, makeIndexFolder, removeIndexFolder } from './keptIndex.ts'
 import { look, standingAt } from './standing.ts'
 import { turnOf } from './turns.ts'
 
@@ -52,19 +52,20 @@ const placeOf = Effect.fnUntraced(function* (cwd: string) {
 /** The top folder of that repo. */
 export const findRoot = (cwd: string) => Effect.map(placeOf(cwd), (place) => place?.root ?? null)
 
+/** Where the user's index is. */
+export const findIndex = (root: string) =>
+  Effect.map(git(['rev-parse', '--path-format=absolute', '--git-path', 'index'], { cwd: root }), (path) => path.trim())
+
 /** An index of our own, so that what the user has staged stays as it is. `theirs` is the user's, if known. */
 export const ownIndex = (root: string, theirs?: string) =>
   Effect.gen(function* () {
-    const dir = yield* Effect.acquireRelease(
-      Effect.promise(() => mkdtemp(join(tmpdir(), 'hearthside-index-'))),
-      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+    const dir = yield* Effect.acquireRelease(Effect.promise(makeIndexFolder), (dir) =>
+      Effect.promise(() => removeIndexFolder(dir)),
     )
     const index = join(dir, 'index')
-    const args = ['rev-parse', '--path-format=absolute', '--git-path', 'index']
-    const from = theirs ?? (yield* git(args, { cwd: root })).trim()
-    // A copy knows which files are unchanged, so that git needn't read them all. It has to look as old as it is: git
-    // only doubts files that changed in the same second as the index.
-    yield* Effect.promise(() => cp(from, index, { preserveTimestamps: true }).catch(() => {}))
+    const from = theirs ?? (yield* findIndex(root))
+    // A copy knows which files are unchanged, so that git needn't read them all.
+    yield* Effect.promise(() => copyIndex(from, index))
     return { GIT_INDEX_FILE: index, ...WHO }
   })
 
