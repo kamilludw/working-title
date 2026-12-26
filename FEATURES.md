@@ -176,7 +176,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | An agent that says something new | What the app can't read of a newer Claude or Codex is skipped, and the chat says once that something is missing | It never leaves a chat on Working for ever | Agents update themselves, often before the app does |
 | First run | One page with whether each agent is signed in, and the command to do so, Add project and New scratch chat | Know what is missing before the first chat | The app never sees a password |
 | Ticket links | One address per project, such as `https://example.atlassian.net/browse/{{TICKET}}`. Then ticket keys open their ticket, also in messages | From the work to its ticket in one click | Only https. The key comes from the chat's branch or title |
-| What I did | In ⌘K: your commits, pull requests and chats of a day, by project and ticket, and the tokens used. Copy gives Markdown | The stand-up and the time sheet | Read from git, the app's own data and `gh`; no agent, and nothing is sent |
+| What I did | In ⌘K: your commits, pull requests and chats of a day, by project and ticket, and the tokens used. Copy gives Markdown | The stand-up and the time sheet | Read from git, the app's own data and `gh`; no agent, and nothing is sent. A fork counts only for what was said in it |
 
 ## Files
 

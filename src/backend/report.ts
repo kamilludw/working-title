@@ -93,8 +93,14 @@ export const reportHandlers = Effect.gen(function* () {
 
   const talkedIn = Effect.fnUntraced(function* ({ from, to }: Span) {
     const { threads } = yield* workspace
+    // A fork has copies of what was said in the chat it was made from, which was there first.
     const rows = yield* sql<{ id: string }>`SELECT threadId AS id FROM items
-      WHERE at >= ${from} AND at < ${to} GROUP BY threadId ORDER BY min(at)`.pipe(Effect.orDie)
+      WHERE at >= ${from} AND at < ${to} AND NOT EXISTS (
+        SELECT 1 FROM items AS first JOIN threads AS older ON older.id = first.threadId
+        WHERE first.at = items.at AND first.id = items.id
+          AND older.rowid < (SELECT rowid FROM threads WHERE id = items.threadId)
+      )
+      GROUP BY threadId ORDER BY min(at)`.pipe(Effect.orDie)
     const talked = rows.flatMap(({ id }) => threads.find((thread) => thread.id === id) ?? [])
     return yield* Effect.forEach(
       talked,

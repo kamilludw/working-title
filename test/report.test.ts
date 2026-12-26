@@ -243,6 +243,38 @@ describe('what was done on a day', () => {
     }),
   )
 
+  it.live('has a copy of a chat only on days when something was said in it', () =>
+    Effect.gen(function* () {
+      const { layer } = yield* setup
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`INSERT INTO projects ${sql.insert({ id: 'shop', name: 'shop', path: '/shop' })}`
+        const say = (threadId: string, id: string, when: number) =>
+          sql`INSERT INTO items ${sql.insert({ threadId, id, json: '{}', at: when })}`
+        // The names say nothing of which came first.
+        for (const id of ['d', 'b', 'a'])
+          yield* sql`INSERT INTO threads ${sql.insert({ id, projectId: 'shop', title: id })}`
+        for (const id of ['d', 'b', 'a']) yield* say(id, 'first', at(9, 22))
+        // The last is a copy of the copy.
+        for (const id of ['b', 'a']) yield* say(id, 'second', at(8))
+        const api = yield* reportHandlers
+        const chats = (day: Date) =>
+          Effect.map(api.ReadWork(spanOf(day)), ({ projects }) =>
+            projects.flatMap(({ chats }) => chats.map(({ threadId }) => `${threadId}`)),
+          )
+        const before = new Date(2026, 11, 22)
+        assert.deepStrictEqual(yield* chats(before), ['d'])
+        assert.deepStrictEqual(yield* chats(DAY), ['b'])
+        yield* say('a', 'third', at(10))
+        assert.deepStrictEqual(yield* chats(DAY), ['b', 'a'])
+        // Without the first, its copy is all there is of that day.
+        yield* sql`DELETE FROM items WHERE threadId = 'd'`
+        yield* sql`DELETE FROM threads WHERE id = 'd'`
+        assert.deepStrictEqual(yield* chats(before), ['b'])
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
   it.live('has the pull requests, from questions that change nothing', () =>
     Effect.gen(function* () {
       const { gitHub, layer } = yield* setup
