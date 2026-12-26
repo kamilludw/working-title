@@ -1,5 +1,5 @@
 // Loaded before the app: nothing else gives a test the icon in the menu bar and the notifications.
-const { app, clipboard, globalShortcut, Notification, Tray } = require('electron')
+const { app, BrowserWindow, clipboard, globalShortcut, Notification, Tray } = require('electron')
 
 const { on } = Tray.prototype
 Tray.prototype.on = function (...args) {
@@ -50,6 +50,16 @@ if (!process.env.HEARTHSIDE_SHOW_TESTS) {
     docked = false
   }
   app.dock.isVisible = () => docked
+  // A real one would take the whole screen.
+  const full = new WeakSet()
+  BrowserWindow.prototype.isFullScreen = function () {
+    return full.has(this)
+  }
+  BrowserWindow.prototype.setFullScreen = function (on) {
+    if (on) full.add(this)
+    else full.delete(this)
+    setTimeout(() => this.isDestroyed() || this.emit(on ? 'enter-full-screen' : 'leave-full-screen'), 50)
+  }
   app.on('browser-window-created', (_, window) => {
     window.setOpacity(0)
     window.setIgnoreMouseEvents(true)

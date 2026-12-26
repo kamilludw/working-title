@@ -61,6 +61,8 @@ let window: BrowserWindow | null = null
 /** Kept here, or it would disappear from the menu bar. */
 let tray: Tray | null = null
 let backend: UtilityProcess | null = null
+/** Whether the window left full screen only to be hidden. */
+let wasFullScreen = false
 let quitting = false
 /** Only then may the app go: a second ⌘Q meanwhile would leave programs behind that the backend is ending. */
 let isBackendDown = false
@@ -182,7 +184,12 @@ const showWindow = () => {
     if (window.webContents.isCrashed()) window.webContents.reload()
     // Without this, macOS moves the focus from where it was to the first button.
     window.webContents.focus()
+    const goesBack = wasFullScreen && isHidden()
     window.show()
+    if (goesBack) {
+      wasFullScreen = false
+      window.setFullScreen(true)
+    }
   } else openWindow()
   void Promise.resolve(app.dock?.isVisible() ? undefined : app.dock?.show()).then(() => {
     // Closed again before the Dock icon was there: focusing would bring the window back.
@@ -381,7 +388,7 @@ const openWindow = () => {
     titleBarStyle: 'hiddenInset',
   })
   window = opened
-  windowState.track(opened)
+  windowState.track(opened, () => quitting || wasFullScreen)
   opened.on('focus', attention.withdrawStopped)
   opened.on('close', (event) => {
     if (quitting || process.platform !== 'darwin') return
@@ -389,6 +396,7 @@ const openWindow = () => {
     event.preventDefault()
     if (!opened.isFullScreen()) return hideWindow(opened)
     // Hiding a full screen window leaves a black screen behind.
+    wasFullScreen = true
     opened.once('leave-full-screen', () => hideWindow(opened))
     opened.setFullScreen(false)
   })

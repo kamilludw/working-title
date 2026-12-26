@@ -209,3 +209,38 @@ test('a second quit waits for the first one', async ({ hearthside }) => {
   await expect(hearthside.transcript()).toContainText('The app was quit while the agent was working.')
   await expect(hearthside.page.getByLabel('Message', { exact: true })).toHaveValue('half a thought')
 })
+
+test('full screen comes back with the window, and after a restart', async ({ hearthside }) => {
+  const run = (what: 'enter' | 'leave' | 'close') =>
+    hearthside.app.evaluate(({ BrowserWindow }, what) => {
+      const [window] = BrowserWindow.getAllWindows()
+      if (what === 'close') window?.close()
+      else window?.setFullScreen(what === 'enter')
+    }, what)
+  const state = () =>
+    hearthside.app.evaluate(({ BrowserWindow }) => {
+      const [window] = BrowserWindow.getAllWindows()
+      return { full: window?.isFullScreen(), visible: window?.isVisible() }
+    })
+  const file = join(hearthside.home, 'data/window.json')
+  const kept = () => existsSync(file) && JSON.parse(readFileSync(file, 'utf8')).fullScreen
+  await run('enter')
+  await expect.poll(kept).toBe(true)
+  // It leaves full screen only to be hidden.
+  await run('close')
+  await expect.poll(state).toEqual({ full: false, visible: false })
+  expect(kept()).toBe(true)
+  await hearthside.app.evaluate(({ app }) => void app.emit('activate'))
+  await expect.poll(state).toEqual({ full: true, visible: true })
+
+  await hearthside.restart()
+  await expect.poll(state).toEqual({ full: true, visible: true })
+  await run('leave')
+  await expect.poll(kept).toBe(false)
+  await run('close')
+  await expect.poll(state).toEqual({ full: false, visible: false })
+  await hearthside.app.evaluate(({ app }) => void app.emit('activate'))
+  await expect.poll(state).toEqual({ full: false, visible: true })
+  await hearthside.restart()
+  expect(await state()).toEqual({ full: false, visible: true })
+})

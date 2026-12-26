@@ -7,6 +7,8 @@ import { QUICK_ASK_KEYS, type QuickAskKeys } from '../shared/general.ts'
 interface State extends Appearance {
   readonly bounds: Rectangle | null
   readonly maximised: boolean
+  /** The other two are then those of the window that ⌃⌘F leads back to. */
+  readonly fullScreen: boolean
   readonly quickAsk: QuickAskKeys | null
   readonly stayAwake: boolean
 }
@@ -19,13 +21,14 @@ const parse = (text: string): State => {
   try {
     read = JSON.parse(text)
   } catch {}
-  const { bounds, maximised, quickAsk, stayAwake, theme, zoom } = isRecord(read) ? read : {}
+  const { bounds, fullScreen, maximised, quickAsk, stayAwake, theme, zoom } = isRecord(read) ? read : {}
   const { height, width, x, y } = isRecord(bounds) ? bounds : {}
   return {
     theme: THEMES.find((known) => known === theme) ?? 'system',
     zoom: isNumber(zoom) ? Math.min(3, Math.max(0.5, zoom)) : 1,
     bounds: isNumber(x) && isNumber(y) && isNumber(width) && isNumber(height) ? { x, y, width, height } : null,
     maximised: maximised === true,
+    fullScreen: fullScreen === true,
     quickAsk: QUICK_ASK_KEYS.find((known) => known === quickAsk) ?? null,
     stayAwake: stayAwake !== false,
   }
@@ -64,9 +67,10 @@ export const makeWindowState = () => {
     }),
     /** Until the page has drawn anything. */
     background: () => (nativeTheme.shouldUseDarkColors ? '#1b1b1d' : '#ffffff'),
-    /** Follows a window that has just been made. */
-    track: (window: BrowserWindow) => {
+    /** Follows a window that has just been made. `isClosing`: when it leaves full screen, the user didn't ask for that. */
+    track: (window: BrowserWindow, isClosing: () => boolean) => {
       if (state.maximised) window.maximize()
+      if (state.fullScreen) window.setFullScreen(true)
       window.webContents.on('did-finish-load', () => window.webContents.setZoomFactor(state.zoom))
       let timer: NodeJS.Timeout | undefined
       const later = () => {
@@ -78,6 +82,8 @@ export const makeWindowState = () => {
       }
       window.on('resize', later)
       window.on('move', later)
+      window.on('enter-full-screen', () => change({ fullScreen: true }))
+      window.on('leave-full-screen', () => isClosing() || change({ fullScreen: false }))
     },
     appearance: (): Appearance => ({ theme: state.theme, zoom: state.zoom }),
     setAppearance: (window: BrowserWindow, { theme, zoom }: Appearance) => {
