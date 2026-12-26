@@ -97,6 +97,46 @@ test('edit what both agents know: instructions, MCP servers, skills and memory',
   expect(existsSync(join(agents, 'memory', project, 'MEMORY.md'))).toBe(false)
 })
 
+test('a wrong note goes to the Trash, with its line in the index and what was typed in it', async ({ hearthside }) => {
+  const { app, home, page } = hearthside
+  await app.evaluate(({ shell }) => {
+    shell.trashItem = async (path) => process.getBuiltinModule('node:fs').rmSync(path)
+  })
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const memory = join(home, '.agents/memory')
+  const [folder = ''] = readdirSync(memory)
+  const file = (name: string) => join(memory, folder, name)
+  const [tea, wrong] = ['- [Tea](tea.md) — boil water\n', '- [Wrong](wrong.md) — nonsense\n']
+  writeFileSync(file('tea.md'), 'Boil water.')
+  writeFileSync(file('wrong.md'), 'Nonsense.')
+  writeFileSync(file('MEMORY.md'), `${wrong}${tea}`)
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await page.getByRole('button', { name: 'Index What agents see first' }).click()
+  await expect(page.getByLabel('MEMORY.md')).toHaveValue(`${wrong}${tea}`)
+  await page.getByRole('button', { name: /^wrong / }).click()
+  await page.getByLabel('wrong.md').fill('Typed')
+  const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('wrong.md')).length)
+  expect(await kept()).toBe(1)
+
+  // An agent wrote in it after it was listed.
+  writeFileSync(file('wrong.md'), '---\ndescription: Better\n---\n')
+  const bin = page.getByRole('button', { name: 'Delete wrong' })
+  await bin.click()
+  await expect(page.getByRole('alert')).toContainText('changed this meanwhile')
+  await expect(page.getByRole('button', { name: 'wrong Better' })).toBeVisible()
+  await expect(page.getByLabel('wrong.md')).toHaveValue('Typed')
+  // A second click so soon would count as a double one.
+  await bin.press('Enter')
+  await expect(bin).toBeHidden()
+  await expect(page.getByLabel('MEMORY.md')).toHaveValue(tea)
+  await expect(page.getByRole('button', { name: /^tea / })).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Delete Index' })).toBeHidden()
+  expect(existsSync(file('wrong.md'))).toBe(false)
+  expect(readFileSync(file('MEMORY.md'), 'utf8')).toBe(tea)
+  expect(await kept()).toBe(0)
+})
+
 test('copy the notes Claude took outside the app', async ({ hearthside }) => {
   const { home, page, project } = hearthside
   const claude = join(home, '.claude/projects', project.replace(/[^a-zA-Z0-9]/g, '-'), 'memory')

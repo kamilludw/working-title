@@ -7,6 +7,7 @@ import { Rejected } from '../../shared/rejected.ts'
 import type { MemoryNote, SharedDoc, SharedSkill } from '../../shared/rpc/context.ts'
 import { readSkill } from '../skillFile.ts'
 
+const INDEX = 'MEMORY.md'
 export const agentsDir = () => join(homedir(), '.agents')
 /** An empty one is like none: the app makes one itself when it starts. */
 const versionOf = (text: string) => (text === '' ? null : createHash('sha256').update(text).digest('hex'))
@@ -41,6 +42,13 @@ export const replaceFile = async (path: string, text: string | Uint8Array, newMo
 const plainName = (name: string): Effect.Effect<string, Rejected> =>
   /^[\w][\w.\- ]*$/.test(name) ? Effect.succeed(name) : new Rejected({ message: `“${name}” can’t be a file name.` })
 
+const noteName = (file: string) =>
+  Effect.filterOrFail(
+    plainName(file),
+    (name) => name.endsWith('.md'),
+    () => new Rejected({ message: 'Notes end in .md.' }),
+  )
+
 /** `memoryOf` gives the folder with the memory of a project. */
 const pathOf = <R>(
   doc: SharedDoc,
@@ -52,15 +60,13 @@ const pathOf = <R>(
     case 'Skill':
       return Effect.map(plainName(doc.name), (name) => join(agentsDir(), 'skills', name, 'SKILL.md'))
     case 'Memory':
-      return plainName(doc.file).pipe(
-        Effect.filterOrFail(
-          (file) => file.endsWith('.md'),
-          () => new Rejected({ message: 'Notes end in .md.' }),
-        ),
-        Effect.flatMap((file) => Effect.map(memoryOf, (dir) => join(dir, file))),
-      )
+      return Effect.flatMap(noteName(doc.file), (file) => Effect.map(memoryOf, (dir) => join(dir, file)))
   }
 }
+
+const changedMeanwhile = new Rejected({
+  message: 'An agent or another app changed this meanwhile. Reload it first.',
+})
 
 /** Held while changing something in `~/.agents`. */
 export const saving = Semaphore.makeUnsafe(1)
@@ -81,10 +87,48 @@ export const saveDoc = <R>(
 ) =>
   Effect.gen(function* () {
     const path = yield* pathOf(doc, memoryOf)
-    if ((yield* readDoc(doc, memoryOf)).version !== version)
-      return yield* new Rejected({ message: 'An agent or another app changed this meanwhile. Reload it first.' })
+    if ((yield* readDoc(doc, memoryOf)).version !== version) return yield* changedMeanwhile
     yield* attempt('save it', () => replaceFile(path, text))
     return { text, version: versionOf(text) }
+  }).pipe(saving.withPermit)
+
+/** The index without the list lines that lead to this note and nowhere else. All others keep every byte. */
+const withoutNote = (index: string, file: string) =>
+  (index.match(/[^\n]*\n|[^\n]+$/g) ?? [])
+    .filter((line) => {
+      const links = [...line.matchAll(/\]\((?:\.\/)?([^)]*)\)/g)].map(([, to]) => to)
+      const isOnlyThis = links.length > 0 && links.every((to) => to === file || to === encodeURI(file))
+      return !(isOnlyThis && /^\s*[-*+]\s/.test(line))
+    })
+    .join('')
+
+/** Moves a note to the Trash, unless it changed since `changedAt`, and takes its line out of the index. */
+export const deleteNote = <R>(
+  file: string,
+  changedAt: number,
+  memoryOf: Effect.Effect<string, Rejected, R>,
+  trash: (path: string) => Effect.Effect<void, Rejected>,
+) =>
+  Effect.gen(function* () {
+    const dir = yield* memoryOf
+    const path = join(dir, yield* noteName(file))
+    // macOS finds the index by either name.
+    if (file.toLowerCase() === INDEX.toLowerCase())
+      return yield* new Rejected({ message: 'The index can’t be deleted.' })
+    const now = yield* attempt('read it', () => stat(path).catch(missing))
+    if (now?.mtimeMs !== changedAt) return yield* changedMeanwhile
+    yield* trash(path)
+    const index = join(dir, INDEX)
+    yield* attempt('change the index', async () => {
+      const before = await readFile(index, 'utf8').catch(missing)
+      const after = before && withoutNote(before, file)
+      if (after !== null && after !== before) await replaceFile(index, after)
+    }).pipe(
+      Effect.mapError(
+        ({ message }) =>
+          new Rejected({ message: `${file} is in the Trash, but its line in ${INDEX} is still there. ${message}` }),
+      ),
+    )
   }).pipe(saving.withPermit)
 
 /** One line of a note's frontmatter. */
@@ -96,7 +140,7 @@ const field = (text: string, name: string) =>
 /** The notes of a project, the newest first. */
 export const listMemory = (dir: string) =>
   attempt('read the memory', async (): Promise<ReadonlyArray<MemoryNote>> => {
-    const files = (await readdir(dir)).filter((file) => file.endsWith('.md') && file !== 'MEMORY.md')
+    const files = (await readdir(dir)).filter((file) => file.endsWith('.md') && file !== INDEX)
     const notes = await Promise.all(
       files.map(async (file) => {
         const path = join(dir, file)

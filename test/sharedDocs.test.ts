@@ -21,7 +21,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { bringNotes, claudeMemoryDir, missingClaudeNotes, moveMemory } from '../src/backend/context/claudeMemory.ts'
 import { addMcpServer, listMcpServers, removeMcpServer, words } from '../src/backend/context/mcpServers.ts'
-import { listMemory, listSharedSkills, readDoc, saveDoc } from '../src/backend/context/sharedDocs.ts'
+import { deleteNote, listMemory, listSharedSkills, readDoc, saveDoc } from '../src/backend/context/sharedDocs.ts'
 import { findMemory, load, memoryKey } from '../src/backend/SharedContext.ts'
 import { ProjectId } from '../src/shared/domain.ts'
 import { Rejected } from '../src/shared/rejected.ts'
@@ -115,6 +115,69 @@ describe('shared docs', () => {
       for (const file of ['../.agents/mcp.json', '../x.md', '.hidden.md', 'notes.txt'])
         yield* Effect.flip(readDoc({ _tag: 'Memory', projectId, file }, memory))
       yield* Effect.flip(readDoc({ _tag: 'Skill', name: '..' }, none))
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('delete a note with its line in the index, and nothing that changed meanwhile', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* home
+      const memory = Effect.succeed(join(dir, 'memory'))
+      const trash = (path: string) => Effect.sync(() => renameSync(path, join(dir, 'trash', basename(path))))
+      const remove = (file: string, how: Parameters<typeof deleteNote>[3] = trash) =>
+        deleteNote(file, statSync(join(dir, 'memory', file)).mtimeMs, memory, how)
+      const left = () => readdirSync(join(dir, 'memory')).sort()
+      mkdirSync(join(dir, 'trash'))
+      for (const file of ['tea.md', 'black tea.md', 'jam.md', 'last.md']) write(`memory/${file}`, file)
+      yield* remove('last.md')
+      assert.deepStrictEqual(left(), ['black tea.md', 'jam.md', 'tea.md'])
+      assert.strictEqual(read('trash/last.md'), 'last.md')
+
+      const kept = [
+        '# Index\r\n\r\nSee [Tea](tea.md) first.\n',
+        '- [Tea](tea.md) — goes with [Jam](jam.md)  \n',
+        '- [Green tea](green-tea.md) — hook\n',
+        '- [Broken](%.md)\n',
+      ]
+      const [head = '', ...rest] = kept
+      const index = (...lines: ReadonlyArray<string>) => write('memory/MEMORY.md', lines.join(''))
+      index(head, '- [Tea](tea.md) — hook\r\n', ...rest, '  * [Tea](./tea.md)\n- [Black](black%20tea.md)')
+      const before = read('memory/MEMORY.md')
+      write('jar.md', 'not a note')
+
+      const old = yield* Effect.flip(deleteNote('tea.md', 1, memory, trash))
+      assert.match(old.message, /changed this meanwhile/)
+      for (const [file, path] of [
+        ['MEMORY.md', 'memory/MEMORY.md'],
+        ['memory.md', 'memory/MEMORY.md'],
+        ['../jar.md', 'jar.md'],
+        ['gone.md', 'jar.md'],
+      ] as const)
+        yield* Effect.flip(deleteNote(file, statSync(join(dir, path)).mtimeMs, memory, trash))
+      assert.strictEqual(read('jar.md'), 'not a note')
+      const failed = yield* Effect.flip(remove('tea.md', () => Effect.fail(new Rejected({ message: 'No Trash' }))))
+      assert.strictEqual(failed.message, 'No Trash')
+      assert.deepStrictEqual(left(), ['MEMORY.md', 'black tea.md', 'jam.md', 'tea.md'])
+      assert.strictEqual(read('memory/MEMORY.md'), before)
+
+      yield* remove('tea.md')
+      assert.strictEqual(read('memory/MEMORY.md'), `${kept.join('')}- [Black](black%20tea.md)`)
+      yield* remove('black tea.md')
+      assert.strictEqual(read('memory/MEMORY.md'), kept.join(''))
+      assert.deepStrictEqual(left(), ['MEMORY.md', 'jam.md'])
+
+      // The index can't be written: the note is gone all the same.
+      index('- [Jam](jam.md)\n')
+      const stuck = yield* Effect.flip(
+        remove('jam.md', (path) =>
+          Effect.andThen(
+            trash(path),
+            Effect.sync(() => chmodSync(join(dir, 'memory'), 0o500)),
+          ),
+        ),
+      )
+      chmodSync(join(dir, 'memory'), 0o700)
+      assert.match(stuck.message, /^jam\.md is in the Trash, but its line in MEMORY\.md is still there\./)
+      assert.deepStrictEqual(left(), ['MEMORY.md'])
     }).pipe(Effect.scoped),
   )
 

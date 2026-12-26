@@ -1,12 +1,12 @@
-import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
-import { type FormEvent, type ReactNode, useState } from 'react'
+import { type FormEvent, type ReactNode, useContext, useState } from 'react'
 import type { ProjectId } from '../shared/domain.ts'
-import type { SharedDoc, SharedSkill } from '../shared/rpc/context.ts'
+import type { MemoryNote, SharedDoc, SharedSkill } from '../shared/rpc/context.ts'
 import { About } from './About.tsx'
-import { claudeNotesAtom, mcpServersAtom, memoryAtom, sharedSkillsAtom } from './backend.ts'
+import { claudeNotesAtom, docAtom, mcpServersAtom, memoryAtom, sharedSkillsAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
-import { DocEditor } from './DocEditor.tsx'
+import { DocEditor, editedAtom } from './DocEditor.tsx'
 import { useEditing, useFormDraft } from './formDraft.ts'
 import { Icon, IconButton } from './Icon.tsx'
 
@@ -19,24 +19,29 @@ const Foldable = (props: {
   readonly detail?: string
   readonly warning?: string | null
   readonly at?: string
+  /** Beside the line. */
+  readonly action?: ReactNode
   readonly children: () => ReactNode
 }) => {
   const [open, setOpen] = useState(false)
   return (
     <li>
-      <button
-        type="button"
-        aria-expanded={open}
-        className="flex w-full items-center gap-2 rounded py-1 text-left hover:text-text"
-        onClick={() => setOpen(!open)}
-      >
-        <Icon name="chevron" className={`text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
-        <span className="shrink-0">{props.title}</span>
-        <span className={`min-w-0 flex-1 truncate ${props.warning ? 'text-warn' : 'text-muted'}`}>
-          {props.warning ?? props.detail}
-        </span>
-        <span className="shrink-0 text-muted">{props.at}</span>
-      </button>
+      <div className="flex items-center">
+        <button
+          type="button"
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded py-1 text-left hover:text-text"
+          onClick={() => setOpen(!open)}
+        >
+          <Icon name="chevron" className={`text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
+          <span className="shrink-0">{props.title}</span>
+          <span className={`min-w-0 flex-1 truncate ${props.warning ? 'text-warn' : 'text-muted'}`}>
+            {props.warning ?? props.detail}
+          </span>
+          <span className="shrink-0 text-muted">{props.at}</span>
+        </button>
+        {props.action}
+      </div>
       {open && <div className="py-1 pl-5.5">{props.children()}</div>}
     </li>
   )
@@ -77,11 +82,18 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
   const atom = memoryAtom(projectId)
   const notes = useAtomValue(atom)
   const refresh = useAtomRefresh(atom)
+  const registry = useContext(RegistryContext)
+  const call = useCall()
   if (AsyncResult.isFailure(notes)) return <p className="text-bad">{messageOf(notes.cause)}</p>
   if (!AsyncResult.isSuccess(notes)) return 'Loading…'
-  const edit = (file: string) => (
-    <DocEditor doc={same({ _tag: 'Memory', projectId, file })} label={file} onSaved={refresh} />
-  )
+  const docOf = (file: string) => same({ _tag: 'Memory', projectId, file })
+  const edit = (file: string) => <DocEditor doc={docOf(file)} label={file} onSaved={refresh} />
+  const remove = async ({ changedAt, file }: MemoryNote) => {
+    const isGone = await call((client) => client('DeleteMemory', { projectId, file, changedAt }))
+    if (isGone) registry.set(editedAtom(docOf(file)), null)
+    for (const changed of [file, 'MEMORY.md']) registry.refresh(docAtom(docOf(changed)))
+    refresh()
+  }
   const more = <ClaudeNotes projectId={projectId} onBrought={refresh} />
   if (notes.value.length === 0)
     return (
@@ -92,10 +104,16 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
     )
   return (
     <>
-      <ul>
-        {notes.value.map(({ changedAt, description, file, name }) => (
-          <Foldable key={file} title={name} detail={description} at={day.format(changedAt)}>
-            {() => edit(file)}
+      <ul data-keep>
+        {notes.value.map((note) => (
+          <Foldable
+            key={note.file}
+            title={note.name}
+            detail={note.description}
+            at={day.format(note.changedAt)}
+            action={<IconButton icon="trash" label={`Delete ${note.name}`} onClick={() => remove(note)} />}
+          >
+            {() => edit(note.file)}
           </Foldable>
         ))}
         <Foldable title="Index" detail="What agents see first">

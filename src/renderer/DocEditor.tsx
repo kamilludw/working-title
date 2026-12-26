@@ -10,7 +10,7 @@ import { saved } from './saved.ts'
 const BUTTON = 'rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-50'
 
 /** What isn't saved yet, kept while the user looks elsewhere. Null while it is as it was read. */
-const editedAtom = Atom.family((doc: SharedDoc) =>
+export const editedAtom = Atom.family((doc: SharedDoc) =>
   saved<{ readonly text: string; readonly version: string | null } | null>(`doc-${JSON.stringify(doc)}`, null),
 )
 

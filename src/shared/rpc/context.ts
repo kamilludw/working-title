@@ -48,6 +48,11 @@ export const ContextRpc = RpcGroup.make(
   /** `version` is what `ReadDoc` or the last save returned. */
   Rpc.make('SaveDoc', { payload: { doc: SharedDoc, ...DocText.fields }, success: DocText, error: Rejected }),
   Rpc.make('ListMemory', { payload: { projectId: ProjectId }, success: Schema.Array(MemoryNote), error: Rejected }),
+  /** To the Trash, with its line in the index. `changedAt` is what `ListMemory` told. */
+  Rpc.make('DeleteMemory', {
+    payload: { projectId: ProjectId, file: Schema.String, changedAt: Schema.Number },
+    error: Rejected,
+  }),
   /** How many notes Claude has of its own about this project that aren't in the shared memory. */
   Rpc.make('CountClaudeNotes', { payload: { projectId: ProjectId }, success: Schema.Number, error: Rejected }),
   /** Copies them. */
