@@ -133,7 +133,7 @@ const Title = ({ thread: { title, unread, worktree } }: { readonly thread: Threa
   const head = useAtomValue(headAtom(worktree?.path ?? null))
   const branch = branchIn(head)
   return (
-    <span className="relative min-w-0 flex-1" title={branch ?? undefined}>
+    <span className="relative min-w-0 flex-1" title={branch === null ? title : `${title}\n${branch}`}>
       <span data-text={title} className={`steady block truncate ${weight}`}>
         {title}
       </span>

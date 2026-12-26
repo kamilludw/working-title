@@ -105,6 +105,13 @@ test('make a worktree for a chat, and send the message when it is ready', async 
   const folder = sibling(hearthside, 'shop-adplat1234')
   for (const name of ['.env', 'ready', 'README.md']) expect(existsSync(join(folder, name)), name).toBe(true)
   await expect(where(hearthside)).toHaveText('feature.ADPLAT-1234.fix-x')
+  // Pointing at a chat tells its whole name, and its branch.
+  const names = hearthside.sidebar().locator('span[title]')
+  await expect(names).toHaveCount(2)
+  expect((await names.evaluateAll((all) => all.map((it) => it.getAttribute('title')))).toSorted()).toEqual([
+    'New chat',
+    'buy milk\nfeature.ADPLAT-1234.fix-x',
+  ])
   // Beside the title where there is room, and nowhere else.
   const isBeside = () =>
     hearthside
