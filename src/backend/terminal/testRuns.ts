@@ -3,6 +3,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { TestName, TestRun } from '../../shared/rpc/terminal.ts'
+import { Exec } from '../Exec.ts'
 import { toRead } from '../files/paths.ts'
 import type { Env } from '../LoginEnv.ts'
 
@@ -237,6 +238,22 @@ const goLine = async (root: string, { path, tests }: TestRun): Promise<Line> => 
     cwd,
   }
 }
+
+/** Adds the build tags of the user's own Go settings to those of a file, which would replace them. */
+export const withOwnTags = Effect.fnUntraced(function* (line: Line, env: Env) {
+  const at = line.args.findIndex((arg) => arg.startsWith('-tags='))
+  if (line.file !== 'go' || at === -1) return line
+  const { run } = yield* Exec
+  const flags = yield* run('go', ['env', 'GOFLAGS'], { cwd: line.cwd, env }).pipe(
+    Effect.map(({ stdout }) => stdout),
+    // Then the test itself says what is wrong.
+    Effect.orElseSucceed(() => ''),
+  )
+  // In quotes they may have spaces between them. The last one counts.
+  const own = [...flags.matchAll(/(?<!\S)(['"]?)--?tags=(.*?)\1(?!\S)/g)].at(-1)?.[2] ?? ''
+  const tags = `${line.args[at]?.slice('-tags='.length)},${own}`.split(/[\s,]+/).filter((tag) => tag !== '')
+  return { ...line, args: line.args.with(at, `-tags=${[...new Set(tags)].join(',')}`) }
+})
 
 /** What to start for some tests of a file: the runner that the file's own package has. */
 export const testLine = (root: string, run: TestRun) =>

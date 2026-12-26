@@ -23,7 +23,7 @@ import { seemsStrange } from '../worktrees/repo.ts'
 import { makeOutputLog, type Reader } from './outputLog.ts'
 import { endTerminal, folderOfProcess, isInForeground, listJobs } from './processes.ts'
 import { commandLine, hasCommand, isInstalled, packageCommands, rootCommands } from './projectCommands.ts'
-import { sawPass, testLine } from './testRuns.ts'
+import { sawPass, testLine, withOwnTags } from './testRuns.ts'
 
 /** How much of each terminal's output is kept, in characters. */
 const REMEMBERED = 2 * 1024 * 1024
@@ -330,7 +330,7 @@ export const terminalHandlers = Effect.gen(function* () {
       // Tests are asked for again because the code is new. Two runs at once could want the same port or files.
       const old = isRunning ? open.get(earlier.id) : undefined
       if (old) yield* endTerminal(old.process.pid)
-      const terminal = yield* start({ place, command }, line, size, env)
+      const terminal = yield* start({ place, command }, yield* withOwnTags(line, env), size, env)
       yield* SubscriptionRef.update(list, (all) =>
         // In the tab of the earlier run, if that is still there.
         all.some(({ id }) => id === earlier?.id)

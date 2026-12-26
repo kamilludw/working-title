@@ -626,6 +626,34 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
     }),
   )
 
+  live('run a Go test with its own build tags and those of the user', () =>
+    Effect.gen(function* () {
+      const { api, list, root, watch } = yield* setup({
+        'go.mod': '',
+        'a_test.go': '//go:build integration\n\npackage a\n',
+        'bin/go': '#!/bin/sh\n[ "$*" = "env GOFLAGS" ] && exec cat flags\necho "go $3 $4 in $PWD"\n',
+      })
+      for (const [flags, tags] of [
+        ['', 'integration'],
+        ['-mod=mod', 'integration'],
+        ['-tags=integration,sqlite -v', 'integration,sqlite'],
+        ['-tags=old --tags=sqlite', 'integration,sqlite'],
+        ["-v '-tags=sqlite json'", 'integration,sqlite,json'],
+      ] as const) {
+        writeFileSync(join(root, 'flags'), `${flags}\n`)
+        const id = yield* api.OpenTerminal({
+          place: PLACE,
+          command: { kind: 'test', path: 'a_test.go', tests: { _tag: 'All', names: [['TestA']] } },
+          ...SIZE,
+        })
+        yield* until(() => list().find((one) => one.id === id && one.state._tag !== 'Running'))
+        const { seen } = yield* watch(id)
+        yield* until(() => seen.text.includes(` in ${root}`))
+        assert.include(seen.text, `go -tags=${tags} -run=`, flags)
+      }
+    }),
+  )
+
   live('start tests that still run again, once the old ones are gone', () =>
     Effect.gen(function* () {
       const { api, list, open, root } = yield* setup({
