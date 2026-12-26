@@ -87,3 +87,35 @@ test('a deleted chat from the archive goes back there', async ({ hearthside }) =
   await expect(archive).toBeVisible()
   await expect(sidebar).not.toContainText('Deleted')
 })
+
+test('a name typed in the sidebar is saved however you leave it', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const sidebar = hearthside.sidebar()
+  const field = sidebar.getByLabel('New name')
+  const button = (name: string) => sidebar.getByRole('button', { name, exact: true })
+  const type = async (old: string, name: string) => {
+    await button(`Rename ${old}`).click()
+    await field.fill(name)
+  }
+  const hideAndShow = async () => {
+    await page.keyboard.press('Meta+b')
+    await expect(sidebar).toBeHidden()
+    await page.keyboard.press('Meta+b')
+  }
+  await type('hello', 'Prices')
+  await hideAndShow()
+  await expect(button('Rename Prices')).toBeVisible()
+  await type('Prices', 'Costs')
+  await page.keyboard.press('Meta+,')
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(button('Rename Costs')).toBeVisible()
+  await type('shop', 'Store')
+  await hideAndShow()
+  await expect(button('Rename Store')).toBeVisible()
+  await type('Costs', 'Not this')
+  await page.keyboard.press('Escape')
+  await hideAndShow()
+  await expect(button('Rename Costs')).toBeVisible()
+})

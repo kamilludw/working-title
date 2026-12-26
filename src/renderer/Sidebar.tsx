@@ -207,7 +207,7 @@ const ThreadRow = (props: {
         {renaming && (
           <div className="absolute inset-0 flex items-center gap-2 pl-2">
             <ProviderIcon provider={thread.provider} />
-            <RenameInput name={thread.title} focusAfter={select} onDone={onDone} />
+            <RenameInput name={thread.title} focusAfter={select} savesOnLeaving onDone={onDone} />
           </div>
         )}
       </div>
@@ -273,7 +273,7 @@ const ProjectHeader = (props: {
         </button>
         {renaming && (
           <div className="absolute inset-0 flex">
-            <RenameInput name={project.name} focusAfter={select} onDone={onDone} />
+            <RenameInput name={project.name} focusAfter={select} savesOnLeaving onDone={onDone} />
           </div>
         )}
       </h2>
