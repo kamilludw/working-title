@@ -197,6 +197,27 @@ test('unsaved text survives other chats, panels and a restart, and closing asks'
   expect(read(hearthside, 'README.md')).toBe('Draft # Shop\n')
 })
 
+test('what was typed right before the page loads again is there, until it is saved', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('notes.txt', 'one\n')
+  await openWide(hearthside)
+  await item(hearthside, 'notes.txt').click()
+  await expect(editor(hearthside)).toBeFocused()
+  // At once, or it is kept already by the time.
+  await page.keyboard.type('my ')
+  await page.reload()
+  await expect(tab(hearthside, 'notes.txt, not saved')).toBeVisible()
+  await expect(editor(hearthside)).toHaveText('my one')
+
+  await editor(hearthside).press('Meta+s')
+  await expect(tab(hearthside, 'notes.txt, not saved')).toBeHidden()
+  expect(read(hearthside, 'notes.txt')).toBe('my one\n')
+  hearthside.write('notes.txt', 'theirs\n')
+  await page.reload()
+  await expect(editor(hearthside)).toHaveText('theirs')
+  await expect(tab(hearthside, 'notes.txt, not saved')).toBeHidden()
+})
+
 test('what is typed while a closing file is saved keeps it open', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.write('notes.txt', 'one\n')

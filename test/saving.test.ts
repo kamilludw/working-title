@@ -5,7 +5,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { assert, expect, it, vi } from 'vitest'
 import { bufferOf, isUnsaved } from '../src/renderer/files/buffer.ts'
-import { bufferAtom, folderAtom } from '../src/renderer/files/state.ts'
+import { bufferAtom, folderAtom, tabsAtom } from '../src/renderer/files/state.ts'
+import { NO_TABS, show } from '../src/renderer/files/tabs.ts'
 import { type Buffers, useBuffers } from '../src/renderer/files/useBuffers.ts'
 import { type Place, ProjectId } from '../src/shared/domain.ts'
 import { type FileNow, FileVersion, NO_STYLE, type SaveResult } from '../src/shared/rpc/files.ts'
@@ -19,26 +20,41 @@ vi.mock('../src/renderer/call.ts', async (original) => ({
 
 const PLACE: Place = { projectId: ProjectId.make('p'), threadId: null }
 
-/** An open file `a.ts` whose saves are answered by hand. */
+const version = (number: number) => FileVersion.make(String(number))
+
+let opened = 0
+/** Two open files, `lib/a.ts` and `lib/b.ts`, whose saves are answered by hand. */
 const open = () => {
+  // The write numbers of a file outlive its window.
+  const folder = `/saving${++opened}`
   const sent: Array<{ readonly text: string; readonly answer: (result: SaveResult) => void }> = []
   backend.client = (_: string, { text }: { text: string }) =>
     Effect.promise(() => new Promise((answer) => sent.push({ text, answer })))
-  const registry = AtomRegistry.make({ initialValues: [[folderAtom(PLACE), '/saving']] })
+  const registry = AtomRegistry.make({ initialValues: [[folderAtom(PLACE), folder]] })
   registry.mount(folderAtom(PLACE))
-  const atom = bufferAtom('/saving/a.ts')
+  const atom = bufferAtom(`${folder}/lib/a.ts`)
   registry.mount(atom)
-  registry.set(atom, bufferOf('a.ts', { text: '', version: FileVersion.make('0'), style: NO_STYLE }))
-  let buffers: Buffers | null = null
+  for (const name of ['a.ts', 'b.ts'])
+    registry.set(
+      bufferAtom(`${folder}/lib/${name}`),
+      bufferOf(name, { text: '', version: version(0), style: NO_STYLE }),
+    )
+  registry.set(tabsAtom(folder), show(show(NO_TABS, 'lib/a.ts'), 'lib/b.ts'))
+  const got: Array<Buffers> = []
   const Hook = () => {
-    buffers = useBuffers(PLACE)
+    got.push(useBuffers(PLACE))
     return null
   }
   renderToStaticMarkup(createElement(RegistryContext, { value: registry }, createElement(Hook)))
+  const buffers = got[0] ?? expect.unreachable()
   const buffer = () => registry.get(atom) ?? expect.unreachable()
   return {
     sent,
-    save: () => (buffers ?? expect.unreachable()).save('a.ts'),
+    save: () => buffers.save('lib/a.ts'),
+    read: (now: FileNow) => buffers.read('lib/a.ts', now),
+    removed: buffers.removed,
+    tabs: () => registry.get(tabsAtom(folder)).open,
+    text: () => buffer().doc.toString(),
     type: (insert: string) =>
       registry.set(atom, buffer().update({ changes: { from: buffer().doc.length, insert } }).state),
     isSaved: () => !isUnsaved(buffer()),
@@ -46,7 +62,12 @@ const open = () => {
 }
 const savedAs = (writeNumber: number): SaveResult => ({
   _tag: 'Saved',
-  version: FileVersion.make(String(writeNumber)),
+  version: version(writeNumber),
+  writeNumber,
+})
+
+const onDisk = (text: string, number: number, writeNumber: number): FileNow => ({
+  content: { _tag: 'Text', text, version: version(number), style: NO_STYLE },
   writeNumber,
 })
 
@@ -71,8 +92,28 @@ it('⌘S during a save that is refused does not write over what is there now', a
   const { save, sent, type } = open()
   type('one')
   const [first, second] = [save(), save()]
-  const content = { _tag: 'Text', text: 'theirs', version: FileVersion.make('9'), style: NO_STYLE } as const
-  const now: FileNow = { content, writeNumber: 1 }
-  sent[0]?.answer({ _tag: 'Changed', now })
+  sent[0]?.answer({ _tag: 'Changed', now: onDisk('theirs', 9, 1) })
   assert.deepStrictEqual([await first, await second, sent.length], [false, false, 1])
+})
+
+it('what is read during a save waits for its answer, and counts only if it is newer', async () => {
+  for (const [seen, after] of [
+    [onDisk('one\ntheirs', 2, 1), 'one\ntheirs'],
+    [onDisk('', 0, 0), 'one'],
+  ] as const) {
+    const { isSaved, read, save, sent, text, type } = open()
+    type('one')
+    const saving = save()
+    read(seen)
+    assert.strictEqual(text(), 'one')
+    sent[0]?.answer(savedAs(1))
+    assert.deepStrictEqual([await saving, text(), isSaved()], [true, after, true])
+  }
+})
+
+it('a removed folder closes its files, but not one with unsaved text', () => {
+  const { removed, tabs, text, type } = open()
+  type('mine')
+  removed('lib')
+  assert.deepStrictEqual([tabs(), text()], [['lib/a.ts'], 'mine'])
 })
