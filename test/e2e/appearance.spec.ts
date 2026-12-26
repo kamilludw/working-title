@@ -124,3 +124,31 @@ test('no page of the settings is wider than a narrow window with large text', as
     expect(over, section).toBe(0)
   }
 })
+
+test('the names in Usage can be read in any window', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Usage', exact: true }).click()
+  for (const [width, zoom] of [
+    [640, 1],
+    [680, 1.1],
+    [756, 1.25],
+    [820, 1.25],
+    [1100, 1],
+  ] as const) {
+    await app.evaluate(
+      ({ BrowserWindow }, [width, zoom]) => {
+        BrowserWindow.getAllWindows()[0]?.setSize(width, 760)
+        BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(zoom)
+      },
+      [width, zoom] as const,
+    )
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(Math.round(width / zoom))
+    for (const name of ['Claude', 'shop']) {
+      const cut = await page.getByRole('rowheader', { name }).evaluate((cell) => cell.scrollWidth - cell.clientWidth)
+      expect.soft(cut, `${name} at ${width}, ${zoom}`).toBeLessThanOrEqual(0)
+    }
+  }
+})
