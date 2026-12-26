@@ -33,6 +33,7 @@ import {
 import {
   continuesAt,
   GO_ON,
+  isOver,
   limitNear,
   limitReached,
   mayGoOnAlone,
@@ -321,6 +322,11 @@ describe('limits', () => {
     assert.isNull(limitNear([limit(90), limit(95, { model: 'Fable' }), limit(99, { resetsAt: 5 })], 'Opus 5.6', 10))
     const model = limit(95, { model: 'Opus' })
     assert.strictEqual(limitNear([limit(93, { resetsAt: 20 }), model], 'Opus 5.6', 10), model)
+  })
+  it('are over from the moment of their reset on, if that is known', () => {
+    const at = (now: number) => isOver(limit(80, { resetsAt: HOUR }), now)
+    assert.deepEqual([at(HOUR - 1), at(HOUR), at(HOUR + 1)], [false, true, true])
+    assert.isFalse(isOver(limit(80), HOUR))
   })
   it('matter until there is a newer message', () => {
     const busy = item({ _tag: 'Notice', text: 'x', obstacle: { _tag: 'Busy' } }, 'failed')

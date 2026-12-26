@@ -2,10 +2,11 @@ import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useRef } from 'react'
 import { type Account, accountLabel, type Thread, type UsageLimit } from '../shared/domain.ts'
-import { limitNear } from '../shared/limits.ts'
+import { isOver, limitNear } from '../shared/limits.ts'
 import { limitName, momentOf } from '../shared/obstacleText.ts'
 import { catalogsAtom, usageAtom } from './backend.ts'
 import { Meter } from './Meter.tsx'
+import { nowAtom } from './now.ts'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { resolve } from './settings.ts'
 
@@ -54,11 +55,12 @@ const UsageRow = (props: {
 }) => {
   const { account, label } = props
   const { usage } = useUsage(account)
+  const now = useAtomValue(nowAtom)
 
-  const limits = usage ?? []
   // A model's own limit only matters to who uses that model.
+  if (!usage?.some(({ model }) => model === null)) return null
+  const limits = usage.filter((limit) => !isOver(limit, now))
   const [first] = limits.filter(({ model }) => model === null).toSorted((a, b) => b.percent - a.percent)
-  if (!first) return null
   return (
     <li>
       <button
@@ -70,8 +72,8 @@ const UsageRow = (props: {
       >
         <ProviderIcon provider={account.provider} />
         {props.hasTwo && <span className="w-16 truncate text-left">{account.name}</span>}
-        <Meter label={first.period} percent={first.percent} className="w-0 min-w-0 flex-1" />
-        <span className="w-8 text-right tabular-nums">{Math.round(first.percent)}%</span>
+        <Meter label={first?.period ?? ''} percent={first?.percent ?? null} className="w-0 min-w-0 flex-1" />
+        <span className="w-8 text-right tabular-nums">{first ? `${Math.round(first.percent)}%` : '–'}</span>
       </button>
     </li>
   )
@@ -100,12 +102,13 @@ export const UsageList = (props: {
 export const NearLimit = ({ thread }: { readonly thread: Thread }) => {
   const usage = useAtomValue(usageAtom(thread.account))
   const catalog = useAtomValue(catalogsAtom(thread.projectId)).get(thread.account)
+  const now = useAtomValue(nowAtom)
   if (!AsyncResult.isSuccess(usage)) return null
   const model =
     catalog && AsyncResult.isSuccess(catalog)
       ? resolve(catalog.value, thread.settings, thread.provider).model
       : undefined
-  const near = limitNear(usage.value, model?.name ?? null, Date.now())
+  const near = limitNear(usage.value, model?.name ?? null, now)
   if (!near) return null
   const left = Math.max(0, Math.round(100 - near.percent))
   return (
@@ -119,6 +122,7 @@ export const NearLimit = ({ thread }: { readonly thread: Thread }) => {
 export const UsageDetails = ({ account }: { readonly account: Account }) => {
   const { result, usage } = useUsage(account)
   const refresh = useAtomRefresh(usageAtom(account.id))
+  const now = useAtomValue(nowAtom)
   const failed = AsyncResult.isFailure(result) && !result.waiting
   // A failure may be from before the sign-in.
   // Only once, or a failure that stays would ask for ever.
@@ -128,18 +132,21 @@ export const UsageDetails = ({ account }: { readonly account: Account }) => {
   if (!usage) return failed ? <p className="text-muted">Usage is not available right now.</p> : null
   return (
     <ul aria-label={`Usage of ${account.name}`} className="space-y-1 text-muted">
-      {usage.map((limit) => (
-        <li key={`${limit.period} ${limit.model}`} className="flex flex-wrap items-center gap-x-4">
-          <span className="flex min-w-0 grow basis-56 items-center gap-4">
-            <span className="w-28 truncate">{limitName(limit)}</span>
-            <Meter label={describe(limit)} percent={limit.percent} className="min-w-10 flex-1" />
-            <span className="w-10 shrink-0 text-right tabular-nums">{Math.round(limit.percent)}%</span>
-          </span>
-          <span className="ml-auto w-44 whitespace-nowrap text-right">
-            {limit.resetsAt !== null && `resets ${momentOf(limit.resetsAt)}`}
-          </span>
-        </li>
-      ))}
+      {usage.map((limit) => {
+        const over = isOver(limit, now)
+        return (
+          <li key={`${limit.period} ${limit.model}`} className="flex flex-wrap items-center gap-x-4">
+            <span className="flex min-w-0 grow basis-56 items-center gap-4">
+              <span className="w-28 truncate">{limitName(limit)}</span>
+              <Meter label={describe(limit)} percent={over ? null : limit.percent} className="min-w-10 flex-1" />
+              <span className="w-10 shrink-0 text-right tabular-nums">{!over && `${Math.round(limit.percent)}%`}</span>
+            </span>
+            <span className="ml-auto w-44 whitespace-nowrap text-right">
+              {limit.resetsAt !== null && `${over ? 'reset' : 'resets'} ${momentOf(limit.resetsAt)}`}
+            </span>
+          </li>
+        )
+      })}
     </ul>
   )
 }

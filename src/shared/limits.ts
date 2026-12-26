@@ -15,6 +15,9 @@ import { isCleared, toHandOver } from './transcript.ts'
 /** The agent's clock may be a little behind, and too early would only fail again. */
 export const continuesAt = (resetsAt: number) => resetsAt + 60_000
 
+/** Whether a limit was reset since it was read, so that nobody knows how much of it is used now. */
+export const isOver = ({ resetsAt }: Pick<UsageLimit, 'resetsAt'>, now: number) => resetsAt !== null && resetsAt <= now
+
 /** Of the account's limits, the one that keeps it from working. */
 export const limitReached = (limits: ReadonlyArray<UsageLimit>, now: number): UsageLimit | null => {
   const reached = limits.filter(
@@ -33,8 +36,7 @@ export const limitNear = (
   now: number,
 ): UsageLimit | null => {
   const near = limits.filter(
-    ({ model, percent, resetsAt }) =>
-      percent > 90 && (resetsAt === null || resetsAt > now) && (model === null || modelName?.includes(model)),
+    (limit) => limit.percent > 90 && !isOver(limit, now) && (limit.model === null || modelName?.includes(limit.model)),
   )
   return near.toSorted((a, b) => b.percent - a.percent)[0] ?? null
 }

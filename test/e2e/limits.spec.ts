@@ -107,6 +107,27 @@ test('offer another agent again once its limit is over', async ({ hearthside }) 
   await expect(card(page).getByRole('button')).toHaveText([/^Continue at/, 'Continue with Claude'])
 })
 
+test('no limit looks used once it was reset', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.clock.install()
+  await page.reload()
+  const usage = page.getByRole('list', { name: 'Usage' }).getByRole('button', { name: 'Usage of Claude' })
+  await expect(usage).toHaveText('80%')
+  await expect(usage.getByRole('meter')).toHaveAccessibleName('5 hours')
+  await page.clock.fastForward('02:00:00')
+  await expect(usage).toHaveText('27%')
+  await expect(usage.getByRole('meter')).toHaveAccessibleName('Week')
+  await expect(usage).not.toHaveAttribute('title', /5 hours/)
+  await usage.click()
+  const limits = page.getByRole('list', { name: 'Usage of Personal' }).getByRole('listitem')
+  await expect(limits).toHaveText([/^5 hoursreset /, /^Week27%resets /, /^Week · Fable95%$/])
+  await expect(limits.first().getByRole('meter')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Back' }).click()
+  await page.clock.fastForward(100 * 3_600_000)
+  await expect(usage).toHaveText('–')
+  await expect(usage.getByRole('meter')).toHaveCount(0)
+})
+
 test('continue with the other account of the same agent, once it is signed in', async ({ hearthside }) => {
   const { page } = hearthside
   const sections = page.getByRole('navigation', { name: 'Settings' })
