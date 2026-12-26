@@ -469,6 +469,10 @@ describe('missingRules', () => {
       ['npx vercel promote x', 'npx vercel promote'],
       ['npx cdk bootstrap', 'npx cdk bootstrap'],
       ['git fetch --stdin origin', 'git fetch'],
+      ['git fetch origin --stdin', 'git fetch'],
+      ['gofmt --cpuprofile=x a.go', 'gofmt'],
+      ['swiftlint --output x', 'swiftlint'],
+      ['yarn test --cwd web', 'yarn test'],
       ['xcodebuild -exportArchive -exportOptionsPlist a.plist', 'xcodebuild'],
     ] as const)
       expect(missing(line, rule), line).toBeNull()

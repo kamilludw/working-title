@@ -140,6 +140,17 @@ describe('updating a branch', () => {
       assert.strictEqual(text('.env'), 'newer\n')
     }))
 
+  test('by rebase is refused when only an older commit of its own has a file that git ignores', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, refusal, text, theirs, write } = repo
+      theirs({ 'other.txt': 'theirs\n' })
+      commit('By mistake', { '.env': 'old\n' })
+      const tip = commit('Taken out', { '.env': null, '.gitignore': '.env\n' })
+      write('.env', 'newer\n')
+      assert.match(yield* refusal({ _tag: 'Update', base: 'origin/main', how: 'rebase' }), /overwrite \.env/)
+      assert.deepStrictEqual([text('.env'), git('rev-parse', 'feature')], ['newer\n', tip])
+    }))
+
   it.effect('are all listed when git finds them while the files are being read', () =>
     Effect.gen(function* () {
       const { commit, git, read, root, tryTo, write } = yield* setup

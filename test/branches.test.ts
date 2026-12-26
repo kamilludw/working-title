@@ -708,4 +708,27 @@ describe('commits', () => {
       const wrong = yield* refusal(run({ _tag: 'Squash', oldest: pushed, tip: last, message }))
       assert.match(wrong, /can’t be joined/)
     }))
+
+  test('are not joined over one that somebody makes meanwhile', ({ commit, folder, git, root, run, tip }) =>
+    Effect.gen(function* () {
+      const oldest = commit('Two', { 'a.txt': 'two\n' })
+      const last = commit('Three', { 'b.txt': 'three\n' })
+      // Git waits for this one between reading the branch and moving it.
+      const signer = join(folder, 'sign')
+      writeFileSync(
+        signer,
+        `#!/bin/sh
+cat > /dev/null
+unset $(git rev-parse --local-env-vars)
+git -C '${root}' -c commit.gpgSign=false commit -q --allow-empty -m Theirs
+echo '[GNUPG:] SIG_CREATED ' >&2
+echo signature
+`,
+      )
+      chmodSync(signer, 0o755)
+      git('config', 'gpg.program', signer)
+      git('config', 'commit.gpgSign', 'true')
+      yield* refusal(run({ _tag: 'Squash', oldest, tip: last, message: 'Both' }))
+      assert.deepStrictEqual([git('log', '-1', '--format=%s %P'), tip() === last], [`Theirs ${last}`, false])
+    }))
 })
