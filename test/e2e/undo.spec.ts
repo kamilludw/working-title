@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, withHeldGit } from './harness.ts'
 
@@ -78,4 +78,32 @@ test('says that files are being put back, not that the agent starts', async ({ h
   rmSync(slow)
   await expect.poll(() => existsSync(file)).toBe(false)
   await expect(hearthside.transcript()).not.toContainText('Putting files back…')
+})
+
+test('undo says what stays, as there is no copy of it', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('hello')
+  const undo = page.getByRole('button', { name: 'Put the files back to how they were here' })
+  await expect(undo).toBeEnabled()
+  const question = page.getByRole('region', { name: 'Put files back' })
+  await undo.click()
+  await expect(question).toContainText('The files are still as they were then.')
+  await question.getByRole('button', { name: 'Close' }).click()
+
+  const film = join(hearthside.project, 'film.mov')
+  writeFileSync(film, '')
+  truncateSync(film, 11 * 1024 * 1024)
+  await undo.click()
+  await expect(question).toContainText('Undo changes nothing:film.movstays')
+  await expect(question).toContainText('What stays can’t be copied')
+  await expect(question.getByRole('button')).toHaveText(['Close'])
+  await question.getByRole('button', { name: 'Close' }).click()
+
+  const file = join(hearthside.project, 'a.txt')
+  writeFileSync(file, 'new')
+  await undo.click()
+  await expect(question.getByRole('listitem')).toHaveText(['a.txtgoes', 'film.movstays'])
+  await question.getByRole('button', { name: 'Put back 1 file' }).click()
+  await expect.poll(() => existsSync(file)).toBe(false)
+  expect(existsSync(film)).toBe(true)
 })

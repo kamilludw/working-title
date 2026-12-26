@@ -79,8 +79,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   })
 
   const hasChanged = Effect.fnUntraced(function* ({ since, threadId }: Work) {
-    const changes = yield* Effect.option(threads.previewRestore(threadId, since))
-    if (Option.isSome(changes)) return changes.value.length > 0
+    const preview = yield* Effect.option(threads.previewRestore(threadId, since))
+    if (Option.isSome(preview)) return preview.value.changes.length > 0
     const { projectId } = yield* threads.findThread(threadId)
     const cwd = yield* threads.folderOf({ projectId, threadId })
     // Of another folder, say, when the agent went to a worktree. Outside git, a check after every command is too much.

@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 import { Atom } from 'effect/reactivity'
 import { useState } from 'react'
 import { type ItemId, type Message, type PathChange, SCRATCH, type ThreadId } from '../shared/domain.ts'
+import type { RestorePreview } from '../shared/rpc/undo.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
 import { useHasDraft } from './formDraft.ts'
@@ -32,20 +33,20 @@ export const MessageActions = (props: {
   const project = useAtomValue(openedProjectAtom)
   const keepAs = `template/from/${threadId}/${itemId}`
   const [saving, setSaving] = useState(useHasDraft(keepAs))
-  const [changes, setChanges] = useState<ReadonlyArray<PathChange> | null>(null)
+  const [found, setFound] = useState<RestorePreview | null>(null)
   const [restoring, setRestoring] = useAtom(restoringAtom(threadId))
   const at = { threadId, itemId }
   const [looking, setLooking] = useState(false)
   const preview = async () => {
     setLooking(true)
     await call((client) =>
-      client('PreviewRestore', at).pipe(Effect.tap((found) => Effect.sync(() => setChanges(found)))),
+      client('PreviewRestore', at).pipe(Effect.tap((preview) => Effect.sync(() => setFound(preview)))),
     )
     setLooking(false)
   }
   const restore = async () => {
     setRestoring(true)
-    if (await call((client) => client('RestoreFiles', at))) setChanges(null)
+    if (await call((client) => client('RestoreFiles', at))) setFound(null)
     setRestoring(false)
   }
   const fork = () =>
@@ -95,35 +96,50 @@ export const MessageActions = (props: {
           onClose={() => setSaving(false)}
         />
       )}
-      {changes && (
+      {found && (
         <section aria-label="Put files back" className="w-full space-y-2 rounded-lg border border-line p-3">
-          {changes.length === 0 ? (
+          {found.changes.length + found.stays.length === 0 ? (
             <p>The files are still as they were then.</p>
           ) : (
             <>
-              <p>Undoes everything since then, also what you or others changed:</p>
+              <p>
+                {found.changes.length === 0
+                  ? 'Undo changes nothing:'
+                  : 'Undoes everything since then, also what you or others changed:'}
+              </p>
               <ul className="max-h-60 overflow-y-auto font-mono text-xs">
-                {changes.map(({ kind, path }) => (
+                {found.changes.map(({ kind, path }) => (
                   <li key={path} className="flex justify-between gap-4">
                     <span className="truncate">{path}</span>
                     <span className="shrink-0 text-muted">{VERBS[kind]}</span>
                   </li>
                 ))}
+                {found.stays.map((path) => (
+                  <li key={path} className="flex justify-between gap-4">
+                    <span className="truncate">{path}</span>
+                    <span className="shrink-0 text-muted">stays</span>
+                  </li>
+                ))}
               </ul>
+              {found.stays.length > 0 && (
+                <p className="text-muted">
+                  What stays can’t be copied: it is too large, not readable, or a repo of its own.
+                </p>
+              )}
             </>
           )}
           <div className="flex gap-2">
-            {changes.length > 0 && (
+            {found.changes.length > 0 && (
               <button
                 type="button"
                 disabled={working || restoring}
                 className="rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-50"
                 onClick={() => void restore()}
               >
-                Put back {changes.length === 1 ? '1 file' : `${changes.length} files`}
+                Put back {found.changes.length === 1 ? '1 file' : `${found.changes.length} files`}
               </button>
             )}
-            <button type="button" className="px-1 text-muted hover:text-text" onClick={() => setChanges(null)}>
+            <button type="button" className="px-1 text-muted hover:text-text" onClick={() => setFound(null)}>
               Close
             </button>
           </div>

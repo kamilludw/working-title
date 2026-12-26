@@ -52,6 +52,10 @@ const restore = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, mess
   return told
 })
 
+/** What a restore would change, without what it leaves as it is. */
+const changesBack = (...at: Parameters<typeof previewRestore>) =>
+  Effect.map(previewRestore(...at), ({ changes }) => changes)
+
 const repo = Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
     Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'checkpoints-')))),
@@ -94,7 +98,7 @@ describe('checkpoints', () => {
       git('commit', '-qam', 'Agent')
       const [status, head] = [git('status', '--porcelain'), git('rev-parse', 'HEAD')]
 
-      const preview = yield* previewRestore(dir, thread, first)
+      const preview = yield* changesBack(dir, thread, first)
       assert.deepStrictEqual(
         preview.map(({ kind, path }) => `${kind} ${path}`),
         ['add gone.txt', 'update kept.txt', 'delete new/file.txt', 'delete src/deep', 'add src/deep/a.txt'],
@@ -237,7 +241,7 @@ describe('checkpoints', () => {
       yield* saveCheckpoint(dir, thread, first)
       grow('notes.db', 9)
       for (let index = 0; index < 13; index++) grow(`out/${index}`, 8)
-      const preview = yield* previewRestore(dir, thread, first)
+      const preview = yield* changesBack(dir, thread, first)
       assert.deepInclude(preview, { path: 'notes.db', kind: 'update' })
       // The largest of the others stay, as there is no copy of them.
       assert.lengthOf(preview, 13)
@@ -267,7 +271,7 @@ describe('checkpoints', () => {
       write('kept.txt', 'two\n')
       write('new.txt', 'new\n')
       yield* Effect.gen(function* () {
-        assert.deepStrictEqual(yield* previewRestore(dir, thread, first), [
+        assert.deepStrictEqual(yield* changesBack(dir, thread, first), [
           { path: 'kept.txt', kind: 'update' },
           { path: 'new.txt', kind: 'delete' },
         ])
@@ -329,7 +333,7 @@ describe('checkpoints', () => {
       renameSync(join(dir, 'Case.txt'), join(dir, 'case.txt'))
       write('kept.txt', 'two\n')
 
-      const preview = yield* previewRestore(dir, thread, first)
+      const preview = yield* changesBack(dir, thread, first)
       assert.sameMembers(
         preview.filter(({ path }) => !/case/i.test(path)).map(({ kind, path }) => `${kind} ${path}`),
         ['update .env', 'update kept.txt', 'delete out/new'],
@@ -356,7 +360,7 @@ describe('checkpoints', () => {
       write('logs/new.txt', 'agent')
       write('new.log', 'agent')
 
-      const preview = yield* previewRestore(dir, thread, first)
+      const preview = yield* changesBack(dir, thread, first)
       assert.deepStrictEqual(
         preview.map(({ kind, path }) => `${kind} ${path}`),
         ['update .gitignore', 'delete logs/new.txt', 'delete new.log'],
@@ -371,7 +375,43 @@ describe('checkpoints', () => {
       const ref = git('for-each-ref', '--format=%(refname)', 'refs/hearthside/t1').split('\n')[0] ?? ''
       const about = JSON.stringify({ root: dir, leftOut: [] })
       git('update-ref', ref, git('commit-tree', `${ref}^{tree}`, '-m', about).trim())
-      assert.isNotEmpty(yield* previewRestore(dir, thread, first))
+      assert.isNotEmpty(yield* changesBack(dir, thread, first))
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('say which new files stay, as there is no copy of them', () =>
+    Effect.gen(function* () {
+      const { dir, git, write } = yield* repo
+      const grow = (path: string) => {
+        write(path, '')
+        truncateSync(join(dir, path), 11 * 1024 * 1024)
+      }
+      write('.gitignore', 'ignored/\n')
+      write('grown.csv', 'small')
+      grow('before.mov')
+      grow('Dir/before.mov')
+      grow('ignored/before.mov')
+      git('init', '-q', 'repo before')
+      yield* saveCheckpoint(dir, thread, first)
+      assert.deepStrictEqual(yield* previewRestore(dir, thread, first), { changes: [], stays: [] })
+
+      grow('film.mov')
+      assert.deepStrictEqual(yield* previewRestore(dir, thread, first), { changes: [], stays: ['film.mov'] })
+      grow('grown.csv')
+      git('init', '-q', 'repo since')
+      renameSync(join(dir, 'Dir'), join(dir, 'dir'))
+      write('.gitignore', '')
+      write('kept.txt', 'two\n')
+      const { changes, stays } = yield* previewRestore(dir, thread, first)
+      assert.deepStrictEqual(
+        changes.map(({ path }) => path),
+        ['.gitignore', 'kept.txt'],
+      )
+      assert.sameMembers([...stays], ['film.mov', 'grown.csv', 'repo since/'])
+      yield* restore(dir, thread, first, undo)
+      for (const path of stays) assert.isTrue(existsSync(join(dir, path)))
+      // They were there when that was kept.
+      assert.deepStrictEqual((yield* previewRestore(dir, thread, undo)).stays, [])
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
@@ -454,7 +494,7 @@ describe('checkpoints', () => {
       rmSync(join(dir, 'data'))
       write('data/dump.csv', big)
       write('kept.txt', 'two\n')
-      assert.deepStrictEqual(yield* previewRestore(dir, thread, first), [{ path: 'kept.txt', kind: 'update' }])
+      assert.deepStrictEqual(yield* changesBack(dir, thread, first), [{ path: 'kept.txt', kind: 'update' }])
       yield* restore(dir, thread, first, undo)
       assert.strictEqual(read('kept.txt'), 'one\n')
       assert.strictEqual(read('dump.csv')?.length, big.length)
@@ -476,7 +516,7 @@ describe('checkpoints', () => {
         git('init', '-q', name)
       }
       git('-C', 'nested', 'commit', '-q', '--allow-empty', '-m', 'x')
-      assert.deepStrictEqual(yield* previewRestore(dir, thread, first), [{ path: 'kept.txt', kind: 'update' }])
+      assert.deepStrictEqual(yield* changesBack(dir, thread, first), [{ path: 'kept.txt', kind: 'update' }])
       yield* restore(dir, thread, first, undo)
       for (const name of repos) assert.strictEqual(read(`${name}/a.txt`), 'theirs')
       assert.strictEqual(read('kept.txt'), 'one\n')

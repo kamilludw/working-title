@@ -48,7 +48,6 @@ import {
   NEW_THREAD,
   type Obstacle,
   ownerOf,
-  type PathChange,
   type Permission,
   type Place,
   PROVIDER_NAMES,
@@ -74,6 +73,7 @@ import { SET_BY_AGENT } from '../shared/followUp.ts'
 import { continuesAt, GO_ON, isAhead, limitReached, obstacleIn, stateAtStart, unsentIn } from '../shared/limits.ts'
 import { askingIn, seenIn } from '../shared/openQuestions.ts'
 import { Rejected } from '../shared/rejected.ts'
+import type { RestorePreview } from '../shared/rpc/undo.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 import { Accounts } from './Accounts.ts'
@@ -397,7 +397,7 @@ export class Threads extends Context.Service<
     readonly renameThread: (id: ThreadId, title: string) => Effect.Effect<void, Rejected>
     readonly deleteThread: (id: ThreadId) => Effect.Effect<void, Rejected>
     /** What going back to before a message would do to the files. */
-    readonly previewRestore: (id: ThreadId, message: ItemId) => Effect.Effect<ReadonlyArray<PathChange>, Rejected>
+    readonly previewRestore: (id: ThreadId, message: ItemId) => Effect.Effect<RestorePreview, Rejected>
     readonly restoreFiles: (id: ThreadId, message: ItemId) => Effect.Effect<void, Rejected>
     /** A new thread with what came before a message. */
     readonly forkThread: (id: ThreadId, message: ItemId) => Effect.Effect<Thread, Rejected>

@@ -3136,7 +3136,9 @@ describe('going back', () => {
         yield* turn('two', () => writeFileSync(file, 'two'))
         const message = (yield* snapshot(threads, id)).items.findLast(({ content }) => content._tag === 'UserMessage')
         if (!message) return assert.fail('no message')
-        assert.deepStrictEqual(yield* threads.previewRestore(id, message.id), [{ path: 'a.txt', kind: 'update' }])
+        assert.deepStrictEqual((yield* threads.previewRestore(id, message.id)).changes, [
+          { path: 'a.txt', kind: 'update' },
+        ])
         yield* threads.restoreFiles(id, message.id)
         assert.strictEqual(readFileSync(file, 'utf8'), 'one')
         const restored = (yield* snapshot(threads, id)).items.at(-1)
@@ -3174,7 +3176,9 @@ describe('going back', () => {
         assert.notInclude(texts, 'two')
         const [early] = (yield* snapshot(threads, fork.id)).items
         if (!early) return assert.fail('no message')
-        assert.deepStrictEqual(yield* threads.previewRestore(fork.id, early.id), [{ path: 'a.txt', kind: 'delete' }])
+        assert.deepStrictEqual((yield* threads.previewRestore(fork.id, early.id)).changes, [
+          { path: 'a.txt', kind: 'delete' },
+        ])
         yield* threads.sendTurn(fork.id, 'instead')
         yield* stateIs(threads, fork.id, 'Running')
         assert.match(calls.at(-1) ?? '', /^turn <files>\nThe files are as they are now.*instead$/s)

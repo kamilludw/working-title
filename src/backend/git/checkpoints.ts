@@ -180,7 +180,7 @@ const commitAll = Effect.fnUntraced(function* (
 })
 const snapshot = (place: Place, since: string | null = null) =>
   commitAll(place, { since }).pipe(
-    Effect.map(({ commit, over }) => ({ commit, over })),
+    Effect.map(({ commit, leftOut, over }) => ({ commit, leftOut, over })),
     Effect.scoped,
   )
 
@@ -368,15 +368,22 @@ const isTaken = async (root: string, path: string, known: ReadonlySet<number>) =
   return false
 }
 
+/** Tells whether a path was there at a checkpoint without being kept. */
+const wasThereIn = ({ ignored, leftOut }: Checkpoint) => {
+  // Where a disk doesn't tell `d` from `D`, git may have another name for the same folder by now.
+  const there = [...leftOut, ...ignored].map((path) => path.toLowerCase())
+  return (path: string) => isAmong(path.toLowerCase(), there)
+}
+
 /**
  * What to do to get from the snapshot `now` to `commit`. Files that one of them left out stay as they are: nobody
  * could bring them back. So do those that git ignored then, or a change of .gitignore would delete them.
  */
-const planRestore = Effect.fnUntraced(function* ({ commit, ignored, leftOut, root }: Checkpoint, now: string) {
-  // Where a disk doesn't tell `d` from `D`, git may have another name for the same folder by now.
-  const wasThere = [...leftOut, ...ignored].map((path) => path.toLowerCase())
+const planRestore = Effect.fnUntraced(function* (then: Checkpoint, now: string) {
+  const { commit, root } = then
+  const wasThere = wasThereIn(then)
   const changes = (yield* changesBetween(root, now, commit)).filter(
-    ({ kind, path }) => kind !== 'delete' || !isAmong(path.toLowerCase(), wasThere),
+    ({ kind, path }) => kind !== 'delete' || !wasThere(path),
   )
   return yield* Effect.promise(async () => {
     const going = changes.filter(({ kind }) => kind === 'delete')
@@ -392,13 +399,18 @@ const planRestore = Effect.fnUntraced(function* ({ commit, ignored, leftOut, roo
 const snapshotFor = Effect.fnUntraced(function* ({ commit, root }: Checkpoint) {
   const place = yield* placeOf(root)
   if (place === null) return yield* new Rejected({ message: 'This folder is not in a git repository.' })
-  return (yield* snapshot(place, commit)).commit
+  return yield* snapshot(place, commit)
 })
 
-/** What going back to before a message would do to the files. */
+/**
+ * What going back to before a message would do to the files. `stays`: what is new since and stays, as there is no copy of
+ * it.
+ */
 export const previewRestore = Effect.fn('previewRestore')(function* (cwd: string, thread: ThreadId, message: ItemId) {
   const then = yield* find(cwd, thread, message)
-  return yield* planRestore(then, yield* snapshotFor(then))
+  const { commit, leftOut } = yield* snapshotFor(then)
+  const wasThere = wasThereIn(then)
+  return { changes: yield* planRestore(then, commit), stays: leftOut.filter((path) => !wasThere(path)) }
 })
 
 /**
@@ -416,7 +428,7 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
   const then = yield* find(cwd, thread, message)
   const { commit, root } = then
   return yield* Effect.gen(function* () {
-    const now = yield* snapshotFor(then)
+    const { commit: now } = yield* snapshotFor(then)
     yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
     const changes = yield* planRestore(then, now)
     const env = yield* ownIndex(root)
