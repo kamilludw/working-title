@@ -520,6 +520,7 @@ export const PullRequestView = (props: {
   const repository =
     pullRequest.isHere && AsyncResult.isSuccess(changes) && changes.value._tag === 'Repository' ? changes.value : null
   const missing = repository && notInIt(repository)
+  const branch = repository?.branch ?? null
 
   const act = async (action: PullRequestAction) => {
     setBusy(true)
@@ -646,13 +647,13 @@ export const PullRequestView = (props: {
         {isOpen && (method || canUpdate) && missing && (
           <p className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted">
             {missing}
-            {!!repository?.unpushed && !repository.stopped && (
+            {branch !== null && !!repository?.unpushed && !repository.stopped && (
               <button
                 type="button"
                 className={BUTTON}
                 disabled={isGitBusy}
                 onClick={() => {
-                  void run({ _tag: 'Push' })
+                  void run({ _tag: 'Push', branch })
                   // It shows what the hooks say.
                   setPanel('changes')
                 }}

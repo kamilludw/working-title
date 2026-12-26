@@ -758,10 +758,25 @@ describe('git actions', () => {
       git('remote', 'add', 'origin', join(folder, 'server.git'))
       git('checkout', '-qb', 'v2')
       git('tag', 'v2')
-      yield* run({ _tag: 'Push' })
+      yield* run({ _tag: 'Push', branch: 'v2' })
       git('commit', '-q', '--allow-empty', '-m', 'More')
-      yield* run({ _tag: 'Push' })
+      yield* run({ _tag: 'Push', branch: 'v2' })
       assert.strictEqual(git('rev-parse', 'refs/remotes/origin/v2'), git('rev-parse', 'HEAD'))
+    }))
+
+  test('push no other branch than the one that was shown', ({ folder, git, refusal, run }) =>
+    Effect.gen(function* () {
+      const server = join(folder, 'server.git')
+      execFileSync('git', ['init', '-q', '--bare', server])
+      git('remote', 'add', 'origin', server)
+      git('checkout', '-qb', 'secret')
+      assert.strictEqual(yield* refusal({ _tag: 'Push', branch: 'main' }), 'main is no longer checked out here.')
+      assert.strictEqual(git('ls-remote', 'origin'), '')
+      yield* run({ _tag: 'Push', branch: 'secret' })
+      // It has an upstream now, so git would know by itself where to push.
+      git('commit', '-q', '--allow-empty', '-m', 'More')
+      assert.strictEqual(yield* refusal({ _tag: 'Push', branch: 'main' }), 'main is no longer checked out here.')
+      assert.strictEqual(git('rev-list', '--count', 'origin/secret..secret'), '1')
     }))
 
   test('read messages without what git says about signatures', ({ git, read, root }) =>
@@ -1021,12 +1036,12 @@ describe('git actions', () => {
 
   test('push a branch to its own name, pull and fetch', ({ folder, git, read, refusal, root, run, write }) =>
     Effect.gen(function* () {
-      assert.include(yield* refusal({ _tag: 'Push' }), 'no remote')
+      assert.include(yield* refusal({ _tag: 'Push', branch: 'main' }), 'no remote')
       assert.isNull((yield* read()).unpushed)
       const [server, colleague] = [join(folder, 'server.git'), join(folder, 'colleague')]
       execFileSync('git', ['init', '-q', '--bare', '-b', 'main', server])
       git('remote', 'add', 'origin', server)
-      yield* run({ _tag: 'Push' })
+      yield* run({ _tag: 'Push', branch: 'main' })
       assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/main', ahead: 0, behind: 0, replaced: false })
       // Follows `origin/main`, as every branch that is made from it.
       git('checkout', '-qb', 'feature', 'origin/main')
@@ -1037,7 +1052,7 @@ describe('git actions', () => {
       git('push', '-q', 'origin', `${aside}:main`)
       assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/main', ahead: 1, behind: 1, replaced: false })
       assert.strictEqual((yield* read()).unpushed, 1)
-      yield* run({ _tag: 'Push' })
+      yield* run({ _tag: 'Push', branch: 'feature' })
       assert.strictEqual((yield* read()).unpushed, 0)
       assert.strictEqual((yield* read()).upstream?.from, 'origin/feature')
       assert.strictEqual(git('rev-parse', 'origin/main').trim(), aside)
@@ -1073,7 +1088,7 @@ describe('git actions', () => {
       git('config', 'push.default', 'upstream')
       assert.isNull((yield* read()).unpushed)
       git('config', '--unset', 'push.default')
-      yield* run({ _tag: 'Push' })
+      yield* run({ _tag: 'Push', branch: 'stacked' })
       assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/stacked', ahead: 0, behind: 0, replaced: false })
       assert.strictEqual(git('rev-parse', 'origin/feature').trim(), aside)
       git('checkout', '-q', 'feature')
@@ -1085,15 +1100,15 @@ describe('git actions', () => {
       assert.strictEqual((yield* read()).unpushed, 0)
       git('commit', '-q', '--amend', '--allow-empty', '-m', 'Mine')
       assert.isNull((yield* read()).unpushed)
-      assert.include(yield* refusal({ _tag: 'Push' }), 'rejected')
+      assert.include(yield* refusal({ _tag: 'Push', branch: 'feature' }), 'rejected')
       assert.include(yield* refusal({ _tag: 'Pull' }), 'fast-forward')
       git('checkout', '-qb', 'pr-12-theirs', '--no-track')
       git('config', 'branch.pr-12-theirs.remote', 'origin')
       git('config', 'branch.pr-12-theirs.merge', 'refs/pull/12/head')
       assert.isNull((yield* read()).unpushed)
-      assert.include(yield* refusal({ _tag: 'Push' }), 'from a fork')
+      assert.include(yield* refusal({ _tag: 'Push', branch: 'pr-12-theirs' }), 'from a fork')
       git('checkout', '-q', '--detach')
-      assert.include(yield* refusal({ _tag: 'Push' }), 'Check out a branch')
+      assert.include(yield* refusal({ _tag: 'Push', branch: 'stacked' }), 'Check out a branch')
       write('a.txt', '')
     }))
 })

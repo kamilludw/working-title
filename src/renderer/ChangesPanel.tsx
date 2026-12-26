@@ -984,9 +984,11 @@ const NotPushed = ({ place, repository }: { readonly place: Place; readonly repo
       className="flex flex-wrap items-center justify-center gap-2 p-5 text-xs text-muted"
     >
       <span className="mr-1">{count(unpushed ?? 0, 'commit')} not pushed</span>
-      <button type="button" disabled={busy} className={look} onClick={() => run({ _tag: 'Push' })}>
-        Push
-      </button>
+      {branch !== null && (
+        <button type="button" disabled={busy} className={look} onClick={() => run({ _tag: 'Push', branch })}>
+          Push
+        </button>
+      )}
       {!isMain && (
         <button type="button" className={look} onClick={() => setPanel('pullRequest')}>
           Pull request…
@@ -1274,13 +1276,13 @@ const RepositoryView = ({
     {
       title: 'Push',
       icon: 'arrowUp',
-      disabled: busy || branch === null || commit === null || upstream?.ahead === 0,
-      action: { _tag: 'Push' },
+      disabled: busy || commit === null || upstream?.ahead === 0,
+      action: branch === null ? null : ({ _tag: 'Push', branch } as const),
     },
   ] as const
   useAppCommands(
     sync.flatMap(({ action, disabled, title }) =>
-      disabled ? [] : [{ id: `git-${title}` as const, run: () => run(action) }],
+      disabled || !action ? [] : [{ id: `git-${title}` as const, run: () => run(action) }],
     ),
   )
   return (
@@ -1298,8 +1300,8 @@ const RepositoryView = ({
               icon={icon}
               label={title}
               title={title}
-              disabled={disabled}
-              onClick={() => run(action)}
+              disabled={disabled || !action}
+              onClick={() => action && run(action)}
             />
           ))}
         </div>

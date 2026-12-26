@@ -166,7 +166,8 @@ export const SlowGitAction = Schema.Union([
   Schema.TaggedStruct('Unstash', { commit: Commit, drop: Schema.Boolean }),
   /** Loses it. */
   Schema.TaggedStruct('DropStash', { commit: Commit }),
-  Schema.TaggedStruct('Push', {}),
+  /** `branch` is the one that the user saw. Another one may be checked out by then. */
+  Schema.TaggedStruct('Push', { branch: Schema.String }),
   Schema.TaggedStruct('Pull', {}),
   Schema.TaggedStruct('Fetch', {}),
   /** Fetches `base` when it is on a server, and brings its commits into the branch. */

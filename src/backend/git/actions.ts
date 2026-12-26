@@ -112,9 +112,10 @@ export const dropStash = Effect.fnUntraced(function* (root: string, commit: Comm
   return yield* new Rejected({ message: 'The stashes changed meanwhile, so nothing was dropped. Try again.' })
 })
 
-const push = Effect.fnUntraced(function* (root: string) {
+const push = Effect.fnUntraced(function* (root: string, shown: string) {
   const { branch, upstream } = yield* readStatus(root)
   if (branch === null) return yield* new Rejected({ message: 'Check out a branch first: this is a loose commit.' })
+  if (branch !== shown) return yield* new Rejected({ message: `${shown} is no longer checked out here.` })
   const target = yield* findTarget(root, branch, upstream)
   if (target === 'Fork')
     return yield* new Rejected({ message: 'This pull request comes from a fork, so there is no branch to push to.' })
@@ -208,7 +209,7 @@ const run = (root: string, action: Exclude<GitAction, { _tag: 'Update' }>): Emit
     case 'DropStash':
       return quiet(dropStash(root, action.commit))
     case 'Push':
-      return Stream.unwrap(push(root))
+      return Stream.unwrap(push(root, action.branch))
     case 'Pull':
       return pull(root)
     case 'Fetch':

@@ -1172,7 +1172,7 @@ describe('worktrees', () => {
         git(shop, 'config', '--remove-section', 'branch.pr-8-main')
         yield* checkOut({ number: 8, head: 'main', isFork: true })
         const desktop = { trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void }
-        const push8 = Stream.runDrain(runAction(fork.worktree.path, { _tag: 'Push' })).pipe(
+        const push8 = Stream.runDrain(runAction(fork.worktree.path, { _tag: 'Push', branch: 'pr-8-main' })).pipe(
           Effect.provideService(Desktop, desktop),
           Effect.flip,
         )
