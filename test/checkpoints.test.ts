@@ -21,7 +21,9 @@ import { Effect, Layer } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
 import {
   copyCheckpoints,
+  findCheckpoint,
   forgetCheckpoints,
+  indexSince,
   isStill,
   previewRestore,
   restoreCheckpoint,
@@ -204,9 +206,15 @@ describe('checkpoints', () => {
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
-  it.effect('leave out more new files than fit on a command line', () =>
+  it.effect('leave out more new files than fit on a command line, without git looking for each of them in all', () =>
     Effect.gen(function* () {
       const { dir, write } = yield* repo
+      const exec = yield* Exec
+      const patterns: Array<string> = []
+      const run: typeof exec.run = (command, args, options) => {
+        if (args.includes('add')) patterns.push(...(options.input ?? '').split('\0').filter(Boolean))
+        return exec.run(command, args, options)
+      }
       const folder = `${'long '.repeat(40)}/${'name '.repeat(40)}`
       const names = Array.from({ length: 4000 }, (_, index) => `${folder}/${index}`)
       for (const name of names) {
@@ -215,7 +223,29 @@ describe('checkpoints', () => {
       }
       yield* saveCheckpoint(dir, thread, first)
       write('kept.txt', 'two\n')
-      assert.deepStrictEqual(yield* previewRestore(dir, thread, first), [{ path: 'kept.txt', kind: 'update' }])
+      write('new.txt', 'new\n')
+      yield* Effect.gen(function* () {
+        assert.deepStrictEqual(yield* previewRestore(dir, thread, first), [
+          { path: 'kept.txt', kind: 'update' },
+          { path: 'new.txt', kind: 'delete' },
+        ])
+        const kept = yield* findCheckpoint(dir, thread, first)
+        assert.isNotNull(kept)
+        const { GIT_INDEX_FILE } = yield* indexSince(kept)
+        const index = execFileSync('git', ['ls-files'], {
+          cwd: dir,
+          encoding: 'utf8',
+          env: { ...process.env, GIT_INDEX_FILE },
+        })
+        assert.deepStrictEqual(index.trim().split('\n'), [
+          '.gitignore',
+          'gone.txt',
+          'kept.txt',
+          'new.txt',
+          'src/deep/a.txt',
+        ])
+      }).pipe(Effect.provideService(Exec, Exec.of({ run })))
+      assert.isBelow(patterns.length, 5)
       assert.isFalse(yield* isStill({ root: dir, commit: 'HEAD' }))
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
@@ -396,14 +426,17 @@ describe('checkpoints', () => {
       write('was/a.txt', 'before')
       yield* saveCheckpoint(dir, thread, first)
       write('kept.txt', 'two\n')
-      for (const name of ['empty', 'nested', 'was']) {
+      // Git fails to add one without a commit in place of a file that it knows.
+      rmSync(join(dir, 'gone.txt'))
+      const repos = ['empty', 'gone.txt', 'nested', 'was']
+      for (const name of repos) {
         write(`${name}/a.txt`, 'theirs')
         git('init', '-q', name)
       }
       git('-C', 'nested', 'commit', '-q', '--allow-empty', '-m', 'x')
       assert.deepStrictEqual(yield* previewRestore(dir, thread, first), [{ path: 'kept.txt', kind: 'update' }])
       yield* restore(dir, thread, first, undo)
-      for (const name of ['empty', 'nested', 'was']) assert.strictEqual(read(`${name}/a.txt`), 'theirs')
+      for (const name of repos) assert.strictEqual(read(`${name}/a.txt`), 'theirs')
       assert.strictEqual(read('kept.txt'), 'one\n')
 
       // Nor what is left of one.

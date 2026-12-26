@@ -26,6 +26,7 @@ const WHO = Object.fromEntries(
 /** The user's hooks are for the user's commits. */
 export const QUIET = [...NO_HOOKS, '-c', 'core.fsmonitor=false']
 const paths = (output: string) => output.split('\0').filter((path) => path !== '')
+const asInput = (paths: ReadonlyArray<string>) => paths.map((path) => `${path}\0`).join('')
 
 /** The message of a checkpoint's commit: all worktrees of a repo see each other's. */
 const About = Schema.fromJsonString(
@@ -81,9 +82,6 @@ export const isReplaced = async (root: string, path: string) => {
 
 /** For `git add`: there can be more paths than fit on a command line. */
 const FROM_INPUT = ['--pathspec-from-file=-', '--pathspec-file-nul']
-/** Its input for all of the repo but these. */
-const allBut = (left: ReadonlyArray<string>) =>
-  [':/', ...left.map((path) => `:(top,exclude,literal)${path}`)].map((spec) => `${spec}\0`).join('')
 /** Only another repo is listed as a folder. */
 const isRepo = (path: string) => path.endsWith('/')
 
@@ -157,17 +155,14 @@ const commitAll = Effect.fnUntraced(function* (
   const over = largestOver(untracked.map((path, index) => ({ path, size: sizes[index] ?? 0 })))
   const isOver = new Set(over)
   const leftOut = untracked.filter((path, index) => isRepo(path) || sizes[index] === null || isOver.has(path))
-  yield* git([...QUIET, 'add', '-A', '--sparse', ...FROM_INPUT], {
-    cwd: root,
-    env,
-    input: allBut(leftOut),
-    timeout: 20_000,
-  })
   const hidden = undo?.since ? yield* ignoredSince(root, undo.since, ignored) : []
-  if (hidden.length > 0) {
-    const args = ['add', '--force', '--sparse', ...FROM_INPUT]
-    const input = hidden.map((path) => `${path}\0`).join('')
-    yield* git([...QUIET, ...args], { cwd: root, env: { ...env, GIT_LITERAL_PATHSPECS: '1' }, input })
+  yield* git([...QUIET, 'add', '-u', '--sparse'], { cwd: root, env, timeout: 20_000 })
+  const isLeftOut = new Set(leftOut)
+  const added = [...untracked.filter((path) => !isLeftOut.has(path)), ...hidden]
+  if (added.length > 0) {
+    // Not by `add`, which would look for each path left out in all files. `--remove`: one that is gone by now is no error.
+    const args = ['update-index', '--add', '--remove', '--replace', '-z', '--stdin']
+    yield* git([...QUIET, ...args], { cwd: root, env, input: asInput(added), timeout: 20_000 })
   }
   const tree = (yield* git(['write-tree'], { cwd: root, env })).trim()
   const input = JSON.stringify({ root, leftOut, ignored } satisfies typeof About.Type)
@@ -258,11 +253,16 @@ const find = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message
 export const indexSince = Effect.fnUntraced(function* ({ commit, leftOut, root }: Omit<Checkpoint, 'ignored'>) {
   const env = yield* ownIndex(root)
   yield* git([...QUIET, 'read-tree', '--reset', commit], { cwd: root, env })
-  const inside = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env })).filter(isRepo)
+  const untracked = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }))
+  const repos = [...leftOut, ...untracked].filter(isRepo).map((path) => `:(top,exclude,literal)${path}`)
   // Only the names of new files, or git would store what is in them each time.
   const args = ['add', '--intent-to-add', '--ignore-removal', '--ignore-errors', '--sparse', ...FROM_INPUT]
   // Whatever it says: an agent at work may delete a file while git looks at it.
-  yield* tryGit([...QUIET, ...args], { cwd: root, env, input: allBut([...leftOut, ...inside]) })
+  yield* tryGit([...QUIET, ...args], { cwd: root, env, input: asInput([':/', ...repos]) })
+  // Afterwards, as git would look for each of them in all files.
+  const files = leftOut.filter((path) => !isRepo(path))
+  if (files.length > 0)
+    yield* git([...QUIET, 'update-index', '--force-remove', '-z', '--stdin'], { cwd: root, env, input: asInput(files) })
   return env
 })
 
@@ -271,7 +271,7 @@ export const indexWith = Effect.fnUntraced(function* (root: string, untracked: R
   const env = yield* ownIndex(root, theirs)
   const keepable = yield* Effect.promise(() => Promise.all(untracked.map((path) => isKeepable(join(root, path)))))
   const args = ['add', '--intent-to-add', '--sparse', ...FROM_INPUT]
-  const input = untracked.flatMap((path, index) => (keepable[index] ? [`${path}\0`] : [])).join('')
+  const input = asInput(untracked.filter((_, index) => keepable[index]))
   // Whatever it says, as above.
   yield* tryGit([...QUIET, ...args], { cwd: root, env: { ...env, GIT_LITERAL_PATHSPECS: '1' }, input })
   return env
@@ -301,7 +301,7 @@ export const changedUnseen = Effect.fnUntraced(function* (
   const there = overlooked.filter((_, index) => isThere[index] !== null)
   if (there.length === 0) return []
   const env = yield* ownIndex(root)
-  const input = there.map((path) => `${path}\0`).join('')
+  const input = asInput(there)
   for (const flag of ['--no-skip-worktree', '--no-assume-unchanged'])
     yield* git([...QUIET, 'update-index', flag, '-z', '--stdin'], { cwd: root, env, input })
   // It fails when any did change.
@@ -419,7 +419,7 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
           catch: () => new Rejected({ message: `${path} could not be deleted.` }),
         }),
     )
-    const input = changes.flatMap(({ kind, path }) => (kind === 'delete' ? [] : [`${path}\0`])).join('')
+    const input = asInput(changes.flatMap(({ kind, path }) => (kind === 'delete' ? [] : [path])))
     // A sparse checkout would skip what is outside of it without a word.
     const args = ['checkout-index', '-f', '--ignore-skip-worktree-bits', '-z', '--stdin']
     const written = git([...QUIET, ...args], { cwd: root, env, input })
