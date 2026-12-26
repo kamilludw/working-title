@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
-type Shared = { shortcuts: Record<string, () => void>; takenShortcuts: Array<string> }
+type Shared = { shortcuts: Record<string, () => void> }
 
 const command = async ({ page }: Hearthside, name: string) => {
   await page.keyboard.press('Meta+k')
@@ -73,18 +73,14 @@ test('scratch chats belong to no project', async ({ hearthside }) => {
 })
 
 test('ask from any app', async ({ hearthside }) => {
-  const { app, page } = hearthside
+  const { page } = hearthside
   expect(await registered(hearthside)).toEqual([])
   await openSettings(hearthside, 'General')
-  await app.evaluate(() => {
-    ;(globalThis as unknown as Shared).takenShortcuts = ['Alt+Space']
-  })
   const choices = page.getByRole('group', { name: 'Quick ask' })
   await choices.getByText('⌥Space', { exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText('macOS or another app uses ⌥Space already. Choose another one.')
+  await expect.poll(() => registered(hearthside)).toEqual(['Alt+Space'])
   await choices.getByText('⌥⇧Space', { exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveCount(0)
-  expect(await registered(hearthside)).toEqual(['Alt+Shift+Space'])
+  await expect.poll(() => registered(hearthside)).toEqual(['Alt+Shift+Space'])
   await expect(page.getByRole('switch', { name: 'Open at login' })).toBeDisabled()
 
   await press(hearthside, 'Alt+Shift+Space')

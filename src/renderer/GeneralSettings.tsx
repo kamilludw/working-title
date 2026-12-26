@@ -26,20 +26,17 @@ export const GeneralSettings = ({ call }: { readonly call: (request: Call) => Pr
           <Segments
             label="Quick ask"
             options={[{ id: 'off', name: 'Off' }, ...QUICK_ASK_KEYS.map((keys) => ({ id: keys, name: keys }))]}
-            value={quickAsk?.keys ?? 'off'}
+            value={quickAsk ?? 'off'}
             disabled={false}
             onChange={(id) =>
               void window.bridge.setQuickAsk(QUICK_ASK_KEYS.find((keys) => keys === id) ?? null).then(setGeneral)
             }
           />
         </div>
-        {quickAsk?.taken ? (
-          <p role="alert" className="pt-1 text-bad">
-            macOS or another app uses {quickAsk.keys} already. Choose another one.
-          </p>
-        ) : (
-          <About>Opens a small window over any app, to ask an agent something. Also in the menu bar.</About>
-        )}
+        <About>
+          Opens a small window over any app, to ask an agent something. Also in the menu bar. If another app uses the
+          same shortcut, choose another one.
+        </About>
       </div>
       <div>
         <div className="w-fit">

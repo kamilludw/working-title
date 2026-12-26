@@ -249,6 +249,7 @@ const quickAsk = makeQuickAsk({
   openThread: (id) => showPage('open-thread', id),
   isQuitting: () => quitting,
   zoom: () => windowState.appearance().zoom,
+  log: (line) => appendToLog(LOG_FILE, line),
 })
 
 const trayImage = () => {

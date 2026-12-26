@@ -8,7 +8,7 @@ import {
   screen,
 } from 'electron'
 import type { ThreadId } from '../shared/domain.ts'
-import type { General, QuickAskKeys } from '../shared/general.ts'
+import type { QuickAskKeys } from '../shared/general.ts'
 
 const ACCELERATORS: Record<QuickAskKeys, string> = {
   '⌥Space': 'Alt+Space',
@@ -29,9 +29,10 @@ export const makeQuickAsk = (app: {
   readonly openThread: (id: ThreadId) => void
   readonly isQuitting: () => boolean
   readonly zoom: () => number
+  readonly log: (line: string) => void
 }) => {
   let window: BrowserWindow | null = null
-  let shortcut: General['quickAsk'] = null
+  let shortcut: QuickAskKeys | null = null
 
   const make = () => {
     const made = app.makeWindow({
@@ -93,13 +94,15 @@ export const makeQuickAsk = (app: {
     menuItem: (): MenuItemConstructorOptions => ({
       label: 'Quick Ask…',
       click: show,
-      ...(shortcut !== null && !shortcut.taken && { accelerator: ACCELERATORS[shortcut.keys] }),
+      ...(shortcut !== null && { accelerator: ACCELERATORS[shortcut] }),
     }),
     /** Null for none. */
     setShortcut: (keys: QuickAskKeys | null) => {
-      if (shortcut !== null && !shortcut.taken) globalShortcut.unregister(ACCELERATORS[shortcut.keys])
+      if (shortcut !== null) globalShortcut.unregister(ACCELERATORS[shortcut])
       const toggle = () => (window?.isFocused() ? window.hide() : show())
-      shortcut = keys === null ? null : { keys, taken: !globalShortcut.register(ACCELERATORS[keys], toggle) }
+      shortcut = keys
+      if (keys !== null && !globalShortcut.register(ACCELERATORS[keys], toggle))
+        app.log(`macOS refused the shortcut ${keys}`)
     },
   }
 }

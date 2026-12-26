@@ -19,9 +19,7 @@ clipboard.readText = async () => copied
 
 // Real ones would work in every app of whoever uses this computer.
 globalThis.shortcuts = {}
-globalThis.takenShortcuts = []
 globalShortcut.register = (keys, run) => {
-  if (globalThis.takenShortcuts.includes(keys)) return false
   globalThis.shortcuts[keys] = run
   return true
 }
