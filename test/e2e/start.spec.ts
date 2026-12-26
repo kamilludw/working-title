@@ -139,6 +139,42 @@ test('start from tickets, each in a worktree of its own', async ({ hearthside })
   await expect(hearthside.transcript()).not.toContainText('Echo')
 })
 
+test('from the overview, tickets go to the project you last worked in', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const till = sibling(hearthside, 'till')
+  mkdirSync(till)
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  }, till)
+  const project = dialog(hearthside).getByLabel('Project')
+  const overview = async () => {
+    await page.keyboard.press('Meta+Shift+d')
+    await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
+  }
+  const start = async () => {
+    await page.keyboard.press('ControlOrMeta+Shift+N')
+    await expect(project.locator('option:checked')).toHaveText('till')
+    await page.keyboard.press('Escape')
+  }
+  await hearthside.sidebar().getByRole('button', { name: 'Add project' }).click()
+  await expect(hearthside.sidebar().getByRole('button', { name: 'till', exact: true })).toBeVisible()
+  await expect(box(hearthside)).toBeFocused()
+  await hearthside.send('in till')
+  await expect(hearthside.transcript()).toContainText('Echo: in till')
+  await overview()
+  await start()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('new scratch')
+  await page.keyboard.press('Enter')
+  await expect(hearthside.sidebar().getByText('Scratch')).toBeVisible()
+  await hearthside.send('in scratch')
+  await expect(hearthside.transcript()).toContainText('Echo: in scratch')
+  // Tickets need a repo, so never there.
+  await start()
+  await overview()
+  await start()
+})
+
 test('go on with a ticket where it was begun, or on a new branch', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.git('branch', 'ORCH-7-till')

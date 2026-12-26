@@ -233,14 +233,14 @@ export const App = () => {
   }
   /** Tickets need a repo. */
   const ticketed = AsyncResult.isSuccess(workspace) ? workspace.value.projects.filter(({ id }) => id !== SCRATCH) : []
-  const anyProject = ticketed.find(({ id }) => id === openedProject?.id) ?? ticketed[0]
   const chats = AsyncResult.getOrElse(workspace, () => ({ threads: [] })).threads
   /** Where a new chat goes: on the overview, to where the newest one is. */
   const newChatIn = place?.projectId ?? chats[0]?.projectId ?? ticketed[0]?.id ?? null
 
   const newestIn = chats.find(({ projectId }) => projectId !== SCRATCH)?.projectId
-  /** Whose pull requests to look for: on the overview, those of the project with the newest chat. */
-  const inboxOf = openedProject ?? ticketed.find(({ id }) => id === newestIn) ?? ticketed[0]
+  /** For tickets and pull requests: the open project, or on the overview the one with the newest chat. */
+  const nearestProject =
+    ticketed.find(({ id }) => id === openedProject?.id) ?? ticketed.find(({ id }) => id === newestIn) ?? ticketed[0]
 
   const isSettings = settings !== null
   // Settings starts at its sections, and a start at what is open. At once, before the page there gets the focus.
@@ -273,7 +273,7 @@ export const App = () => {
     { id: 'settings', run: openSettings },
     ...(known ? [{ id: 'new-thread' as const, run: () => void createThread(newChatIn) }] : []),
     { id: 'new-scratch', run: () => void createThread(null) },
-    ...(anyProject ? [{ id: 'tickets' as const, run: () => setTicketing(true) }] : []),
+    ...(nearestProject ? [{ id: 'tickets' as const, run: () => setTicketing(true) }] : []),
     { id: 'add-project', run: () => void addProject() },
     { id: 'shortcuts', run: () => setHelping(true) },
     { id: 'search-chats', run: () => setSearching(true) },
@@ -450,10 +450,10 @@ export const App = () => {
         {settings === null && place && terminal && <TerminalPanel place={place} />}
       </div>
       {settings === null && place && <QuickOpen place={place} />}
-      {inboxOf && (
+      {nearestProject && (
         <PullRequestInbox
-          place={place ?? placeOf(inboxOf.id, null)}
-          elsewhere={place ? null : inboxOf.name}
+          place={place ?? placeOf(nearestProject.id, null)}
+          elsewhere={place ? null : nearestProject.name}
           onChoose={() => setSettings(null)}
         />
       )}
@@ -464,9 +464,9 @@ export const App = () => {
       {palette && <CommandPalette onOpen={show} onClose={() => setPalette(false)} />}
       {toExport && <ExportChat thread={toExport} onClose={() => setExported(null)} />}
       {toFollowUp && <FollowUpForm thread={toFollowUp} onClose={() => setFollowingUp(null)} />}
-      {ticketing && anyProject && (
+      {ticketing && nearestProject && (
         <StartTickets
-          project={anyProject}
+          project={nearestProject}
           projects={ticketed}
           accounts={accounts}
           threads={threads}
