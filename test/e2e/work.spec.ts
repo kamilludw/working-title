@@ -50,6 +50,10 @@ test('keys of tickets are links once the project knows where they are', async ({
   await field.fill('http://example.com/{{TICKET}}')
   await field.press('Enter')
   await expect(hearthside.page.getByRole('alert')).toContainText('https address')
+  // Taking back what was refused isn't emptying an address.
+  await field.fill('')
+  await field.press('Tab')
+  await expect(hearthside.page.getByRole('alert')).toBeHidden()
   await hearthside.page.getByRole('button', { name: `Use ${ADDRESS}{{TICKET}}` }).click()
   await expect(field).toHaveValue(`${ADDRESS}{{TICKET}}`)
   await expect(hearthside.page.getByRole('button', { name: 'Use https' })).toBeHidden()

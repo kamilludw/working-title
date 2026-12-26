@@ -101,8 +101,8 @@ export const TicketAddress = ({ projectId }: { readonly projectId: ProjectId }) 
         placeholder="https://example.atlassian.net/browse/{{TICKET}}"
         value={address ?? ''}
         onSave={async (typed) => {
-          // Emptied on purpose.
-          if ((await save(typed)) && typed.trim() === '') setSuggested(null)
+          // An address was emptied on purpose. Without one, only a refused text was taken back.
+          if ((await save(typed)) && typed.trim() === '' && address !== undefined) setSuggested(null)
         }}
       />
       {address === undefined && suggested !== null && (
