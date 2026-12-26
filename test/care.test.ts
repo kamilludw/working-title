@@ -233,6 +233,17 @@ describe('looking after a pull request', () => {
       assert.strictEqual(left({ ...pullRequest, threads: [thread, twin] }, message), 'Ask')
       assert.strictEqual(left({ ...pullRequest, threads: [twin], resolved: [thread] }, message), 'Ask')
     })
+    it('sends a comment that says the same but was written after the message', () => {
+      const pullRequest = pullRequestOf(threadWith(['team', 'c1']))
+      const message = sent(`${askToAddress(pullRequest, pullRequest.threads)}\n\n${PUSH_IT}`)
+      const threads = pullRequest.threads.map((thread) => ({
+        ...thread,
+        comments: thread.comments.map((it) => ({ ...it, id: 'c2', at: now + 1 })),
+      }))
+      assert.strictEqual(left({ ...pullRequest, threads }, message), 'Ask')
+      // On the next pull request of the branch.
+      assert.strictEqual(left({ ...pullRequest, number: 13, threads }, message), 'Ask')
+    })
   })
 
   it('asks again when a check that was run again fails on the same commit', () => {

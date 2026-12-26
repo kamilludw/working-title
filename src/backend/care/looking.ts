@@ -71,11 +71,15 @@ export const toldByUser = (pullRequest: PullRequest, items: ReadonlyArray<Item>)
     if (all.filter((other) => sayTheSame(thread, other)).length > 1) return false
     const discussion = discussionOf(thread)
     const path = `\`${oneLine(thread.path)}`
-    return messages.some(({ text }) =>
-      placesOf(text, discussion).some((at) => {
-        const where = text.slice(text.lastIndexOf('\n', at - 2) + 1, at)
-        return where.startsWith(`${path}\``) || where.startsWith(`${path}:`)
-      }),
+    // A later one may say the same: on the next pull request, or as it still isn't done.
+    const newest = Math.max(...thread.comments.map(({ at }) => at))
+    return messages.some(
+      ({ at, text }) =>
+        at >= newest &&
+        placesOf(text, discussion).some((place) => {
+          const where = text.slice(text.lastIndexOf('\n', place - 2) + 1, place)
+          return where.startsWith(`${path}\``) || where.startsWith(`${path}:`)
+        }),
     )
   })
   return [
