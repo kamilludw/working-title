@@ -13,6 +13,7 @@ const DECISIONS = [
 export const makeAttention = (app: {
   readonly openThread: (id: ThreadId) => void
   readonly showAll: () => void
+  readonly showWindow: () => void
   readonly answer: (answer: Answer) => void
   /** How many chats wait for an answer. */
   readonly onWaiting: (count: number) => void
@@ -22,6 +23,8 @@ export const makeAttention = (app: {
   let chats: ReadonlyArray<BusyChat> = []
   /** Also keeps them from being collected as garbage, and their clicks with them. */
   const shown = new Map<ThreadId, Notification>()
+  /** The one that says that the backend stopped. */
+  let stopped: Notification | null = null
 
   /** Whether macOS refused the last one that it said anything about. */
   let refused = false
@@ -29,6 +32,23 @@ export const makeAttention = (app: {
   const withdraw = (id: ThreadId) => {
     shown.get(id)?.close()
     shown.delete(id)
+  }
+
+  const withdrawStopped = () => {
+    stopped?.close()
+    stopped = null
+  }
+
+  const show = (notification: Notification) => {
+    // macOS only shows them for a signed app, and when the user allows it.
+    notification.on('failed', (_, error) => {
+      refused = true
+      console.error('The notification was not shown.', error)
+    })
+    notification.on('show', () => {
+      refused = false
+    })
+    notification.show()
   }
 
   const notify = ({ approvalId, body, sound, threadId, title }: Extract<ToMain, { _tag: 'Notify' }>) => {
@@ -44,16 +64,8 @@ export const makeAttention = (app: {
       const chosen = DECISIONS[actionIndex]
       if (approvalId !== null && chosen) app.answer({ _tag: 'Answer', threadId, approvalId, decision: chosen.decision })
     })
-    // macOS only shows them for a signed app, and when the user allows it.
-    notification.on('failed', (_, error) => {
-      refused = true
-      console.error('The notification was not shown.', error)
-    })
-    notification.on('show', () => {
-      refused = false
-    })
     shown.set(threadId, notification)
-    notification.show()
+    show(notification)
   }
 
   const setChats = (next: ReadonlyArray<BusyChat>, working: boolean) => {
@@ -77,8 +89,24 @@ export const makeAttention = (app: {
     /** What was said is no longer true: the backend stopped. */
     reset: () => {
       for (const id of [...shown.keys()]) withdraw(id)
+      withdrawStopped()
       setChats([], false)
     },
+    /** For who can't see that the window says so. Silent, as only the backend knows whether the user wants a sound. */
+    tellStopped: (diskFull: boolean) => {
+      withdrawStopped()
+      stopped = new Notification({
+        title: 'Hearthside stopped working',
+        body: diskFull
+          ? 'The disk is full. Agents and terminals have stopped.'
+          : 'Its background process ended, and agents and terminals with it.',
+        silent: true,
+      })
+      stopped.on('click', app.showWindow)
+      show(stopped)
+    },
+    /** The user looks at the window, which says so itself. */
+    withdrawStopped,
     menu: (): ReadonlyArray<MenuItemConstructorOptions> => {
       const listed = chats.slice(0, IN_MENU)
       const group = (label: string, needsYou: boolean): ReadonlyArray<MenuItemConstructorOptions> => {

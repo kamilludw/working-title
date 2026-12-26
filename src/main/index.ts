@@ -114,6 +114,7 @@ const startBackend = () => {
     // Nobody is there to press Restart, and schedules and queued messages count on it.
     if (isHidden() && crashes.filter((at) => at > now - 60_000).length < 3) return restartBackend()
     window?.webContents.send('backend-stopped', diskFull)
+    if (!window?.isFocused()) attention.tellStopped(diskFull)
   })
 }
 const restartBackend = () => {
@@ -221,6 +222,7 @@ const awake = makeAwake({
 const attention = makeAttention({
   openThread: (id: ThreadId) => showPage('open-thread', id),
   showAll: () => showPage('open-overview'),
+  showWindow: () => showWindow(),
   answer: (answer) => backend?.postMessage(answer),
   onWaiting: (count) => {
     waiting = count
@@ -376,6 +378,7 @@ const openWindow = () => {
   })
   window = opened
   windowState.track(opened)
+  opened.on('focus', attention.withdrawStopped)
   opened.on('close', (event) => {
     if (quitting || process.platform !== 'darwin') return
     // Only hidden, so that unsent messages stay.

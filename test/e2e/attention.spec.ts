@@ -659,3 +659,44 @@ test('the menu bar says how many more chats there are, and leads to them', async
   await trayMenu(hearthside, '2 more…')
   await expect(heading(hearthside.page, 'Overview')).toBeVisible()
 })
+
+test('hear in another app that the background process stopped', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  /** Its window has the focus or not, which it never has in a test. */
+  const focus = (has: boolean) =>
+    app.evaluate(({ BrowserWindow }, has) => {
+      const [window] = BrowserWindow.getAllWindows()
+      if (!window) throw new Error('no window')
+      window.isFocused = () => has
+      if (has) window.emit('focus')
+    }, has)
+  const kill = async () => {
+    const pid = await app.evaluate(
+      ({ app }) => app.getAppMetrics().find(({ name }) => name === 'Hearthside backend')?.pid,
+    )
+    if (pid === undefined) throw new Error('no backend')
+    process.kill(pid, 'SIGKILL')
+    await expect(page.getByRole('button', { name: 'Restart' })).toBeVisible()
+  }
+  await hearthside.send('approve this')
+  await expect.poll(() => badge(hearthside)).toBe('1')
+  await focus(false)
+  await kill()
+  const told = {
+    title: 'Hearthside stopped working',
+    body: 'Its background process ended, and agents and terminals with it.',
+    silent: true,
+    actions: [],
+  }
+  await expect.poll(() => notifications(hearthside)).toEqual([told])
+  expect(await badge(hearthside)).toBe('')
+  // Whoever opens the window sees it there.
+  await focus(true)
+  expect(await notifications(hearthside)).toEqual([])
+  await page.getByRole('button', { name: 'Restart' }).click()
+  await expect(hearthside.sidebar()).toContainText('approve this')
+
+  await kill()
+  await page.waitForTimeout(300)
+  expect(await notifications(hearthside)).toEqual([])
+})

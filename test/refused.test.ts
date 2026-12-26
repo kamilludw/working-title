@@ -21,6 +21,7 @@ it('knows whether macOS refused the last notification', () => {
   const attention = makeAttention({
     openThread: nothing,
     showAll: nothing,
+    showWindow: nothing,
     answer: nothing,
     onWaiting: nothing,
     onWorking: nothing,

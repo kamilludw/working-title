@@ -35,7 +35,10 @@ export const NotificationSettings = ({ call }: { readonly call: (request: Call) 
   }
   return (
     <div>
-      <p className="pb-2 text-muted">What macOS notifies you of. Only about chats that you aren’t looking at.</p>
+      <p className="pb-2 text-muted">
+        What macOS notifies you of. Only about chats that you aren’t looking at. It also tells you when Hearthside stops
+        working.
+      </p>
       {refused && (
         <p className="pb-2 text-warn">
           macOS didn’t show the last one. Allow Hearthside in System Settings → Notifications.
