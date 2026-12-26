@@ -33,8 +33,10 @@ export type Step =
   | { readonly _tag: 'GiveUp' }
   | { readonly _tag: 'Over'; readonly state: 'merged' | 'closed' }
 
-/** The same for each commit: when a check fails on a newer one, that is news. */
+/** The same for each commit: what goes wrong on a newer one is news. */
 const keyOf = ({ headSha }: PullRequest, what: string) => `${headSha} ${what}`
+/** Another run on the same commit is news too. The commit status of an outside CI has no id of its own, only its name. */
+const checkKey = (pullRequest: PullRequest, { id, name }: Check) => keyOf(pullRequest, `check ${name} ${id}`)
 
 const isIdle = ({ checks }: PullRequest, now: number) =>
   !checks.some(({ state }) => state === 'running') ||
@@ -42,7 +44,13 @@ const isIdle = ({ checks }: PullRequest, now: number) =>
 
 const newsIn = (pullRequest: PullRequest, seen: ReadonlySet<string>, since: number, now: number): News => ({
   checks: isIdle(pullRequest, now)
-    ? pullRequest.checks.filter(({ isFixable, name }) => isFixable && !seen.has(keyOf(pullRequest, `check ${name}`)))
+    ? pullRequest.checks.filter(
+        (check) =>
+          check.isFixable &&
+          !seen.has(checkKey(pullRequest, check)) &&
+          // As older versions noted it, for every run.
+          !seen.has(keyOf(pullRequest, `check ${check.name}`)),
+      )
     : [],
   threads: pullRequest.threads.flatMap((thread) => {
     // What the user has answered is dealt with.
@@ -121,7 +129,7 @@ export const nextStep = (
   const seen = new Set(care.seen)
   const news = newsIn(pullRequest, seen, care.since, care.now)
   const keys = [
-    ...news.checks.map(({ name }) => keyOf(pullRequest, `check ${name}`)),
+    ...news.checks.map((check) => checkKey(pullRequest, check)),
     ...news.threads.flatMap(({ comments }) => comments.map(({ id }) => id)),
     ...news.reviews.map(({ id }) => id),
     ...(news.conflicts ? [keyOf(pullRequest, 'conflicts')] : []),

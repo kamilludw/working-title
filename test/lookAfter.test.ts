@@ -63,6 +63,50 @@ describe('a chat that looks after its pull request', () => {
   )
 
   it.live(
+    'hears of a check that was run again and failed again, and the user when it passes at last',
+    () =>
+      Effect.gen(function* () {
+        const { git, gitHub, launch } = yield* setup
+        git('update-ref', 'refs/remotes/origin/basket', 'HEAD')
+        const run = (databaseId: number, conclusion: string | null) =>
+          gitHub.set({
+            pullRequests: [rawPullRequest({ commits: checksOf([checkRun('unit', conclusion, { databaseId })]) })],
+            failedLog: 'expected 2',
+          })
+        const { care, idle, lastly, newThread, quit, story, until } = yield* launch
+        const id = yield* newThread
+        // Rather than waiting for the next look.
+        const look = care.LookAfter({ threadId: id, pullRequest: 12 })
+        run(1, 'FAILURE')
+        yield* look
+        yield* lastly(id, 'pullRequest')
+        yield* idle(id)
+        run(2, null)
+        const before = gitHub.calls().length
+        yield* look
+        yield* until(
+          Effect.sync(() => gitHub.calls().length),
+          (calls) => calls > before,
+        )
+        yield* Effect.promise(() => setTimeout(500))
+        assert.deepStrictEqual(yield* story(id), ['pullRequest'])
+        run(2, 'FAILURE')
+        yield* look
+        yield* until(story(id), (all) => all.length > 1)
+        yield* idle(id)
+        run(3, 'SUCCESS')
+        yield* look
+        assert.deepStrictEqual(yield* lastly(id, 'all checks passed'), [
+          'pullRequest',
+          'pullRequest',
+          'Pull request #12: all checks passed and nothing is open.',
+        ])
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'has what mends it pushed also when a limit came in between',
     () =>
       Effect.gen(function* () {

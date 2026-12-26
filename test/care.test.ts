@@ -161,6 +161,20 @@ describe('looking after a pull request', () => {
     assert.strictEqual(stepFor({ ...pullRequest, headSha: 'b' }, step.keys)._tag, 'Ask')
   })
 
+  it('asks again when a check that was run again fails on the same commit', () => {
+    const failed = (databaseId: number) =>
+      pullRequestOf({ commits: checksOf([checkRun('unit', 'FAILURE', { databaseId })]) })
+    const first = stepFor(failed(1))
+    assert(first._tag === 'Ask')
+    assert.strictEqual(stepFor(failed(1), first.keys)._tag, 'Wait')
+    const second = stepFor(failed(2), first.keys)
+    assert(second._tag === 'Ask')
+    assert.strictEqual(stepFor(failed(2), [...first.keys, ...second.keys])._tag, 'Wait')
+    assert.strictEqual(stepFor(failed(2), first.keys, MESSAGES)._tag, 'GiveUp')
+    // As older versions noted it, for every run.
+    assert.strictEqual(stepFor(failed(1), [`${'a'.repeat(40)} check CI / unit`])._tag, 'Wait')
+  })
+
   it('passes on only what people of the team wrote after the user', () => {
     assert.strictEqual(askedAbout(pullRequestOf(threadWith(['stranger', 'c1'], ['bot', 'c2']))), 'Wait')
     assert.strictEqual(askedAbout(pullRequestOf(threadWith(['team', 'c1'], ['user', 'c2']))), 'Wait')
