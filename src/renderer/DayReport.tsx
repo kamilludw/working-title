@@ -145,6 +145,7 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
   const isPassing = key !== wanted
   const local = useAtomValue(workAtom(key))
   const gitHub = useAtomValue(workedOnAtom(key))
+  const isLooking = isPassing || AsyncResult.isInitial(local) || AsyncResult.isInitial(gitHub)
   const workspace = useAtomValue(workspaceAtom)
   const addresses = useAtomValue(ticketAddressesAtom)
 
@@ -206,7 +207,7 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
           <IconButton icon="arrowLeft" label="The day before" onClick={() => go(-1)} />
           <DayButton day={day} today={today} name={name} onChoose={setDay} />
           <IconButton icon="arrowRight" label="The day after" disabled={isToday} onClick={() => go(1)} />
-          <CopyButton label="Copy" text={markdown} />
+          <CopyButton label="Copy" text={markdown} disabled={isLooking} />
         </header>
         <div className="relative min-h-32 space-y-5 overflow-y-auto px-4 py-3">
           {projects.map(({ id, name, tickets, used }) => (
@@ -235,7 +236,7 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
             </section>
           ))}
           {projects.length === 0 && work !== null && workedOn !== null && <p className="text-muted">Nothing.</p>}
-          {(isPassing || AsyncResult.isInitial(local) || AsyncResult.isInitial(gitHub)) && (
+          {isLooking && (
             <p role="status" className="text-xs text-muted">
               {isPassing || AsyncResult.isInitial(local) ? 'Looking…' : 'Asking GitHub…'}
             </p>

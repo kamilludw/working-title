@@ -120,6 +120,8 @@ export const pageOf = (pullRequest: { readonly reviews: Nodes; readonly reviewTh
 export interface GitHubState {
   /** What gh says instead of doing anything. */
   readonly fail?: { readonly code: number; readonly stderr: string } | null
+  /** A file: gh does nothing until it is there. */
+  readonly waitsFor?: string | null
   /** What gh says after a mutation that GitHub did. */
   readonly late?: string | null
   /** Whether GitHub never got that mutation. */
@@ -161,6 +163,8 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
       : process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value))
   const save = () => fs.writeFileSync(file, JSON.stringify(state))
   const flag = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
+  while (state.waitsFor && !fs.existsSync(state.waitsFor))
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
   if (state.fail) return refuse(state.fail.stderr, state.fail.code)
   if (state.ignores && input.includes('mutation')) return refuse(state.late)
   const command = args.slice(0, 2).join(' ')

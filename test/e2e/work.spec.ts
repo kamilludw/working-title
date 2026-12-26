@@ -167,9 +167,16 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   await page.getByLabel('Ticket address').fill(`${ADDRESS}IT-3`)
   await page.keyboard.press('Enter')
   await expect(page.getByLabel('Ticket address')).toHaveValue(`${ADDRESS}{{TICKET}}`)
+  const answers = join(hearthside.home, 'answers')
+  gitHub.set({ waitsFor: answers })
   await command(hearthside, 'What I did')
   const sheet = page.getByRole('dialog', { name: 'What I did' })
   const shop = sheet.getByRole('region', { name: 'shop' })
+  // What is copied now would lack the pull requests without saying so.
+  await expect(sheet.getByRole('status')).toHaveText('Asking GitHub…')
+  await expect(shop).toContainText('Round to whole cents')
+  await expect(sheet.getByRole('button', { name: 'Copy' })).toBeDisabled()
+  writeFileSync(answers, '')
   await expect(shop.getByRole('listitem').filter({ hasText: 'Round to whole cents' }).first()).toContainText('IT-3')
   await expect(shop).toContainText('Pull requestRound prices #12 opened')
   await expect(shop).toContainText('tokens')
@@ -182,9 +189,13 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
     `**shop**\n- [IT-3](${ADDRESS}IT-3): Round to whole cents; Round prices ([#12](https://github.com/acme/shop/pull/12) opened)\n- Fix the till\n`,
   )
 
+  gitHub.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
   await page.keyboard.press('ArrowLeft')
   await expect(sheet).toContainText('Yesterday')
   await expect(shop).toContainText('Look up rates')
+  await expect(sheet.getByRole('status')).toBeHidden()
+  await expect(sheet.getByRole('button', { name: 'Copy' })).toBeEnabled()
+  gitHub.set({ fail: null })
   await expect(shop).not.toContainText('Round to whole cents')
 
   // A quick way through many days asks only about the last.
