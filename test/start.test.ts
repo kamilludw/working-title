@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { markedIn, withTemplates } from '../src/renderer/matching.ts'
+import { isTooEarly, markedIn, withTemplates } from '../src/renderer/matching.ts'
 import { messageFor, titleFor } from '../src/renderer/tickets.ts'
 import { branchOf, repeatsBranch } from '../src/renderer/worktrees.ts'
 import { fill, namesIn, nextBlank } from '../src/shared/placeholders.ts'
@@ -118,6 +118,15 @@ describe('templates in the / menu', () => {
     const found = withTemplates([skill('review')], [template('Review a PR')], 'review')
     expect(markedIn(found, 'review', null)).toBe(1)
     expect(markedIn(found, 'review', found[0]?.id ?? '')).toBe(0)
+  })
+  it('wait with Enter for the skills, unless the user moved the mark there', () => {
+    const [choice] = withTemplates([], [template('Review a PR')], 'review')
+    const early = { choice, isLoading: true, moved: null, query: 'review' }
+    expect(isTooEarly(early)).toBe(true)
+    expect(isTooEarly({ ...early, isLoading: false })).toBe(false)
+    expect(isTooEarly({ ...early, moved: choice?.id ?? null })).toBe(false)
+    expect(isTooEarly({ ...early, choice: undefined })).toBe(true)
+    expect(isTooEarly({ ...early, choice: { id: 'rename' }, query: 'rename' })).toBe(false)
   })
   it('are found by a name with spaces', () => {
     const found = withTemplates([], [template('Review a PR')], 'review-a')

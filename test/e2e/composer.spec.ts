@@ -446,6 +446,53 @@ test('Enter waits for the list of skills or files, and then picks from it', asyn
   await expect(box(hearthside)).toHaveValue('')
 })
 
+test('Enter leaves a template alone while a skill may have that name', async ({ hearthside }) => {
+  const openProject = () => hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  const type = async (text: string) => {
+    await box(hearthside).fill('')
+    await hearthside.page.keyboard.type(text)
+    await expect(hearthside.page.getByRole('option', { name: 'Find skills fast' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+  }
+  const { page } = hearthside
+  await openProject()
+  await page.getByRole('button', { name: 'Add template' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Find skills fast')
+  await page.getByLabel('Template message').fill('Tidy up')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Tidy up')).toBeVisible()
+  await hearthside.sidebar().getByText('New chat', { exact: true }).click()
+  await expect(box(hearthside)).toBeVisible()
+  await hearthside.beforeAnswers(async () => {
+    await type('/find-skills')
+    await hearthside.page.keyboard.press('Enter')
+    await expect(box(hearthside)).toHaveValue('/find-skills')
+  })
+  await expect(hearthside.transcript()).toContainText('Echo: /find-skills')
+  await expect(box(hearthside)).toHaveValue('')
+
+  await hearthside.restart()
+  await expect(box(hearthside)).toBeVisible()
+  // Until the templates are there.
+  await openProject()
+  await expect(hearthside.page.getByText('Tidy up')).toBeVisible()
+  await hearthside.sidebar().getByText('/find-skills', { exact: true }).click()
+  await expect(box(hearthside)).toBeVisible()
+  await hearthside.beforeAnswers(async () => {
+    // Whoever chooses it means it.
+    await type('/find-skills')
+    await hearthside.page.keyboard.press('ArrowDown')
+    await hearthside.page.keyboard.press('Enter')
+    await expect(box(hearthside)).toHaveValue('Tidy up')
+    await type('/find')
+    await hearthside.page.keyboard.press('Enter')
+    await expect(box(hearthside)).toHaveValue('/find')
+  })
+  await expect(box(hearthside)).toHaveValue('Tidy up')
+})
+
 test('paste a table as text, though it comes with a picture of it', async ({ hearthside }) => {
   const prevented = (text: string, name: string) =>
     box(hearthside).evaluate(

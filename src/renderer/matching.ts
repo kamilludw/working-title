@@ -58,3 +58,14 @@ export const markedIn = (
   const index = at(moved) === -1 ? at(query) : at(moved)
   return index === -1 && commands[0] && asTyped(commands[0].name).startsWith(query.toLowerCase()) ? 0 : index
 }
+
+/**
+ * Whether Enter has to wait for the rest of the list. What is marked by itself isn't what was meant if a skill is called
+ * exactly `query`.
+ */
+export const isTooEarly = (menu: {
+  readonly choice: Pick<Command, 'id'> | undefined
+  readonly isLoading: boolean
+  readonly moved: string | null
+  readonly query: string | null
+}) => menu.isLoading && (!menu.choice || (menu.moved === null && menu.choice.id !== menu.query))

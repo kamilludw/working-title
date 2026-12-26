@@ -30,7 +30,7 @@ import { report } from './call.ts'
 import { relativeTo } from './files/links.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { isUsable, readImage } from './imageFile.ts'
-import { markedIn, withTemplates } from './matching.ts'
+import { isTooEarly, markedIn, withTemplates } from './matching.ts'
 import { mentionAt, mentionFile, putFiles } from './mentions.ts'
 import { once } from './once.ts'
 import { Picture } from './Picture.tsx'
@@ -186,6 +186,7 @@ export const Composer = (props: {
       }
   const { choose, completions, marked } = completing
   const choice = completions[marked]
+  const isWaiting = isTooEarly({ choice, isLoading: completing.isLoading, moved, query })
 
   const send = async (deliver: (message: Message) => Promise<boolean>) => {
     if (blocked) return
@@ -274,7 +275,7 @@ export const Composer = (props: {
       ArrowUp: completions[marked - 1] ?? completions.at(-1),
     }[key]
     // A name that is complete needs no more than Enter.
-    const picked = { Enter: choice?.id === query ? undefined : choice, Tab: choice ?? completions[0] }[key]
+    const picked = { Enter: isWaiting || choice?.id === query ? undefined : choice, Tab: choice ?? completions[0] }[key]
     if (next) setMoved(next.id)
     else if (key === 'Escape' && (completions.length > 0 || completing.note !== null)) setClosed(true)
     else if (picked && !shiftKey) choose(picked.id)
@@ -305,7 +306,7 @@ export const Composer = (props: {
       event.preventDefault()
       // An Enter held down from elsewhere, say after renaming the thread, must not send the draft.
       if (event.repeat) return
-      if (adding > 0 || (completing.isLoading && !choice && !metaKey)) setEarly({ text, now: metaKey })
+      if (adding > 0 || (isWaiting && !metaKey)) setEarly({ text, now: metaKey })
       else void send((message) => props.onSend(message, metaKey))
     }
   }
