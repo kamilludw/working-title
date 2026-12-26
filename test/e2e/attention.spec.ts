@@ -228,8 +228,11 @@ test('hear of a question when the page has crashed', async ({ hearthside }) => {
   expect(await notifications(hearthside)).toEqual([])
   // The app hears of the crash later than the call returns.
   await app.evaluate(async ({ BrowserWindow }) => {
-    const contents = BrowserWindow.getAllWindows()[0]?.webContents
-    if (!contents) throw new Error('No window')
+    const [window] = BrowserWindow.getAllWindows()
+    if (!window) throw new Error('No window')
+    // One that is seen comes back by itself.
+    window.hide()
+    const contents = window.webContents
     const gone = new Promise((resolve) => contents.once('render-process-gone', resolve))
     contents.forcefullyCrashRenderer()
     await gone

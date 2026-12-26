@@ -62,6 +62,8 @@ let tray: Tray | null = null
 let backend: UtilityProcess | null = null
 let quitting = false
 const crashes: Array<number> = []
+/** The same of the page. */
+const pageCrashes: Array<number> = []
 /** Whether that is why the backend is gone. */
 let diskFull = false
 
@@ -361,7 +363,19 @@ const openWindow = () => {
     opened.once('leave-full-screen', () => hideWindow(opened))
     opened.setFullScreen(false)
   })
-  opened.webContents.on('render-process-gone', () => backend?.postMessage(PAGE_GONE))
+  opened.webContents.on('render-process-gone', (_, { reason }) => {
+    backend?.postMessage(PAGE_GONE)
+    if (quitting || reason === 'clean-exit') return
+    appendToLog(LOG_FILE, `page stopped: ${reason}`)
+    const now = Date.now()
+    pageCrashes.push(now)
+    // `showWindow` brings back a hidden one, and one that keeps crashing.
+    if (isHidden() || pageCrashes.filter((at) => at > now - 60_000).length > 3) return
+    // Not while Electron still tells of it.
+    setImmediate(() => {
+      if (!opened.isDestroyed() && opened.webContents.isCrashed()) opened.webContents.reload()
+    })
+  })
   const tellFullScreen = () => opened.webContents.send('full-screen', opened.isFullScreen())
   opened.on('enter-full-screen', tellFullScreen)
   opened.on('leave-full-screen', tellFullScreen)

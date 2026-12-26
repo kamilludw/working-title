@@ -1089,7 +1089,12 @@ test('open Settings, close the window and quit from the menu bar', async () => {
   await expect(page.getByRole('region', { name: 'Permissions' })).toBeVisible()
   // From a page that has to load again first.
   await page.getByRole('button', { name: 'Back' }).click()
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer())
+  await app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows()
+    // One that is seen comes back by itself.
+    window?.hide()
+    window?.webContents.forcefullyCrashRenderer()
+  })
   const text = () =>
     app.evaluate(async ({ BrowserWindow }) => {
       const page = BrowserWindow.getAllWindows()[0]?.webContents
@@ -1112,8 +1117,41 @@ test('bring back a crashed page when the window is opened again', async () => {
       if (!page || page.isCrashed()) return 'crashed'
       return page.executeJavaScript('document.body.innerText').catch(() => 'crashing')
     })
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer())
+  await app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows()
+    // One that is seen comes back by itself.
+    window?.hide()
+    window?.webContents.forcefullyCrashRenderer()
+  })
   await expect.poll(contents).toBe('crashed')
+  await app.evaluate(({ app }) => void app.emit('activate'))
+  await expect.poll(contents).toContain('Add a project folder to start.')
+})
+
+test('a page that crashes in view comes back by itself, but not for ever', async () => {
+  await expect(page.getByText('Add a project folder to start.')).toBeVisible()
+  const contents = () =>
+    app.evaluate(async ({ BrowserWindow }) => {
+      const page = BrowserWindow.getAllWindows()[0]?.webContents
+      if (!page || page.isCrashed()) return 'crashed'
+      return page.executeJavaScript('document.body.innerText').catch(() => 'crashing')
+    })
+  // Resolves once the app has heard of it.
+  const crash = () =>
+    app.evaluate(async ({ BrowserWindow }) => {
+      const page = BrowserWindow.getAllWindows()[0]?.webContents
+      if (!page) throw new Error('No window')
+      const gone = new Promise((resolve) => page.once('render-process-gone', resolve))
+      page.forcefullyCrashRenderer()
+      await gone
+    })
+  for (const _ of [1, 2, 3]) {
+    await crash()
+    await expect.poll(contents).toContain('Add a project folder to start.')
+  }
+  await crash()
+  await new Promise((resolve) => setTimeout(resolve, 2_000))
+  expect(await contents()).toBe('crashed')
   await app.evaluate(({ app }) => void app.emit('activate'))
   await expect.poll(contents).toContain('Add a project folder to start.')
 })
