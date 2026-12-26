@@ -192,7 +192,7 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
         <p className="px-5 py-3 text-muted">Finish the rebase of {answer.branch} first.</p>
       )}
       {answer?._tag === 'NoBranch' && (
-        <StartBranch place={place}>
+        <StartBranch key={`${place.projectId}/${place.threadId}`} place={place}>
           {answer.branch === null
             ? 'No branch is checked out here.'
             : `Pull requests start from another branch than ${answer.branch}.`}

@@ -950,6 +950,27 @@ test('start a branch from the panel when main is checked out', async ({ gitHub: 
   expect(hearthside.git('status', '--porcelain')).toBe('?? left.txt')
 })
 
+test('a name for a branch stays with its chat', async ({ gitHub: _, hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('checkout', '-q', 'main')
+  await hearthside.send('First')
+  await expect(hearthside.transcript()).toContainText('Echo: First')
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  const start = panel.getByRole('button', { name: 'New branch…' })
+  await expect(start).toBeVisible()
+  await page.keyboard.press('Meta+n')
+  await expect(hearthside.transcript()).not.toContainText('Echo: First')
+  await expect(start).toBeVisible()
+  await start.click()
+  await panel.getByLabel('Branch name').fill('fix-login')
+  // Known already, so nothing else is shown in between.
+  await hearthside.sidebar().getByText('First', { exact: true }).click()
+  await expect(hearthside.transcript()).toContainText('Echo: First')
+  await expect(start).toBeVisible()
+  await expect(panel.getByLabel('Branch name')).toBeHidden()
+})
+
 test('go from the last commit to its pull request', async ({ gitHub: _, hearthside }) => {
   const { page } = hearthside
   // As a branch that was made from it, and main went on meanwhile.
