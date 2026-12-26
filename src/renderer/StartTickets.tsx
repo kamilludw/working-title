@@ -1,7 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { type KeyboardEvent, useEffect, useState } from 'react'
+import { type KeyboardEvent, useEffect, useLayoutEffect, useState } from 'react'
 import {
   type Account,
   AccountId,
@@ -42,6 +42,19 @@ const linesAtom = Atom.make('').pipe(Atom.keepAlive)
 const busyAtom = Atom.make(false).pipe(Atom.keepAlive)
 const NO_PROBLEMS: ReadonlyArray<string> = []
 const problemsAtom = Atom.make(NO_PROBLEMS).pipe(Atom.keepAlive)
+interface Choices {
+  /** Null for the one that is open. */
+  readonly projectId: ProjectId | null
+  readonly agent: { readonly account: Account; readonly settings: Settings } | null
+  /** Null until it is chosen here: full access never comes from another chat. */
+  readonly allowed: Permission | null
+  readonly planning: boolean
+  /** The lines that get a branch of their own all the same. */
+  readonly apart: ReadonlySet<string>
+}
+const NO_CHOICES: Choices = { projectId: null, agent: null, allowed: null, planning: false, apart: new Set() }
+/** What was chosen for the lines, kept as long as they are. */
+const choicesAtom = Atom.make(NO_CHOICES).pipe(Atom.keepAlive)
 /** The one used last. */
 const templateAtom = saved<Template['id'] | null>('ticket-template', null)
 
@@ -121,19 +134,20 @@ export const StartTickets = (props: {
   const setDraft = useAtomSet(draftsAtom)
   const suggestAddress = useAtomSet(suggestAddressAtom)
   const [lines, setLines] = useAtom(linesAtom)
-  const [projectId, setProjectId] = useState<ProjectId>(props.project.id)
-  const [chosen, setChosen] = useState<{ readonly account: Account; readonly settings: Settings } | null>(null)
-  /** Null until it is chosen here: full access never comes from another chat. */
-  const [allowed, setAllowed] = useState<Permission | null>(null)
-  const [planning, setPlanning] = useState(false)
+  const [choices, setChoices] = useAtom(choicesAtom)
+  const { allowed, apart, planning } = choices
+  const choose = (chosen: Partial<Choices>) => setChoices((before) => ({ ...before, ...chosen }))
+  useLayoutEffect(() => {
+    if (lines.trim() === '') setChoices(NO_CHOICES)
+    // This has to be chosen each time.
+    else if (allowed === 'full') choose({ allowed: null })
+  }, [])
   const [templateId, setTemplateId] = useAtom(templateAtom)
   const [busy, setBusy] = useAtom(busyAtom)
   const [problems, setProblems] = useAtom(problemsAtom)
   const [places, setPlaces] = useState<Places>(new Map())
-  /** The lines that get a branch of their own all the same. */
-  const [apart, setApart] = useState<ReadonlySet<string>>(new Set())
 
-  const project = projects.find(({ id }) => id === projectId) ?? props.project
+  const project = projects.find(({ id }) => id === choices.projectId) ?? props.project
   const inGit = useAtomValue(headAtom(project.path))?._tag !== 'NoRepo'
   const pattern = AsyncResult.getOrElse(useAtomValue(branchPatternAtom(project.id)), () => null) ?? BRANCH_PATTERN
   const catalogs = useAtomValue(catalogsAtom(project.id))
@@ -148,6 +162,8 @@ export const StartTickets = (props: {
       account: accounts.find((it) => it.id === id),
     }))
     .find(({ account }) => account !== undefined)
+  // It may have been removed since.
+  const chosen = accounts.some(({ id }) => id === choices.agent?.account.id) ? choices.agent : null
   const account = chosen?.account ?? latest?.account ?? accounts.find(({ id }) => id === AccountId.make('claude'))
   const settings = chosen?.settings ?? { ...(latest?.settings ?? UNSET), speed: null, ultracode: null }
   const permission = allowed ?? (latest && latest.permission !== 'full' ? latest.permission : 'ask')
@@ -236,6 +252,7 @@ export const StartTickets = (props: {
     // Only what is left to do.
     const left = tickets.slice(made.length + failed.length)
     setLines([...failed, ...left].map(({ line }) => line).join('\n'))
+    if (failed.length + left.length === 0) setChoices(NO_CHOICES)
     setProblems(failed.map(({ line, why }) => (tickets.length === 1 ? why : `${line}: ${why}`)))
     const [first] = made
     // Closed meanwhile, the user has moved on.
@@ -270,7 +287,11 @@ export const StartTickets = (props: {
           readOnly={busy}
           className="field-sizing-content max-h-[30vh] min-h-16 w-full resize-none rounded border border-line bg-bg px-3 py-2"
           value={lines}
-          onChange={({ target }) => setLines(target.value)}
+          onChange={({ target }) => {
+            setLines(target.value)
+            // They are meant for this one, whichever is open later.
+            choose({ projectId: project.id })
+          }}
           onKeyDown={onKeyDown}
         />
         {inGit && tickets.length > 0 && (
@@ -288,7 +309,7 @@ export const StartTickets = (props: {
                       ({ archived, worktree }) => !archived && worktree !== null && worktree.path === place?.path,
                     )}
                     disabled={busy}
-                    onApart={() => setApart(apart.symmetricDifference(new Set([line])))}
+                    onApart={() => choose({ apart: apart.symmetricDifference(new Set([line])) })}
                     onOpen={(id) => {
                       if (close()) props.onOpen(id)
                     }}
@@ -303,9 +324,7 @@ export const StartTickets = (props: {
             aria-label="Project"
             disabled={busy}
             value={project.id}
-            onChange={({ target }) =>
-              setProjectId(projects.find(({ id }) => id === target.value)?.id ?? props.project.id)
-            }
+            onChange={({ target }) => choose({ projectId: projects.find(({ id }) => id === target.value)?.id ?? null })}
           >
             {projects.map(({ id, name }) => (
               <option key={id} value={id}>
@@ -336,7 +355,7 @@ export const StartTickets = (props: {
               lists={modelLists(accounts, catalogs, account.id)}
               onPick={(next, model) => {
                 const base = next.id === account.id ? (now?.shown ?? settings) : UNSET
-                setChosen({ account: next, settings: withModel(base, model) })
+                choose({ agent: { account: next, settings: withModel(base, model) } })
               }}
             />
           )}
@@ -345,9 +364,14 @@ export const StartTickets = (props: {
             title={aboutPlanning(provider, permission)}
             checked={planning}
             disabled={busy}
-            onChange={setPlanning}
+            onChange={(planning) => choose({ planning })}
           />
-          <PermissionSelect provider={provider} permission={permission} disabled={busy} onChange={setAllowed} />
+          <PermissionSelect
+            provider={provider}
+            permission={permission}
+            disabled={busy}
+            onChange={(allowed) => choose({ allowed })}
+          />
         </div>
         {problems.length > 0 && (
           <div role="alert" className="text-xs text-bad">

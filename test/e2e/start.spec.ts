@@ -223,6 +223,64 @@ test('from the overview, tickets go to the project you last worked in', async ({
   await start()
 })
 
+test('what was chosen for tickets is kept as long as their lines are', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const till = sibling(hearthside, 'till')
+  mkdirSync(till)
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  }, till)
+  await hearthside.sidebar().getByRole('button', { name: 'Add project' }).click()
+  await expect(hearthside.sidebar().getByRole('button', { name: 'till', exact: true })).toBeVisible()
+  await expect(box(hearthside)).toBeFocused()
+  const [tickets, project, planFirst, permission] = ['Tickets', 'Project', 'Plan first', 'Permissions'].map((name) =>
+    dialog(hearthside).getByLabel(name),
+  )
+  if (!tickets || !project || !planFirst || !permission) throw new Error()
+  const show = () => page.keyboard.press('ControlOrMeta+Shift+N')
+  const hide = async () => {
+    await page.keyboard.press('Escape')
+    await expect(dialog(hearthside)).toBeHidden()
+  }
+  const projectIs = (name: string) => expect(project.locator('option:checked')).toHaveText(name)
+  await show()
+  await projectIs('till')
+  await tickets.fill('tidy docs')
+  await project.selectOption('shop')
+  await planFirst.click()
+  await permission.selectOption('Full access')
+  await hide()
+  await show()
+  await expect(tickets).toHaveValue('tidy docs')
+  await projectIs('shop')
+  await expect(planFirst).toBeChecked()
+  // That has to be chosen each time.
+  await expect(permission).toHaveValue('ask')
+
+  await tickets.fill('')
+  await hide()
+  await show()
+  await projectIs('till')
+  await expect(planFirst).not.toBeChecked()
+
+  // Also of the project that nobody had to choose.
+  await tickets.fill('tidy docs')
+  await planFirst.click()
+  await hide()
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await show()
+  await projectIs('till')
+  await project.selectOption('shop')
+  await page.screenshot({ path: test.info().outputPath('kept.png') })
+  await dialog(hearthside).getByRole('button', { name: 'Start', exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'tidy docs' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Build it' })).toBeVisible()
+  expect(branchIn(sibling(hearthside, 'shop-tidy-docs'))).toBe('tidy-docs')
+  await show()
+  await expect(tickets).toHaveValue('')
+  await expect(planFirst).not.toBeChecked()
+})
+
 test('go on with a ticket where it was begun, or on a new branch', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.git('branch', 'ORCH-7-till')
