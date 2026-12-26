@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from './harness.ts'
 
@@ -276,4 +276,33 @@ test('a change that is taken back is no change', async ({ hearthside }) => {
   await expect(hearthside.page.getByRole('toolbar', { name: 'Panels' })).toBeVisible()
   await open()
   await expect(instructions()).toHaveValue('Theirs')
+})
+
+test('after a note is deleted, Enter doesn’t take what was typed in the next one', async ({ hearthside }) => {
+  const { app, home, page } = hearthside
+  await app.evaluate(({ shell }) => {
+    shell.trashItem = async (path) => process.getBuiltinModule('node:fs').rmSync(path)
+  })
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const memory = join(home, '.agents/memory')
+  const [folder = ''] = readdirSync(memory)
+  for (const name of ['a', 'b', 'c']) {
+    writeFileSync(join(memory, folder, `${name}.md`), `Note ${name}.`)
+    utimesSync(join(memory, folder, `${name}.md`), 1_700_000_000, 1_700_000_000)
+  }
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  const line = (name: string) => page.getByRole('button', { name: new RegExp(`^${name} `) })
+  await line('b').click()
+  await page.getByLabel('b.md').fill('A long text')
+  await page.getByRole('button', { name: 'Delete a' }).press('Enter')
+  await expect(line('a')).toBeHidden()
+  await expect(line('b')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await expect(page.getByLabel('b.md')).toHaveValue('A long text')
+  // Nor when that is folded.
+  await page.getByRole('button', { name: 'Delete b' }).press('Enter')
+  await expect(line('b')).toBeHidden()
+  await expect(line('c')).toBeFocused()
 })

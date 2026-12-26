@@ -51,6 +51,8 @@ const nextOf = ({ after, at, keeper, list, pressed, row }: Held) => {
   if (list?.isConnected) {
     if (!pressed) return undefined
     const next = list.children[at] ?? list.children[at - 1]
+    const safe = next?.querySelector<HTMLElement>('[data-next]')
+    if (safe) return safe
     const controls = next instanceof HTMLElement ? controlsOf(next) : []
     if (controls.length > 0) return controls.at(-1 - after) ?? controls[0]
   }
@@ -90,8 +92,8 @@ const isMultiline = (target: EventTarget | null) =>
 /**
  * Keeps the focus when the control that has it is disabled for a while, goes away or is hidden. The part of the window
  * it was in gets it, or what comes in place of that. In what is marked with `data-keep`, a list gives it to its next
- * row, or once it is empty to the `data-otherwise` in or beside it. And a held Enter or Space stays with what it was
- * pressed on, where Enter presses a button and sends a form once.
+ * row, there to `data-next` if it has that, or once it is empty to the `data-otherwise` in or beside it. And a held
+ * Enter or Space stays with what it was pressed on, where Enter presses a button and sends a form once.
  */
 export const startKeepingFocus = () => {
   document.addEventListener('focusin', ({ target }) => {

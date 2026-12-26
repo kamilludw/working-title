@@ -29,6 +29,8 @@ const Foldable = (props: {
       <div className="flex items-center">
         <button
           type="button"
+          // Once the one above is deleted. The next bin would take unsaved text along.
+          data-next
           aria-expanded={open}
           className="flex min-w-0 flex-1 items-center gap-2 rounded py-1 text-left hover:text-text"
           onClick={() => setOpen(!open)}
