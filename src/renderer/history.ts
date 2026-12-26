@@ -37,10 +37,12 @@ export const commitsAtom = Atom.family((key: string) => {
   const [projectId, threadId, path, tip] = JSON.parse(key)
   const place = placeOf(projectId, threadId)
   return Backend.runtime.pull(
-    Stream.paginate(0, (skip: number) =>
-      Backend.use((client) => client('ListCommits', { place, path, tip, skip })).pipe(
-        Effect.map(
-          ({ commits, more }) => [commits, more ? Option.some(skip + commits.length) : Option.none()] as const,
+    again(
+      Stream.paginate(0, (skip: number) =>
+        Backend.use((client) => client('ListCommits', { place, path, tip, skip })).pipe(
+          Effect.map(
+            ({ commits, more }) => [commits, more ? Option.some(skip + commits.length) : Option.none()] as const,
+          ),
         ),
       ),
     ),

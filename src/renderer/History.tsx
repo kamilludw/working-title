@@ -90,7 +90,7 @@ export const CommitList = ({ place, repository }: { readonly place: Place; reado
   const last = useRef<{ readonly path: string | null; readonly items: ReadonlyArray<LoggedCommit> } | null>(null)
   if (last.current?.path !== path) last.current = null
   const value = Option.getOrNull(AsyncResult.value(result))
-  const failure = AsyncResult.isFailure(result) && !result.waiting ? result.cause : null
+  const failure = AsyncResult.isFailure(result) ? result.cause : null
   const hasMore = value !== null && !value.done && failure === null
   // The old list stays until the new one is as long, so that the user stays where they are in it.
   const isShorter = hasMore && value.items.length < (last.current?.items.length ?? 0)

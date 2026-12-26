@@ -220,6 +220,33 @@ test('blame goes on by itself after git failed', async ({ hearthside }) => {
   await expect(problem).toBeHidden()
 })
 
+test('the history goes on by itself after git failed', async ({ hearthside }) => {
+  const broken = await withBreakableGit(hearthside, '*--skip=*')
+  addCommits(hearthside.project, 230)
+  writeFileSync(broken, '')
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'History' }).click()
+  const problem = panel.getByText('broken')
+  const commits = panel.getByRole('list', { name: 'Commits' }).getByRole('listitem')
+  await expect(problem).toBeVisible()
+  rmSync(broken)
+  await expect(commits).toHaveCount(101, { timeout: 20_000 })
+  await expect(problem).toBeHidden()
+
+  // The next page: what is there stays, and so does the place in it.
+  writeFileSync(broken, '')
+  const old = panel.getByText('140', { exact: true })
+  await old.scrollIntoViewIfNeeded()
+  await expect(problem).toBeAttached()
+  await expect(commits).toHaveCount(100)
+  rmSync(broken)
+  await expect(async () => {
+    await expect(old).toBeInViewport()
+    expect(await commits.count()).toBeGreaterThan(101)
+  }).toPass({ timeout: 20_000 })
+})
+
 test('put changes away and take them back', async ({ hearthside }) => {
   hearthside.write('README.md', '# Shop\n\nHalf an idea\n')
   hearthside.write('idea.ts', 'export {}\n')
