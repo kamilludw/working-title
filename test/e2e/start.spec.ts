@@ -386,8 +386,13 @@ test('ask both agents the same, and keep one', async ({ hearthside }) => {
   expect(branchIn(second)).toBe('ADPLAT-9-write-codex')
 })
 
-test('what is passed on to a compared chat is there to see', async ({ hearthside }) => {
+test('⌘K and what is passed on know which of two compared chats is meant', async ({ hearthside }) => {
   const { page } = hearthside
+  const command = async (words: string) => {
+    await page.keyboard.press('Meta+k')
+    await page.keyboard.type(words)
+  }
+  const options = page.getByRole('dialog', { name: 'Commands and chats' }).getByRole('option')
   await hearthside.send('the older one')
   await expect(hearthside.transcript()).toContainText('Echo: the older one')
   await hearthside.newThread()
@@ -398,6 +403,11 @@ test('what is passed on to a compared chat is there to see', async ({ hearthside
   await page.getByRole('button', { name: 'Ask both' }).click()
   const side = (name: string) => page.getByRole('region', { name, exact: true })
   for (const name of ['Claude', 'Codex']) await expect(side(name)).toContainText('Echo: compare us')
+
+  await command('chat')
+  await expect(options.filter({ hasText: 'New scratch chat' })).toBeVisible()
+  await expect(options.filter({ hasText: /this chat|Follow up/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
 
   const chat = (title: string) => hearthside.sidebar().getByRole('button', { name: `Claude ${title}` })
   const passOn = async (from: string, to: string) => {
@@ -422,6 +432,14 @@ test('what is passed on to a compared chat is there to see', async ({ hearthside
     .click()
   await expect(box(hearthside)).toHaveCount(1)
   await expect(box(hearthside)).toHaveValue(/From the chat “the older one”/)
+
+  await page.getByRole('button', { name: 'Compare', exact: true }).click()
+  await page.getByRole('button', { name: 'Open the chat with Codex' }).click()
+  await hearthside.followUp('Look at Codex again')
+  await page.getByRole('button', { name: 'Compare', exact: true }).click()
+  await page.getByRole('button', { name: 'Open the chat with Claude' }).click()
+  await expect(box(hearthside)).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Follow-up' })).toBeHidden()
 })
 
 test('ask both takes no room from the message box', async ({ hearthside }) => {

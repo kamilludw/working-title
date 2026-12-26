@@ -247,8 +247,8 @@ export const App = () => {
   const isKnown = known !== null
   useLayoutEffect(() => keepFocus(isSettings ? 'nav' : 'main'), [isSettings, isKnown])
 
-  /** The only chat on screen. Settings hides it. */
-  const alone = isSettings ? null : openedThread
+  /** The only chat on screen. Settings hides it, and of two that are compared nothing says which one is meant. */
+  const alone = isSettings || rival ? null : openedThread
 
   useLostRows()
   const shortcuts = useShortcuts()
