@@ -139,11 +139,20 @@ export const defaultBranch = Effect.fnUntraced(function* (cwd: string) {
   return ref?.replace(LOCAL, '').replace(REMOTE, '') ?? null
 })
 
-/** Whether anything was ever committed on the branch, or else it is just new. Forgotten after some months, as git's log is. */
-const hasOwnCommits = (cwd: string, branch: string) =>
-  tryGit(['log', '--walk-reflogs', '--format=%gs', `${LOCAL}${branch}`, '--'], { cwd }).pipe(
-    Effect.map(({ stdout }) => /^(commit|cherry-pick|am)\b/m.test(stdout)),
-  )
+/**
+ * The last commit that was made on the branch, also when it is no longer there. Null when it is just new. Forgotten after
+ * some months, as git's log is.
+ */
+const lastOwnCommit = Effect.fnUntraced(function* (cwd: string, branch: string) {
+  const log = ['log', '--walk-reflogs', '--format=%H %gs', `${LOCAL}${branch}`, '--']
+  for (const line of (yield* tryGit(log, { cwd })).stdout.split('\n')) {
+    const [, commit = '', what = ''] = /^(\S+) (.*)$/.exec(line) ?? []
+    // A rebase makes the commits anew, unless the base had all of them.
+    const onto = /\brebase\b.* onto ([0-9a-f]+)$/.exec(what)?.[1]
+    if (/^(commit|cherry-pick|am)\b/.test(what) || (onto && onto !== commit)) return commit
+  }
+  return null
+})
 
 /** Whether merging it would change nothing, as after a squash. */
 export const addsNothing = Effect.fnUntraced(function* (cwd: string, commit: string, base: string) {
@@ -212,9 +221,12 @@ const isMerged = Effect.fnUntraced(function* (
   onGitHub: OnGitHub,
 ) {
   if (branch === null || base === branch || base === `origin/${branch}`) return false
-  if (ahead === 0) return yield* hasOwnCommits(cwd, branch)
-  if (yield* isIn(cwd, commit, base)) return true
-  return base.startsWith('origin/') && (yield* onGitHub({ branch, commit, base: base.slice('origin/'.length) }))
+  // With nothing ahead, its work may be in the base, or undone.
+  const work = ahead === 0 ? yield* lastOwnCommit(cwd, branch) : commit
+  if (work === null) return false
+  if (ahead === 0 && (yield* tryGit(['merge-base', '--is-ancestor', work, base], { cwd })).code === 0) return true
+  if (yield* isIn(cwd, work, base)) return true
+  return base.startsWith('origin/') && (yield* onGitHub({ branch, commit: work, base: base.slice('origin/'.length) }))
 })
 
 const hasSubmodules = (path: string) => existsSync(join(path, '.gitmodules'))

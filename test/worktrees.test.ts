@@ -553,6 +553,49 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('does not count work as merged that was undone, but does after a rebase', () =>
+    Effect.gen(function* () {
+      const { add, commit, git, shop, stateOf, tools } = yield* setup
+      yield* Effect.gen(function* () {
+        const merged = (path: string) => Effect.map(stateOf(path), (state) => state.merged)
+        const push = () => git(shop, 'push', '-q', 'origin', 'main')
+        for (const how of ['--soft', '--hard']) {
+          const undone = yield* add(`undone${how}`)
+          commit(undone, { 'undone.txt': '1' })
+          git(undone, 'reset', '-q', how, 'HEAD~1')
+          assert.isFalse(yield* merged(undone), how)
+          commit(shop, { 'other.txt': how })
+          push()
+          git(undone, 'stash', '-qu')
+          git(undone, 'rebase', '-q', 'origin/main')
+          assert.isFalse(yield* merged(undone), `${how}, and rebased`)
+        }
+
+        const squashed = yield* add('squashed')
+        commit(squashed, { 's.txt': '1' })
+        git(shop, 'merge', '-q', '--squash', 'squashed')
+        git(shop, 'commit', '-qm', 'Squashed')
+        push()
+        git(squashed, 'rebase', '-q', 'origin/main')
+        assert.strictEqual((yield* stateOf(squashed)).ahead, 0)
+        assert.isTrue(yield* merged(squashed))
+
+        const rebased = yield* add('rebased')
+        commit(rebased, { 'r.txt': '1' })
+        commit(shop, { 'other.txt': 'more' })
+        push()
+        git(rebased, 'rebase', '-q', 'origin/main')
+        git(shop, 'merge', '-q', '--ff-only', 'rebased')
+        push()
+        assert.isTrue(yield* merged(rebased))
+        // Then the commit from before the rebase no longer tells.
+        commit(shop, { 'r.txt': 'edited since' })
+        push()
+        assert.isTrue(yield* merged(rebased))
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('tells work that was merged into the branch it started from, or into main', () =>
     Effect.gen(function* () {
       const { commit, dir, fakeGh, git, shop, stateOf, tools } = yield* setup
