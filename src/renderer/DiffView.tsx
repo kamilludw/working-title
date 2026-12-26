@@ -95,17 +95,18 @@ const theme = EditorView.theme({
   // Says where the keys work.
   '.cm-activeLine': { backgroundColor: 'transparent' },
   '&.cm-focused .cm-activeLine': { boxShadow: 'inset 2px 0 var(--accent)' },
+  // As strong as they can be with every colour of code still at 4.5:1 on what changed, which is tinted twice.
   '&.cm-merge-b .cm-changedLine, &.only-added .cm-line': {
-    backgroundColor: 'color-mix(in srgb, var(--good) 13%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--good) 7%, transparent)',
   },
   '.cm-deletedChunk, &.only-removed .cm-line': {
-    backgroundColor: 'color-mix(in srgb, var(--bad) 11%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--bad) 6%, transparent)',
   },
   '.cm-deletedChunk': { paddingLeft: '6px' },
   // One where only new lines are has nothing to say something about.
   '.cm-deletedChunk:not(:has(.cm-deletedLine)) .comment-removed': { display: 'none' },
-  '&.cm-merge-b .cm-changedText': { background: 'color-mix(in srgb, var(--good) 28%, transparent)' },
-  '& .cm-deletedChunk .cm-deletedText': { background: 'color-mix(in srgb, var(--bad) 26%, transparent)' },
+  '&.cm-merge-b .cm-changedText': { background: 'color-mix(in srgb, var(--good) 11%, transparent)' },
+  '& .cm-deletedChunk .cm-deletedText': { background: 'color-mix(in srgb, var(--bad) 10%, transparent)' },
   '.cm-insertedLine, .cm-deletedLine, .cm-deletedLine del': { textDecoration: 'none' },
   '&.cm-merge-b .cm-changedLineGutter': { background: 'var(--good)' },
   '& .cm-deletedLineGutter': { background: 'var(--bad)' },

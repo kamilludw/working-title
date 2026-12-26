@@ -202,7 +202,7 @@ export const folding: Extension = [
   }),
   EditorView.theme({
     '.cm-foldGutter .cm-gutterElement': { width: '14px' },
-    '.cm-fold': { display: 'grid', placeItems: 'center', height: '100%', cursor: 'pointer', opacity: '0.35' },
+    '.cm-fold': { display: 'grid', placeItems: 'center', height: '100%', cursor: 'pointer', opacity: '0.75' },
     '.cm-fold svg': { width: '11px', height: '11px', transform: 'rotate(90deg)' },
     '.cm-folded svg': { transform: 'none' },
     '.cm-fold:hover, .cm-folded': { opacity: '1' },

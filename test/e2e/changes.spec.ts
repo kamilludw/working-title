@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
-import { expect, type Hearthside, test, withBreakableGit } from './harness.ts'
+import { contrastOf, expect, type Hearthside, test, withBreakableGit } from './harness.ts'
 
 const file = (page: Page, name: string) => page.getByRole('button', { name, expanded: false })
 const lines = (count: number, change: (line: number) => string = String) =>
@@ -911,6 +911,32 @@ test('a waiting comment leads to its file in a low window too', async ({ hearths
     .first()
     .click()
   await expect(list).toBeInViewport({ ratio: 0.9 })
+})
+
+test('the words that changed can be read, whatever colour they have', async ({ hearthside }) => {
+  const { page } = hearthside
+  // A comment, a keyword, a string, a number, a function, a type and a property.
+  const code = (word: string, count: number, keyword: string) =>
+    `// ${word}\n${keyword} it = '${word}'\nadd(${count}, ${word}(it))\ntype A = ${word === 'old' ? 'Old' : 'New'}Cart\nit.${word} = it\n`
+  hearthside.write('a.ts', code('old', 12, 'let'))
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Second')
+  hearthside.write('a.ts', code('young', 345, 'const'))
+  await hearthside.panel('Changes')
+  await file(page, 'a.ts').click()
+  const diff = page.getByLabel('Diff of a.ts')
+  await expect(diff).toContainText('NewCart')
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    for (const kind of ['.cm-changedText', '.cm-deletedText']) {
+      const words = await diff.locator(`${kind}:not(:has(*)), ${kind} *`).all()
+      expect(words.length).toBeGreaterThanOrEqual(7)
+      for (const word of words)
+        expect
+          .soft(await contrastOf(word), `${colorScheme} ${kind} ${await word.textContent()}`)
+          .toBeGreaterThanOrEqual(4.5)
+    }
+  }
 })
 
 test('the buttons on a change cover none of its words', async ({ hearthside }) => {
