@@ -99,7 +99,10 @@ const there = (path: string) =>
   Effect.sync(() => existsSync(path)).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }))
 
 /** From the first moment to after the last one. */
-const everyMoment = (last: number, body: (repo: Repo, wait: Effect.Effect<void>) => Effect.Effect<void, unknown>) =>
+const everyMoment = (
+  last: number,
+  body: (repo: Repo, wait: Effect.Effect<void>) => Effect.Effect<void, unknown, Exec | Desktop>,
+) =>
   Effect.forEach(
     Array.from({ length: 12 }, (_, index) => Math.round((last * index) / 11)),
     (ms) =>
@@ -292,6 +295,65 @@ describe('a Stop', () => {
       assert.strictEqual(filesOf(), 'main')
       assert.strictEqual(git('status', '--porcelain'), 'M a.txt')
       assert.isFalse(existsSync(join(root, '.git/CHERRY_PICK_HEAD')))
+    }))
+
+  test('of a rebase leaves whole files, and an abort brings all back', () =>
+    everyMoment(3000, (repo, wait) =>
+      Effect.gen(function* () {
+        const { filesOf, git, root, stopped, text, write } = repo
+        const OWN = Array.from({ length: 12 }, (_, index) => `f-own${index}.txt`)
+        for (const half of [OWN.slice(0, 6), OWN.slice(6)]) {
+          for (const name of half) write(name, 'own\n')
+          git('add', '.')
+          git('commit', '-qm', 'Own')
+        }
+        const before = git('rev-parse', 'HEAD')
+        const end = yield* stopped({ _tag: 'Update', base: 'feature', how: 'rebase' }, wait)
+        assert.strictEqual(end.message, '')
+        filesOf()
+        assert.isFalse(existsSync(join(root, '.git/index.lock')))
+        assert.notInclude(git('status', '--porcelain'), '??')
+        if (existsSync(join(root, '.git/rebase-merge'))) {
+          git('config', 'filter.slow.smudge', 'cat')
+          yield* Stream.runDrain(runAction(root, { _tag: 'Abort' }))
+          assert.strictEqual(git('rev-parse', 'HEAD'), before)
+          assert.strictEqual(filesOf(), 'main')
+        }
+        assert.deepStrictEqual(new Set(OWN.map(text)), new Set(['own']))
+        assert.strictEqual(git('stash', 'list'), '')
+        isClean(repo)
+      }),
+    ))
+
+  test('ends a hook of a rebase at once, and an abort brings all back', (repo) =>
+    Effect.gen(function* () {
+      const { filesOf, git, hook, root, stopped, write } = repo
+      write('own.txt', 'own\n')
+      git('add', '.')
+      git('commit', '-qm', 'Own')
+      const began = join(root, '.git/began')
+      for (const name of ['pre-rebase', 'post-checkout', 'prepare-commit-msg']) {
+        hook(name, 'touch .git/began\nsleep 30')
+        const end = yield* stopped({ _tag: 'Update', base: 'feature', how: 'rebase' }, there(began))
+        assert.isBelow(end.took, 5_000, name)
+        assert.isTrue(end.isStopped, name)
+        filesOf()
+        rmSync(join(root, '.git/hooks', name))
+        rmSync(began)
+        if (existsSync(join(root, '.git/rebase-merge'))) yield* Stream.runDrain(runAction(root, { _tag: 'Abort' }))
+        assert.strictEqual(filesOf(), 'main', name)
+        assert.strictEqual(git('stash', 'list'), '', name)
+        isClean(repo)
+      }
+      // By then all is done.
+      hook('post-rewrite', 'touch .git/began\nsleep 30')
+      const end = yield* stopped({ _tag: 'Update', base: 'feature', how: 'rebase' }, there(began))
+      assert.isBelow(end.took, 5_000)
+      assert.deepStrictEqual([end.message, end.done.map(({ _tag }) => _tag)], ['', ['Moved']])
+      assert.strictEqual(git('branch', '--show-current'), 'main')
+      assert.strictEqual(filesOf(), 'feature')
+      assert.isFalse(existsSync(join(root, '.git/rebase-merge')))
+      isClean(repo)
     }))
 
   test('of a stash lets all of it get there, and all of it come back', ({ filesOf, git, root, stopped, write }) =>

@@ -75,6 +75,26 @@ export const mergeIn = (
     }),
   )
 
+/** Runs `git rebase`. A Stop waits while git writes files, so that an abort later finds none half written. */
+const rebaseOnto = (root: string, args: ReadonlyArray<string>, name: string) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const gitDir = yield* gitDirAt(root)
+      const isThere = (note: string) => existsSync(join(gitDir, note))
+      const hasMoved = yield* watchHead(root)
+      // It has the index for as long as it writes. Between its first note and the new base it is about to.
+      const isSettled = Effect.map(hasMoved, (is) => (is || !isThere('rebase-merge')) && !isThere('index.lock'))
+      const onStopped = Effect.fnUntraced(function* (isSettled: boolean) {
+        if (!isSettled) return yield* new Rejected({ message: halfway(name) })
+        // Back on the branch, only git's notes are left to clear away.
+        const isDone = (yield* hasMoved) && (yield* readNote(gitDir, 'HEAD'))?.startsWith('ref: ')
+        if (!isDone) return yield* Effect.interrupt
+        yield* tryGit(['rebase', '--quit'], { cwd: root })
+      })
+      return wholeGit(['rebase', ...args], { cwd: root, isSettled, onStopped })
+    }),
+  )
+
 /** Where `base`, as in `Distance`, is in this repo, and how to get what is new there. */
 export const findBranch = Effect.fnUntraced(function* (root: string, base: string) {
   const exists = (ref: string) =>
@@ -159,7 +179,7 @@ export const update = Effect.fnUntraced(function* (
     const start = yield* startOf(root, branch, ref)
     yield* refuseLoss(root, ref)
     yield* refuseLossOfRepeat(root, `${start}..HEAD`)
-    return untilConflicts(root, loudGit(['rebase', '--onto', ref, start], { cwd: root }))
+    return untilConflicts(root, rebaseOnto(root, ['--onto', ref, start], base))
   })
   return { fetched: fetch ? loudGit(fetch, { cwd: root }) : Stream.empty, joined: Stream.unwrap(join) }
 })
