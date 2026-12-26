@@ -831,6 +831,49 @@ describe('language servers', () => {
     )
   })
 
+  it.live('say when none of them can look, instead of finding nothing', () => {
+    installLanguageServer(root, { command: 'biome', symbols: false })
+    write('a.ts', 'price\n')
+    const on = { place, path: 'a.ts', position: at(0, 1) }
+    const whyNot = (handlers: Handlers) =>
+      Effect.forEach(
+        [
+          handlers.FindDefinition(on),
+          handlers.FindReferences(on),
+          handlers.ListSymbols(on),
+          handlers.RenameSymbol({ ...on, name: 'cost' }),
+        ],
+        (asked) =>
+          Effect.map(Effect.flip<unknown, { readonly message: string }, never>(asked), ({ message }) => message),
+      )
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const linted = yield* opened(handlers, 'a.ts', 'price\n')
+        yield* linted.until(isReady)
+        assert.deepStrictEqual(yield* whyNot(handlers), [
+          'Biome can’t look up definitions.',
+          'Biome can’t look up references.',
+          'Biome can’t list symbols.',
+          'Biome can’t rename.',
+        ])
+        // Nobody asked for this.
+        assert.match(yield* handlers.Hover(on), /price/)
+        yield* linted.close
+
+        script(join(root, 'node_modules/.bin/typescript-language-server'), 'exit 1')
+        const broken = yield* opened(handlers, 'a.ts', 'price\n')
+        yield* broken.until(({ servers }) => servers?.[0]?.state._tag === 'Failed')
+        assert.deepStrictEqual(new Set(yield* whyNot(handlers)), new Set(['TypeScript isn’t running.']))
+        yield* broken.close
+
+        installLanguageServer(root)
+        const able = yield* opened(handlers, 'a.ts', 'price\n')
+        yield* able.until(isReady)
+        assert.isNull(yield* handlers.FindDefinition(on))
+      }),
+    )
+  })
+
   describe('find symbols with an open file', () => {
     const search = (handlers: Handlers, path: string, query: string) =>
       Effect.map(

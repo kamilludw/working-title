@@ -293,6 +293,18 @@ test('shows a definition outside the folder over the file, to read', async ({ he
   await expect(definition).toBeHidden()
 })
 
+test('says that a linter can’t look, not that there is nothing', async ({ hearthside }) => {
+  const { bar, goTo, open, page, panel } = await setUp(hearthside, { command: 'biome', symbols: false })
+  await open('price.ts')
+  await expect(bar).toHaveText('Biome')
+  await goTo(2, 5)
+  await page.keyboard.press('Shift+F12')
+  await expect(panel.getByText('Biome can’t look up references.')).toBeVisible()
+  await page.keyboard.press('Meta+p')
+  await page.keyboard.type('@')
+  await expect(page.getByRole('dialog').getByRole('status')).toHaveText('Biome can’t list symbols.')
+})
+
 test('completions and the parameters of a call', async ({ hearthside }) => {
   const { bar, editor, goTo, open, page } = await setUp(hearthside)
   await open('total.ts')

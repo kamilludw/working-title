@@ -388,6 +388,15 @@ export const languageHandlers = Effect.gen(function* () {
     if (ableNow().length === 0) await Promise.all(servers.map(({ settled }) => settled))
     return ableNow()
   }
+  /** Fails when none can do what the user asks for. “Not found” would sound as if one had looked. */
+  const mustBeAble = (document: Document, method: string, what: string) =>
+    tryTo(async () => {
+      const servers = document.servers.map(({ server }) => server)
+      if (servers.length === 0 || (await ableTo(document, method)).length > 0) return
+      const failed = servers.find((server) => server.state()._tag === 'Failed')
+      if (failed) throw new Rejected({ message: `${failed.name} isn’t running.` })
+      throw new Rejected({ message: `${servers.map(({ name }) => name).join(' and ')} can’t ${what}.` })
+    })
   /** What the servers that can do this say. Fails only when none of them has an answer. */
   const ask = (
     document: Document,
@@ -668,6 +677,7 @@ export const languageHandlers = Effect.gen(function* () {
 
     FindDefinition: Effect.fnUntraced(function* (at: Where): Effect.fn.Return<Definition | null, Rejected> {
       const document = yield* documentAt(at)
+      yield* mustBeAble(document, 'textDocument/definition', 'look up definitions')
       const answers = yield* ask(document, 'textDocument/definition', () => place(document, at.position))
       const [first] = answers
         .flatMap(({ answer }) => protocol.readLocations(answer))
@@ -681,6 +691,7 @@ export const languageHandlers = Effect.gen(function* () {
 
     FindReferences: Effect.fnUntraced(function* (at: Where) {
       const document = yield* documentAt(at)
+      yield* mustBeAble(document, 'textDocument/references', 'look up references')
       const { root } = document
       const { answer: places, complete } = yield* everywhere(
         document,
@@ -701,6 +712,7 @@ export const languageHandlers = Effect.gen(function* () {
 
     ListSymbols: Effect.fnUntraced(function* (at: At) {
       const document = yield* documentAt(at)
+      yield* mustBeAble(document, 'textDocument/documentSymbol', 'list symbols')
       const { file, root } = document
       const answers = yield* ask(document, 'textDocument/documentSymbol', () => ({
         textDocument: { uri: uriIn(root, file) },
@@ -730,6 +742,7 @@ export const languageHandlers = Effect.gen(function* () {
 
     RenameSymbol: Effect.fnUntraced(function* ({ name, position, ...at }: Where & { readonly name: string }) {
       const document = yield* documentAt(at)
+      yield* mustBeAble(document, 'textDocument/rename', 'rename')
       const { file, root } = document
       const askedAt = Date.now()
       const here = place(document, position)
