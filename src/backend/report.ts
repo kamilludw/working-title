@@ -1,6 +1,6 @@
 import { Effect, Option, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { SCRATCH, TokenUse } from '../shared/domain.ts'
+import { type ProjectId, SCRATCH, TokenUse } from '../shared/domain.ts'
 import { plainSubject } from '../shared/report.ts'
 import { Commit } from '../shared/rpc/git.ts'
 import { type ProjectWork, ReportRpc, type Span, type WorkedOn } from '../shared/rpc/report.ts'
@@ -171,11 +171,15 @@ export const reportHandlers = Effect.gen(function* () {
       function* (span) {
         const { projects } = yield* workspace
         const problems = new Set<string>()
+        const cut: Array<ProjectId> = []
         const found = yield* Effect.forEach(
           projects.filter(({ id }) => id !== SCRATCH),
           ({ id: projectId, path }) =>
             gitHub.workedOn(path, span).pipe(
-              Effect.map((all) => all.map((one): WorkedOn => ({ projectId, ...one }))),
+              Effect.map(({ found, isCut }) => {
+                if (isCut) cut.push(projectId)
+                return found.map((one): WorkedOn => ({ projectId, ...one }))
+              }),
               Effect.catch((error) => {
                 // Many projects have nothing to do with GitHub, or with git.
                 if (error._tag === 'GitHubError' && error.reason !== 'noRepo') problems.add(error.message)
@@ -193,6 +197,7 @@ export const reportHandlers = Effect.gen(function* () {
                 .map((one) => [one.url, one]),
             ).values(),
           ].toReversed(),
+          cut,
           problems: [...problems],
         }
       },

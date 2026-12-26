@@ -34,6 +34,9 @@ const problems = Schema.Array(Schema.String)
 export const ReportRpc = RpcGroup.make(
   /** From this computer only. Projects without anything are left out. */
   Rpc.make('ReadWork', { payload: Span, success: Schema.Struct({ projects: Schema.Array(ProjectWork), problems }) }),
-  /** Asks GitHub, which takes longer. */
-  Rpc.make('ReadWorkedOn', { payload: Span, success: Schema.Struct({ found: Schema.Array(WorkedOn), problems }) }),
+  /** Asks GitHub, which takes longer. `cut`: the projects for which it has more than it gives at once. */
+  Rpc.make('ReadWorkedOn', {
+    payload: Span,
+    success: Schema.Struct({ found: Schema.Array(WorkedOn), cut: Schema.Array(ProjectId), problems }),
+  }),
 )

@@ -81,7 +81,7 @@ const SUMMARY = `nodes { ... on PullRequest {
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 } }`
 
-const WORK = 'nodes { ... on PullRequest { number title url headRefName } }'
+const WORK = 'issueCount nodes { ... on PullRequest { number title url headRefName } }'
 
 export const INBOX = `query($toReview: String!, $mine: String!, $assigned: String!) {
   toReview: search(type: ISSUE, first: 50, query: $toReview) { ${SUMMARY} }
@@ -93,7 +93,7 @@ export const WORKED_ON = `query($opened: String!, $merged: String!, $reviewed: S
   viewer { login }
   opened: search(type: ISSUE, first: 50, query: $opened) { ${WORK} }
   merged: search(type: ISSUE, first: 50, query: $merged) { ${WORK} }
-  reviewed: search(type: ISSUE, first: 50, query: $reviewed) { nodes { ... on PullRequest {
+  reviewed: search(type: ISSUE, first: 100, query: $reviewed) { issueCount nodes { ... on PullRequest {
     number title url headRefName reviews(last: 100) { nodes { author { login } submittedAt } }
   } } }
 }`
@@ -346,11 +346,15 @@ const RawSummary = Struct({
 export const Inbox = Struct({ toReview: nodes(RawSummary), mine: nodes(RawSummary), assigned: nodes(RawSummary) })
 
 const RawWork = Struct({ number: Int, title: Text, url: Text, headRefName: Text })
+/** A search gives only so many of all that it counts. */
+const counted = <A>(one: Schema.Decoder<A>) => Struct({ issueCount: Int, ...nodes(one).fields })
 export const WorkedOn = Struct({
   viewer: Struct({ login: Text }),
-  opened: nodes(RawWork),
-  merged: nodes(RawWork),
-  reviewed: nodes(Struct({ ...RawWork.fields, reviews: nodes(Struct({ author: Author, submittedAt: NullOr(Text) })) })),
+  opened: counted(RawWork),
+  merged: counted(RawWork),
+  reviewed: counted(
+    Struct({ ...RawWork.fields, reviews: nodes(Struct({ author: Author, submittedAt: NullOr(Text) })) }),
+  ),
 })
 
 const RawBrief = Struct({
@@ -648,7 +652,10 @@ export const toInbox = (raw: typeof Inbox.Type): PullRequestInbox => {
   return { toReview: summaries(raw.toReview), mine: summaries(raw.mine), assigned: summaries(raw.assigned) }
 }
 
-/** What was done to each pull request between two moments. GitHub can't search for when a review was. */
+/**
+ * What was done to each pull request between two moments, and whether there may be more. GitHub can't search for when a
+ * review was, so all that changed since then compete for a place.
+ */
 export const toWorkedOn = (raw: typeof WorkedOn.Type, { from, to }: Span) => {
   const reviewed = present(raw.reviewed).filter(({ reviews }) =>
     present(reviews).some(({ author, submittedAt }) => {
@@ -661,10 +668,12 @@ export const toWorkedOn = (raw: typeof WorkedOn.Type, { from, to }: Span) => {
     ...present(raw.merged).map((one) => ({ ...one, what: 'merged' as const })),
     ...reviewed.map((one) => ({ ...one, what: 'reviewed' as const })),
   ]
-  return [...Map.groupBy(did, ({ number }) => number).values()].flatMap((all) => {
+  const found = [...Map.groupBy(did, ({ number }) => number).values()].flatMap((all) => {
     const [first] = all
     if (!first) return []
     const { headRefName, number, title, url } = first
     return [{ number, title, url, ticket: ticketIn(headRefName) ?? ticketIn(title), what: all.map(({ what }) => what) }]
   })
+  const isCut = [raw.opened, raw.merged, raw.reviewed].some(({ issueCount, nodes }) => issueCount > nodes.length)
+  return { found, isCut }
 }

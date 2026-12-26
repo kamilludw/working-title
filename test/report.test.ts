@@ -297,8 +297,8 @@ describe('what was done on a day', () => {
       })
       yield* Effect.gen(function* () {
         const api = yield* reportHandlers
-        const { found, problems } = yield* api.ReadWorkedOn(spanOf(DAY))
-        assert.deepStrictEqual(problems, [])
+        const { cut, found, problems } = yield* api.ReadWorkedOn(spanOf(DAY))
+        assert.deepStrictEqual([cut, problems], [[], []])
         assert.deepStrictEqual(
           found.map(({ number, ticket, what }) => [number, ticket, ...what]),
           [
@@ -310,6 +310,11 @@ describe('what was done on a day', () => {
         const asked = JSON.parse(gitHub.calls().find(({ input }) => input !== '')?.input ?? '{}').variables
         const [from, to] = [new Date(at(0)).toISOString(), new Date(at(0, 24) - 1).toISOString()]
         assert.strictEqual(asked.merged, `repo:acme/shop is:pr author:@me merged:${from}..${to}`)
+
+        // GitHub gives so many at once, of all that changed since that day.
+        gitHub.set({ moreWorkedOn: { reviewed: 1 } })
+        const some = yield* api.ReadWorkedOn(spanOf(DAY))
+        assert.deepStrictEqual([some.cut as ReadonlyArray<string>, some.found], [['shop'], found])
 
         gitHub.set({ fail: { code: 4, stderr: 'gh auth login' } })
         const failed = yield* api.ReadWorkedOn(spanOf(DAY))
@@ -364,6 +369,10 @@ describe('the text for a stand-up', () => {
 - Tidy up
 - Look around
 `,
+    )
+    assert.strictEqual(
+      toStandUp('Wed 23 December', [], 'Some may be missing.'),
+      'Wed 23 December\n\nSome may be missing.\n',
     )
   })
 })

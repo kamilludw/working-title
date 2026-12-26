@@ -62,6 +62,8 @@ export const toStandUp = (
     readonly tickets: ReadonlyArray<TicketWork>
     readonly urlOf: (ticket: string) => string | null
   }>,
+  /** What the reader has to know about all of it. */
+  note?: string,
 ) => {
   const linesOf = ({ tickets, urlOf }: (typeof projects)[number]) =>
     tickets.flatMap(({ chats, commits, pullRequests, ticket }) => {
@@ -79,5 +81,5 @@ export const toStandUp = (
       return [`- ${url === null ? ticket : `[${ticket}](${url})`}: ${[...new Set(all)].join('; ')}`]
     })
   const parts = projects.map((project) => [`**${project.name}**`, ...linesOf(project)].join('\n'))
-  return `${[day, ...parts].join('\n\n')}\n`
+  return `${[day, ...parts, ...(note ? [note] : [])].join('\n\n')}\n`
 }

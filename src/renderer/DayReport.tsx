@@ -163,11 +163,17 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
   const isToday = day.getTime() === today.getTime()
   const name = isToday ? 'Today' : day.getTime() === addDays(today, -1).getTime() ? 'Yesterday' : dateOf(day)
   const title = longer ? `${dateOf(before)} – ${dateOf(day)}` : dateOf(day)
+  const cut = known.filter(({ id }) => workedOn?.cut.includes(id)).map(({ name }) => name)
+  const missing =
+    cut.length === 0
+      ? undefined
+      : `${cut.join(', ')}: GitHub has more pull requests than could be read. Some may be missing.`
   const markdown = toStandUp(
     title,
     projects
       .filter(({ tickets }) => tickets.length > 0)
       .map(({ id, ...project }) => ({ ...project, urlOf: (ticket) => ticketUrl(addresses[id] ?? '', ticket) })),
+    missing,
   )
   const go = (days: number) => (days < 0 || !isToday) && setDay(addDays(day, days))
   useEffect(() => {
@@ -183,6 +189,7 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
   const problems = [
     ...(work?.problems ?? []),
     ...(workedOn?.problems ?? []),
+    ...(missing ? [missing] : []),
     ...(!isPassing && (AsyncResult.isFailure(local) || AsyncResult.isFailure(gitHub))
       ? ['Not everything could be read.']
       : []),

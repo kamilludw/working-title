@@ -143,6 +143,8 @@ export interface GitHubState {
   readonly moreChecks?: ReturnType<typeof checksOf>
   readonly login?: string
   readonly workedOn?: Record<'opened' | 'merged' | 'reviewed', ReadonlyArray<unknown>>
+  /** How many more of those there are than GitHub gives at once. */
+  readonly moreWorkedOn?: Partial<Record<'opened' | 'merged' | 'reviewed', number>>
   readonly inbox?: Record<'toReview' | 'mine' | 'assigned', ReadonlyArray<unknown>>
   /** For `gh run view --log-failed`. Null while the run goes on. */
   readonly failedLog?: string | null
@@ -260,8 +262,13 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
       return say({ data: { resolveReviewThread: { thread: { id: variables.thread } } } })
     }
     if (query.includes('opened: search')) {
-      const lists = Object.entries(state.workedOn ?? { opened: [], merged: [], reviewed: [] })
-      const answers = lists.map(([name, nodes]) => [name, { nodes }])
+      const lists: ReadonlyArray<[string, ReadonlyArray<unknown>]> = Object.entries(
+        state.workedOn ?? { opened: [], merged: [], reviewed: [] },
+      )
+      const answers = lists.map(([name, nodes]) => [
+        name,
+        { issueCount: nodes.length + (state.moreWorkedOn?.[name] ?? 0), nodes },
+      ])
       return say({ data: { viewer: { login: state.login ?? 'ana' }, ...Object.fromEntries(answers) } })
     }
     if (query.includes('addPullRequestReview(')) {

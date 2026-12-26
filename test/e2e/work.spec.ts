@@ -168,7 +168,7 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   await page.keyboard.press('Enter')
   await expect(page.getByLabel('Ticket address')).toHaveValue(`${ADDRESS}{{TICKET}}`)
   const answers = join(hearthside.home, 'answers')
-  gitHub.set({ waitsFor: answers })
+  gitHub.set({ waitsFor: answers, moreWorkedOn: { reviewed: 1 } })
   await command(hearthside, 'What I did')
   const sheet = page.getByRole('dialog', { name: 'What I did' })
   const shop = sheet.getByRole('region', { name: 'shop' })
@@ -188,6 +188,11 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   expect(copied).toContain(
     `**shop**\n- [IT-3](${ADDRESS}IT-3): Round to whole cents; Round prices ([#12](https://github.com/acme/shop/pull/12) opened)\n- Fix the till\n`,
   )
+
+  // Nor may a time sheet lack some without saying so.
+  const missing = 'shop: GitHub has more pull requests than could be read. Some may be missing.'
+  await expect(sheet).toContainText(missing)
+  expect(copied).toContain(`\n\n${missing}\n`)
 
   gitHub.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
   await page.keyboard.press('ArrowLeft')
