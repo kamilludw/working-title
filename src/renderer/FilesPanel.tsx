@@ -250,6 +250,7 @@ const OpenFiles = ({ buffers, place }: { readonly place: Place; readonly buffers
             return (
               <section
                 key={half.side}
+                data-active={half.isActive || undefined}
                 aria-label={halves.length > 1 ? `${half.side === 'left' ? 'Left' : 'Right'} half` : undefined}
                 className="flex min-h-0 min-w-0 flex-1 flex-col not-first:border-t not-first:border-line @min-[560px]/halves:not-first:border-t-0 @min-[560px]/halves:not-first:border-l"
                 onFocusCapture={enter}

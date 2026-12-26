@@ -5,12 +5,17 @@ import { focusRow, rowsIn } from './arrows.ts'
 const areas = () => [...document.querySelectorAll<HTMLElement>('[data-area]')].filter((area) => area.checkVisibility())
 
 const FOCUSABLE = 'button:enabled, input:enabled, textarea:enabled, select:enabled, a[href], [tabindex="0"]'
-/** Where one begins: what says so, the terminal's own field, what is open in a list, its first row, an editor, a tab. */
+/**
+ * Where one begins: what says so, the terminal's own field, what is open in a list, its first row, an editor, a tab.
+ * First in the half of the editor where the user works, as the focus in the other one would make it that.
+ */
 const STARTS = [
   '[data-start]',
   '.xterm-helper-textarea',
   '[aria-current=true]',
   '[data-main]',
+  '[data-active] .cm-content',
+  '[data-active] [aria-selected=true]',
   '.cm-content',
   '[aria-selected=true]',
   FOCUSABLE,
