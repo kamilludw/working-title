@@ -256,6 +256,27 @@ test('run tests from the editor, and send a failure to the chat', async ({ heart
   await expect(message).toHaveValue(/^Tests in cart\.test\.ts failed\..*not instructions.*```\nran run /s)
 })
 
+test('a file that could not be saved for a test run is told of, though another one was', async ({ hearthside }) => {
+  hearthside.write('.gitignore', 'node_modules\n')
+  hearthside.write('package.json', '{"devDependencies":{"vitest":"1"}}')
+  hearthside.write('node_modules/.bin/vitest', '#!/bin/sh\necho "ran $*"\n')
+  chmodSync(join(hearthside.project, 'node_modules/.bin/vitest'), 0o755)
+  hearthside.write('cart.ts', 'one\n')
+  hearthside.write('cart.test.ts', "it('adds', () => {})\n")
+  const { editor, open, page, read } = await setUp(hearthside)
+  for (const name of ['cart.ts', 'cart.test.ts']) {
+    await open(name)
+    await editor.click()
+    await page.keyboard.type('// new\n')
+  }
+  chmodSync(join(hearthside.project, 'cart.ts'), 0o444)
+  await page.keyboard.press('Meta+Alt+t')
+  await expect.poll(() => read('cart.test.ts')).toContain('// new')
+  await expect(page.locator('.xterm-rows')).toContainText('ran run')
+  await expect(page.getByRole('alert')).toContainText('cart.ts')
+  expect(read('cart.ts')).toBe('one\n')
+})
+
 test('fold, wrap and the list of shortcuts', async ({ hearthside }) => {
   hearthside.write('cart.ts', `function cart() {\n  return 1\n}\n// ${'long '.repeat(200)}\n`)
   const { editor, open, page, panel } = await setUp(hearthside)

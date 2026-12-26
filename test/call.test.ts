@@ -2,7 +2,7 @@ import { Cause, Deferred, Effect, Exit, Layer } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { describe, expect, it } from 'vitest'
 import { Backend, send } from '../src/renderer/backend.ts'
-import { errorAtom, messageOf, report } from '../src/renderer/call.ts'
+import { errorAtom, messageOf, reporting } from '../src/renderer/call.ts'
 
 const no = (message: string) => Exit.failCause(Cause.fail(new Error(message)))
 const make = () => {
@@ -10,7 +10,7 @@ const make = () => {
   return {
     registry,
     after: (actions: ReadonlyArray<string>, exit: Exit.Exit<unknown, unknown>) => {
-      report(registry, new Set(actions), exit)
+      reporting(registry)(new Set(actions), exit)
       return registry.get(errorAtom)
     },
   }
@@ -35,6 +35,14 @@ describe('the error above everything', () => {
     expect(after(['SendTurn'], Exit.void)).toBe('This image could not be read.')
     after(['PinThread'], no('Not pinned.'))
     expect(after(['SendTurn'], Exit.void)).toBe('Not pinned.')
+  })
+  it('stays when the same action, under way at the same time, works for something else', () => {
+    const { after, registry } = make()
+    const other = reporting(registry)
+    after(['SaveFile'], no('Not saved.'))
+    other(new Set(['SaveFile']), Exit.void)
+    expect(registry.get(errorAtom)).toBe('Not saved.')
+    expect(after(['SaveFile'], Exit.void)).toBeNull()
   })
 })
 

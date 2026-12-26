@@ -6,7 +6,7 @@ import type { Place } from '../../shared/domain.ts'
 import type { Command, Terminal, TerminalId } from '../../shared/rpc/terminal.ts'
 import { askForFocus } from '../areas.ts'
 import { Backend, send } from '../backend.ts'
-import { report } from '../call.ts'
+import { reporting } from '../call.ts'
 import { catchTyping } from '../earlyTyping.ts'
 import { folderAtom } from '../files/state.ts'
 import { openedAtom, placeOf, revealAtom, terminalAtom, terminalTallAtom } from '../ui.ts'
@@ -81,6 +81,7 @@ export const useOpenTerminal = (place: Place) => {
         isHidden = true
         typing?.cancel()
       })
+      const report = reporting(registry)
       const exit = await run((client) =>
         client('OpenTerminal', { place, command, ...likelySize() }).pipe(
           Effect.tap((id) =>
@@ -95,7 +96,7 @@ export const useOpenTerminal = (place: Place) => {
         ),
       )
       stopWatching()
-      report(registry, new Set(['OpenTerminal']), exit)
+      report(new Set(['OpenTerminal']), exit)
       // Problems are shown above the chat.
       if (Exit.isFailure(exit)) {
         setTall(false)

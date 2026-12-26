@@ -26,7 +26,7 @@ import { ticketIn } from '../shared/ticket.ts'
 import { isAct } from './areas.ts'
 import type { Call } from './backend.ts'
 import { CompletionMenu } from './CompletionMenu.tsx'
-import { report } from './call.ts'
+import { reporting } from './call.ts'
 import { relativeTo } from './files/links.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { isUsable, readImage } from './imageFile.ts'
@@ -229,7 +229,7 @@ export const Composer = (props: {
       ).pipe(Effect.flatMap((exits) => Exit.asVoidAll(exits))),
     )
     const unread = read.find((image) => image.status === 'rejected')
-    if (unread) report(registry, new Set(['AddImage']), Exit.fail(unread.reason))
+    if (unread) reporting(registry)(new Set(['AddImage']), Exit.fail(unread.reason))
     // The message may mean nothing without it.
     if (unread || !isSaved) setEarly(null)
     setImages((before) => [...before, ...added])
