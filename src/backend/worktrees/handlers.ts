@@ -175,7 +175,11 @@ export const worktreeHandlers = Effect.gen(function* () {
       if (!equip) return { worktree, notices, stopped }
       yield* step('Copying files', worktree.path)
       const copied = yield* copyIncluded(cwd, worktree.path).pipe(
-        Effect.as(null),
+        Effect.map((left) =>
+          left.length === 0
+            ? null
+            : `Left out ${left.join(', ')}: a virtualenv can’t be copied. Let the setup command make it, such as uv sync.`,
+        ),
         Effect.catch(({ message }) => Effect.succeed(`Could not copy what .worktreeinclude lists. ${message}`)),
       )
       yield* step('Setting up', worktree.path)

@@ -465,6 +465,28 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('leaves out a virtualenv, which would run the code of the old folder', () =>
+    Effect.gen(function* () {
+      const { add, shop, tools, write } = yield* setup
+      write(shop, {
+        '.gitignore': '.venv\n.env\nsecret/\n',
+        '.worktreeinclude': '.venv\n.env\nsecret\n',
+        '.env': '',
+        '.venv/pyvenv.cfg': '',
+        '.venv/bin/pytest': '',
+        'secret/python/pyvenv.cfg': '',
+        'secret/python/bin/pytest': '',
+        'secret/.venv/key.json': '',
+      })
+      yield* Effect.gen(function* () {
+        const path = yield* add('x')
+        assert.sameMembers([...(yield* copyIncluded(shop, path))], ['.venv', 'secret/python'])
+        for (const name of ['.env', 'secret/.venv/key.json']) assert.isTrue(existsSync(join(path, name)), name)
+        for (const name of ['.venv', 'secret/python']) assert.isFalse(existsSync(join(path, name)), name)
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('tells merged work from new and unfinished work', () =>
     Effect.gen(function* () {
       const { add, commit, fakeGh, git, shop, stateOf, tools } = yield* setup

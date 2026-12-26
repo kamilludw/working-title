@@ -662,6 +662,22 @@ describe('asking both', () => {
       assert.deepStrictEqual([join(other, '.env'), join(dir, 'ran')].map(existsSync), [false, false])
     }).pipe(Effect.scoped),
   )
+  it.live('says which virtualenv it did not copy', () =>
+    Effect.gen(function* () {
+      const { notices, shop, start, threads, until } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      for (const name of ['.gitignore', '.worktreeinclude']) writeFileSync(join(shop, name), '.venv\n')
+      mkdirSync(join(shop, '.venv'))
+      writeFileSync(join(shop, '.venv/pyvenv.cfg'), '')
+      const id = yield* start.StartThread({
+        ...{ ...ASKING, projectId, accountId: CLAUDE, settings: UNSET, title: 'New chat', branch: 'x', text: null },
+      })
+      yield* until(id, ({ worktree }) => worktree !== null)
+      assert.deepStrictEqual(yield* notices(id), [
+        'Left out .venv: a virtualenv can’t be copied. Let the setup command make it, such as uv sync.',
+      ])
+    }).pipe(Effect.scoped),
+  )
   it.live('knows a stranger’s branch in a worktree without a mark', () =>
     Effect.gen(function* () {
       const { answered, dir, git, notices, pairs, shop, start, threads, worktrees } = yield* setup

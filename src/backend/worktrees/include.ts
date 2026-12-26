@@ -24,9 +24,13 @@ const meets = ([name, ...names]: ReadonlyArray<string>, [folder, ...folders]: Re
   return names.length === 0 || [folder, ...folders].some((_, at, all) => meets(names, all.slice(at)))
 }
 
-/** Copies the files that git ignores and `.worktreeinclude` lists, with the syntax of `.gitignore`. Overwrites nothing. */
+/**
+ * Copies the files that git ignores and `.worktreeinclude` lists, with the syntax of `.gitignore`. Overwrites nothing.
+ * Answers with the virtualenvs that it left out: their programs have the path of the old folder in them, whose code
+ * they would run.
+ */
 export const copyIncluded = Effect.fnUntraced(function* (from: string, to: string) {
-  if (!existsSync(join(from, LIST))) return
+  if (!existsSync(join(from, LIST))) return []
   const text = yield* Effect.promise(() => readFile(join(from, LIST), 'utf8'))
   const patterns = text.split('\n').flatMap((line) => (/^\s*(#|!|$)/.test(line) ? [] : [line.trim()]))
   const ignored = split(
@@ -51,12 +55,14 @@ export const copyIncluded = Effect.fnUntraced(function* (from: string, to: strin
         ),
       ),
     )
+  const virtualenvs = files.filter((file) => file.endsWith('/pyvenv.cfg')).map((file) => dirname(file))
   yield* Effect.tryPromise({
     try: async () => {
       const root = await realpath(to)
       for (const file of files) {
         // Another checkout inside this one. A copy would share its state with the original.
         if (file.endsWith('/')) continue
+        if (virtualenvs.some((folder) => file.startsWith(`${folder}/`))) continue
         const target = join(root, file)
         let parent = dirname(target)
         while (!existsSync(parent)) parent = dirname(parent)
@@ -69,4 +75,5 @@ export const copyIncluded = Effect.fnUntraced(function* (from: string, to: strin
     },
     catch: (error) => new Rejected({ message: String(error) }),
   })
+  return virtualenvs
 })

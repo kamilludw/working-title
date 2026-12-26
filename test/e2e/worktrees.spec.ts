@@ -69,7 +69,7 @@ test('make a worktree for a chat, and send the message when it is ready', async 
   // An example or the default: what it does is said once, below it.
   for (const [box, words] of [
     ['Check command', 'Such as pnpm test'],
-    ['Setup command', 'Such as pnpm install'],
+    ['Setup command', 'Such as pnpm install or uv sync'],
     ['Ticket branches', '{{TICKET}}-{{slug}}'],
   ] as const)
     await expect(page.getByLabel(box)).toHaveAttribute('placeholder', words)

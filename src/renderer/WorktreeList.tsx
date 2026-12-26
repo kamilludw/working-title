@@ -354,7 +354,7 @@ export const SetupCommand = ({ projectId }: { readonly projectId: ProjectId }) =
   return (
     <SavedInput
       label="Setup command"
-      placeholder="Such as pnpm install"
+      placeholder="Such as pnpm install or uv sync"
       value={saved.value ?? ''}
       onSave={async (command) => {
         if (await call((client) => client('SetSetup', { projectId, command }))) refresh()
