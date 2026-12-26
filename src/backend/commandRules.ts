@@ -142,9 +142,9 @@ const GRAVE_TASK =
 const GRAVE_TASK_PART = /^(shell|tinker|flush|wipe|fresh|downgrade|rollback|revert)$/i
 /** Options with which any task of such a one is grave. dbt also has a letter for the first. */
 const GRAVE_OPTION = /^--?(full-refresh|auto-approve)(=|$)/
-/** What a migration goes to when it may go back: before the first one, or to one by its number or a date. Nothing tells which way. */
+/** What a migration goes to when it may go back: before the first, or to a number or a date. Nothing tells which way. */
 const GOES_BACK = /^(-[dt]|--?[\w-]+=)?(zero|first|prev|current-\d+|(0|\d{4}).*)$/
-/** The task that takes such a one, also for all tenants of a Django project. Symfony, and so Doctrine and Phinx, takes the start of its name too. */
+/** The task that takes such a one, also for all tenants in Django. Doctrine and Phinx take the start of its name too. */
 const MIGRATE = /(migrate(_schemas)?|(^|:)m[igrat]*)$/
 /** What can be nothing but a task, also after an option, where most words are its value. */
 const SURE_TASK = /^(run|build|seed|snapshot|migrate|load|import|sync|start|up)(?![a-z])/i
