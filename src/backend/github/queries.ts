@@ -590,6 +590,7 @@ export const toPullRequest = (
     head: raw.headRefName,
     headSha: raw.headRefOid,
     isHere,
+    hasLatest: null,
     mergeability: mergeabilityOf(raw),
     methods: methodsOf(repo),
     autoMerge: raw.autoMergeRequest ? 'on' : raw.viewerCanEnableAutoMerge ? 'possible' : 'unavailable',

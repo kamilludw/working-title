@@ -17,6 +17,7 @@ import { isStrange, readCodeOf } from '../worktrees/repo.ts'
 import {
   type Branch,
   branchNamed,
+  hasOrHad,
   propose,
   push,
   type RemoteConfig,
@@ -208,8 +209,11 @@ export const makeGitHub = () => {
     const prefix = (yield* git(['rev-parse', '--show-prefix'], { cwd })).trim()
     const seen = (threads: ReadonlyArray<ReviewThread>) =>
       threads.map((thread) => ({ ...thread, path: seenFrom(prefix, thread.path) }))
-    const { resolved, threads } = answer.pullRequest
-    return { ...answer, pullRequest: { ...answer.pullRequest, threads: seen(threads), resolved: seen(resolved) } }
+    const { headSha, resolved, state, threads } = answer.pullRequest
+    const isOpen = state === 'open' || state === 'draft'
+    const hasLatest = isOpen && answer.branch !== null ? yield* hasOrHad(headSha, answer.branch, cwd) : null
+    const pullRequest = { ...answer.pullRequest, hasLatest, threads: seen(threads), resolved: seen(resolved) }
+    return { ...answer, pullRequest }
   })
 
   /** What it takes to check a pull request out. */
@@ -221,12 +225,15 @@ export const makeGitHub = () => {
     const raw = repository.pullRequest
     if (!raw) return yield* new Rejected({ message: `There is no pull request #${number}.` })
     const baseRepo = fullName(repo)
+    const branch = yield* readBranch(cwd, config, baseRepo)
     const remotes = remotesIn(config)
     return {
       ...{ number, title: raw.title, url: raw.url, author: raw.author?.login ?? 'ghost' },
       base: raw.baseRefName,
       head: raw.headRefName,
       isFork: raw.headRepository?.nameWithOwner.toLowerCase() !== baseRepo,
+      /** The branch that has it, when that is checked out in `cwd`. */
+      here: isFrom(branch, raw) ? (branch?.name ?? null) : null,
       // A renamed repo still answers to the old name in the remote's address.
       remote: remotes.find((remote) => remote.repo === baseRepo)?.name ?? remotes[0]?.name ?? 'origin',
     }

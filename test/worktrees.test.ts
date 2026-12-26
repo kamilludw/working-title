@@ -1008,6 +1008,70 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('brings the latest commit of a pull request to its folder, unless that loses something', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools, write } = yield* setup
+      const author = join(dir, 'author')
+      git(dir, 'clone', '-q', 'remote.git', 'author')
+      const push = (files: Readonly<Record<string, string>>, ...refs: ReadonlyArray<string>) => {
+        commit(author, files)
+        git(author, 'push', '-qf', 'origin', ...refs.map((ref) => `HEAD:${ref}`))
+        return git(author, 'rev-parse', 'HEAD')
+      }
+      const own = ['refs/heads/basket', 'refs/pull/7/head']
+      const source = { number: 7, remote: 'origin', base: 'main', head: 'basket', isFork: false }
+      yield* Effect.gen(function* () {
+        push({ 'b.txt': '1\n' }, ...own)
+        const { path } = (yield* Repo.checkOutPullRequest(shop, source, Effect.void)).worktree
+        const head = () => git(path, 'rev-parse', 'HEAD')
+        const catchUp = Repo.catchUp(path, 'basket', source)
+
+        const second = push({ 'b.txt': '2\n' }, ...own)
+        yield* catchUp
+        assert.strictEqual(head(), second)
+        assert.strictEqual(git(path, 'rev-parse', '@{upstream}'), second)
+
+        git(author, 'reset', '-q', '--hard', 'HEAD~2')
+        const rebased = push({ 'b.txt': 'rebased\n' }, ...own)
+        write(path, { 'a.txt': 'mine\n' })
+        assert.include((yield* Effect.flip(catchUp)).message, 'work of its own')
+        assert.deepStrictEqual([head(), git(path, 'status', '--porcelain')], [second, 'M a.txt'])
+        // Once that is put away, nothing here is the user's own.
+        git(path, 'checkout', '-q', '--', 'a.txt')
+        yield* catchUp
+        assert.strictEqual(head(), rebased)
+
+        commit(path, { 'a.txt': 'mine\n' })
+        const mine = head()
+        git(author, 'reset', '-q', '--hard', 'HEAD~1')
+        push({ 'b.txt': 'again\n' }, ...own)
+        assert.include((yield* Effect.flip(catchUp)).message, 'work of its own')
+        assert.strictEqual(head(), mine)
+
+        git(path, 'checkout', '-qb', 'other', 'origin/main')
+        const other = head()
+        assert.include((yield* Effect.flip(catchUp)).message, 'no longer checked out')
+        assert.strictEqual(head(), other)
+
+        // A fork's hooks stay off, in the project folder too.
+        const ran = join(dir, 'ran')
+        const hooks = ['post-checkout', 'post-merge', 'reference-transaction']
+        const written = hooks.map((name) => [`.husky/${name}`, `#!/bin/sh\ntouch '${ran}'\n`])
+        write(author, Object.fromEntries(written))
+        for (const name of hooks) chmodSync(join(author, '.husky', name), 0o755)
+        push({}, 'refs/pull/8/head')
+        const fork = { ...source, number: 8, isFork: true }
+        git(shop, 'fetch', '-q', 'origin', 'refs/pull/8/head:pr-8-basket')
+        git(shop, 'checkout', '-q', 'pr-8-basket')
+        git(shop, 'config', 'core.hooksPath', '.husky')
+        const theirs = push({ 'c.txt': '' }, 'refs/pull/8/head')
+        yield* Repo.catchUp(shop, 'pr-8-basket', fork)
+        assert.strictEqual(git(dir, '--git-dir=shop/.git', 'rev-parse', 'HEAD'), theirs)
+        assert.isFalse(existsSync(ran))
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('checks out a pull request at its latest commit, once', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools, write } = yield* setup

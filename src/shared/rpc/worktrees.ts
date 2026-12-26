@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { ProjectId, Thread, ThreadId } from '../domain.ts'
+import { Place, ProjectId, Thread, ThreadId } from '../domain.ts'
 import { GitHubError } from '../pullRequest.ts'
 import { Rejected } from '../rejected.ts'
 
@@ -159,6 +159,14 @@ export const WorktreesRpc = RpcGroup.make(
       /** What to compare it with there, such as `origin/main`. */
       base: Schema.String,
     }),
+    error: Schema.Union([Rejected, GitHubError]),
+  }),
+  /**
+   * Brings the latest commit of a pull request to the place that has its branch. Refused when that would lose something
+   * of the user's.
+   */
+  Rpc.make('CatchUp', {
+    payload: { place: Place, number: Schema.Int },
     error: Schema.Union([Rejected, GitHubError]),
   }),
   /**

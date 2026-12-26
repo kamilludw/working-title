@@ -10,7 +10,9 @@ import {
   WorktreesRpc,
 } from '../../shared/rpc/worktrees.ts'
 import { Exec } from '../Exec.ts'
+import { requireRoot } from '../git/changes.ts'
 import { git } from '../git/git.ts'
+import { inTurn } from '../git/turns.ts'
 import { makeGitHub } from '../github/handlers.ts'
 import { FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { repoRoot } from '../SharedContext.ts'
@@ -316,6 +318,20 @@ export const worktreeHandlers = Effect.gen(function* () {
       )
       return { thread: yield* threads.findThread(id), author, url, base: `${source.remote}/${source.base}` }
     }),
+
+    CatchUp: ({ number, place }) =>
+      Effect.gen(function* () {
+        const root = yield* Effect.flatMap(threads.folderOf(place), requireRoot)
+        const { here, ...source } = yield* gitHub.source(root, number)
+        if (here === null)
+          return yield* new Rejected({ message: `The branch of #${number} is not checked out here any more.` })
+        return yield* Repo.catchUp(root, here, source).pipe(inTurn(root))
+      }).pipe(
+        run,
+        // Once started it has to end, also when the window goes: files of two commits are worse than old ones.
+        Effect.forkIn(scope),
+        Effect.flatMap(Fiber.join),
+      ),
 
     StopWorktree: Effect.fnUntraced(function* ({ threadId }) {
       const step = SubscriptionRef.getUnsafe(making).find((it) => it.threadId === threadId)

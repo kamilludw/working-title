@@ -102,6 +102,22 @@ export const wentOnAfter = Effect.fnUntraced(function* (sha: string, { name }: B
   return code === 1
 })
 
+/**
+ * Whether the branch, which is checked out, has the commit `sha`, or had it: after an amend or rebase here, its copy on
+ * the server is what is old. Null when git can't tell.
+ */
+export const hasOrHad = Effect.fnUntraced(function* (sha: string, branch: string, cwd: string) {
+  const { code } = yield* tryGit(['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd })
+  if (code === 0) return true
+  const past = yield* tryGit(['log', '--walk-reflogs', '--format=%H', `refs/heads/${branch}`, '--'], { cwd })
+  if (past.stdout.trim() === '') return null
+  if (past.stdout.split('\n').includes(sha)) return true
+  if ((yield* commitAt(cwd, sha)) === null) return false
+  // A shallow clone doesn't know what came before.
+  const shallow = yield* tryGit(['rev-parse', '--is-shallow-repository'], { cwd })
+  return code === 1 && shallow.stdout.trim() === 'false' ? false : null
+})
+
 /** `adplat-12-fix-login` becomes `ADPLAT-12: fix login`. */
 export const titleFrom = (branch: string) => {
   const [, ticket, rest = ''] = /(?:^|[/.])([a-z][a-z0-9]*-\d+)(?:[-_.]([^/]*))?$/i.exec(branch) ?? []

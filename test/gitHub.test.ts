@@ -278,6 +278,42 @@ describe('the pull request of a branch', () => {
     ),
   )
 
+  it.live('tells whether the folder has its latest commit, but not of a branch that was rewritten here', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        git('checkout', '-qb', 'basket')
+        commit('basket.ts', 'Add a basket')
+        const latest = Effect.fnUntraced(function* (headRefOid: string, changes = {}, cwd = folder) {
+          gh.set({ pullRequests: [rawPullRequest({ headRefOid, ...changes })] })
+          const found = yield* gitHub.read(cwd, 12)
+          return found._tag === 'Found' ? found.pullRequest.hasLatest : 'none'
+        })
+        const pushed = git('rev-parse', 'HEAD')
+        assert.isTrue(yield* latest(pushed))
+        commit('basket.ts', 'Not pushed yet')
+        assert.isTrue(yield* latest(pushed, { isDraft: true }))
+        git('reset', '-q', '--soft', 'main')
+        git('commit', '-qm', 'Both in one')
+        assert.isTrue(yield* latest(pushed))
+        // The author's, before and after it was fetched.
+        assert.isFalse(yield* latest('b'.repeat(40)))
+        const theirs = git('commit-tree', '-p', pushed, '-m', 'Theirs', 'HEAD^{tree}')
+        assert.isFalse(yield* latest(theirs, { isDraft: true }))
+        assert.isNull(yield* latest(theirs, { state: 'MERGED' }))
+        const shallow = join(dir, 'shallow')
+        git('clone', '-q', '--depth=1', '--branch=basket', `file://${folder}`, shallow)
+        execFileSync('git', ['remote', 'set-url', 'origin', join(dir, 'acme', 'shop.git')], { cwd: shallow })
+        execFileSync('git', ['fetch', '-q', '--depth=1', `file://${folder}`, 'main'], { cwd: shallow })
+        assert.isNull(yield* latest(git('rev-parse', 'main'), {}, shallow))
+        git('reflog', 'expire', '--expire=all', 'refs/heads/basket')
+        assert.isNull(yield* latest(theirs))
+        git('checkout', '-q', 'main')
+        assert.isNull(yield* latest(theirs))
+      }),
+    ),
+  )
+
   it.live('is found while its branch is rebased, but nothing is made or looked after then', () =>
     run(
       Effect.gen(function* () {
@@ -953,8 +989,12 @@ describe('the pull request of a branch', () => {
         const source = (number: number) => makeGitHub().source(folder, number)
         assert.deepStrictEqual(yield* source(12), {
           ...{ number: 12, title: 'Add a basket', url: 'https://github.com/acme/shop/pull/12', author: 'ana' },
-          ...{ base: 'main', head: 'basket', isFork: false, remote: 'origin' },
+          ...{ base: 'main', head: 'basket', isFork: false, here: null, remote: 'origin' },
         })
+        git('checkout', '-qb', 'basket')
+        assert.deepStrictEqual([(yield* source(12)).here, (yield* source(13)).here], ['basket', null])
+        git('checkout', '-q', '--detach')
+        assert.isNull((yield* source(12)).here)
         const [fork, deleted] = [yield* source(13), yield* source(14)]
         assert.deepStrictEqual([fork.isFork, fork.author, deleted.isFork], [true, 'ghost', true])
         assert.include((yield* Effect.flip(source(99))).message, 'no pull request #99')

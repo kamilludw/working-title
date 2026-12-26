@@ -81,6 +81,8 @@ export const PullRequest = Schema.Struct({
   headSha: Schema.String,
   /** Whether its branch is the one in the place it was asked for. */
   isHere: Schema.Boolean,
+  /** Whether that branch has `headSha`, or had it before it was amended or rebased there. Null when there is no telling. */
+  hasLatest: Schema.NullOr(Schema.Boolean),
   /** `unstable` can be merged, but not all checks have passed. */
   mergeability: Schema.Literals(['ready', 'unstable', 'checking', 'conflicts', 'behind', 'blocked', 'queued']),
   /** Those the user may merge it with, the repo's usual one first. */

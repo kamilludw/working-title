@@ -369,6 +369,58 @@ test('review a pull request from a fork in a chat and a folder of its own', asyn
   await expect(message(hearthside)).toHaveValue(/^Review pull request #20 by @cat/)
 })
 
+test('a review goes on with what the author pushed since', async ({ hearthside }) => {
+  withRemote(hearthside)
+  hearthside.git('checkout', '-qb', 'vat')
+  const push = (rate: string) => {
+    const headRefOid = commit(hearthside, `VAT of ${rate}`, { 'vat.ts': `export const vat = ${rate}\n` })
+    hearthside.git('push', '-qf', 'origin', 'HEAD:vat', 'HEAD:refs/pull/20/head')
+    // Merging it is not up to who reviews it.
+    gitHub.set({
+      permission: 'READ',
+      pullRequests: [rawPullRequest({ number: 20, title: 'VAT', headRefName: 'vat', headRefOid, isDraft: true })],
+    })
+    return headRefOid
+  }
+  const summary = { number: 20, title: 'VAT', isDraft: true, author: { login: 'cat' }, commits: { nodes: [] } }
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'), {
+    inbox: { toReview: [summary], mine: [], assigned: [] },
+  })
+  push('0.21')
+  hearthside.git('checkout', '-q', '--detach')
+  hearthside.git('branch', '-qD', 'vat')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  const { page } = hearthside
+  await expect(page.getByRole('toolbar', { name: 'Panels' })).toBeVisible()
+  await page.keyboard.press('Meta+Shift+p')
+  const inbox = page.getByRole('dialog', { name: 'Pull requests' })
+  await expect(inbox.getByRole('option')).toHaveCount(1)
+  await inbox.getByRole('combobox').press('Meta+Enter')
+  const panel = page.getByRole('complementary', { name: 'Pull request' })
+  await expect(page.getByRole('button', { name: /^Works in/ })).toContainText('vat')
+  await expect(panel.getByRole('heading', { name: 'VAT #20' })).toBeVisible()
+  const folder = join(dirname(hearthside.project), 'shop-vat')
+  await expect.poll(() => existsSync(join(folder, 'vat.ts'))).toBe(true)
+  const isBehind = panel.getByText('The latest commit isn’t in this folder.')
+  await expect(isBehind).toBeHidden()
+
+  // The author mends it with an amended commit.
+  hearthside.git('reset', '-q', '--hard', 'HEAD~1')
+  const head = push('0.09')
+  await panel.getByRole('button', { name: 'Refresh' }).click()
+  await expect(isBehind).toBeVisible()
+  writeFileSync(join(folder, 'vat.ts'), 'mine\n')
+  await panel.getByRole('button', { name: 'Pull', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('This folder has work of its own')
+  expect(readFileSync(join(folder, 'vat.ts'), 'utf8')).toBe('mine\n')
+  execFileSync('git', ['checkout', '-q', '--', '.'], { cwd: folder })
+  await panel.getByRole('button', { name: 'Pull', exact: true }).click()
+  await expect(isBehind).toBeHidden()
+  expect(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: folder, encoding: 'utf8' }).trim()).toBe(head)
+  await expect(page.getByRole('alert')).toBeHidden()
+})
+
 test('blame that is turned off in one tab is off in the others', async ({ hearthside }) => {
   commit(hearthside, 'Add files', { 'a.ts': 'export const a = 1\n', 'b.ts': 'export const b = 2\n' })
   await hearthside.panel('Files')

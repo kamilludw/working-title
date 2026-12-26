@@ -710,14 +710,33 @@ export interface PullRequestSource {
 const openIn = (cwd: string, branch: string) =>
   Effect.map(listWorktrees(cwd, []), (all) => all.find((worktree) => worktree.branch === branch && !worktree.gone))
 
+/** What `fetchPull` found. */
+interface Latest {
+  readonly pull: string
+  readonly commit: string
+  readonly previous: string
+  readonly safely: ReadonlyArray<string>
+}
+const fetchPull = Effect.fnUntraced(function* (
+  cwd: string,
+  { head, isFork, number, remote }: Pick<PullRequestSource, 'head' | 'isFork' | 'number' | 'remote'>,
+) {
+  if (!isFork) yield* fetchBranch(cwd, head, remote)
+  // Always this one: once merged, the branch itself may be gone, and what is here of it be old.
+  const pull = `refs/pull/${number}/head`
+  const readPull = Effect.map(tryGit(['rev-parse', '--verify', '--quiet', pull], { cwd }), ({ stdout }) =>
+    stdout.trim(),
+  )
+  const previous = yield* readPull
+  yield* git(['fetch', '--quiet', '--no-tags', '--', remote, `+${pull}:${pull}`], { cwd, timeout: FOLDER_TIMEOUT })
+  return { pull, commit: yield* readPull, previous, safely: hooksOff(isFork) } satisfies Latest
+})
+
 /**
  * Moves a checkout to `commit`, if that loses nothing and mixes with nothing. Otherwise says why not. `previous` is
  * what the pull request had before: a checkout still at that has nothing of its own, also when it was rebased since.
  */
-const update = Effect.fnUntraced(function* (
-  path: string,
-  { commit, previous, safely }: { commit: string; previous: string; safely: ReadonlyArray<string> },
-) {
+const update = Effect.fnUntraced(function* (path: string, { commit, previous, pull, safely }: Latest) {
   const readHead = Effect.map(git(['rev-parse', 'HEAD'], { cwd: path }), (sha) => sha.trim())
   const head = yield* readHead
   if (head === commit) return []
@@ -728,6 +747,8 @@ const update = Effect.fnUntraced(function* (
   if (isClean && paths.length === 0) yield* tryGit([...safely, ...how, commit], { cwd: path, timeout: FOLDER_TIMEOUT })
   // With commits of its own on top, git has nothing to do and is content.
   if ((yield* readHead) === commit) return []
+  // The next time it still has to be known as what the checkout was at.
+  if (previous !== '') yield* git([...safely, 'update-ref', pull, previous], { cwd: path })
   const own = paths.length === 0 ? 'work' : nameSome(paths)
   return [`This folder has ${own} of its own, so it is not at the pull request’s latest commit, ${commit.slice(0, 7)}.`]
 })
@@ -738,22 +759,15 @@ const update = Effect.fnUntraced(function* (
  */
 export const checkOutPullRequest = Effect.fnUntraced(function* (
   cwd: string,
-  { base, head, isFork, number, remote }: PullRequestSource,
+  source: PullRequestSource,
   onAdd: Effect.Effect<void>,
 ) {
+  const { base, head, isFork, number, remote } = source
   const stale = yield* fetchBranch(cwd, base, remote)
-  if (!isFork) yield* fetchBranch(cwd, head, remote)
-  // Always this one: once merged, the branch itself may be gone, and what is here of it be old.
-  const pull = `refs/pull/${number}/head`
-  const readPull = Effect.map(tryGit(['rev-parse', '--verify', '--quiet', pull], { cwd }), ({ stdout }) =>
-    stdout.trim(),
-  )
-  const previous = yield* readPull
-  yield* git(['fetch', '--quiet', '--no-tags', '--', remote, `+${pull}:${pull}`], { cwd, timeout: FOLDER_TIMEOUT })
-  const commit = yield* readPull
+  const latest = yield* fetchPull(cwd, source)
+  const { pull, safely } = latest
   const isOurs = !isFork && (yield* exists(cwd, `${REMOTE}${remote}/${head}`))
   const branch = isOurs ? head : `pr-${number}-${head}`
-  const safely = hooksOff(isFork)
 
   yield* onAdd
   const open = yield* openIn(cwd, branch)
@@ -778,9 +792,24 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
       ...(stale === null ? [] : [`Could not fetch ${base}, so it may be older here. ${stale}`]),
       ...(open ? [] : yield* leftOut(isFork)),
       ...notices,
-      ...(yield* update(path, { commit, previous, safely })),
+      ...(yield* update(path, latest)),
     ],
   }
+}, withoutTheirHooks)
+
+/** Brings the latest commit of a pull request to `root`, where its `branch` is checked out, or says why not. */
+export const catchUp = Effect.fnUntraced(function* (
+  root: string,
+  branch: string,
+  source: Parameters<typeof fetchPull>[1],
+) {
+  const latest = yield* fetchPull(root, source)
+  // Fetching takes a while, and an agent can switch meanwhile.
+  const { stdout } = yield* tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: root })
+  if (stdout.trim() !== `${LOCAL}${branch}`)
+    return yield* new Rejected({ message: `${branch} is no longer checked out here. Nothing was changed.` })
+  const [why] = yield* update(root, latest)
+  if (why !== undefined) return yield* new Rejected({ message: why })
 }, withoutTheirHooks)
 
 /** What `inspect` found must be known to the user. With submodules git wants force, also when they are clean. */

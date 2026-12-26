@@ -14,6 +14,7 @@ import {
   type PullRequestAction,
   type ReviewThread,
 } from '../shared/pullRequest.ts'
+import { useUndisturbed } from './branches.ts'
 import { LookAfter } from './Care.tsx'
 import { useCall } from './call.ts'
 import { commentsAtom, scopeAtom, useChangesAtom } from './changes.ts'
@@ -512,6 +513,7 @@ export const PullRequestView = (props: {
   const isOpen = state === 'open' || state === 'draft'
   const changes = useAtomValue(useChangesAtom(place, 'uncommitted'))
   const { busy: isGitBusy, run } = useSlowAction(place)
+  const undisturbed = useUndisturbed(place)
   const setPanel = useAtomSet(panelAtom)
   // Otherwise the files in the folder belong to another branch.
   const repository =
@@ -530,6 +532,13 @@ export const PullRequestView = (props: {
     const { base, headSha, title } = pullRequest
     if (await window.bridge.confirmMerge({ title, number, into: base, auto, notInIt: missing }))
       await act({ _tag: 'Merge', method, base, headSha, auto })
+  }
+  const pull = async () => {
+    if (!(await undisturbed())) return
+    setBusy(true)
+    await call((client) => client('CatchUp', { place, number }))
+    setBusy(false)
+    props.onRefresh()
   }
   const review = async () => {
     setBusy(true)
@@ -623,6 +632,14 @@ export const PullRequestView = (props: {
               </li>
             ))}
           </ul>
+        )}
+        {isOpen && pullRequest.isHere && pullRequest.hasLatest === false && (
+          <p className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted">
+            The latest commit isn’t in this folder.
+            <button type="button" className={BUTTON} disabled={busy} onClick={pull}>
+              Pull
+            </button>
+          </p>
         )}
         {state === 'open' && method && missing && (
           <p className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted">
