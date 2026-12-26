@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { Effect, Layer, Queue, Stream } from 'effect'
+import { Effect, Layer, Queue, Schedule, Stream } from 'effect'
 import {
   ApprovalId,
   type Catalog,
@@ -27,7 +27,8 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
  * what the message was sent with, `write name` writes itself to a file, `outside /path` to one anywhere, as a change, `say text` replies with only that, `think text` thinks that until there is a `~/go-on` and then replies (`rethink text` after ten commands), `enter /path` goes to work in another folder (`enter /path name` makes a file there with a command), `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one (`wake a limit` runs into the plan's limit then), `serve` leaves a dev server running, `timer 60` sets one for in so many minutes, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, or at a time like `2026-12-31T09:30` (`limit` alone doesn't say when), `busy` into a service that is, `offline` into one that can’t be reached, `expired` into a login that no longer works, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back (`remind 180 look` in so many minutes), `retry` waits for one, `nearly` uses up most of the plan (`nearly 100` all of it). Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer, with
- * `~/signed-out` the user's own logins are gone, and with `~/no-agent` no agent starts.
+ * `~/signed-out` the user's own logins are gone, with `~/no-agent` no agent starts, and Claude's models are only told once
+ * `~/slow-models` is gone.
  */
 const HOUR = 3_600_000
 /** Each one adds a percent to the usage. */
@@ -108,10 +109,13 @@ const driver = (provider: Provider): ProviderDriver => ({
   signOut: (home) => Effect.promise(() => rm(loginOf(home))),
   models: (_, home) =>
     isSignedIn(home)
-      ? Effect.succeed(
-          provider === 'local' && existsSync(join(homedir(), 'no-local-models'))
-            ? { ...CATALOGS.local, models: [] }
-            : CATALOGS[provider],
+      ? Effect.sync(() => provider !== 'claude' || !existsSync(join(homedir(), 'slow-models'))).pipe(
+          Effect.repeat({ until: (isThere) => isThere, schedule: Schedule.spaced('50 millis') }),
+          Effect.as(
+            provider === 'local' && existsSync(join(homedir(), 'no-local-models'))
+              ? { ...CATALOGS.local, models: [] }
+              : CATALOGS[provider],
+          ),
         )
       : new ProviderError({ message: `${PROVIDER_NAMES[provider]} is not signed in. Sign in under Settings.` }),
   skills: (_, home) =>

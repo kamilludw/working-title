@@ -107,13 +107,19 @@ export const ModelMenu = (props: {
 }) => {
   const id = useId()
   const menu = useRef<HTMLDivElement>(null)
+  /** What has the focus until the model in use is there. */
+  const standIn = useRef<HTMLElement | null>(null)
   const focusCurrent = () => {
-    const find = (selector: string) => menu.current?.querySelector<HTMLElement>(selector)
-    ;(find('[data-current=true]') ?? find('[data-family]'))?.focus()
+    const find = (selector: string) => menu.current?.querySelector<HTMLElement>(selector) ?? null
+    const current = find('[data-current=true]')
+    standIn.current = current ? null : find('[data-family]')
+    ;(current ?? standIn.current)?.focus()
   }
-  // The lists may arrive while the menu is already open.
+  // The lists may arrive while the menu is already open, and the one with the model in use last.
   useEffect(() => {
-    if (menu.current?.matches(':popover-open') && !menu.current.contains(document.activeElement)) focusCurrent()
+    if (!menu.current?.matches(':popover-open')) return
+    const { activeElement } = document
+    if (activeElement === standIn.current || !menu.current.contains(activeElement)) focusCurrent()
   })
   return (
     <>

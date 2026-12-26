@@ -465,6 +465,31 @@ test('why an account has no models fits in the menu, whatever its words', async 
   expect(await menu.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0)
 })
 
+test('the model menu goes to the model in use, also when its list comes last', async ({ hearthside }) => {
+  const slow = join(hearthside.home, 'slow-models')
+  const open = async () => {
+    writeFileSync(slow, '')
+    await hearthside.restart()
+    await hearthside.page.getByRole('button', { name: /^Model:/ }).press('Enter')
+    await expect(hearthside.page.getByRole('menuitem', { name: 'Sol' })).toBeFocused()
+  }
+  const opus = () => hearthside.page.getByRole('menuitem', { name: 'Opus' })
+  await open()
+  rmSync(slow)
+  await expect(opus()).toBeFocused()
+  await hearthside.page.keyboard.press('ArrowDown')
+  await expect(opus()).not.toBeFocused()
+
+  // Whoever has gone on stays there.
+  await open()
+  await hearthside.page.keyboard.press('ArrowRight')
+  const version = hearthside.page.getByRole('menu', { name: 'Sol' }).getByRole('menuitemradio').first()
+  await expect(version).toBeFocused()
+  rmSync(slow)
+  await expect(opus()).toBeVisible()
+  await expect(version).toBeFocused()
+})
+
 test('go on together with all chats that one limit stopped', async ({ hearthside }) => {
   const { page } = hearthside
   const stopped = page.getByRole('main').getByRole('region', { name: 'Stopped' })
