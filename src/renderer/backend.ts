@@ -1,6 +1,6 @@
 import { BrowserWorker } from '@effect/platform-browser'
 import { Effect, Layer, Stream } from 'effect'
-import { AsyncResult, Atom, AtomRpc } from 'effect/reactivity'
+import { AsyncResult, Atom, AtomRegistry, AtomRpc } from 'effect/reactivity'
 import { RpcClient } from 'effect/rpc'
 import type { Bridge } from '../preload/index.ts'
 import type { AccountId, ImageId, ProjectId, ThreadId } from '../shared/domain.ts'
@@ -137,5 +137,9 @@ export const searchAtom = Atom.family((query: string) => Backend.query('SearchCh
 
 export type Call = (client: Backend['Service']) => Effect.Effect<unknown, { readonly message: string }>
 
-/** Runs any request. Concurrent, because by default a second call would cancel the first. */
-export const callAtom = Backend.runtime.fn((call: Call) => Backend.use(call), { concurrent: true }).pipe(Atom.keepAlive)
+/** Runs any request. Not through an atom: that tells of all requests under way as one, so each would end as another did. */
+export const send = (registry: AtomRegistry.AtomRegistry, request: Call) =>
+  AtomRegistry.getResult(registry, Backend.runtime).pipe(
+    Effect.flatMap((backend) => Effect.provide(Backend.use(request), backend)),
+    (sent) => Effect.runPromiseExit(sent, { scheduler: registry.scheduler }),
+  )

@@ -5,7 +5,7 @@ import { useCallback, useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { Command, Terminal, TerminalId } from '../../shared/rpc/terminal.ts'
 import { askForFocus } from '../areas.ts'
-import { Backend, type Call } from '../backend.ts'
+import { Backend, send } from '../backend.ts'
 import { report } from '../call.ts'
 import { catchTyping } from '../earlyTyping.ts'
 import { folderAtom } from '../files/state.ts'
@@ -37,20 +37,9 @@ export const packageCommandsAtom = Atom.family((place: Place) =>
   }),
 )
 
-/** Not the window's own `callAtom`: that waits for all its requests, and those of a screen last as long as that does. */
-const runAtom = Backend.runtime.fn((call: Call) => Backend.use(call), { concurrent: true }).pipe(Atom.keepAlive)
 export const useRun = (): Run => {
-  const start = useAtomSet(runAtom)
-  return useCallback(
-    (request) =>
-      new Promise((resolve) => {
-        start(
-          () => (client: Parameters<Call>[0]) =>
-            Effect.onExit(request(client), (exit) => Effect.sync(() => resolve(exit))),
-        )
-      }),
-    [start],
-  )
+  const registry = useContext(RegistryContext)
+  return useCallback((request) => send(registry, request), [registry])
 }
 
 export const useToggleTerminal = () => {

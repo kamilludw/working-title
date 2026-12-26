@@ -1,8 +1,8 @@
-import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { Cause, Exit } from 'effect'
 import { Atom, type AtomRegistry } from 'effect/reactivity'
 import { useCallback, useContext } from 'react'
-import { type Call, callAtom } from './backend.ts'
+import { type Call, send } from './backend.ts'
 
 /** What went wrong last, shown above everything until dismissed. */
 export const errorAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
@@ -28,17 +28,16 @@ export const report = (
 
 /** Sends a request. It resolves to true when that succeeded; otherwise the window shows why it didn't. */
 export const useCall = () => {
-  const run = useAtomSet(callAtom, { mode: 'promiseExit' })
   const registry = useContext(RegistryContext)
   return useCallback(
     async (request: Call) => {
       const actions = new Set<string>()
-      const exit = await run((client) =>
+      const exit = await send(registry, (client) =>
         request(
           new Proxy(client, {
-            apply: (send, self, args) => {
+            apply: (ask, self, args) => {
               actions.add(args[0])
-              return Reflect.apply(send, self, args)
+              return Reflect.apply(ask, self, args)
             },
           }),
         ),
@@ -46,7 +45,7 @@ export const useCall = () => {
       report(registry, actions, exit)
       return Exit.isSuccess(exit)
     },
-    [run, registry],
+    [registry],
   )
 }
 export const useError = () => useAtomValue(errorAtom)

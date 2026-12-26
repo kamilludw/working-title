@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Locator } from '@playwright/test'
 import type { Item, ItemContent } from '../../src/shared/domain.ts'
+import { checksOf, FakeGh, rawPullRequest } from '../fakeGh.ts'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const box = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
@@ -619,6 +620,34 @@ test('Enter waits for a picture that is still being added', async ({ hearthside 
   await expect(hearthside.page.getByRole('alert')).toContainText('could not be read')
   await expect(hearthside.page.getByRole('button', { name: 'Remove image' })).toHaveCount(2)
   await expect(box(hearthside)).toHaveValue('and')
+})
+
+test('what is sent or added doesn’t wait for GitHub, nor fail with it', async ({ hearthside }) => {
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'))
+  hearthside.git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+  const mine = { number: 12, title: 'Add a basket', isDraft: false, author: { login: 'ana' }, commits: checksOf([]) }
+  gitHub.set({ pullRequests: [rawPullRequest()], inbox: { toReview: [], mine: [mine], assigned: [] } })
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  const { page } = hearthside
+  await expect(box(hearthside)).toBeFocused()
+  await page.keyboard.press('Meta+Shift+p')
+  const review = page.getByRole('dialog').getByRole('button', { name: 'Review in a new chat' })
+  await expect(review).toBeVisible()
+  const go = join(hearthside.home, 'go')
+  gitHub.set({ waitsFor: go, fail: { code: 1, stderr: 'error connecting to api.github.com' } })
+  await review.click()
+  await page.keyboard.press('Escape')
+
+  await give(hearthside, 'paste', 100)
+  await expect(button(hearthside, 'Remove image')).toBeVisible()
+  await hearthside.send('Fix the price')
+  await expect(hearthside.transcript()).toContainText('Echo: Fix the price')
+  await expect(page.getByRole('alert')).toBeHidden()
+  writeFileSync(go, '')
+  await expect(page.getByRole('alert')).toContainText('GitHub')
+  await expect(box(hearthside)).toHaveValue('')
+  await expect(button(hearthside, 'Remove image')).toBeHidden()
 })
 
 test('a tall picture comes in parts that can be read', async ({ hearthside }) => {
