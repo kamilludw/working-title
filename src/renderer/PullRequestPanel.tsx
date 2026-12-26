@@ -1,11 +1,14 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Cause, Option } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
+import { useEffect } from 'react'
 import { isActive, type Place } from '../shared/domain.ts'
-import type { PullRequestAnswer } from '../shared/pullRequest.ts'
+import { branchThen, type PullRequestAnswer } from '../shared/pullRequest.ts'
 import { goodFor } from '../shared/pullRequestPace.ts'
+import { branchIn } from '../shared/rpc/worktrees.ts'
 import { workspaceAtom } from './backend.ts'
 import { useChangesAtom } from './changes.ts'
+import { folderAtom } from './files/state.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { NewPullRequest } from './NewPullRequest.tsx'
 import { PullRequestView } from './PullRequestView.tsx'
@@ -13,6 +16,7 @@ import { chosenPullRequestAtom, numberedPullRequestAtom, pullRequestAtom } from 
 import { addToDraft } from './review.ts'
 import { draftAtom, revealAtom, terminalAtom } from './ui.ts'
 import { useFresh } from './useFresh.ts'
+import { headAtom } from './worktrees.ts'
 
 const NO_DRAFT = Atom.writable(
   () => '',
@@ -60,6 +64,17 @@ const useMoment = (place: Place) => {
   return JSON.stringify([thread && isActive(thread.state), branch, commit, unpushed, upstream])
 }
 
+/** The branch that the folder is on, also while that is rebased. Null without one, undefined while that isn't known. */
+const useBranch = (place: Place) => {
+  const head = useAtomValue(headAtom(useAtomValue(folderAtom(place))))
+  const changes = useAtomValue(useChangesAtom(place, 'uncommitted'))
+  if (head?._tag === 'Branch' || head?._tag === 'Detached') return branchIn(head)
+  // A project can be a folder inside the repo. Without a branch there, this doesn't tell whether one is rebased.
+  if (head?._tag !== 'NoRepo' || !AsyncResult.isSuccess(changes) || changes.value._tag !== 'Repository')
+    return undefined
+  return changes.value.branch ?? undefined
+}
+
 export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
   const [chosen, setChosen] = useAtom(chosenPullRequestAtom(place))
   const [result, refresh] = useFresh(
@@ -68,8 +83,16 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
     useMoment(place),
   )
   const askAgent = useAskAgent(place)
-  const answer: PullRequestAnswer | null = Option.getOrNull(AsyncResult.value(result))
-  const shown = answer?._tag === 'Found' ? answer.pullRequest : null
+  const known: PullRequestAnswer | null = Option.getOrNull(AsyncResult.value(result))
+  const branch = useBranch(place)
+  const isOfOther = known !== null && branch !== undefined && branchThen(known) !== branch
+  // `useFresh` only learns of the switch from the list of changes, which can take a while.
+  useEffect(() => {
+    if (isOfOther && AsyncResult.isSuccess(result)) refresh()
+  }, [isOfOther])
+  const answer = isOfOther && chosen === null ? null : known
+  const found = answer?._tag === 'Found' ? answer.pullRequest : null
+  const shown = found && isOfOther ? { ...found, isHere: false } : found
   // An open one is what the branch has anyway. After a merged one, the branch can get another.
   const isOfBranch = shown?.isHere && (shown.state === 'open' || shown.state === 'draft')
   return (
@@ -86,7 +109,7 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
           </button>
         </div>
       )}
-      {AsyncResult.isInitial(result) && (
+      {answer === null && !AsyncResult.isFailure(result) && (
         <p role="status" className="px-5 py-3 text-muted">
           Asking GitHub…
         </p>
@@ -103,15 +126,15 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
           )}
         </div>
       )}
-      {answer?._tag === 'Found' && (
+      {shown && (
         <PullRequestView
-          key={answer.pullRequest.number}
+          key={shown.number}
           place={place}
-          pullRequest={answer.pullRequest}
+          pullRequest={shown}
           refreshing={result.waiting}
           // The files in the chat's folder belong to another branch.
-          askAgent={answer.pullRequest.isHere ? askAgent : null}
-          isOwn={chosen === null && answer.pullRequest.isHere}
+          askAgent={shown.isHere ? askAgent : null}
+          isOwn={chosen === null && shown.isHere}
           onRefresh={refresh}
         />
       )}

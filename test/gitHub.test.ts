@@ -258,9 +258,22 @@ describe('the pull request of a branch', () => {
         const found = yield* gitHub.read(folder, null)
         assert(found._tag === 'Found')
         assert.strictEqual(found.pullRequest.number, 12)
+        assert.strictEqual(found.branch, 'basket')
         const asked = yield* gitHub.read(folder, 20)
         assert(asked._tag === 'Found')
         assert.isFalse(asked.pullRequest.isHere)
+        assert.strictEqual(asked.branch, 'basket')
+        // As `gh pr checkout` leaves one of a fork.
+        git('checkout', '-qb', 'pr-20-basket')
+        git('config', 'branch.pr-20-basket.remote', 'origin')
+        git('config', 'branch.pr-20-basket.merge', 'refs/pull/20/head')
+        const checkedOut = yield* gitHub.read(folder, null)
+        assert(checkedOut._tag === 'Found')
+        assert.isTrue(checkedOut.pullRequest.isHere)
+        assert.strictEqual(checkedOut.branch, 'pr-20-basket')
+        git('checkout', '-q', '--detach')
+        const loose = yield* gitHub.read(folder, 12)
+        assert.isNull(loose._tag === 'Found' ? loose.branch : 'none')
       }),
     ),
   )
@@ -282,7 +295,9 @@ describe('the pull request of a branch', () => {
         // By its number is how those that are looked after are read.
         for (const number of [null, rawPullRequest().number]) {
           const found = yield* gitHub.read(folder, number)
-          assert.isFalse(found._tag === 'Found' ? found.pullRequest.isHere : null)
+          assert(found._tag === 'Found')
+          assert.isFalse(found.pullRequest.isHere)
+          assert.strictEqual(found.branch, 'basket')
         }
         git('rebase', '--abort')
         const found = yield* gitHub.read(folder, null)

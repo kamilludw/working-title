@@ -31,6 +31,7 @@ const pullRequest = { number: 12, state: 'open', mergeability: 'ready', checks: 
 const found = (changes: Partial<PullRequest>): PullRequestAnswer => ({
   _tag: 'Found',
   pullRequest: { ...pullRequest, ...changes },
+  branch: 'basket',
 })
 
 describe('asking GitHub again', () => {

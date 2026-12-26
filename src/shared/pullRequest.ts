@@ -143,7 +143,8 @@ export const Proposal = Schema.Struct({
 export type Proposal = typeof Proposal.Type
 
 export const PullRequestAnswer = Schema.Union([
-  Schema.TaggedStruct('Found', { pullRequest: PullRequest }),
+  /** `branch`: the local one that the folder was on, also while that is rebased. Null when there was none. */
+  Schema.TaggedStruct('Found', { pullRequest: PullRequest, branch: Schema.NullOr(Schema.String) }),
   Schema.TaggedStruct('None', { proposal: Proposal }),
   /** The branch can't have one: it is the repo's main branch, or there is none (null). */
   Schema.TaggedStruct('NoBranch', { branch: Schema.NullOr(Schema.String) }),
@@ -151,6 +152,9 @@ export const PullRequestAnswer = Schema.Union([
   Schema.TaggedStruct('Rebasing', { branch: Schema.String }),
 ])
 export type PullRequestAnswer = typeof PullRequestAnswer.Type
+/** The local branch that the folder was on when GitHub was asked. */
+export const branchThen = (answer: PullRequestAnswer) =>
+  answer._tag === 'None' ? answer.proposal.branch : answer.branch
 
 /** What the user says about lines of a changed file. */
 export const LineComment = Schema.Struct({

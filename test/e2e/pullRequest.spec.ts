@@ -585,6 +585,38 @@ test('find a pull request and look at it from another branch', async ({ gitHub, 
   await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
 })
 
+test('nothing of the branch before after the folder switched', async ({ gitHub, hearthside }) => {
+  gitHub.set({ pullRequests: [rawPullRequest()] })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  const own = panel.getByRole('heading', { name: 'Add a basket #12' })
+  await expect(own).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Push', exact: true })).toBeVisible()
+  await hearthside.panel('Pull request')
+  await expect(panel).toBeHidden()
+
+  gitHub.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
+  hearthside.git('checkout', '-qb', 'prices')
+  await expect(hearthside.page.getByRole('main').getByText('prices', { exact: true }).first()).toBeVisible()
+  await hearthside.panel('Pull request')
+  await expect(panel.getByText('GitHub can’t be reached.')).toBeVisible()
+  await expect(own).toBeHidden()
+  await expect(panel.getByRole('button', { name: /^(Push|Merge…)$/ })).toBeHidden()
+  await expect(panel.getByRole('button', { name: 'Try again' })).toBeVisible()
+  hearthside.git('checkout', '-q', 'basket')
+  await expect(own).toBeVisible()
+
+  // Nor the form for a new one.
+  gitHub.set({ fail: null, pullRequests: [] })
+  await panel.getByRole('button', { name: 'Refresh' }).click()
+  const title = panel.getByLabel('Title')
+  await expect(title).toHaveValue('Add a basket')
+  gitHub.set({ waitsFor: join(hearthside.home, 'answers') })
+  hearthside.git('checkout', '-q', 'prices')
+  await expect(panel.getByRole('status')).toHaveText('Asking GitHub…')
+  await expect(title).toBeHidden()
+})
+
 test('say why GitHub has no answer, and notice when it has', async ({ gitHub, hearthside }) => {
   gitHub.set({ fail: { code: 4, stderr: 'To get started with GitHub CLI, please run:  gh auth login' } })
   await hearthside.panel('Pull request')

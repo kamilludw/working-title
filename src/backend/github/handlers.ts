@@ -165,7 +165,8 @@ export const makeGitHub = () => {
       const { repository } = yield* graphql(Q.ByNumber)(repo, Q.BY_NUMBER, { owner, name, number }, { cwd })
       if (!repository.pullRequest) return yield* new Rejected({ message: `There is no pull request #${number}.` })
       const { checks, raw } = yield* readRest(repo, repository.pullRequest, cwd)
-      return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, isFrom(here, raw)) }
+      const pullRequest = Q.toPullRequest(raw, checks, repository, isFrom(here, raw))
+      return { _tag: 'Found', pullRequest, branch: branch?.name ?? null }
     }
     if (branch === null) return { _tag: 'NoBranch', branch: null }
 
@@ -178,7 +179,8 @@ export const makeGitHub = () => {
     const raw = own.find((one) => one?.state === 'OPEN') ?? own[0]
     const found = Effect.fnUntraced(function* (first: Q.RawPullRequest) {
       const { checks, raw } = yield* readRest(repo, first, cwd)
-      return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, here !== null) } as const
+      const pullRequest = Q.toPullRequest(raw, checks, repository, here !== null)
+      return { _tag: 'Found', pullRequest, branch: branch.name } as const
     })
     if (raw && (raw.state === 'OPEN' || !(yield* wentOn(repo, raw, branch, cwd)))) return yield* found(raw)
     const main = repository.defaultBranchRef?.name
