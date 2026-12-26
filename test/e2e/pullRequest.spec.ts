@@ -393,7 +393,7 @@ test('what you hand over is to be pushed while the chat looks after it, said onc
   await expect(message(hearthside)).toHaveValue(/last item\.\n```\n\n$/)
   await message(hearthside).fill('')
 
-  const lookAfter = panel.getByRole('switch', { name: 'Look after it' })
+  const lookAfter = panel.getByRole('switch', { name: 'Look after #12' })
   await lookAfter.click()
   await expect(lookAfter).toBeChecked()
   await address('src/basket.ts:3')

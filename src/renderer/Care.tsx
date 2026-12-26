@@ -82,7 +82,7 @@ export const LookAfter = ({ number, thread }: { readonly number: number; readonl
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-muted">
       <Switch
-        label="Look after it"
+        label={`Look after #${number}`}
         checked={isOn}
         disabled={false}
         onChange={(on) => void call((client) => client('LookAfter', { threadId, pullRequest: on ? number : null }))}
