@@ -148,8 +148,8 @@ export const useActions = (
 
     return {
       goToDefinition: (at: number) => {
-        const view = views.get(file)
-        if (view) void goToDefinition(view, at)
+        const clicked = views.get(file)?.state.doc
+        void withView((view) => view.state.doc === clicked && goToDefinition(view, at))()
       },
       goToDefinitionHere: withView((view) => goToDefinition(view, view.state.selection.main.head)),
       findReferences: withView(async (view, known) => {

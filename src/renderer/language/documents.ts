@@ -76,7 +76,9 @@ export interface LanguageDocument {
   /** Takes in what the servers say. */
   readonly receive: (state: DocumentState) => void
   readonly state: () => DocumentState | null
-  /** The same, once it is known. */
+  /** Its servers are still being looked for. */
+  readonly isPending: () => boolean
+  /** The state, once it is known. */
   readonly settled: () => Promise<DocumentState | null>
   /** There is no server for such a file. */
   readonly end: () => void
@@ -104,10 +106,15 @@ export const openDocument = (
   onProblems: () => void,
 ): LanguageDocument => {
   let state: DocumentState | null = null
+  let isPending = true
   let sent: Array<Sent> = []
   let sending: Promise<void> = Promise.resolve()
   let timer: ReturnType<typeof setTimeout> | undefined
-  const { promise: told, resolve: end } = Promise.withResolvers<void>()
+  const { promise: told, resolve } = Promise.withResolvers<void>()
+  const end = () => {
+    isPending = false
+    resolve()
+  }
   const docNow = () => registry.get(bufferAtom(file))?.doc ?? null
 
   const receive = (next: DocumentState) => {
@@ -149,6 +156,7 @@ export const openDocument = (
       if (isFirst) void send()
     },
     state: () => state,
+    isPending: () => isPending,
     settled: () => told.then(() => state),
     end,
     ask: async <A>(request: (client: Client, at: At) => Effect.Effect<A, unknown>): Promise<Answer<A>> => {

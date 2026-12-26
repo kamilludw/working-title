@@ -168,6 +168,28 @@ test('what a name is, where it is from and where it is used', async ({ hearthsid
   await expect(panel.getByRole('tab', { selected: true })).toContainText('price.ts')
 })
 
+test('a click and ⌘⇧O wait for a language server that is only just looked for', async ({ hearthside }) => {
+  const { editor, goTo, open, page, panel } = await setUp(hearthside)
+  await open('total.ts')
+  await expect(editor.locator('.cm-line').first()).toHaveText('def total')
+  await page.keyboard.press('Meta+Shift+o')
+  await expect(page.getByRole('dialog').getByRole('option')).toHaveText([/total/])
+  await page.keyboard.press('Escape')
+  await expect(page.locator('dialog')).toHaveCount(0)
+
+  await open('price.ts')
+  await expect(editor.locator('.cm-line').first()).toHaveText('def price')
+  await goTo(1, 0)
+  await panel.getByRole('button', { name: 'Close price.ts' }).click()
+  await panel.getByRole('button', { name: 'Close total.ts' }).click()
+  await open('total.ts')
+  await editor
+    .locator('.cm-line')
+    .nth(1)
+    .click({ position: { x: 20, y: 8 }, modifiers: ['Meta'] })
+  await expect(panel.getByRole('tab', { selected: true })).toContainText('price.ts')
+})
+
 test('finds symbols of the project without an open file', async ({ hearthside }) => {
   const { editor, open, page, panel, told } = await setUp(hearthside)
   await panel.getByRole('button', { name: 'Show the chat too' }).click()

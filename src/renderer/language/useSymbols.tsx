@@ -38,6 +38,8 @@ export const useSymbols = (place: Place, query: string) => {
     readonly symbols: ReadonlyArray<CodeSymbol & { readonly level?: number }>
     readonly note: string | null
   }>()
+  /** Counts up once the servers of the open file are known. */
+  const [settled, setSettled] = useState(0)
   const name = query.slice(1).trim()
   /** In a file, all are asked for at once. */
   const asked = scope === 'project' ? name : ''
@@ -62,6 +64,13 @@ export const useSymbols = (place: Place, query: string) => {
     const say = (note: string | null, symbols: ReadonlyArray<CodeSymbol> = []) =>
       setFound({ scope, asked, symbols, note })
     const known = openDocuments.get(`${folder}/${shown}`)
+    if (known?.isPending()) {
+      let wanted = true
+      void known.settled().then(() => wanted && setSettled((count) => count + 1))
+      return () => {
+        wanted = false
+      }
+    }
     if (known?.state()?.servers === null) return say(FROM_FORK)
     const isServed = Boolean(known?.state()?.servers?.length)
     if (scope === 'file' && !isServed) return say('Open a file with a language server first.')
@@ -91,7 +100,7 @@ export const useSymbols = (place: Place, query: string) => {
       wanted = false
       clearTimeout(timer)
     }
-  }, [scope, asked, place, folder, shown, registry, search])
+  }, [scope, asked, place, folder, shown, registry, search, settled])
 
   if (scope === null) return null
   const found = answered?.scope === scope ? answered : null

@@ -242,6 +242,12 @@ const look = EditorView.theme({
   '.cm-tooltip.cm-completionInfo': { padding: '0', maxWidth: '24rem', whiteSpace: 'normal' },
 })
 
+/** While that isn't known yet, whoever asks waits for it. */
+const hasServers = (file: string) => {
+  const known = openDocuments.get(file)
+  return known !== undefined && (known.isPending() || Boolean(known.state()?.servers?.length))
+}
+
 /** What language servers add to the editor of a file while it is on screen. */
 export const languageHelp = (
   file: string,
@@ -258,12 +264,10 @@ export const languageHelp = (
   // Before the one that indents.
   Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
   // Another cursor is added with ⌥ then.
-  EditorView.clickAddsSelectionRange.of((event) =>
-    openDocuments.get(file)?.state()?.servers?.length ? event.altKey : event.metaKey,
-  ),
+  EditorView.clickAddsSelectionRange.of((event) => (hasServers(file) ? event.altKey : event.metaKey)),
   EditorView.domEventHandlers({
     mousedown: (event, view) => {
-      if (!event.metaKey || event.button !== 0 || !openDocuments.get(file)?.state()?.servers?.length) return false
+      if (!event.metaKey || event.button !== 0 || !hasServers(file)) return false
       const at = view.posAtCoords({ x: event.clientX, y: event.clientY })
       if (at === null) return false
       event.preventDefault()
