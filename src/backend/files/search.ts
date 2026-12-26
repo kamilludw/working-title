@@ -20,6 +20,8 @@ const utf8 = (bytes: string) => Buffer.from(bytes, 'latin1').toString()
 /** What is around the first match of a line, which begins at `at`. */
 interface Found extends Pick<SearchMatch, 'path' | 'line' | 'text'> {
   readonly at: number
+  /** Whether the line goes on after `text`. */
+  readonly cut: boolean
 }
 
 /** A line of `git grep -n -z --column`, with a character for each byte, as git counts those. Null for anything else. */
@@ -28,8 +30,9 @@ const parse = (output: string): Found | null => {
   if (path === undefined || line === undefined || column === undefined || text === undefined) return null
   const first = Number(column) - 1
   const before = utf8(text.slice(Math.max(0, first - AROUND), first))
-  const after = utf8(text.replace(/\r$/, '').slice(first, first + AROUND))
-  return { path: utf8(path), line: Number(line), text: before + after, at: before.length }
+  const rest = text.replace(/\r$/, '').slice(first)
+  const after = utf8(rest.slice(0, AROUND))
+  return { path: utf8(path), line: Number(line), text: before + after, at: before.length, cut: rest.length > AROUND }
 }
 
 interface Lines {
@@ -42,9 +45,11 @@ const marked = Effect.fnUntraced(function* (found: ReadonlyArray<Found>, query: 
   const ranges: Array<ReadonlyArray<readonly [number, number]>> = []
   yield* makeTimed()(() => {
     const matcher = matcherFor(query, options)
-    for (const { at, text } of found) {
+    for (const { at, cut, text } of found) {
       matcher.lastIndex = at
-      ranges.push([...text.matchAll(matcher)].map(({ 0: match, index }) => [index, index + match.length]))
+      const matches = [...text.matchAll(matcher)].map(({ 0: match, index }) => [index, index + match.length] as const)
+      // Git found one at `at`. When it isn't here, it ends after the cut.
+      ranges.push(cut && matches[0]?.[0] !== at ? [[at, text.length]] : matches)
     }
     // An expression that only git understands, or that takes JavaScript too long: the lines are right without marks.
   }).pipe(Effect.ignore)

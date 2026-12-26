@@ -479,6 +479,11 @@ describe('search', () => {
       assert.deepStrictEqual((yield* one('foo foo', 'foo$', { regex: true })).ranges, [[4, 7]])
       assert.deepStrictEqual((yield* one('xfoo yfoo', '(?<=y)foo', { regex: true })).ranges, [[6, 9]])
       assert.deepStrictEqual((yield* one('a foo', '(?=a)|foo', { regex: true })).ranges, [[2, 5]])
+      // The match ends after what is looked at. A `b` in it is no match of its own.
+      const url = yield* one(`  "icon": "data:${'x'.repeat(3_000)}", b`, '"data:[^"]*"|b', { regex: true })
+      assert.deepStrictEqual(url.ranges, [[8, 300]])
+      const far = yield* one(`start b ${'x'.repeat(3_000)}end`, 'start.*end|b', { regex: true })
+      assert.deepStrictEqual(far.ranges, [[0, 300]])
       // Only git understands the first, and JavaScript takes for ever for the second.
       const own = yield* one(`${'x'.repeat(5_000)}Foo`, '(?i)foo', { regex: true })
       assert.deepStrictEqual([own.text, own.ranges], [`…${'x'.repeat(40)}Foo`, []])
