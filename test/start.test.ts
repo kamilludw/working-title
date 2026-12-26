@@ -102,6 +102,12 @@ describe('tickets', () => {
     expect(suggest('Fix it', [], 'kim/{{slug}}')).toBe('kim/fix-it')
     for (const text of ['', '\n ', '!?', 'https://example.com/a'])
       expect(suggest(text, [], 'kim/{{slug}}'), text).toBe('')
+    // Nor where the name would say nothing of the text.
+    for (const pattern of ['{{TICKET}}', 'feature/{{TICKET}}', 'feature']) {
+      expect(suggest('Round the prices', [], pattern), pattern).toBe('')
+      expect(suggest('Round the prices', [pattern], pattern), pattern).toBe('')
+    }
+    expect(suggest('Round the prices\nADPLAT-12', [], 'feature/{{TICKET}}')).toBe('feature/ADPLAT-12')
     expect(suggest('Fix it', ['main', 'Fix-it'])).toBe('fix-it-2')
     expect(suggest('Fix it', ['fix-it', 'fix-it-2'])).toBe('fix-it-3')
   })
