@@ -68,11 +68,15 @@ describe('a chat that looks after its pull request', () => {
       Effect.gen(function* () {
         const { git, gitHub, launch } = yield* setup
         git('update-ref', 'refs/remotes/origin/basket', 'HEAD')
-        const run = (databaseId: number, conclusion: string | null) =>
+        const run = (databaseId: number, conclusion: string | null) => {
+          const completedAt = conclusion === null ? null : `2026-12-23T15:0${databaseId}:00Z`
           gitHub.set({
-            pullRequests: [rawPullRequest({ commits: checksOf([checkRun('unit', conclusion, { databaseId })]) })],
+            pullRequests: [
+              rawPullRequest({ commits: checksOf([checkRun('unit', conclusion, { databaseId, completedAt })]) }),
+            ],
             failedLog: 'expected 2',
           })
+        }
         const { care, idle, lastly, newThread, quit, story, until } = yield* launch
         const id = yield* newThread
         // Rather than waiting for the next look.

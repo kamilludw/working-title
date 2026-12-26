@@ -35,8 +35,12 @@ export type Step =
 
 /** The same for each commit: what goes wrong on a newer one is news. */
 const keyOf = ({ headSha }: PullRequest, what: string) => `${headSha} ${what}`
-/** Another run on the same commit is news too. The commit status of an outside CI has no id of its own, only its name. */
-const checkKey = (pullRequest: PullRequest, { id, name }: Check) => keyOf(pullRequest, `check ${name} ${id}`)
+/**
+ * Another run on the same commit is news too. It is known by its end, as GitHub also gives a new id to a job that only
+ * comes along when another one is run again. The commit status of an outside CI has no end, only its name.
+ */
+const checkKey = (pullRequest: PullRequest, { completedAt, name }: Check) =>
+  keyOf(pullRequest, `check ${name} ${completedAt}`)
 
 const isIdle = ({ checks }: PullRequest, now: number) =>
   !checks.some(({ state }) => state === 'running') ||

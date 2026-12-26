@@ -162,11 +162,15 @@ describe('looking after a pull request', () => {
   })
 
   it('asks again when a check that was run again fails on the same commit', () => {
-    const failed = (databaseId: number) =>
-      pullRequestOf({ commits: checksOf([checkRun('unit', 'FAILURE', { databaseId })]) })
+    const failed = (minute: number, databaseId = minute) =>
+      pullRequestOf({
+        commits: checksOf([checkRun('unit', 'FAILURE', { databaseId, completedAt: `2026-12-23T15:0${minute}:00Z` })]),
+      })
     const first = stepFor(failed(1))
     assert(first._tag === 'Ask')
     assert.strictEqual(stepFor(failed(1), first.keys)._tag, 'Wait')
+    // GitHub lists it under a new id when only another job of its workflow is run again.
+    assert.strictEqual(stepFor(failed(1, 9), first.keys)._tag, 'Wait')
     const second = stepFor(failed(2), first.keys)
     assert(second._tag === 'Ask')
     assert.strictEqual(stepFor(failed(2), [...first.keys, ...second.keys])._tag, 'Wait')
