@@ -44,6 +44,7 @@ import { progressOf } from '../src/shared/obstacleText.ts'
 import { dayOf, lastDays, totalOf, usedSince } from '../src/shared/usage.ts'
 import { pretending } from './agents.ts'
 import { asBefore } from './oldDatabase.ts'
+import { sleepingMac } from './sleeping.ts'
 
 const HOUR = 3_600_000
 const limit = (percent: number, rest: Partial<UsageLimit> = {}): UsageLimit => ({
@@ -726,6 +727,49 @@ describe('going on after a limit', () => {
         yield* until(stuck, 'Idle')
         assert.lengthOf(yield* told, 1)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+
+  it.effect('waits for the user when its time passed in the archive, but not when only a deletion was undone', () =>
+    Effect.gen(function* () {
+      const [dir, mac] = [yield* temporary, yield* sleepingMac]
+      yield* TestClock.setTime(Date.now())
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const [away, undone, early, slept] = yield* Effect.all([
+          start(dir, 'limit 3600'),
+          start(dir, 'limit 3600'),
+          start(dir, 'limit 3600'),
+          start(dir, 'limit 18000'),
+        ])
+        for (const id of [away, undone, early, slept]) {
+          yield* until(id, 'Failed')
+          yield* threads.continueAfterLimit(id)
+          yield* threads.archive(id, id === undone ? 'leaving' : true)
+        }
+        const waits = Effect.fnUntraced(function* (id: ThreadId) {
+          const { queue, state } = yield* threads.findThread(id)
+          assert.deepStrictEqual([queue.length, state._tag], [1, 'Failed'])
+        })
+        yield* threads.archive(early, false)
+        yield* TestClock.adjust('30 minutes')
+        yield* waits(early)
+        yield* TestClock.adjust('2 hours')
+        yield* until(early, 'Idle')
+        for (const id of [away, undone]) yield* threads.archive(id, false)
+        yield* TestClock.adjust('10 seconds')
+        yield* until(undone, 'Idle')
+        yield* waits(away)
+        yield* threads.sendQueued(away)
+        yield* until(away, 'Idle')
+
+        // Back within the minute after a sleep, in which nothing goes yet.
+        yield* mac.sleep(3 * HOUR)
+        yield* TestClock.adjust('10 seconds')
+        yield* threads.archive(slept, false)
+        yield* TestClock.adjust('2 minutes')
+        yield* waits(slept)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped, Effect.provide(mac.layer))
     }),
   )
 

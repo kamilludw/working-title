@@ -24,12 +24,17 @@ export const Continuations = Layer.effectDiscard(
     const isSteady = makeSteady()
     const sendDue = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
-      if (!isSteady(now)) return
+      const mayGo = isSteady(now)
       const workspace = Option.getOrThrow(yield* Stream.runHead(threads.workspace))
       for (const { archived, id, queue, state } of workspace.threads) {
         const [next] = queue
         if (next?.at === undefined || next.at > now || now - next.at > LATE) continue
-        if (archived || isActive(state) || tried.has(next.id)) continue
+        if (archived) {
+          // It has missed its moment, unless the chat is only deleted, which can be undone.
+          if (!(yield* threads.isLeaving(id))) tried.add(next.id)
+          continue
+        }
+        if (!mayGo || isActive(state) || tried.has(next.id)) continue
         tried.add(next.id)
         yield* threads.sendQueued(id, next.by).pipe(
           Effect.catch(({ message }) => tellWhy(id, next.id, message)),
