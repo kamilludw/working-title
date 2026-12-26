@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type RefObject, useEffect, useRef } from 'react'
+import { type KeyboardEvent, type RefObject, useEffect, useLayoutEffect, useRef } from 'react'
 
 /** Enter or clicking elsewhere keeps the new name, Escape the old one. */
 export const RenameInput = (props: {
@@ -7,6 +7,8 @@ export const RenameInput = (props: {
   readonly focusAfter: RefObject<HTMLElement | null>
   /** Null when there is nothing to change. */
   readonly onDone: (name: string | null) => void
+  /** Keeps the new name too when a shortcut leaves the page. Not in a list that only draws the rows in sight. */
+  readonly savesOnLeaving?: true
 }) => {
   const input = useRef<HTMLInputElement>(null)
   /** Removing the field blurs it too. */
@@ -15,6 +17,9 @@ export const RenameInput = (props: {
   const opened = useRef(props.name)
   /** While the mouse button is down: saves a field that this press has closed. */
   const press = useRef<{ save?: () => void } | null>(null)
+  const latest = useRef(props)
+  latest.current = props
+  const isDone = useRef(false)
   const { focusAfter } = props
   useEffect(() => {
     input.current?.focus()
@@ -55,8 +60,17 @@ export const RenameInput = (props: {
 
   const save = (value: string) => {
     const name = value.trim()
+    isDone.current = true
     props.onDone(name === '' || name === opened.current ? null : name)
   }
+  useLayoutEffect(() => {
+    const field = input.current
+    return () => {
+      const name = field?.value.trim()
+      const { onDone, savesOnLeaving } = latest.current
+      if (savesOnLeaving && !isDone.current && !closedByKey.current && name && name !== opened.current) onDone(name)
+    }
+  }, [])
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     // `isComposing`: Enter and Escape also end a word in Japanese, Chinese and Korean input.
     if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return

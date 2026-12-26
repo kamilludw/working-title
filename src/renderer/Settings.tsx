@@ -169,6 +169,7 @@ const AccountRow = (props: {
           <RenameInput
             name={name}
             focusAfter={rename}
+            savesOnLeaving
             onDone={(next) => {
               props.onRenaming(false)
               if (next !== null) void call((client) => client('RenameAccount', { accountId, name: next }))

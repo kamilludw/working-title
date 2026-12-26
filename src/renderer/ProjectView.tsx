@@ -85,6 +85,7 @@ export const ProjectView = (props: {
           <RenameInput
             name={project.name}
             focusAfter={pencil}
+            savesOnLeaving
             onDone={(name) => {
               setRenaming(false)
               if (name !== null) props.onRename(name)

@@ -434,7 +434,7 @@ export const ThreadView = ({
       <header className="drag flex h-11 shrink-0 items-center gap-2 border-b border-line px-5">
         <ProviderIcon provider={thread.provider} />
         {renaming ? (
-          <RenameInput name={thread.title} focusAfter={input} onDone={rename} />
+          <RenameInput name={thread.title} focusAfter={input} savesOnLeaving onDone={rename} />
         ) : (
           <>
             <h1 className="min-w-8 shrink-[99] truncate font-semibold">{thread.title}</h1>

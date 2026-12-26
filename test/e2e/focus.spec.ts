@@ -207,6 +207,73 @@ test('the focus stays where it is in Settings', async ({ hearthside }) => {
   await expect(rename).toBeFocused()
 })
 
+test('what you type on a project’s page is saved however you leave it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const field = (name: string) => page.getByLabel(name, { exact: true })
+  const back = async () => {
+    if (await page.getByRole('navigation', { name: 'Settings' }).isVisible()) await page.keyboard.press('Meta+[')
+    else await openProject(hearthside)
+  }
+  for (const [name, keys, text] of [
+    ['Setup command', 'Meta+1', 'pnpm install'],
+    ['Check command', 'Meta+Shift+d', 'pnpm test'],
+    ['Ticket branches', 'Meta+,', 'x/{{ticket}}'],
+    ['Ticket address', 'Meta+[', 'https://example.com/{{TICKET}}'],
+  ] as const) {
+    await openProject(hearthside)
+    await field(name).fill(text)
+    await page.keyboard.press(keys)
+    await expect(field(name)).toBeHidden()
+    await back()
+    await expect(field(name)).toHaveValue(text)
+  }
+
+  await button(hearthside, 'Rename').click()
+  await field('New name').fill('store')
+  await page.keyboard.press('Meta+1')
+  await expect(hearthside.sidebar().getByRole('button', { name: 'store', exact: true })).toBeVisible()
+  await button(hearthside, 'Rename').click()
+  await field('New name').fill('Prices')
+  await page.keyboard.press('Meta+Shift+d')
+  await expect(hearthside.sidebar()).toContainText('Prices')
+  await page.keyboard.press('Meta+1')
+  await button(hearthside, 'Rename').click()
+  await field('New name').fill('Not this')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Meta+Shift+d')
+  await expect(hearthside.sidebar()).toContainText('Prices')
+  await expect(hearthside.sidebar()).not.toContainText('Not this')
+})
+
+test('Enter saves a field and stays in it', async ({ hearthside }) => {
+  const { page } = hearthside
+  await openProject(hearthside)
+  const check = page.getByLabel('Check command')
+  await hearthside.beforeAnswers(async () => {
+    await check.fill('pnpm')
+    await check.press('Enter')
+    await page.keyboard.type(' test')
+  })
+  // The answer to the first one is there by then.
+  const address = page.getByLabel('Ticket address')
+  await address.fill('https://example.atlassian.net/browse/IT-3')
+  await address.press('Enter')
+  await expect(address).toHaveValue('https://example.atlassian.net/browse/{{TICKET}}')
+  await expect(address).toBeFocused()
+  await expect(check).toHaveValue('pnpm test')
+
+  const alert = page.getByRole('alert')
+  await address.fill('nowhere')
+  await address.press('Enter')
+  await expect(alert).toContainText('https address')
+  await alert.getByRole('button', { name: 'Dismiss' }).press('Enter')
+  await page.keyboard.press('Meta+1')
+  await openProject(hearthside)
+  await expect(address).toHaveValue('https://example.atlassian.net/browse/{{TICKET}}')
+  await expect(alert).toBeHidden()
+  await expect(check).toHaveValue('pnpm test')
+})
+
 test('the focus stays in the panel and in the terminal', async ({ hearthside }) => {
   const { page } = hearthside
   const panel = page.getByRole('complementary', { name: 'Changes' })

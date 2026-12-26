@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { useContext, useState } from 'react'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { isActive, type Project, type ProjectId, type Thread } from '../shared/domain.ts'
 import { count } from '../shared/markdown.ts'
 import type { ListedWorktree, Loss, WorktreeState } from '../shared/rpc/worktrees.ts'
@@ -293,28 +293,57 @@ export const WorktreeList = ({
   )
 }
 
-/** Saves when the user leaves it, or on Enter. */
+/** Saves on Enter, and when the user leaves it or the page. */
 export const SavedInput = (props: {
   readonly label: string
   readonly placeholder: string
   readonly value: string
   readonly onSave: (text: string) => Promise<void>
-}) => (
-  <input
-    key={props.value}
-    aria-label={props.label}
-    placeholder={props.placeholder}
-    spellCheck={false}
-    defaultValue={props.value}
-    className="w-full rounded border border-line bg-panel px-2 py-1 font-mono text-xs"
-    onKeyDown={({ currentTarget, key, nativeEvent }) => {
-      if (key === 'Enter' && !nativeEvent.isComposing) currentTarget.blur()
-    }}
-    onBlur={({ target }) => {
-      if (target.value.trim() !== props.value) void props.onSave(target.value)
-    }}
-  />
-)
+}) => {
+  const { value } = props
+  const input = useRef<HTMLInputElement>(null)
+  const latest = useRef(props)
+  latest.current = props
+  /** What was sent last, until the saved value changes. */
+  const sent = useRef<string | null>(null)
+  const save = (typed: string, again: boolean) => {
+    const text = typed.trim()
+    if (text === sent.current ? !again : sent.current === null && text === latest.current.value) return
+    sent.current = text
+    void latest.current.onSave(text)
+  }
+
+  const shown = useRef(value)
+  // What is saved can be another text than was sent. The user may be typing on by then.
+  useLayoutEffect(() => {
+    const field = input.current
+    if (value === shown.current || !field) return
+    if (field.value === shown.current || field.value.trim() === sent.current) field.value = value
+    shown.current = value
+    sent.current = null
+  }, [value])
+  // React tells nobody that a field it removes loses the focus.
+  useLayoutEffect(() => {
+    const field = input.current
+    return () => {
+      if (field) save(field.value, false)
+    }
+  }, [])
+  return (
+    <input
+      ref={input}
+      aria-label={props.label}
+      placeholder={props.placeholder}
+      spellCheck={false}
+      defaultValue={value}
+      className="w-full rounded border border-line bg-panel px-2 py-1 font-mono text-xs"
+      onKeyDown={({ currentTarget, key, nativeEvent, repeat }) => {
+        if (key === 'Enter' && !nativeEvent.isComposing && !repeat) save(currentTarget.value, true)
+      }}
+      onBlur={({ target }) => save(target.value, false)}
+    />
+  )
+}
 
 /** The command that prepares every new worktree of a project. Only the user sets it, never the repo. */
 export const SetupCommand = ({ projectId }: { readonly projectId: ProjectId }) => {
