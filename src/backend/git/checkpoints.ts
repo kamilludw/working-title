@@ -425,10 +425,16 @@ export const copyCheckpoints = Effect.fn('copyCheckpoints')(function* (
   if (input.length > 0) yield* git([...QUIET, 'update-ref', '--stdin'], { cwd: root, input: input.join('') })
 })
 
-/** Lets git clean up everything that was kept for a thread. */
-export const forgetCheckpoints = Effect.fn('forgetCheckpoints')(function* (cwd: string, thread: ThreadId) {
-  const root = yield* findRoot(cwd)
-  if (root === null) return
-  const refs = yield* git(['for-each-ref', '--format=delete %(refname)', `${refsOf(thread)}/`], { cwd: root })
-  if (refs !== '') yield* git([...QUIET, 'update-ref', '--stdin'], { cwd: root, input: refs })
+/** Lets git clean up everything that was kept for these threads. Fails when the folder can't be read, or is away. */
+export const forgetCheckpoints = Effect.fn('forgetCheckpoints')(function* (
+  cwd: string,
+  threads: ReadonlyArray<ThreadId>,
+) {
+  const { code, stderr, stdout } = yield* tryGit(['for-each-ref', '--format=%(refname)', 'refs/hearthside/'], { cwd })
+  if (code !== 0 && /not a git repository/i.test(stderr)) return
+  if (code !== 0) return yield* new Rejected({ message: stderr.trim() })
+  const gone = new Set(threads.map(refsOf))
+  const refs = stdout.split('\n').filter((ref) => gone.has(ref.slice(0, ref.lastIndexOf('/'))))
+  const input = refs.map((ref) => `delete ${ref}\n`).join('')
+  if (input !== '') yield* git([...QUIET, 'update-ref', '--stdin'], { cwd, input })
 })

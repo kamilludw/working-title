@@ -148,7 +148,7 @@ describe('checkpoints', () => {
       assert.strictEqual(read('dump.sql'), 'small now')
       assert.strictEqual(read('kept.txt'), 'one\n')
 
-      yield* forgetCheckpoints(dir, thread)
+      yield* forgetCheckpoints(dir, [thread])
       assert.strictEqual(git('for-each-ref', 'refs/hearthside').trim().split('\n').length, 1)
       const error = yield* Effect.flip(restore(dir, thread, second, undo))
       assert.match(error.message, /not kept/)
@@ -376,10 +376,22 @@ describe('checkpoints', () => {
       yield* copyCheckpoints(join(dir, 'src'), thread, copy, [second, undo])
       assert.lengthOf(refs(), 4)
       assert.match((yield* Effect.flip(previewRestore(dir, copy, first))).message, /not kept/)
-      yield* forgetCheckpoints(dir, thread)
+      yield* forgetCheckpoints(dir, [thread])
       assert.lengthOf(refs(), 2)
       yield* restore(dir, copy, second, undo)
       assert.strictEqual(read('kept.txt'), 'one\n')
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('go for several chats at once, and say when the folder is away', () =>
+    Effect.gen(function* () {
+      const { dir, git } = yield* repo
+      const [other, stays] = ['t10', 't2'].map((id) => ThreadId.make(id)) as [ThreadId, ThreadId]
+      for (const id of [thread, other, stays]) yield* saveCheckpoint(dir, id, first)
+      yield* Effect.flip(forgetCheckpoints(join(dir, 'away'), [thread]))
+      yield* forgetCheckpoints(join(dir, 'src'), [thread, other, ThreadId.make('never')])
+      const left = git('for-each-ref', '--format=%(refname)', 'refs/hearthside').trim()
+      assert.match(left, /^refs\/hearthside\/t2\/\S+$/)
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
@@ -440,7 +452,7 @@ describe('checkpoints', () => {
         (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
       )
       yield* saveCheckpoint(dir, thread, first)
-      yield* forgetCheckpoints(dir, thread)
+      yield* forgetCheckpoints(dir, [thread])
       yield* copyCheckpoints(dir, thread, ThreadId.make('t2'), [first])
       const why = Effect.map(Effect.flip(previewRestore(dir, thread, first)), ({ message }) => message)
       assert.strictEqual(yield* why, 'Undo needs git, and this folder isn’t in a repo.')

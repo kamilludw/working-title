@@ -235,6 +235,8 @@ const SET_UNREAD = 'setUnread'
 const HALTED = 'halted'
 /** The setting with the threads that were last archived by a deletion: the window ends it, also after a restart. */
 const LEAVING = 'leaving'
+/** The setting with the deleted threads whose checkpoints are still there, each with the folder of its project. */
+const FORGOTTEN = 'forgotten'
 
 /**
  * How far the message of a turn has come: to no agent yet, to one that is getting ready for it, or to one that has it,
@@ -528,6 +530,7 @@ export class Threads extends Context.Service<
       const opening = yield* Semaphore.make(1)
       /** So that nothing is added to a project, or its folder again, while it is being deleted. */
       const projects = yield* Semaphore.make(1)
+      const sweeping = yield* Semaphore.make(1)
       const respelling = yield* Semaphore.make(1)
       const live = new Map<ThreadId, Live>()
       const touched = yield* PubSub.unbounded<ThreadId>()
@@ -633,6 +636,10 @@ export class Threads extends Context.Service<
       const halted = new Set<ThreadId>(settingOf(HALTED))
       /** Those that were last archived by a deletion. */
       const undoable = new Set<ThreadId>(settingOf(LEAVING))
+      const forgotten = new Map<ThreadId, string>(settingOf(FORGOTTEN))
+      const saveForgotten = Effect.suspend(() =>
+        Effect.ignoreCause(store.saveSetting(FORGOTTEN, JSON.stringify([...forgotten])), { log: 'Error' }),
+      )
       const setIn = (all: Set<ThreadId>, name: string) => (id: ThreadId, is: boolean) =>
         Effect.suspend(() => {
           if (all.has(id) === is) return Effect.void
@@ -1811,12 +1818,29 @@ export class Threads extends Context.Service<
           yield* save
         })
 
-      /** Nobody waits for it, and git cleans up nothing before that. */
+      /** Goes before the deletion, or a quit in between would leave the checkpoints for good. */
       const forget = (folder: string, ids: ReadonlyArray<ThreadId>) =>
-        Effect.forEach(ids, (id) => forgetCheckpoints(folder, id)).pipe(
-          Effect.provideService(Exec, exec),
-          Effect.catchCause((cause) => Effect.logWarning('checkpoints stay', cause)),
-        )
+        Effect.suspend(() => {
+          for (const id of ids) forgotten.set(id, folder)
+          return saveForgotten
+        })
+      /** Lets git clean up after deleted threads. Those of a folder that is away wait for the next start. */
+      const sweep = Effect.fnUntraced(
+        function* (folder: string) {
+          const listed = [...forgotten].flatMap(([id, path]) => (path === folder ? [id] : []))
+          // The deletion may not have come to pass.
+          const ids = yield* Effect.filter(listed, (id) => Effect.map(store.thread(id), (row) => row === undefined))
+          if (ids.length === 0) return
+          yield* forgetCheckpoints(folder, ids)
+          for (const id of ids) forgotten.delete(id)
+          yield* saveForgotten
+        },
+        sweeping.withPermit,
+        Effect.provideService(Exec, exec),
+        Effect.catchCause((cause) => Effect.logWarning('checkpoints stay', cause)),
+      )
+      // Not while the app starts.
+      yield* Effect.forkIn(Effect.delay(Effect.forEach(new Set(forgotten.values()), sweep), '2 seconds'), scope)
 
       const waitUntilFree = Effect.fnUntraced(function* (account: AccountId) {
         for (let over = held.get(account); over; over = held.get(account)) yield* Deferred.await(over)
@@ -2120,6 +2144,11 @@ export class Threads extends Context.Service<
               return yield* new Rejected({ message: 'A chat is still working in this project.' })
             yield* memory.move(from, path)
             yield* store.moveProject(id, path)
+            yield* forget(
+              path,
+              [...forgotten].flatMap(([id, folder]) => (folder === from ? [id] : [])),
+            )
+            yield* Effect.forkIn(sweep(path), scope)
             for (const thread of live.values()) {
               if (stays(thread.row)) continue
               // First, or what is lost would be saved with the old one.
@@ -2155,9 +2184,10 @@ export class Threads extends Context.Service<
             yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: w.threads.filter((t) => t.id !== id) }))
             yield* setUndoable(id, false)
             yield* Scope.close(thread.scope, Exit.void)
+            yield* forget(path, [id])
             yield* store.deleteThread(id)
             yield* setHalted(id, false)
-            yield* Effect.forkIn(forget(path, [id]), scope)
+            yield* Effect.forkIn(sweep(path), scope)
             yield* images.deleteAll(id)
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
         }),
@@ -2235,8 +2265,9 @@ export class Threads extends Context.Service<
               projects: w.projects.filter((project) => project.id !== id),
               threads: w.threads.filter((thread) => thread.projectId !== id),
             }))
+            yield* forget(path, ids)
             yield* store.deleteProject(id)
-            yield* Effect.forkIn(forget(path, ids), scope)
+            yield* Effect.forkIn(sweep(path), scope)
             for (const thread of ids) yield* images.deleteAll(thread)
             // Agents may take seconds to stop. Nobody has to wait for that.
             for (const thread of deleted) yield* Effect.forkIn(Scope.close(thread.scope, Exit.void), scope)

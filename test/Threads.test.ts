@@ -3179,6 +3179,64 @@ describe('going back', () => {
     120_000,
   )
 
+  it.live('forgets the copies for undo of deleted chats once their folder is back', () =>
+    Effect.gen(function* () {
+      const { dir: home, launch } = yield* setup
+      const [shop, away, store] = [join(home, 'shop'), join(home, 'away'), join(home, 'store')]
+      mkdirSync(shop)
+      const git = (cwd: string, ...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+      git(shop, 'init', '-q')
+      git(shop, '-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '-qm', 'x', '--allow-empty')
+      const first = yield* launch
+      const [moved, deleted, stays] = [
+        yield* newThread(first.threads, shop),
+        yield* newThread(first.threads, shop),
+        yield* newThread(first.threads, shop),
+      ]
+      for (const id of [moved, deleted, stays]) git(shop, 'update-ref', `refs/hearthside/${id}/00`, 'HEAD')
+      const areLeft = (cwd: string, ids: ReadonlyArray<string>) =>
+        Effect.suspend(() => {
+          const refs = git(cwd, 'for-each-ref', '--format=%(refname)', 'refs/hearthside').split('\n').filter(Boolean)
+          const kept = ids.map((id) => `refs/hearthside/${id}/00`)
+          return refs.toSorted().join() === kept.toSorted().join() ? Effect.void : Effect.fail(refs)
+        }).pipe(Effect.retry(Schedule.spaced('20 millis')), soon)
+
+      renameSync(shop, away)
+      yield* first.threads.deleteThread(moved)
+      renameSync(away, store)
+      const { projectId } = yield* first.threads.findThread(stays)
+      yield* first.threads.moveProject(projectId, store)
+      yield* areLeft(store, [deleted, stays])
+
+      renameSync(store, away)
+      yield* first.threads.deleteThread(deleted)
+      yield* first.quit
+      // As if it was cut off between writing down the other one and deleting it.
+      const db = new DatabaseSync(join(home, 'data.db'))
+      const listed = db.prepare("SELECT value FROM settings WHERE key = 'forgotten'")
+      const list = JSON.parse(String(listed.get()?.value))
+      assert.lengthOf(list, 1)
+      db.prepare("UPDATE settings SET value = ? WHERE key = 'forgotten'").run(JSON.stringify([...list, [stays, store]]))
+      yield* (yield* launch).quit
+      renameSync(away, store)
+      const second = yield* launch
+      yield* areLeft(store, [stays])
+
+      renameSync(store, away)
+      yield* second.threads.deleteProject(projectId)
+      yield* second.quit
+      renameSync(away, store)
+      const third = yield* launch
+      yield* areLeft(store, [])
+      yield* Effect.suspend(() => (listed.get()?.value === '[]' ? Effect.void : Effect.fail('listed'))).pipe(
+        Effect.retry(Schedule.spaced('20 millis')),
+        soon,
+      )
+      db.close()
+      yield* third.quit
+    }),
+  )
+
   it.live.skipIf(process.getuid?.() === 0)('says why there is no undo, and again only after it worked in between', () =>
     Effect.gen(function* () {
       const { calls, dir: home, emit, launch, ready } = yield* setup
