@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, withHeldGit } from './harness.ts'
 
@@ -51,4 +51,27 @@ test('the undo arrow says that it looks', async ({ hearthside }) => {
   rmSync(held)
   await expect(page.getByRole('region', { name: 'Put files back' })).toBeVisible()
   await expect(undo).toHaveAttribute('aria-busy', 'false')
+})
+
+test('says that files are being put back, not that the agent starts', async ({ hearthside }) => {
+  const { page } = hearthside
+  const file = join(hearthside.project, 'a.txt')
+  await hearthside.send('write a.txt first')
+  await expect(hearthside.transcript()).toContainText('Wrote it.')
+  await page.getByRole('button', { name: 'Put the files back to how they were here' }).click()
+  const putBack = page.getByRole('button', { name: 'Put back 1 file' })
+  await expect(putBack).toBeVisible()
+  const slow = join(hearthside.home, 'slow')
+  writeFileSync(slow, '')
+  hearthside.git('config', 'filter.slow.clean', `while [ -e '${slow}' ]; do sleep 0.1; done; cat`)
+  appendFileSync(join(hearthside.project, '.git', 'info', 'attributes'), 'a.txt filter=slow\n')
+  writeFileSync(file, 'changed since')
+
+  await putBack.click()
+  await expect(hearthside.transcript().getByText('Putting files back…')).toBeVisible()
+  await expect(putBack).toBeDisabled()
+  await expect(hearthside.transcript()).not.toContainText('Starting')
+  rmSync(slow)
+  await expect.poll(() => existsSync(file)).toBe(false)
+  await expect(hearthside.transcript()).not.toContainText('Putting files back…')
 })

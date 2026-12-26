@@ -1,5 +1,6 @@
-import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
+import { Atom } from 'effect/reactivity'
 import { useState } from 'react'
 import { type ItemId, type Message, type PathChange, SCRATCH, type ThreadId } from '../shared/domain.ts'
 import { CopyButton } from './CopyButton.tsx'
@@ -10,6 +11,9 @@ import { TemplateForm } from './Templates.tsx'
 import { draftsAtom, openedAtom, openedProjectAtom } from './ui.ts'
 
 const VERBS: Record<PathChange['kind'], string> = { add: 'comes back', delete: 'goes', update: 'changes back' }
+
+/** Whether a chat's files are being put back. The agent has nothing to do with it, though the chat is taken. */
+export const restoringAtom = Atom.family((_: ThreadId) => Atom.make(false).pipe(Atom.keepAlive))
 
 /** Going back to a message: its files, or in a new thread. `message` is null for an earlier restore, which can only be undone. */
 export const MessageActions = (props: {
@@ -29,6 +33,7 @@ export const MessageActions = (props: {
   const keepAs = `template/from/${threadId}/${itemId}`
   const [saving, setSaving] = useState(useHasDraft(keepAs))
   const [changes, setChanges] = useState<ReadonlyArray<PathChange> | null>(null)
+  const [restoring, setRestoring] = useAtom(restoringAtom(threadId))
   const at = { threadId, itemId }
   const [looking, setLooking] = useState(false)
   const preview = async () => {
@@ -39,7 +44,9 @@ export const MessageActions = (props: {
     setLooking(false)
   }
   const restore = async () => {
+    setRestoring(true)
     if (await call((client) => client('RestoreFiles', at))) setChanges(null)
+    setRestoring(false)
   }
   const fork = () =>
     call((client) =>
@@ -109,7 +116,7 @@ export const MessageActions = (props: {
             {changes.length > 0 && (
               <button
                 type="button"
-                disabled={working}
+                disabled={working || restoring}
                 className="rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-50"
                 onClick={() => void restore()}
               >

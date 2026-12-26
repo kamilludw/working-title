@@ -103,6 +103,8 @@ const setup = Effect.gen(function* () {
   const forgotten = { is: false, stuck: null as Deferred.Deferred<void> | null }
   /** Whether the agent can copy a conversation. */
   const copying = { fails: false }
+  /** Keeps tools such as git waiting. */
+  const tools = { held: null as Deferred.Deferred<void> | null }
   /** What more is installed for the agents. */
   const installed: Array<string> = []
   const ready = yield* Deferred.make<void, ProviderError>()
@@ -234,7 +236,20 @@ const setup = Effect.gen(function* () {
                 }),
             }),
           ),
-          Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
+          Layer.provide(
+            Layer.effect(
+              Exec,
+              Effect.map(Exec, ({ run }) => ({
+                run: (...asked: Parameters<typeof run>) =>
+                  Effect.suspend(() =>
+                    tools.held ? Effect.andThen(Deferred.await(tools.held), run(...asked)) : run(...asked),
+                  ),
+              })),
+            ).pipe(
+              Layer.provide(Exec.layer),
+              Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))),
+            ),
+          ),
           Layer.provideMerge(Images.layer(join(dir, 'images'))),
           Layer.provide(Store.layer(join(dir, 'data.db'))),
         ),
@@ -266,6 +281,7 @@ const setup = Effect.gen(function* () {
     leftRunning,
     forgotten,
     copying,
+    tools,
     installed,
     ready,
     launch,
@@ -3181,7 +3197,7 @@ describe('going back', () => {
         yield* stateIs(threads, id, 'Idle')
 
         yield* threads.sendTurn(id, 'busy')
-        assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id))).message, 'Wait until')
+        assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id))).message, 'still working')
         // Also from another project in the same repo, as that goes back too.
         mkdirSync(join(dir, 'apps'))
         const inside = yield* newThread(threads, join(dir, 'apps'))
@@ -3205,6 +3221,63 @@ describe('going back', () => {
         ).pipe(Effect.retry(Schedule.spaced('20 millis')), soon)
       }),
     120_000,
+  )
+
+  it.live('sends nothing before the files are back, and keeps what was sent when they can’t be', () =>
+    Effect.gen(function* () {
+      const { calls, dir: home, emit, launch, ready, tools } = yield* setup
+      const dir = join(home, 'repo')
+      mkdirSync(dir)
+      yield* Deferred.succeed(ready, undefined)
+      const file = join(dir, 'a.txt')
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+      git('init', '-q')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'one')
+      yield* stateIs(threads, id, 'Running')
+      writeFileSync(file, 'one')
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      const [message] = (yield* snapshot(threads, id)).items
+      if (!message) return assert.fail('no message')
+      /** Puts the files back with a git that waits until `text` was sent. */
+      const restoreDuring = Effect.fnUntraced(function* (text: string) {
+        const held = yield* Deferred.make<void>()
+        tools.held = held
+        const asking = yield* Effect.forkChild(Effect.exit(threads.restoreFiles(id, message.id)))
+        yield* stateIs(threads, id, 'Starting')
+        assert.include((yield* Effect.flip(threads.sendTurn(id, text))).message, 'still working')
+        yield* threads.queueMessage(id, { text, images: [] }, 'now')
+        assert.notInclude(calls.join(), text)
+        assert.isTrue(existsSync(file))
+        tools.held = null
+        yield* Deferred.succeed(held, undefined)
+        return yield* Fiber.join(asking)
+      })
+
+      assert.isTrue(Exit.isSuccess(yield* restoreDuring('meanwhile')))
+      assert.isFalse(existsSync(file))
+      yield* stateIs(threads, id, 'Running')
+      assert.match(calls.at(-1) ?? '', /^turn .*meanwhile$/s)
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+
+      writeFileSync(file, 'two')
+      const other = yield* newThread(threads, dir)
+      yield* threads.sendTurn(other, 'here')
+      yield* stateIs(threads, other, 'Running')
+      assert.include(JSON.stringify(yield* restoreDuring('waits')), 'Wait until “here” is done')
+      const { queue, state } = yield* threads.findThread(id)
+      assert.deepStrictEqual(state, { _tag: 'Idle' })
+      assert.deepStrictEqual(
+        queue.map(({ text }) => text),
+        ['waits'],
+      )
+      assert.strictEqual(readFileSync(file, 'utf8'), 'two')
+      assert.notInclude(calls.join(), 'waits')
+    }),
   )
 
   it.live('forgets the copies for undo of deleted chats once their folder is back', () =>

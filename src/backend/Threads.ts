@@ -2011,13 +2011,8 @@ export class Threads extends Context.Service<
           const thread = yield* open(id)
           const item = thread.transcript.items.find((item) => item.id === message)
           if (item?.content._tag !== 'UserMessage' && item?.content._tag !== 'FilesRestored') return yield* gone
-          const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: id })
-          // All of the repo is put back, also what is outside of this folder.
-          const active = SubscriptionRef.getUnsafe(workspace).threads.filter(({ state }) => isActive(state))
-          const other = yield* findBeside(cwd, active)
-          if (other)
-            return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in this folder.` })
           const before = stateOf(id)
+          // Before anything that takes time, or what is sent meanwhile would go to an agent that still sees the old files.
           if (!(yield* claim(id))) return yield* new Rejected({ message: 'This chat is still working.' })
           // Its check has ended with this, so nothing else would settle it.
           const putBack = Effect.andThen(setState(id, before), settle(id))
@@ -2028,22 +2023,24 @@ export class Threads extends Context.Service<
             item.content._tag === 'UserMessage'
               ? firstLine(item.content.text.replace(SET_BY_AGENT, '')) || NEW_THREAD
               : null
-          yield* restoreCheckpoint(cwd, id, message, undo, (changes) =>
-            putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } }),
-          ).pipe(
-            Effect.provideService(Exec, exec),
-            Effect.andThen(
-              Effect.suspend(() => {
-                // Sent meanwhile, to a thread that only seemed to work.
-                const sent = thread.row.queue.find((queued) => !waiting.has(queued.id))
-                return sent && !thread.stopped && live.get(id) === thread ? beginQueued(thread, sent) : putBack
-              }),
-            ),
-            Effect.onError(() => putBack),
-            // Also when the window that asked for it is gone.
-            Effect.uninterruptible,
-          )
-        }),
+          yield* Effect.gen(function* () {
+            const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: id })
+            // All of the repo is put back, also what is outside of this folder.
+            const active = SubscriptionRef.getUnsafe(workspace).threads.filter(
+              (other) => other.id !== id && isActive(other.state),
+            )
+            const other = yield* findBeside(cwd, active)
+            if (other)
+              return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in this folder.` })
+            yield* restoreCheckpoint(cwd, id, message, undo, (changes) =>
+              putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } }),
+            ).pipe(Effect.provideService(Exec, exec))
+            // Sent meanwhile, to a thread that only seemed to work.
+            const sent = thread.row.queue.find((queued) => !waiting.has(queued.id))
+            yield* sent && !thread.stopped && live.get(id) === thread ? beginQueued(thread, sent) : putBack
+          }).pipe(Effect.onError(() => putBack))
+          // Also when the window that asked for it is gone.
+        }, Effect.uninterruptible),
 
         forkThread: Effect.fn('Threads.forkThread')(function* (id, message) {
           const { row, transcript } = yield* open(id)

@@ -37,6 +37,7 @@ import { FollowUpLine } from './FollowUp.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { IconButton } from './Icon.tsx'
 import { AskedContext } from './ItemView.tsx'
+import { restoringAtom } from './MessageActions.tsx'
 import { MoreBelow } from './MoreBelow.tsx'
 import { ObstacleCard } from './ObstacleCard.tsx'
 import { once } from './once.ts'
@@ -311,6 +312,7 @@ export const ThreadView = ({
     if (title !== null) void call((client) => client('RenameThread', { threadId, title }))
   }
   const active = isActive(thread.state)
+  const restoring = useAtomValue(restoringAtom(threadId))
   const markSent = () => setSent((sent) => new Set(sent).add(threadId))
   const send = async (message: Message, now: boolean) => {
     const title = renameCommand(message)
@@ -510,7 +512,11 @@ export const ThreadView = ({
         )}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
           <p role="status" className="text-muted">
-            {thread.state._tag === 'Starting' ? `Starting ${agent}…` : progressOf(thread.provider, thread.state)}
+            {thread.state._tag === 'Running'
+              ? progressOf(thread.provider, thread.state)
+              : restoring
+                ? 'Putting files back…'
+                : `Starting ${agent}…`}
           </p>
         )}
       </Transcript>
