@@ -61,6 +61,8 @@ export const makeQuickAsk = (app: {
     return made
   }
   const show = () => {
+    // It could do nothing any more.
+    if (app.isQuitting()) return
     if (!app.isWorking()) return app.showWindow()
     if (window?.webContents.isCrashed()) window.webContents.reload()
     window ??= make()

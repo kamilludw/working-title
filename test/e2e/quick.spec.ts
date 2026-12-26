@@ -185,8 +185,13 @@ test('a second quit waits for the first one', async ({ hearthside }) => {
   const visible = () =>
     app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((window) => window.isVisible()))
   const wasVisible = await visible()
-  // Whoever clicks the Dock icon now would get a window that can do nothing.
+  // Whoever clicks the Dock icon or asks for Quick ask now would get a window that can do nothing.
   await app.evaluate(({ app }) => void app.emit('activate'))
+  await app.evaluate(() => {
+    const shared = globalThis as unknown as { tray: Electron.Tray; trayMenu: Electron.Menu }
+    shared.tray.emit('right-click')
+    shared.trayMenu.items.find(({ label }) => label === 'Quick Ask…')?.click()
+  })
   const cameBack = await visible()
   await new Promise((resolve) => setTimeout(resolve, 300))
   await app.evaluate(({ app }) => void setTimeout(() => app.quit())).catch(() => {})
