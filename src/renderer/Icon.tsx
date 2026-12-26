@@ -131,25 +131,30 @@ export const Icon = ({ className = '', name }: { readonly name: IconName; readon
 )
 
 export const buttonLook = (icon: IconName) =>
-  `shrink-0 rounded p-1.5 text-muted disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-line aria-pressed:text-text ${icon === 'trash' ? 'hover:text-bad' : 'hover:text-text'}`
+  `shrink-0 rounded p-1.5 text-muted disabled:pointer-events-none disabled:opacity-40 aria-disabled:opacity-40 aria-disabled:transition-opacity aria-disabled:delay-300 aria-pressed:bg-line aria-pressed:text-text ${icon === 'trash' ? 'hover:text-bad' : 'hover:text-text'}`
 
 export const IconButton = ({
   icon,
   label,
   filled = false,
+  pending = false,
   className = '',
   onClick,
   ...button
-}: { readonly icon: IconName; readonly label: string; readonly filled?: boolean } & Omit<
-  ComponentProps<'button'>,
-  'children'
->) => (
+}: {
+  readonly icon: IconName
+  readonly label: string
+  readonly filled?: boolean
+  /** While it does what it was pressed for. It keeps the focus, and only looks so after a moment, or it would flicker. */
+  readonly pending?: boolean
+} & Omit<ComponentProps<'button'>, 'children'>) => (
   <button
     type="button"
     aria-label={label}
+    aria-disabled={pending || undefined}
     className={`${buttonLook(icon)} ${className}`}
     // In a list, the next one's bin takes its place.
-    onClick={icon === 'trash' ? once(onClick) : onClick}
+    onClick={pending ? undefined : icon === 'trash' ? once(onClick) : onClick}
     {...button}
   >
     <Icon name={icon} className={filled ? 'fill-current' : ''} />

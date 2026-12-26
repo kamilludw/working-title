@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test } from './harness.ts'
+import { expect, test, withHeldGit } from './harness.ts'
 
 test('put files back, undo that, and start a new thread from an earlier message', async ({ hearthside }) => {
   const { page } = hearthside
@@ -34,4 +34,21 @@ test('put files back, undo that, and start a new thread from an earlier message'
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue('write a.txt second')
   await expect(hearthside.transcript()).toContainText('write a.txt first')
   await expect(hearthside.transcript()).not.toContainText('write a.txt second')
+})
+
+test('the undo arrow says that it looks', async ({ hearthside }) => {
+  const held = await withHeldGit(hearthside, '*--no-renames*')
+  const { page } = hearthside
+  await hearthside.send('write a.txt first')
+  await expect(hearthside.transcript()).toContainText('Wrote it.')
+  const undo = page.getByRole('button', { name: 'Put the files back to how they were here' })
+  await expect(undo).toBeEnabled()
+  writeFileSync(held, '')
+  await undo.click()
+  await expect(undo).toHaveAttribute('aria-busy', 'true')
+  await expect(undo).toHaveCSS('opacity', '0.4')
+  await expect(undo).toBeFocused()
+  rmSync(held)
+  await expect(page.getByRole('region', { name: 'Put files back' })).toBeVisible()
+  await expect(undo).toHaveAttribute('aria-busy', 'false')
 })

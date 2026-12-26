@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, type Hearthside, test } from './harness.ts'
+import { expect, type Hearthside, test, withHeldGit } from './harness.ts'
 
 const changes = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Changes' })
 const commit = (hearthside: Hearthside, subject: string, written: Readonly<Record<string, string>>) => {
@@ -142,6 +143,40 @@ test('switch, make, rename and delete branches', async ({ hearthside }) => {
   await menu.getByRole('button', { name: 'checkout', exact: false }).first().click()
   await expect(name).toHaveText('checkout')
   expect(branch(hearthside)).toBe('vouchers')
+})
+
+test('the menu waits with a branch that git looks at, and asks nothing once it is closed', async ({ hearthside }) => {
+  hearthside.git('checkout', '-qb', 'basket')
+  commit(hearthside, 'Add a basket', { 'README.md': '# Basket\n' })
+  hearthside.git('checkout', '-q', 'main')
+  const held = await withHeldGit(hearthside, '*refs/heads/basket*')
+  const { page } = hearthside
+  await hearthside.panel('Changes')
+  const name = changes(hearthside).getByRole('button', { name: 'Branch: ' })
+  const menu = page.getByRole('dialog', { name: 'Branches' })
+  const bin = menu.getByRole('button', { name: 'Delete basket' })
+  const wasAsked = () => hearthside.app.evaluate(() => (globalThis as { asked?: boolean }).asked)
+  await hearthside.answer(1)
+  await name.click()
+  writeFileSync(held, '')
+  await bin.click()
+  await expect(bin).toHaveAttribute('aria-disabled', 'true')
+  await expect(menu.locator('[aria-busy=true]')).toContainText('basket')
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+  rmSync(held)
+  // It waits for an answer that must not come, so only for a while.
+  await page.waitForTimeout(1_000)
+  expect(await wasAsked()).toBe(false)
+
+  await name.click()
+  writeFileSync(held, '')
+  await bin.click()
+  await expect(bin).toHaveAttribute('aria-disabled', 'true')
+  rmSync(held)
+  await hearthside.asked()
+  await expect(menu).toBeHidden()
+  expect(hearthside.git('branch', '--list', 'basket')).toContain('basket')
 })
 
 test('stop a switch, and what a hook of it does', async ({ hearthside }) => {

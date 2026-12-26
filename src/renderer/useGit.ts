@@ -1,4 +1,4 @@
-import { RegistryContext, useAtom, useAtomMount } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomMount, useAtomValue } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
 import { useContext } from 'react'
 import type { Place, ThreadId } from '../shared/domain.ts'
@@ -10,10 +10,27 @@ import { joiningAtom, slowActionAtom, stoppingAtom } from './changes.ts'
 import { addToDraft } from './review.ts'
 import { draftAtom, revealAtom } from './ui.ts'
 
-/** Runs git for something quick. */
+const NOTHING_RUNS: ReadonlyArray<QuickAction> = []
+const runningAtom = Atom.family((_: Place) => Atom.make(NOTHING_RUNS).pipe(Atom.keepAlive))
+/** The quick things that git is at. On a busy Mac they can take seconds. */
+export const useRunning = (place: Place) => useAtomValue(runningAtom(place))
+export const isSame = (action: QuickAction) => {
+  const text = JSON.stringify(action)
+  return (other: QuickAction) => JSON.stringify(other) === text
+}
+
+/** Runs git for something quick, unless it is at just that. */
 export const useGit = (place: Place) => {
   const call = useCall()
-  return (action: QuickAction) => call((client) => client('RunGit', { place, action }))
+  const registry = useContext(RegistryContext)
+  return async (action: QuickAction) => {
+    const running = runningAtom(place)
+    if (registry.get(running).some(isSame(action))) return false
+    registry.update(running, (all) => [...all, action])
+    const isDone = await call((client) => client('RunGit', { place, action }))
+    registry.update(running, (all) => all.filter((it) => it !== action))
+    return isDone
+  }
 }
 
 /** Those that change files under an agent's hands. Steps with a branch ask by themselves. */

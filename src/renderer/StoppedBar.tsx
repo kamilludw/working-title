@@ -9,7 +9,7 @@ import { useAppCommands } from './commands.ts'
 import { askToSolve, OPERATIONS, sentenceOf, shownConflictAtom } from './conflicts.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { Segments } from './Switch.tsx'
-import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
+import { isSame, useGit, useHandToChat, useRunning, useSlowAction } from './useGit.ts'
 
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-40'
 
@@ -96,6 +96,7 @@ export const StoppedBar = (props: {
 export const ConflictList = ({ place, paths }: { readonly place: Place; readonly paths: ReadonlyArray<string> }) => {
   const setShown = useAtomSet(shownConflictAtom(place))
   const git = useGit(place)
+  const running = useRunning(place)
   const { busy } = useSlowAction(place)
   if (paths.length === 0) return null
   return (
@@ -107,6 +108,7 @@ export const ConflictList = ({ place, paths }: { readonly place: Place; readonly
       <ul>
         {paths.map((path) => {
           const slash = path.lastIndexOf('/') + 1
+          const stage = { _tag: 'Stage', paths: [path] } as const
           return (
             <li key={path} data-row className="flex h-7 items-center pr-3 hover:bg-panel">
               <button
@@ -127,7 +129,8 @@ export const ConflictList = ({ place, paths }: { readonly place: Place; readonly
                 label={`Stage ${path}`}
                 title="Solved: stage"
                 disabled={busy}
-                onClick={() => void git({ _tag: 'Stage', paths: [path] })}
+                pending={running.some(isSame(stage))}
+                onClick={() => void git(stage)}
               />
             </li>
           )

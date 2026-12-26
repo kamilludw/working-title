@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
-import { contrastOf, expect, type Hearthside, test, withBreakableGit } from './harness.ts'
+import { contrastOf, expect, type Hearthside, test, withBreakableGit, withHeldGit } from './harness.ts'
 
 const file = (page: Page, name: string) => page.getByRole('button', { name, expanded: false })
 const lines = (count: number, change: (line: number) => string = String) =>
@@ -291,6 +291,35 @@ test('stage, unstage, discard and commit', async ({ hearthside }) => {
   await expect(panel.getByLabel('Amend')).not.toBeChecked()
   expect(hearthside.git('log', '--format=%s')).toBe('Total\nSecond\nFirst')
   await expect(panel.getByRole('region', { name: 'Undo' })).toContainText('Amended')
+})
+
+test('a file that git is slow to stage says so, and is staged once', async ({ hearthside }) => {
+  prepare(hearthside)
+  const held = await withHeldGit(hearthside, '*add*')
+  await hearthside.panel('Changes')
+  const panel = hearthside.page.getByRole('complementary', { name: 'Changes' })
+  const button = (path: string) => panel.getByRole('button', { name: `Stage ${path}` })
+  await expect(button('src/cart.ts')).toBeVisible()
+  writeFileSync(held, '')
+  await button('src/cart.ts').click()
+  await expect(panel.locator('[data-row][aria-busy=true]')).toHaveCount(1)
+  await expect(button('src/cart.ts')).toHaveAttribute('aria-disabled', 'true')
+  await expect(button('src/cart.ts')).toBeFocused()
+  await button('src/cart.ts').press('Enter')
+  await expect(button('src/cart.ts')).toHaveCSS('opacity', '0.4')
+  await expect(button('old.txt')).toHaveCSS('opacity', '1')
+  // It is still so when the list was away.
+  await panel.getByRole('button', { name: 'History' }).click()
+  await panel.getByRole('button', { name: 'Uncommitted' }).click()
+  await expect(button('src/cart.ts')).toHaveAttribute('aria-disabled', 'true')
+  rmSync(held)
+  const staged = panel.getByRole('region', { name: 'Staged', exact: true })
+  await expect(staged.getByRole('listitem')).toHaveCount(1)
+  await expect(panel.locator('[aria-busy=true]')).toHaveCount(0)
+  // They are done in turn, so by now a second one of the first would be there too.
+  await button('old.txt').click()
+  await expect(staged.getByRole('listitem')).toHaveCount(2)
+  expect(readFileSync(`${held}.log`, 'utf8').match(/add -A --sparse --pathspec/g)).toHaveLength(2)
 })
 
 test('commit all takes no more than what the list showed', async ({ hearthside }) => {

@@ -30,8 +30,14 @@ export const MessageActions = (props: {
   const [saving, setSaving] = useState(useHasDraft(keepAs))
   const [changes, setChanges] = useState<ReadonlyArray<PathChange> | null>(null)
   const at = { threadId, itemId }
-  const preview = () =>
-    call((client) => client('PreviewRestore', at).pipe(Effect.tap((found) => Effect.sync(() => setChanges(found)))))
+  const [looking, setLooking] = useState(false)
+  const preview = async () => {
+    setLooking(true)
+    await call((client) =>
+      client('PreviewRestore', at).pipe(Effect.tap((found) => Effect.sync(() => setChanges(found)))),
+    )
+    setLooking(false)
+  }
   const restore = async () => {
     if (await call((client) => client('RestoreFiles', at))) setChanges(null)
   }
@@ -61,6 +67,8 @@ export const MessageActions = (props: {
                   : 'Put the files back to how they were here'
             }
             disabled={working || during}
+            aria-busy={looking}
+            pending={looking}
             onClick={() => void preview()}
           />
         )}

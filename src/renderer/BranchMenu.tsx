@@ -227,12 +227,17 @@ const Branches = (props: {
     // Whoever went on to something else in the menu doesn't want it any more.
     if (found[0] && search.current === document.activeElement) pick(found[0])
   }, [picking, result])
+  /** The one that git looks at before it is deleted. */
+  const [removing, setRemoving] = useState<string | null>(null)
   const remove = async ({ commit, name }: Branch) => {
-    onClose()
+    setRemoving(name)
     let state = { unmerged: 0, alone: 0 }
     const isKnown = await call((client) =>
       client('InspectBranch', { place, name }).pipe(Effect.tap((it) => Effect.sync(() => (state = it)))),
     )
+    // Whoever closed the menu or went on to something else in it doesn't want it any more.
+    if (search.current === null) return
+    onClose()
     if (!isKnown) return
     if (state.unmerged > 0 && !(await window.bridge.confirmGit({ _tag: 'DeleteBranch', name, ...state }))) return
     run({ _tag: 'DeleteBranch', name, commit })
@@ -278,7 +283,7 @@ const Branches = (props: {
           const isHere = name === current
           const elsewhere = isHere ? null : worktree
           return (
-            <li key={name} className="flex items-center">
+            <li key={name} aria-busy={removing === name} className="flex items-center">
               <button
                 type="button"
                 data-item
@@ -303,7 +308,13 @@ const Branches = (props: {
                 />
               )}
               {!isRemote && !isHere && !elsewhere && !isDefault && (
-                <IconButton icon="trash" label={`Delete ${name}`} title="Delete" onClick={() => void remove(branch)} />
+                <IconButton
+                  icon="trash"
+                  label={`Delete ${name}`}
+                  title="Delete"
+                  pending={removing === name}
+                  onClick={() => void remove(branch)}
+                />
               )}
             </li>
           )

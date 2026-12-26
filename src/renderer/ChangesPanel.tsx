@@ -87,7 +87,7 @@ import { useSecondOpinion } from './secondOpinion.ts'
 import { useSeen, useVersions } from './seenFiles.ts'
 import type { Step } from './steps.ts'
 import { panelAtom } from './ui.ts'
-import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
+import { isSame, useGit, useHandToChat, useRunning, useSlowAction } from './useGit.ts'
 import { usePartActions } from './usePartActions.ts'
 import { nameOf } from './worktrees.ts'
 
@@ -308,6 +308,7 @@ const FileRow = memo(
     comments,
     open,
     seen,
+    pending,
     busy,
   }: {
     readonly place: Place
@@ -319,6 +320,8 @@ const FileRow = memo(
     readonly open: boolean
     /** Whether the user had these changes open before. */
     readonly seen: boolean
+    /** While git does something with this file. */
+    readonly pending: boolean
     /** While git is at something else, which can take minutes. */
     readonly busy: boolean
   }) => {
@@ -348,6 +351,7 @@ const FileRow = memo(
       <li data-file={openKey(comparison, path)}>
         <div
           data-row
+          aria-busy={pending}
           className={`flex h-7 items-center pr-3 hover:bg-panel ${open ? 'sticky top-0 z-10 border-b border-line bg-bg' : ''}`}
         >
           <button
@@ -384,6 +388,7 @@ const FileRow = memo(
               label={`${untracked ? 'Move to Trash' : 'Discard'} ${path}`}
               title={untracked ? 'Move to Trash' : 'Discard'}
               disabled={busy}
+              pending={pending}
               onClick={discard}
             />
           )}
@@ -393,6 +398,7 @@ const FileRow = memo(
               label={`Stage ${path}`}
               title={status === 'conflicted' ? 'Solved: stage' : 'Stage'}
               disabled={busy}
+              pending={pending}
               onClick={() => void git({ _tag: 'Stage', paths })}
             />
           )}
@@ -402,6 +408,7 @@ const FileRow = memo(
               label={`Unstage ${path}`}
               title="Unstage"
               disabled={busy}
+              pending={pending}
               onClick={() => void git({ _tag: 'Unstage', paths })}
             />
           )}
@@ -419,6 +426,7 @@ const FileRow = memo(
     a.place === b.place &&
     a.open === b.open &&
     a.seen === b.seen &&
+    a.pending === b.pending &&
     a.busy === b.busy &&
     a.prefix === b.prefix &&
     a.comments === b.comments &&
@@ -444,9 +452,10 @@ const Rows = ({
   readonly counts: Readonly<Record<string, number>>
   readonly opened: ReadonlySet<string>
   readonly seen: ReadonlySet<string>
+  readonly pending: ReadonlySet<string>
   readonly busy: boolean
 }) => {
-  const { busy, comparison, counts, opened, place, prefix, seen } = of
+  const { busy, comparison, counts, opened, pending, place, prefix, seen } = of
   const [near, setNear] = useState(first)
   const wanted = useContext(Wanted)
   if (!near && files.some(({ path }) => openKey(comparison, path) === wanted)) setNear(true)
@@ -471,6 +480,7 @@ const Rows = ({
       comments={countIn(counts, comparison, file.path)}
       open={opened.has(openKey(comparison, file.path))}
       seen={seen.has(file.path)}
+      pending={pending.has(file.path)}
       busy={busy}
     />
   ))
@@ -479,8 +489,13 @@ const Rows = ({
 /** How much a group is, and what stages or unstages all that is listed of it. */
 const Summary = ({ place, group }: { readonly place: Place; readonly group: ListedGroup }) => {
   const git = useGit(place)
+  const running = useRunning(place)
   const { busy } = useSlowAction(place)
   const { comparison, files, total, unlisted } = group
+  const [stage, unstage] = [
+    { _tag: 'Stage', paths: total === undefined ? null : pathsOf(files) },
+    { _tag: 'Unstage', paths: pathsOf(files) },
+  ] as const
   const added = files.reduce((sum, { lines }) => sum + (lines?.added ?? 0), 0)
   const removed = files.reduce((sum, { lines }) => sum + (lines?.removed ?? 0), 0)
   const listed = files.length.toLocaleString('en')
@@ -497,7 +512,8 @@ const Summary = ({ place, group }: { readonly place: Place; readonly group: List
           label={`Stage ${which}`}
           title={`Stage ${which}`}
           disabled={busy || files.length === 0}
-          onClick={() => void git({ _tag: 'Stage', paths: total === undefined ? null : pathsOf(files) })}
+          pending={running.length > 0 && running.some(isSame(stage))}
+          onClick={() => void git(stage)}
         />
       )}
       {comparison._tag === 'Staged' && (
@@ -506,7 +522,8 @@ const Summary = ({ place, group }: { readonly place: Place; readonly group: List
           label={`Unstage ${which}`}
           title={`Unstage ${which}`}
           disabled={busy || files.length === 0}
-          onClick={() => void git({ _tag: 'Unstage', paths: pathsOf(files) })}
+          pending={running.length > 0 && running.some(isSame(unstage))}
+          onClick={() => void git(unstage)}
         />
       )}
     </>
@@ -537,6 +554,18 @@ const Files = ({
   const seen = useSeen(place, group)
   const commentCounts = useAtomValue(commentCountsAtom(place.threadId))
   const counts = useMemo(() => JSON.parse(commentCounts), [commentCounts])
+  const running = useRunning(place)
+  const isStaged = group.comparison._tag === 'Staged'
+  /** The files that git does something with in this list. */
+  const pending = useMemo(
+    () =>
+      new Set(
+        running.flatMap((action) =>
+          isStaged !== (action._tag === 'Unstage') ? [] : 'path' in action ? [action.path] : (action.paths ?? []),
+        ),
+      ),
+    [running, isStaged],
+  )
   const { busy } = useSlowAction(place)
   const { comparison, files, total, unlisted } = group
   const parts = Array.from({ length: Math.ceil(files.length / ROWS_AT_ONCE) }, (_, part) =>
@@ -562,6 +591,7 @@ const Files = ({
             counts={counts}
             opened={opened}
             seen={seen}
+            pending={pending}
             busy={busy}
           />
         ))}

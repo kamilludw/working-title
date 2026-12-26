@@ -142,21 +142,24 @@ export const contrastOf = (text: Locator, highlight?: string) =>
     return (light + 0.05) / (dark + 0.05)
   }, highlight)
 
-/** Starts it again with a git that fails, for arguments like `which`, for as long as the file is there that this gives. */
-export const withBreakableGit = async (hearthside: Hearthside, which: string) => {
+/** Starts it again with a git that does `instead` for arguments like `which`, as long as the file is there that this gives. */
+const withOtherGit = async (hearthside: Hearthside, which: string, instead: (file: string) => string) => {
   const bin = join(hearthside.home, 'bin')
-  const broken = join(bin, 'broken')
+  const file = join(bin, 'other')
   const git = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
   mkdirSync(bin)
-  writeFileSync(
-    join(bin, 'git'),
-    `#!/bin/sh\ncase "$*" in ${which}) [ -e '${broken}' ] && echo broken >&2 && exit 1;; esac\nexec '${git}' "$@"\n`,
-    { mode: 0o755 },
-  )
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in ${which}) ${instead(file)};; esac\nexec '${git}' "$@"\n`, {
+    mode: 0o755,
+  })
   await hearthside.app.close()
   await hearthside.launch({ PATH: `${bin}:${process.env.PATH}` })
-  return broken
+  return file
 }
+export const withBreakableGit = (hearthside: Hearthside, which: string) =>
+  withOtherGit(hearthside, which, (file) => `[ -e '${file}' ] && echo broken >&2 && exit 1`)
+/** It waits instead, and notes each start in the file's `.log`. */
+export const withHeldGit = (hearthside: Hearthside, which: string) =>
+  withOtherGit(hearthside, which, (file) => `echo "$*" >> '${file}.log'; while [ -e '${file}' ]; do sleep 0.1; done`)
 
 /** `hearthside` is a running app with the project and an empty thread in it. */
 export const test = base.extend<{ hearthside: Hearthside }>({
