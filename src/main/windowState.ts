@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, type BrowserWindow, nativeTheme, type Rectangle, screen } from 'electron'
-import { type Appearance, nextZoom, THEMES } from '../shared/appearance.ts'
+import { type Appearance, nextZoom, smallestHeight, THEMES } from '../shared/appearance.ts'
 import { QUICK_ASK_KEYS, type QuickAskKeys } from '../shared/general.ts'
 
 interface State extends Appearance {
@@ -41,6 +41,16 @@ const isInSight = ({ width, x, y }: Rectangle) =>
     return visible >= 100 && y >= area.y && y <= area.y + area.height - 50
   })
 
+/** Keeps the window as high as its text needs, where the screen has room for that. */
+const fit = (window: BrowserWindow, zoom: number) => {
+  const { x, y, width, height } = window.getBounds()
+  const area = screen.getDisplayMatching({ x, y, width, height }).workArea
+  const least = Math.min(smallestHeight(zoom), area.height)
+  window.setMinimumSize(640, least)
+  if (height < least && !window.isFullScreen())
+    window.setBounds({ x, y: Math.min(y, area.y + area.height - least), width, height: least })
+}
+
 /**
  * How the window looks and where it is, over restarts. A file of the main process, not a preference in the database:
  * it has to be known before there is a window, or that would open in the wrong place and colour.
@@ -61,6 +71,11 @@ export const makeWindowState = () => {
       console.error('the window is not remembered', error)
     }
   }
+  const setZoom = (window: BrowserWindow, zoom: number) => {
+    window.webContents.setZoomFactor(zoom)
+    fit(window, zoom)
+    change({ zoom })
+  }
   return {
     options: () => ({
       ...(state.bounds && isInSight(state.bounds) ? state.bounds : {}),
@@ -69,6 +84,7 @@ export const makeWindowState = () => {
     background: () => (nativeTheme.shouldUseDarkColors ? '#1b1b1d' : '#ffffff'),
     /** Follows a window that has just been made. `isClosing`: when it leaves full screen, the user didn't ask for that. */
     track: (window: BrowserWindow, isClosing: () => boolean) => {
+      fit(window, state.zoom)
       if (state.maximised) window.maximize()
       if (state.fullScreen) window.setFullScreen(true)
       window.webContents.on('did-finish-load', () => window.webContents.setZoomFactor(state.zoom))
@@ -88,8 +104,8 @@ export const makeWindowState = () => {
     appearance: (): Appearance => ({ theme: state.theme, zoom: state.zoom }),
     setAppearance: (window: BrowserWindow, { theme, zoom }: Appearance) => {
       nativeTheme.themeSource = theme
-      window.webContents.setZoomFactor(zoom)
-      change({ theme, zoom })
+      change({ theme })
+      setZoom(window, zoom)
     },
     /** The shortcut for quick ask. Kept here because it has to work without the backend. */
     quickAsk: () => state.quickAsk,
@@ -97,10 +113,6 @@ export const makeWindowState = () => {
     stayAwake: () => state.stayAwake,
     setStayAwake: (stayAwake: boolean) => change({ stayAwake }),
     /** `by`: steps up or down, or 0 for the normal size. */
-    zoom: (window: BrowserWindow, by: -1 | 0 | 1) => {
-      const zoom = nextZoom(state.zoom, by)
-      window.webContents.setZoomFactor(zoom)
-      change({ zoom })
-    },
+    zoom: (window: BrowserWindow, by: -1 | 0 | 1) => setZoom(window, nextZoom(state.zoom, by)),
   }
 }

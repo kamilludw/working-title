@@ -26,7 +26,7 @@ import { markedIn, matching } from '../src/renderer/matching.ts'
 import { aboutPermission, aboutPlanning } from '../src/renderer/permissions.ts'
 import { replyAtEnd } from '../src/renderer/rows.ts'
 import { resolve, withModel } from '../src/renderer/settings.ts'
-import { nextZoom, ZOOMS } from '../src/shared/appearance.ts'
+import { nextZoom, smallestHeight, ZOOMS } from '../src/shared/appearance.ts'
 import {
   type Catalog,
   changeLine,
@@ -900,5 +900,9 @@ describe('the size of everything', () => {
     })
     expect([1, -1, 0].map((by) => nextZoom(1.2, by as -1 | 0 | 1))).toEqual([1.25, 1.1, 1])
     expect([1, -1].map((by) => nextZoom(3, by as -1 | 1))).toEqual([3, 1.5])
+  })
+
+  it('takes a higher window when it is large', () => {
+    expect(ZOOMS.map(smallestHeight)).toEqual([400, 400, 400, 453, 533, 665])
   })
 })

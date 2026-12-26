@@ -384,8 +384,6 @@ const openWindow = () => {
   const opened = makeWindow(PAGE, {
     width: 1100,
     height: 760,
-    minWidth: 640,
-    minHeight: 400,
     ...windowState.options(),
     titleBarStyle: 'hiddenInset',
   })

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { expect, test } from './harness.ts'
 
 test('choose a theme and a size, which stay, like the place of the window', async ({ hearthside }) => {
@@ -194,4 +194,38 @@ test('with large text in a narrow window, nothing of Changes, Shortcuts and plan
     for (const meter of await limits.getByRole('meter').all())
       expect.soft((await meter.boundingBox())?.width, `Meter at ${zoom}`).toBeGreaterThan(30)
   }
+})
+
+test('a low window grows with the text, so that what waits for you stays in sight', async ({ hearthside }) => {
+  const size = () => hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getSize())
+  const allow = () => hearthside.transcript().getByRole('button', { name: 'Allow once' })
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(640, 400))
+  await expect.poll(size).toEqual([640, 400])
+  await hearthside.send('approve this')
+  await expect(allow()).toBeInViewport({ ratio: 1 })
+  await hearthside.app.evaluate(({ Menu }) => {
+    const view = Menu.getApplicationMenu()?.items.find(({ label }) => label === 'View')
+    for (const _ of [1.1, 1.25, 1.5]) view?.submenu?.items.find(({ label }) => label === 'Zoom In')?.click()
+  })
+  await expect.poll(size).toEqual([640, 665])
+  await expect.poll(() => hearthside.page.evaluate(() => [innerWidth, innerHeight])).toEqual([427, 443])
+  // At the end, where the chat goes after it was drawn anew.
+  const isInSight = () =>
+    allow().evaluate((button) => {
+      const scroller = button.closest('[role=log]')?.parentElement
+      if (!scroller) return false
+      const isAtEnd = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 1
+      return isAtEnd && button.getBoundingClientRect().top >= scroller.getBoundingClientRect().top
+    })
+  await expect.poll(isInSight).toBe(true)
+
+  // One that was left lower than that, by an older build.
+  const file = `${hearthside.home}/data/window.json`
+  const kept = () => JSON.parse(readFileSync(file, 'utf8'))
+  await expect.poll(() => kept().bounds?.height).toBe(665)
+  await hearthside.app.close()
+  const left = kept()
+  writeFileSync(file, JSON.stringify({ ...left, bounds: { ...left.bounds, height: 400 } }))
+  await hearthside.launch()
+  await expect.poll(size).toEqual([640, 665])
 })
