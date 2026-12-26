@@ -1088,6 +1088,48 @@ test('open an unread chat at its last reply once a panel no longer hides it', as
   await expect(button(hearthside, 'Jump to latest')).toBeVisible()
 })
 
+test('a slow scroll up stays up while a reply is being written', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  const jump = button(hearthside, 'Jump to latest')
+  await hearthside.send(`long\n${'More.\n\n'.repeat(100)}`)
+  await expect(log).toContainText('Echo: long')
+  await expect(jump).toBeHidden()
+  // More of a reply, line by line.
+  await log.evaluate((log) => {
+    setInterval(() => log.append(Object.assign(document.createElement('p'), { textContent: 'One more.' })), 150)
+  })
+  const lines = log.getByText('One more.')
+  const growBy = async (more: number) => {
+    const count = await lines.count()
+    await expect.poll(() => lines.count()).toBeGreaterThanOrEqual(count + more)
+  }
+  const scroller = log.locator('xpath=..')
+  const top = () => scroller.evaluate(({ scrollTop }) => scrollTop)
+  const isAtEnd = () =>
+    scroller.evaluate(({ clientHeight, scrollHeight, scrollTop }) => scrollHeight - scrollTop - clientHeight < 1)
+  await growBy(3)
+  await expect.poll(isAtEnd).toBe(true)
+
+  await log.hover()
+  for (let nudge = 0; nudge < 5; nudge++) {
+    await page.mouse.wheel(0, -3)
+    await page.waitForTimeout(100)
+  }
+  await expect(jump).toBeVisible()
+  const before = await top()
+  await growBy(5)
+  expect(await top()).toBe(before)
+
+  // Nearly at the end is enough on the way down.
+  await scroller.evaluate((element) => {
+    element.scrollTop = element.scrollHeight - element.clientHeight - 20
+  })
+  await expect(jump).toBeHidden()
+  await growBy(5)
+  await expect.poll(isAtEnd).toBe(true)
+})
+
 test('come back to where you were reading', async ({ hearthside }) => {
   await fill(hearthside)
   const { page } = hearthside

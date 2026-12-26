@@ -165,7 +165,12 @@ export const Transcript = ({
     following.current = on
     setAway(!on)
   }
-  const goToEnd = () => scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
+  const goToEnd = () => {
+    const element = scroller.current
+    if (!element) return
+    element.scrollTop = element.scrollHeight
+    lastTop.current = element.scrollTop
+  }
   const follow = () => {
     stepped.current = null
     setFollowing(true)
@@ -215,12 +220,15 @@ export const Transcript = ({
     const { scrollTop } = element
     const wasKept = kept.current === scrollTop
     kept.current = null
-    if (wasKept) lastTop.current = scrollTop
-    if (wasKept || held.current?.top === scrollTop) return
-    if (isAtEnd(element)) setFollowing(true)
-    // Only the user goes up. Rows that grow leave the end further down.
-    else if (held.current || scrollTop < lastTop.current) setFollowing(false)
+    const isUp = scrollTop < lastTop.current
     lastTop.current = scrollTop
+    if (wasKept || held.current?.top === scrollTop) return
+    // First, as the end itself comes up when what is above it gets shorter.
+    if (below(element) < 1) setFollowing(true)
+    // Only the user goes up. Rows that grow leave the end further down.
+    else if (isUp) setFollowing(false)
+    else if (isAtEnd(element)) setFollowing(true)
+    else if (held.current) setFollowing(false)
   }
   const stay = useCallback((opens: boolean) => {
     setFollowing(false)
