@@ -641,7 +641,7 @@ export const PullRequestView = (props: {
             </button>
           </p>
         )}
-        {state === 'open' && method && missing && (
+        {isOpen && (method || canUpdate) && missing && (
           <p className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted">
             {missing}
             {!!repository?.unpushed && !repository.stopped && (

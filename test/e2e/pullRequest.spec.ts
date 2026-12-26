@@ -198,6 +198,27 @@ test('say what is only on this Mac before a merge, and push it', async ({ gitHub
   await expect(panel).not.toContainText('Not in it')
 })
 
+test('say it of a draft too, and to its author who may not merge it', async ({ gitHub, hearthside }) => {
+  hearthside.git('push', '-qu', 'origin', 'basket')
+  gitHub.set({ pullRequests: [rawPullRequest({ isDraft: true })] })
+  hearthside.git('commit', '-q', '--allow-empty', '-m', 'Second')
+  hearthside.write('left.txt', 'x\n')
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await expect(panel).toContainText('Not in it: 1 unpushed commit, 1 uncommitted file')
+  await panel.getByRole('button', { name: 'Push', exact: true }).click()
+  await expect.poll(() => hearthside.git('rev-parse', 'origin/basket')).toBe(hearthside.git('rev-parse', 'HEAD'))
+  gitHub.set({ permission: 'READ', pullRequests: [rawPullRequest({ viewerDidAuthor: true })] })
+  await hearthside.panel('Pull request')
+  await expect(panel.getByText('Open', { exact: true })).toBeVisible()
+  await expect(panel).toContainText('Not in it: 1 uncommitted file')
+  await expect(panel.getByRole('button', { name: 'Merge…' })).toBeHidden()
+  // Whoever may do neither has nothing to push.
+  gitHub.set({ pullRequests: [rawPullRequest({ viewerCanUpdate: false })] })
+  await panel.getByRole('button', { name: 'Refresh' }).click()
+  await expect(panel).not.toContainText('Not in it')
+})
+
 test('hand failing checks and review comments to the agent', async ({ gitHub, hearthside }) => {
   const { page } = hearthside
   hearthside.write('src/checkout/payment.ts', 'export const pay = 1\n'.repeat(50))
