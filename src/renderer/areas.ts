@@ -71,7 +71,8 @@ if (typeof window !== 'undefined') {
 }
 
 const startOf = (area: HTMLElement) => {
-  const canHaveIt = (one: HTMLElement) => (one.tabIndex >= 0 || one.isContentEditable) && one.checkVisibility()
+  const canHaveIt = (one: HTMLElement) =>
+    (one.tabIndex >= 0 || one.isContentEditable) && !one.matches(':disabled') && one.checkVisibility()
   // The sidebar is for going to another chat, from the one that is shown.
   const before = area.matches('nav') ? undefined : last.get(area)
   if (before && area.contains(before) && canHaveIt(before)) return before

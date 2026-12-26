@@ -599,7 +599,9 @@ export const PullRequestView = (props: {
           <h3 className="min-w-0 flex-1 text-base font-semibold wrap-anywhere">
             {pullRequest.title} <span className="font-normal text-muted">#{number}</span>
           </h3>
+          {/* Where the keyboard starts: a stray Enter must neither publish anything nor fill the window. */}
           <IconButton
+            data-start
             data-otherwise
             icon="refresh"
             label="Refresh"

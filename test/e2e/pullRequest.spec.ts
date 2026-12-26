@@ -151,6 +151,25 @@ test('create a pull request from the branch, as a draft', async ({ gitHub, heart
   await expect(hearthside.page.getByRole('alert')).toBeHidden()
 })
 
+test('a stray Enter after a step on the pull request does nothing', async ({ gitHub: _, hearthside }) => {
+  const { page } = hearthside
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await panel.getByLabel('Title').press('Meta+Enter')
+  await expect(panel.getByText('Draft', { exact: true })).toBeVisible()
+  const refresh = panel.getByRole('button', { name: 'Refresh' })
+  await expect(refresh).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(refresh).toBeEnabled()
+  await expect(message(hearthside)).toBeVisible()
+
+  await panel.getByRole('button', { name: 'Mark ready' }).press('Enter')
+  await expect(panel.getByText('Open', { exact: true })).toBeVisible()
+  await expect(refresh).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(message(hearthside)).toBeVisible()
+})
+
 test('say what is only on this Mac before a merge, and push it', async ({ gitHub, hearthside }) => {
   const { app, page } = hearthside
   hearthside.git('push', '-qu', 'origin', 'basket')
