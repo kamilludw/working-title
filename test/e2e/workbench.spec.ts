@@ -67,6 +67,32 @@ test('open a folder that was dropped on the app', async ({ hearthside }) => {
   await expect(hearthside.sidebar().getByRole('region', { name: 'other' })).toContainText('New chat')
 })
 
+test('open several folders while the app starts', async ({ hearthside }) => {
+  const { app, home, page } = hearthside
+  const folders = ['one', 'two', 'three'].map((name) => join(home, 'code', name))
+  for (const folder of folders) mkdirSync(folder)
+  await app.evaluate(({ dialog }) => {
+    const asked: Array<string> = []
+    Object.assign(globalThis, { asked })
+    dialog.showMessageBox = (async (_: unknown, { detail }: { detail: string }) => {
+      asked.push(detail.split('\n')[0] ?? '')
+      return { response: 0, checkboxChecked: false }
+    }) as unknown as typeof dialog.showMessageBox
+  })
+  const asked = () => app.evaluate(() => (globalThis as unknown as { asked: Array<string> }).asked)
+  // The page only listens once it knows the projects.
+  await hearthside.beforeAnswers(async () => {
+    await page.reload()
+    for (const folder of folders)
+      await app.evaluate(({ app }, path) => void app.emit('open-file', { preventDefault: () => {} }, path), folder)
+    await page.waitForTimeout(500)
+    expect(await asked()).toEqual([])
+  })
+  await expect.poll(asked).toEqual(folders)
+  for (const name of ['one', 'two', 'three'])
+    await expect(hearthside.sidebar().getByRole('region', { name, exact: true })).toBeVisible()
+})
+
 test('a panel that fills the window makes way for what is opened', async ({ hearthside }) => {
   const { page } = hearthside
   const chat = page.getByLabel('Message', { exact: true })

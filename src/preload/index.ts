@@ -17,18 +17,18 @@ window.addEventListener(
   true,
 )
 
-/** Lets the page listen to a channel, also to the last message from before it was ready. */
-const listenTo = <A extends ReadonlyArray<unknown>>(channel: string) => {
+/** Lets the page listen to a channel, also to what came before it was ready: only the last message, or all. */
+const listenTo = <A extends ReadonlyArray<unknown>>(channel: string, keeps: 'last' | 'all' = 'last') => {
   let listener: ((...args: A) => void) | null = null
-  let missed: A | null = null
+  let missed: ReadonlyArray<A> = []
   ipcRenderer.on(channel, (_, ...args) => {
     if (listener) listener(...(args as unknown as A))
-    else missed = args as unknown as A
+    else missed = [...(keeps === 'all' ? missed : []), args as unknown as A]
   })
   return (next: (...args: A) => void) => {
     listener = next
-    if (missed) next(...missed)
-    missed = null
+    for (const args of missed) next(...args)
+    missed = []
     return () => {
       listener = null
     }
@@ -59,7 +59,7 @@ const bridge = {
   /** The same for a chat, in a notification or the menu bar. */
   onOpenThread: listenTo<[ThreadId]>('open-thread'),
   /** The same for a folder, dropped on the app or opened with it. */
-  onOpenFolder: listenTo<[string]>('open-folder'),
+  onOpenFolder: listenTo<[string]>('open-folder', 'all'),
   /** Whether the window fills the screen, where macOS hides its buttons. */
   onFullScreen: listenTo<[boolean]>('full-screen'),
   trustFolder: (path: string): Promise<boolean> => ipcRenderer.invoke('trust-folder', path),
