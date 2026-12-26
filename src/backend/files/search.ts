@@ -3,35 +3,54 @@ import { join } from 'node:path'
 import { Effect } from 'effect'
 import { matchIn } from '../../shared/edits.ts'
 import { Rejected } from '../../shared/rejected.ts'
-import { MAX_MATCHES } from '../../shared/replace.ts'
+import { MAX_MATCHES, matcherFor } from '../../shared/replace.ts'
 import type { SearchFolder, SearchMatch, SearchOptions, SearchResult } from '../../shared/rpc/files.ts'
 import { tryGit } from '../git/git.ts'
 import { LoginEnv } from '../LoginEnv.ts'
 import { realGit } from '../realGit.ts'
 import { rejected } from './files.ts'
 import { toRead } from './paths.ts'
+import { makeTimed } from './timed.ts'
 
-const START = '\x1b[31m'
-const END = '\x1b[m'
-/** Only the matches get a colour, whatever the user chose for their terminal. */
-const COLOURS = ['filename', 'lineNumber', 'separator', 'selected', 'context'].flatMap((part) => [
-  '-c',
-  `color.grep.${part}=`,
-])
+/** How much of a line is looked at on each side of its first match, in bytes. It can be megabytes long. */
+const AROUND = 2_000
 
-/** A line of `git grep -n -z --color`. Null for anything else it says. */
-export const parseMatch = (output: string): SearchMatch | null => {
-  const [path, line, marked] = output.split('\0', 3)
-  if (path === undefined || line === undefined || marked === undefined) return null
-  let text = ''
-  const ranges: Array<[number, number]> = []
-  for (const [index, part] of marked.replace(/\r$/, '').split(START).entries()) {
-    const [match = '', rest] = part.split(END, 2)
-    if (index > 0 && rest !== undefined) ranges.push([text.length, text.length + match.length])
-    text += match + (rest ?? '')
-  }
-  return matchIn(path, Number(line), text, ranges)
+const utf8 = (bytes: string) => Buffer.from(bytes, 'latin1').toString()
+
+/** What is around the first match of a line, which begins at `at`. */
+interface Found extends Pick<SearchMatch, 'path' | 'line' | 'text'> {
+  readonly at: number
 }
+
+/** A line of `git grep -n -z --column`, with a character for each byte, as git counts those. Null for anything else. */
+const parse = (output: string): Found | null => {
+  const [path, line, column, text] = output.split('\0', 4)
+  if (path === undefined || line === undefined || column === undefined || text === undefined) return null
+  const first = Number(column) - 1
+  const before = utf8(text.slice(Math.max(0, first - AROUND), first))
+  const after = utf8(text.replace(/\r$/, '').slice(first, first + AROUND))
+  return { path: utf8(path), line: Number(line), text: before + after, at: before.length }
+}
+
+interface Lines {
+  readonly found: ReadonlyArray<Found>
+  readonly capped: boolean
+}
+
+/** Marks what matches. Git says which lines do, and from where: it only gets slow when it has to give each a colour. */
+const marked = Effect.fnUntraced(function* (found: ReadonlyArray<Found>, query: string, options: SearchOptions) {
+  const ranges: Array<ReadonlyArray<readonly [number, number]>> = []
+  yield* makeTimed()(() => {
+    const matcher = matcherFor(query, options)
+    for (const { at, text } of found) {
+      matcher.lastIndex = at
+      ranges.push([...text.matchAll(matcher)].map(({ 0: match, index }) => [index, index + match.length]))
+    }
+    // An expression that only git understands, or that takes JavaScript too long: the lines are right without marks.
+  }).pipe(Effect.ignore)
+  // The empty one is where git found it. It isn't shown.
+  return found.map(({ at, line, path, text }, index) => matchIn(path, line, text, [[at, at], ...(ranges[index] ?? [])]))
+})
 
 export const search = Effect.fn('files.search')(function* (
   root: string,
@@ -48,8 +67,8 @@ export const search = Effect.fn('files.search')(function* (
   const inGit = (yield* tryGit(['rev-parse', '--is-inside-work-tree'], { cwd })).code === 0
   const args = [
     '--no-pager',
-    ...['-c', 'core.quotePath=false', '-c', 'color.grep.match=red', '-c', 'color.grep.matchSelected=red', ...COLOURS],
-    ...['grep', '--color=always', '--no-column', '--no-full-name', '--no-heading', '--no-break', '-n', '-z', '-I'],
+    ...['-c', 'core.quotePath=false'],
+    ...['grep', '--no-color', '--column', '--no-full-name', '--no-heading', '--no-break', '-n', '-z', '-I'],
     ...(folder.ignored
       ? ['--no-index']
       : inGit
@@ -62,23 +81,23 @@ export const search = Effect.fn('files.search')(function* (
     ...(inGit || folder.ignored ? [] : [':(exclude,glob)**/node_modules/**']),
   ]
   // In C, git takes a letter such as `ø` for two, and doesn't know its capital.
-  return yield* Effect.callback<SearchResult, Rejected>((resume) => {
+  const { capped, found } = yield* Effect.callback<Lines, Rejected>((resume) => {
     const child = spawn(realGit(env), args, { cwd, env: { ...env, LC_ALL: 'en_US.UTF-8' }, timeout: 60_000 })
-    const matches: Array<SearchMatch> = []
+    const found: Array<Found> = []
     let [rest, said] = ['', '']
-    const finish = (result: Effect.Effect<SearchResult, Rejected>) => {
+    const finish = (result: Effect.Effect<Lines, Rejected>) => {
       child.kill()
       resume(result)
     }
     const add = (line: string) => {
-      const match = parseMatch(line)
-      if (match) matches.push({ ...match, path: join(folder.path, match.path) })
-      return matches.length < MAX_MATCHES
+      const one = parse(line)
+      if (one) found.push({ ...one, path: join(folder.path, one.path) })
+      return found.length < MAX_MATCHES
     }
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+    child.stdout.setEncoding('latin1').on('data', (chunk: string) => {
       const lines = (rest + chunk).split('\n')
       rest = lines.pop() ?? ''
-      if (matches.length < MAX_MATCHES && !lines.every(add)) finish(Effect.succeed({ matches, capped: true }))
+      if (found.length < MAX_MATCHES && !lines.every(add)) finish(Effect.succeed({ found, capped: true }))
     })
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
       said += chunk
@@ -86,10 +105,11 @@ export const search = Effect.fn('files.search')(function* (
     child.on('error', (error) => finish(new Rejected({ message: `git could not be started: ${error.message}` })))
     child.on('close', (code, signal) => {
       // 1 means that nothing was found.
-      if (code === 0 || code === 1) finish(Effect.succeed({ matches, capped: false }))
+      if (code === 0 || code === 1) finish(Effect.succeed({ found, capped: false }))
       else if (signal) finish(new Rejected({ message: 'The search took too long.' }))
       else finish(new Rejected({ message: said.trim().replace(/^fatal: (?:command line, |-e option, )?/, '') }))
     })
     return Effect.sync(() => child.kill())
   })
+  return { matches: yield* marked(found, query, options), capped } satisfies SearchResult
 })

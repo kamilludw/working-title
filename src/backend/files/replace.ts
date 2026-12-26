@@ -1,11 +1,8 @@
-import { createContext, Script } from 'node:vm'
 import { Effect } from 'effect'
 import { applyChanges } from '../../shared/edits.ts'
-import { Rejected } from '../../shared/rejected.ts'
 import { MAX_MATCHES, matcherFor, replaceableIn } from '../../shared/replace.ts'
 import type {
   FileChanges,
-  Replaceable,
   ReplaceableFiles,
   ReplaceResult,
   SearchFolder,
@@ -13,32 +10,13 @@ import type {
 } from '../../shared/rpc/files.ts'
 import { isDiskFull, readContent, saveText } from './files.ts'
 import { search } from './search.ts'
+import { makeTimed } from './timed.ts'
 
-/** How long expressions may take in all, in milliseconds: nothing else happens here meanwhile. */
-const LONGEST = 1_000
-const work = new Script('work()')
-
-/** Finds in one text after another. Only another context can stop an expression that takes for ever. */
+/** Finds in one text after another. */
 const makeFinder = (query: string, options: SearchOptions) => {
-  const context = createContext({})
-  let left = LONGEST
+  const timed = makeTimed()
   return (text: string, only: ReadonlySet<number> | null) =>
-    Effect.try({
-      try: (): ReadonlyArray<Replaceable> => {
-        const started = performance.now()
-        context.work = () => replaceableIn(text, matcherFor(query, options), only)
-        const found = work.runInContext(context, { timeout: Math.max(1, Math.ceil(left)) })
-        left -= performance.now() - started
-        return found
-      },
-      catch: (error) =>
-        new Rejected({
-          message:
-            (error as NodeJS.ErrnoException).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT'
-              ? 'This expression takes too long.'
-              : (error as Error).message,
-        }),
-    })
+    timed(() => replaceableIn(text, matcherFor(query, options), only))
 }
 
 /** In a text that isn't on disk. */

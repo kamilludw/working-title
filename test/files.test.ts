@@ -22,7 +22,7 @@ import { Exec } from '../src/backend/Exec.ts'
 import { create, filesHandlers, move, readContent, readNow, saveText } from '../src/backend/files/files.ts'
 import { listFiles, listFolder } from '../src/backend/files/list.ts'
 import { isInside, toChange, toRead } from '../src/backend/files/paths.ts'
-import { parseMatch, search } from '../src/backend/files/search.ts'
+import { search } from '../src/backend/files/search.ts'
 import { following, Watcher } from '../src/backend/files/Watcher.ts'
 import { recase } from '../src/backend/git/recase.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
@@ -31,7 +31,14 @@ import { unreadable } from '../src/backend/unreadable.ts'
 import { Watch } from '../src/backend/Watch.ts'
 import { type Item, ItemId, type Place, ProjectId, ThreadId } from '../src/shared/domain.ts'
 import type { Rejected } from '../src/shared/rejected.ts'
-import { type FileNow, type FolderEntry, type SaveResult, type SearchResult, WHOLE } from '../src/shared/rpc/files.ts'
+import {
+  type FileNow,
+  type FolderEntry,
+  type SaveResult,
+  type SearchMatch,
+  type SearchResult,
+  WHOLE,
+} from '../src/shared/rpc/files.ts'
 import { soon } from './soon.ts'
 
 type Listed = Result.Result<ReadonlyArray<FolderEntry>, Rejected>
@@ -442,25 +449,62 @@ describe('listing', () => {
 })
 
 describe('search', () => {
-  it('reads what git prints, and cuts long lines around the match', () => {
-    const mark = (text: string) => `a b.ts\x0012\x00${text.replaceAll('<', '\x1b[31m').replaceAll('>', '\x1b[m')}`
-    assert.deepStrictEqual(parseMatch(mark('  let <foo> = <foo>()\r')), {
-      path: 'a b.ts',
-      line: 12,
-      text: 'let foo = foo()',
-      ranges: [
-        [4, 7],
-        [10, 13],
-      ],
-    })
-    const long = parseMatch(mark(`${'x'.repeat(5_000)}<foo>${'y'.repeat(5_000)}`))
-    assert.isAtMost(long?.text.length ?? 0, 301)
-    assert.deepStrictEqual(
-      long?.ranges.map(([a, b]) => long.text.slice(a, b)),
-      ['foo'],
-    )
-    assert.isNull(parseMatch('Binary file x matches'))
-  })
+  const partsOf = ({ ranges, text }: SearchMatch) => ranges.map(([from, to]) => text.slice(from, to))
+
+  it.effect('shows a line with its matches, and of a long one what is around the first', () =>
+    Effect.gen(function* () {
+      const one = Effect.fnUntraced(function* (line: string, query = 'foo', options = {}) {
+        write('a b.ts', `\n${line}\n`)
+        const { matches } = yield* search(root, WHOLE, query, { ...plain, ...options })
+        assert.strictEqual(matches.length, 1, query)
+        return matches[0] as SearchMatch
+      })
+      assert.deepStrictEqual(yield* one('  let foo = foo()\r'), {
+        path: 'a b.ts',
+        line: 2,
+        text: 'let foo = foo()',
+        ranges: [
+          [4, 7],
+          [10, 13],
+        ],
+      })
+      const long = yield* one(`${'ø'.repeat(5_000)}foo${'😀'.repeat(5_000)}foo`)
+      assert.strictEqual(long.text.slice(0, 45), `…${'ø'.repeat(40)}foo\u{d83d}`)
+      assert.strictEqual(long.text.length, 301)
+      assert.deepStrictEqual(partsOf(long), ['foo'])
+
+      // From the first that git found: the one before it is no whole word, or not at the end.
+      const word = yield* one('foobar foo', 'foo', { wholeWord: true })
+      assert.deepStrictEqual(word.ranges, [[7, 10]])
+      assert.deepStrictEqual((yield* one('foo foo', 'foo$', { regex: true })).ranges, [[4, 7]])
+      assert.deepStrictEqual((yield* one('xfoo yfoo', '(?<=y)foo', { regex: true })).ranges, [[6, 9]])
+      assert.deepStrictEqual((yield* one('a foo', '(?=a)|foo', { regex: true })).ranges, [[2, 5]])
+      // Only git understands the first, and JavaScript takes for ever for the second.
+      const own = yield* one(`${'x'.repeat(5_000)}Foo`, '(?i)foo', { regex: true })
+      assert.deepStrictEqual([own.text, own.ranges], [`…${'x'.repeat(40)}Foo`, []])
+      const slow = yield* one(`run(); ${'some words '.repeat(6)}`, '(\\w+\\s*)+\\(', { regex: true })
+      assert.isTrue(slow.text.startsWith('run(); some'))
+    }).pipe(Effect.provide(tools)),
+  )
+
+  it.live('takes no longer for a very long line', () =>
+    Effect.gen(function* () {
+      write('a.json', '{"price":"ø Price"},'.repeat(100_000))
+      for (const options of [plain, { ...plain, regex: true }]) {
+        const { matches } = yield* search(root, WHOLE, 'price', options)
+        assert.strictEqual(matches[0] && partsOf(matches[0]).length, 30)
+      }
+      // It took 10 to 40 seconds each.
+    }).pipe(Effect.timeout('8 seconds'), Effect.provide(tools)),
+  )
+
+  it.effect('knows where a match is in a file that isn’t UTF-8', () =>
+    Effect.gen(function* () {
+      write('a.csv', Buffer.from('café;price\n', 'latin1'))
+      const [match] = (yield* search(root, WHOLE, 'price', plain)).matches
+      assert.deepStrictEqual(match && partsOf(match), ['price'])
+    }).pipe(Effect.provide(tools)),
+  )
 
   it.effect('finds text in tracked and new files, not in ignored ones, with every switch', () =>
     Effect.gen(function* () {
