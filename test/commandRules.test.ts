@@ -784,6 +784,28 @@ describe('missingRules', () => {
       expect(missing(line, rule), line).toBeNull()
     expect(missingRules('uv run git status', ['uv run git'], '/repo', null)).toBeNull()
   })
+  it('has none for a tool of a cloud, as its rule would name the service but not what is done to it', () => {
+    for (const line of [
+      ...['uv run aws s3 ls', 'uvx awscli s3 ls', 'uvx awscli@1 s3 ls', 'npx aws s3 ls', 'pnpm exec aws s3 ls'],
+      ...['pnpm aws s3 ls', 'yarn workspace web aws s3 ls', 'bundle exec aws s3 ls', 'uv run ./aws s3 ls'],
+      ...['.venv/bin/aws s3 ls', 'python .venv/bin/aws s3 ls', 'uv run az vm list', '.venv/bin/az vm list'],
+      ...['uv run gcloud compute instances list', 'uv run aws ec2 terminate-instances --instance-ids i-1'],
+    ])
+      expect(missing(line), line).toBeNull()
+    // One from before.
+    expect(missing('uv run aws s3 cp x s3://b/x', 'uv run aws s3')).toBeNull()
+    expect(isStillRule('uv run aws s3', '/repo')).toBe(false)
+    expect(isFinal('uv run aws s3 *')).toBe(true)
+    // With these the verb is in the rule.
+    for (const [line, rule] of [
+      ['uv run terraform plan', 'uv run terraform plan'],
+      ['uv run kubectl get pods', 'uv run kubectl get'],
+      ['npx wrangler dev', 'npx wrangler dev'],
+      ['npx aws-cdk diff', 'npx aws-cdk diff'],
+      ['node_modules/.bin/wrangler dev', 'node_modules/.bin/wrangler dev'],
+    ] as const)
+      expect(missing(line), line).toEqual([rule])
+  })
   it('goes on allowing the rest of what a runner starts', () => {
     for (const [line, rule] of [
       ['bundle exec rake', 'bundle exec rake'],

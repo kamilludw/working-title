@@ -133,9 +133,12 @@ const DENO_LOOSE =
   /^deno (?!run |task |x )\S+ (.* )?(-c|--(config|import-map|preload|import|require|plugin)|(https?|npm|jsr):)/
 /** What Bundler does that neither installs nor runs any code. It takes the start of every other name too. */
 const BUNDLE = new Set('exec check doctor help info licenses list outdated platform show version'.split(' '))
-/** Programs that publish or reach others, some of them when they are given nothing. */
+/**
+ * Programs that publish or reach others, some of them when they are given nothing. Those of a cloud say what they do
+ * only after the service, which is as far as a rule goes.
+ */
 const REACHES_OTHERS =
-  /^(vercel|now|np|surge|gh-pages|netlify|heroku|typeorm query|ngrok|localtunnel|pulumi up|cdk (watch|bootstrap|import|gc)|eas (submit|build)|lerna version|sentry-cli|wrangler (kv|r2|d1))( |$)/
+  /^(aws|awscli|az|gcloud|vercel|now|np|surge|gh-pages|netlify|heroku|typeorm query|ngrok|localtunnel|pulumi up|cdk (watch|bootstrap|import|gc)|eas (submit|build)|lerna version|sentry-cli|wrangler (kv|r2|d1))( |$)/
 /** The same for the tasks of a script or of a program that nobody knows: what loses data or runs anything. */
 const GRAVE_TASK =
   /^(dbshell|console|repl|eval|exec|execute|run-operation|apply|down-to|rm|remove|(\S+:)?(down|undo|redo)(:all)?)$/i
@@ -474,6 +477,7 @@ const isGraveOption = (arg: string) => {
 /** The rule for a script or program that nobody knows, `start`, which goes with the task it is given. */
 const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>): string | null => {
   const program = programOf(start.at(-1) ?? '')
+  if (REACHES_OTHERS.test([program, ...args].join(' '))) return null
   if (args.some((arg) => GRAVE_OPTION.test(arg) || isGraveOption(arg) || (program === 'dbt' && /^-[a-z]*f/.test(arg))))
     return null
   const [first = ''] = args
