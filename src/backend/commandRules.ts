@@ -231,8 +231,6 @@ export const partsOf = (line: string): ReadonlyArray<Part> | null => {
     /(?:(2>&1|2>\/dev\/null)(?=[\s|;]|$)|(&&|\|\||[|;]|\n[ \t\n]*)|((?:'[^']*'|"[^"$`\\!]*"|[^\s'"$`\\!(){}<>#~;&|]|(?<=[\w^~])~(?=\d*([\s.:^~;&|]|$)))+))[ \t]*/y
   // Spaces after a last line stay: with them it isn't the end of a message.
   const text = line.replace(/^[ \t\n]+|\n[ \t\n]*$/g, '')
-  // Any other space is part of a word for a shell, and so of the name of what runs.
-  if (/[^\S \t\n]/.test(text)) return null
   while (token.lastIndex < text.length) {
     MESSAGE.lastIndex = token.lastIndex
     if (readsMessage(parts.at(-1)?.words ?? []) && MESSAGE.test(text)) {

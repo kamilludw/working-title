@@ -43,8 +43,17 @@ describe('partsOf', () => {
       './run.sh\u00a0',
       'npm test\rx',
       'npm test 2>&1\u00a0x',
+      'git\u00a0status',
+      'echo a\u00a0b',
+      'git status\r',
+      'git status\u2028rm x',
     ])
       expect(partsOf(line), line).toBeNull()
+  })
+  it('takes any space in quotes for text', () => {
+    expect(missing('git commit -m "a\u00a0b"')).toEqual(['git commit'])
+    // It doesn't end the message for a shell either.
+    expect(missing("git commit -F - <<'EOF'\nx\nEOF\u00a0\nrm x\nEOF")).toEqual(['git commit'])
   })
   it('takes a new line for the end of a command, unless it is in quotes', () => {
     const [test, status] = [
