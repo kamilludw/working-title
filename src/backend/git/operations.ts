@@ -29,7 +29,12 @@ export const untilConflicts = (root: string, output: ReturnType<typeof loudGit>)
  * Runs git where it brings the changes of `name` into the files and moves the branch: a merge, a pick or a revert. A
  * Stop before it has moved takes them out again.
  */
-export const mergeIn = (root: string, args: ReadonlyArray<string>, name: string) =>
+export const mergeIn = (
+  root: string,
+  kind: Exclude<keyof typeof COMMANDS, 'rebase'>,
+  args: ReadonlyArray<string>,
+  name: string,
+) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const gitDir = yield* gitDirAt(root)
@@ -52,8 +57,8 @@ export const mergeIn = (root: string, args: ReadonlyArray<string>, name: string)
       const onStopped = Effect.fnUntraced(function* (isSettled: boolean) {
         const isDone = yield* hasMoved
         const isStashed = yield* isThere('MERGE_AUTOSTASH')
-        // Forgets a merge that is done, or that never got to its hooks, and puts what git set aside into the stash.
-        if (isDone || isStashed) yield* tryGit(['merge', '--quit'], { cwd: root })
+        // Forgets what is done, or never got to its hooks, and puts what git set aside into the stash.
+        if (isDone || isStashed) yield* tryGit([COMMANDS[kind], '--quit'], { cwd: root })
         const why = [...(isDone || isSettled ? [] : [halfway(name)]), ...(isStashed ? [inStash('autostash')] : [])]
         if (why.length > 0) return yield* new Rejected({ message: why.join('\n') })
         if (isDone) return
@@ -147,7 +152,7 @@ export const update = Effect.fnUntraced(function* (
       return yield* new Rejected({ message: `This folder is on ${now} by now, so nothing was updated.` })
     if (how === 'merge') {
       yield* refuseLossOfMerge(root, ref, null)
-      return untilConflicts(root, mergeIn(root, ['merge', '-m', message, ref], base))
+      return untilConflicts(root, mergeIn(root, 'merge', ['merge', '-m', message, ref], base))
     }
     const start = yield* startOf(root, branch, ref)
     yield* refuseLoss(root, ref)

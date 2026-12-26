@@ -221,6 +221,31 @@ describe('a Stop', () => {
       isClean(repo)
     }))
 
+  test('in a hook after the commit of a pick or a revert ends that as well, and it can be undone', (repo) =>
+    Effect.gen(function* () {
+      const { filesOf, git, hook, root, stopped } = repo
+      const began = join(root, '.git/began')
+      const old = Commit.make(git('rev-parse', 'HEAD'))
+      const commit = Commit.make(git('rev-parse', 'feature'))
+      for (const _tag of ['CherryPick', 'Revert'] as const) {
+        const [before, after] = _tag === 'Revert' ? ['feature', 'main'] : ['main', 'feature']
+        if (_tag === 'Revert') git('-c', 'filter.slow.smudge=cat', 'merge', '-q', '--ff-only', 'feature')
+        const from = _tag === 'Revert' ? commit : old
+        hook('post-commit', 'touch .git/began\nsleep 30')
+        const end = yield* stopped({ _tag, commit }, there(began))
+        assert.isBelow(end.took, 5_000)
+        assert.strictEqual(filesOf(), after)
+        isClean(repo)
+        const tip = Commit.make(git('rev-parse', 'HEAD'))
+        const way = { _tag: 'Tip', branch: 'main', from: tip, to: from, files: true } as const
+        assert.deepStrictEqual(end.done, [{ _tag: 'Done', way }])
+        const back = yield* stopped({ _tag: 'GoBack', way }, Effect.sleep(3_000))
+        assert.strictEqual(back.message, '')
+        assert.strictEqual(filesOf(), before)
+        rmSync(began)
+      }
+    }))
+
   test('ends the hook of a pick at once, also after an earlier unstash', (repo) =>
     Effect.gen(function* () {
       const { filesOf, git, hook, root, stopped, write } = repo

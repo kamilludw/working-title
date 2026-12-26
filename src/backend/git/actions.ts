@@ -139,7 +139,7 @@ const pull = (root: string) => {
     // Git says itself what is wrong when there is not exactly one thing to pull.
     if (mark !== '' || next?.[1] === '') return loudGit(['pull', '--ff-only'], { cwd: root })
     yield* refuseLossOfMerge(root, commit, null)
-    return mergeIn(root, ['pull', '--ff-only', '.', commit], commit.slice(0, 7))
+    return mergeIn(root, 'merge', ['pull', '--ff-only', '.', commit], commit.slice(0, 7))
   })
   return Stream.concat(loudGit(['fetch'], { cwd: root }), Stream.unwrap(join))
 }

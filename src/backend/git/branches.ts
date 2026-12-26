@@ -392,6 +392,7 @@ const pick = Effect.fnUntraced(function* (root: string, command: 'revert' | 'che
   const before = parents[0] || (yield* emptyTree(root))
   if (command === 'revert') yield* refuseLossOfMerge(root, before, commit)
   else yield* refuseLossOfMerge(root, commit, before)
+  const kind = command === 'revert' ? 'revert' : 'cherryPick'
   // Of a merge, it is about what that brought into the branch.
   const args = [command, ...(command === 'revert' ? ['--no-edit'] : []), ...(parents.length > 1 ? ['-m', '1'] : [])]
   const unlessEmpty = Effect.fnUntraced(function* (error: Rejected) {
@@ -406,7 +407,7 @@ const pick = Effect.fnUntraced(function* (root: string, command: 'revert' | 'che
     )
   })
   return Stream.concat(
-    said(untilConflicts(root, mergeIn(root, [...args, commit], commit.slice(0, 7)))).pipe(
+    said(untilConflicts(root, mergeIn(root, kind, [...args, commit], commit.slice(0, 7)))).pipe(
       Stream.catch((error) => Stream.unwrap(Effect.as(unlessEmpty(error), Stream.empty))),
     ),
     done(
