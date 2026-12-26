@@ -828,6 +828,18 @@ describe('text of a terminal', () => {
     assert.deepStrictEqual(found('see https://example.com/a/b.ts:3 and plain words'), [])
   })
 
+  it('finds the line however ShellCheck, Terraform and PHP name it', () => {
+    for (const [text, path, line, all] of [
+      ['In a.sh line 3:', 'a.sh', 3, 'a.sh line 3'],
+      ['In scripts/a.sh line 3:', 'scripts/a.sh', 3, 'scripts/a.sh line 3'],
+      ['  on main.tf line 4, in resource "x" "y":', 'main.tf', 4, 'main.tf line 4'],
+      ['PHP Fatal error:  no in /x/app/A.php on line 12', '/x/app/A.php', 12, '/x/app/A.php on line 12'],
+      ['#0 /x/app/A.php(12): foo()', '/x/app/A.php', 12, '/x/app/A.php(12)'],
+    ] as const)
+      assert.deepStrictEqual(found(text), [[path, line, all]])
+    assert.deepStrictEqual(found('yaml: line 12: did not find expected key'), [])
+  })
+
   it('finds words in rows, also where a line was wrapped', () => {
     const rows = [
       { text: 'Error: one', continues: false },

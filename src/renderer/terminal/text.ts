@@ -7,11 +7,12 @@ export interface PathMatch {
 }
 
 /**
- * `path:12`, `path:12:5`, `path(12,5)` and Python's `File "path", line 12`. Nothing within a web address. Round brackets
- * only around a whole folder, as in `app/(shop)`: stack traces have them around paths.
+ * `path:12`, `path:12:5`, `path(12)`, `path(12,5)`, `path line 12`, `path on line 12` and Python's
+ * `File "path", line 12`. Nothing within a web address. Round brackets only around a whole folder, as in `app/(shop)`:
+ * stack traces have them around paths.
  */
 const PATH =
-  /\bFile "([^"\n]+)", line (\d+)|(?<![\w/:.@~-])(?:file:\/\/(?=\/))?((?:~?\/)?(?:(?:[\w.@+$[\]-]+|\([\w.@+$[\]-]+\))\/)*[\w.@+$[\]-]*[\w\]])(?::(\d+)(?::\d+)?|\((\d+),\d+\))?/g
+  /\bFile "([^"\n]+)", line (\d+)|(?<![\w/:.@~-])(?:file:\/\/(?=\/))?((?:~?\/)?(?:(?:[\w.@+$[\]-]+|\([\w.@+$[\]-]+\))\/)*[\w.@+$[\]-]*[\w\]])(?::(\d+)(?::\d+)?|\((\d+)(?:,\d+)?\)|,? (?:on )?line (\d+)\b)?/g
 
 /** What could be a path: a word needs a slash or a line for that. */
 export const pathsIn = (text: string): ReadonlyArray<PathMatch> =>
