@@ -22,6 +22,7 @@ import { FinishChat } from './FinishChat.tsx'
 import { FileLink } from './files/FileLink.tsx'
 import { isFinishKey } from './finishKey.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
+import { PlainSelect } from './PlainSelect.tsx'
 import { Prose } from './Prose.tsx'
 import { answeringAtom, replyAtom, replyingAtom, reviewAtom, sendingAtom } from './pullRequestAtoms.ts'
 import { ago, duration, textOfHtml } from './pullRequests.ts'
@@ -51,7 +52,7 @@ const CHECK: Readonly<Record<Check['state'], { readonly icon: IconName; readonly
 }
 
 /** Why it can't be merged now, or what to know before. */
-const mergeNote = ({ autoMerge, base, mergeability, state }: PullRequest) => {
+const mergeNote = ({ autoMerge, base, mergeability, state }: PullRequest, canMergeLater: boolean) => {
   if (autoMerge === 'on') return 'Merges by itself when ready'
   switch (mergeability) {
     case 'ready':
@@ -66,7 +67,7 @@ const mergeNote = ({ autoMerge, base, mergeability, state }: PullRequest) => {
       return `Behind ${base}`
     case 'blocked':
       // To GitHub, being a draft is a reason too.
-      return state === 'draft' ? null : 'Waits for checks or reviews'
+      return state === 'draft' || canMergeLater ? null : 'Waits for checks or reviews'
     case 'queued':
       return 'In the merge queue'
   }
@@ -555,8 +556,15 @@ export const PullRequestView = (props: {
     })
   const addressAll = address(threads)
   const answering = useAtomValue(useMemo(() => answeringAtom(pullRequest.resolved), [pullRequest.resolved]))
-  const note = mergeNote(pullRequest)
   const canMerge = mergeability === 'ready' || mergeability === 'unstable'
+  const canMergeLater =
+    state === 'open' && !!method && autoMerge === 'possible' && !canMerge && mergeability !== 'queued'
+  const note = mergeNote(pullRequest, canMergeLater)
+  /** More than what each of its reviewers says. */
+  const verdict =
+    pullRequest.reviewers.length > 0 && pullRequest.reviewers.every(({ state }) => state === pullRequest.review)
+      ? null
+      : pullRequest.review
   return (
     <article aria-label={`Pull request #${number}`}>
       <div className="space-y-2 px-5 py-3">
@@ -583,14 +591,14 @@ export const PullRequestView = (props: {
         </p>
         {(pullRequest.review !== null || pullRequest.reviewers.length > 0) && (
           <p data-keep className="flex flex-wrap gap-x-3 text-xs text-muted">
-            {pullRequest.review !== null && (
-              <span className={pullRequest.review === 'changesRequested' ? 'text-bad' : 'text-text'}>
-                {REVIEW[pullRequest.review]}
-              </span>
+            {verdict !== null && (
+              <span className={verdict === 'changesRequested' ? 'text-bad' : 'text-text'}>{REVIEW[verdict]}</span>
             )}
             {pullRequest.reviewers.map(({ canAskAgain, name, state }) => (
               <span key={name}>
-                {name} {REVIEWER[state]}
+                <span className={state === 'changesRequested' ? 'text-bad' : undefined}>
+                  {name} {REVIEWER[state]}
+                </span>
                 {canAskAgain && canUpdate && isOpen && (
                   <button
                     type="button"
@@ -653,15 +661,14 @@ export const PullRequestView = (props: {
                     Merge…
                   </button>
                 )}
-                {autoMerge === 'possible' && !canMerge && (
+                {canMergeLater && (
                   <button type="button" className={BUTTON} disabled={busy} onClick={() => merge(method, true)}>
                     Merge when ready…
                   </button>
                 )}
-                {(canMerge || autoMerge === 'possible') && methods.length > 1 && (
-                  <select
+                {(canMerge || canMergeLater) && methods.length > 1 && (
+                  <PlainSelect
                     aria-label="How to merge"
-                    className="rounded border border-line bg-bg px-1 py-0.5"
                     value={method}
                     onChange={({ target }) => setPicked(methods.find((one) => one === target.value) ?? null)}
                   >
@@ -670,7 +677,7 @@ export const PullRequestView = (props: {
                         {METHODS[one]}
                       </option>
                     ))}
-                  </select>
+                  </PlainSelect>
                 )}
               </>
             )}

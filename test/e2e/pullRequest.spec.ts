@@ -207,7 +207,11 @@ test('hand failing checks and review comments to the agent', async ({ gitHub, he
   await expect(panel.getByRole('region', { name: 'Failing' })).toContainText('CI / unit1m 12s')
   await expect(panel.getByRole('region', { name: 'Running' })).toContainText('CI / end to end')
   await expect(panel.getByText('CI / lint')).toBeHidden()
-  await expect(panel.getByText('Changes requested', { exact: true })).toBeVisible()
+  // Once, and only where nothing offers to wait for it.
+  await expect(panel.getByText('ben wants changes')).toBeVisible()
+  await expect(panel.getByText('Changes requested', { exact: true })).toBeHidden()
+  await expect(panel.getByRole('button', { name: 'Merge when ready…' })).toBeVisible()
+  await expect(panel.getByText('Waits for checks or reviews')).toBeHidden()
   await expect(panel.getByText('for the author')).toBeHidden()
 
   await message(hearthside).fill('Hello')
@@ -270,6 +274,31 @@ test('ask a reviewer to look again', async ({ gitHub, hearthside }) => {
   await expect(panel.getByRole('button', { name: 'Refresh' })).toBeFocused()
   await expect(panel.getByRole('button', { name: 'Ask ben again' })).toBeHidden()
   expect(gitHub.changes()).toHaveLength(1)
+})
+
+test('say what the reviews come to when they differ, and that it waits', async ({ gitHub, hearthside }) => {
+  const [first] = BUSY.pullRequests ?? []
+  if (!first) throw new Error()
+  gitHub.set({
+    pullRequests: [
+      rawPullRequest({
+        ...first,
+        viewerCanEnableAutoMerge: false,
+        latestOpinionatedReviews: {
+          nodes: [
+            { author: { __typename: 'User', login: 'ben' }, state: 'CHANGES_REQUESTED' },
+            { author: { __typename: 'User', login: 'cat' }, state: 'APPROVED' },
+          ],
+        },
+      }),
+    ],
+  })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await expect(panel.getByText('Changes requested', { exact: true })).toBeVisible()
+  await expect(panel.getByText('ben wants changes')).toBeVisible()
+  await expect(panel.getByText('cat approved')).toBeVisible()
+  await expect(panel.getByText('Waits for checks or reviews')).toBeVisible()
 })
 
 test('give a review, of the commit that was seen', async ({ gitHub, hearthside }) => {
