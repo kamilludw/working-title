@@ -578,6 +578,8 @@ const reachesProduction = (words: ReadonlyArray<string>) => {
 /** Where production is only a way to build or to test. */
 const BUILDS = /^(build|bundle|test|tst|t|e2e|lint)(?![a-z])/i
 const MAVEN_BUILDS = /^(package|verify|compile)$/
+/** Options of Maven with a value after them, not one more task. */
+const MAVEN_VALUE = /^(-[PTfs]|--(threads|file|settings))$/
 /** Those whose tasks work on a database, whatever they are called. */
 const ON_DATABASE = /^(dbt|artisan)$/
 const isBuild = (rule: string, words: ReadonlyArray<string>) => {
@@ -589,7 +591,7 @@ const isBuild = (rule: string, words: ReadonlyArray<string>) => {
   const more = tool ? words.slice(known.length, end === -1 ? undefined : end) : []
   const isMaven = /^mvnw?$/.test(tool ?? '')
   const builds = (word: string) => BUILDS.test(word) || (isMaven && MAVEN_BUILDS.test(word))
-  const isValue = (option = '') => NAMED.test(`${tool} ${option}`) || (isMaven && option === '-P')
+  const isValue = (option = '') => NAMED.test(`${tool} ${option}`) || (isMaven && MAVEN_VALUE.test(option))
   return (
     (known.includes('webpack') || builds(known.at(-1) ?? '')) &&
     more.every((word, index) => /^-|=/.test(word) || builds(word) || isValue(more[index - 1]))
