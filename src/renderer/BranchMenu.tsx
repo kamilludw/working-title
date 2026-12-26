@@ -226,7 +226,8 @@ const Branches = (props: {
   useEffect(() => {
     if (!picking || AsyncResult.isInitial(result)) return
     setPicking(false)
-    if (found[0]) pick(found[0])
+    // Whoever went on to something else in the menu doesn't want it any more.
+    if (found[0] && search.current === document.activeElement) pick(found[0])
   }, [picking, result])
   const remove = async ({ commit, name }: Branch) => {
     onClose()

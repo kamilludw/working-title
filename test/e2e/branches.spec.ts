@@ -57,6 +57,19 @@ test('Enter before the branches are there', async ({ hearthside }) => {
   await expect(typedOn.menu.getByRole('listitem')).toHaveCount(1)
   await expect(typedOn.name).toHaveText('main')
 
+  await hearthside.restart()
+  const wentOn = await search('Enter', 'ArrowDown')
+  await expect(wentOn.menu.getByRole('listitem')).toHaveCount(1)
+  await expect(wentOn.name).toHaveText('main')
+
+  await hearthside.restart()
+  const made = await search('Enter', 'ArrowDown', 'Enter', 's')
+  await expect(made.menu.getByLabel('Branch name')).toHaveValue('s')
+  await hearthside.page.waitForTimeout(1000)
+  await hearthside.page.keyboard.press('Enter')
+  await expect(made.name).toHaveText('s')
+  hearthside.git('checkout', '-q', 'main')
+
   // It forgets the list.
   await hearthside.restart()
   const { menu, name } = await search('Enter')
