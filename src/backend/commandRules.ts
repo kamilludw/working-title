@@ -537,13 +537,38 @@ const ruleInPackages = (chosen: ReadonlyArray<string>, args: ReadonlyArray<strin
 }
 
 /** What an environment is chosen with. Many tools accept the start of it too. */
-const ENVIRONMENT = ['target', 'environment', 'database']
+const ENVIRONMENT = ['target', 'environment', 'database', 'stage']
 const PRODUCTION = /^(prod|production|live)$/i
-/** Whether an option or a variable (`env=prod`) chooses production. Gradle has its own ways to write one, dbt a letter. */
+/** One of the profiles that Maven is given. After `!` or `-` it is switched off. */
+const PRODUCTION_PROFILE = /(^|[,+?])(prod|production|live)(?![a-z])/i
+/** Where installed programs are, which aren't the project's own. */
+const INSTALLED = /(^|\/)(node_modules\/\.|\.?venv\/|vendor\/)bin\//
+/** Whether a rule is for something that the project itself defines, where a plain word can be an environment. */
+const isOwn = (rule: ReadonlyArray<string>) => {
+  if (rule.some((word) => TASKS.has(programOf(word)) && OWN_TASKS.test(programOf(word)))) return true
+  if (rule.some((word) => ONE_WORD.has(programOf(word)) || (isScript(word) && INSTALLED.test(word)))) return false
+  if (rule.some((word) => (isScript(word) || isScriptFile(word)) && !/^@|(^|\/)(bundle|composer|rails)$/.test(word)))
+    return true
+  return isScriptOrProgram(rule[1] === 'workspace' ? ['yarn', ...rule.slice(3)] : rule)
+}
+/** Whether an option, a variable (`env=prod`) or a plain word chooses production. Some tools have a letter for it. */
 const reachesProduction = (words: ReadonlyArray<string>) => {
+  // There it is a branch or a file, and `--stage` something else.
+  if (words[0] === 'git') return false
+  const known = ruleOf(words)?.split(' ') ?? []
+  const last = known.at(-1) ?? ''
+  const [next = '', afterNext = ''] = words.slice(words.indexOf(last, known.length - 1) + 1)
+  if (known.length > 0 && PRODUCTION.test(next === '--' ? afterNext : next) && isOwn(known)) return true
   const isDbt = words.some((word) => programOf(word) === 'dbt')
+  const isMaven = words.some((word) => /^mvnw?$/.test(programOf(word)))
+  // To tools that do one thing it is a pattern.
+  const hasLetter = known.length > 0 && !ONE_WORD.has(programOf(last))
   return words.some((word, index) => {
-    const [, name = '', given] = /^(?:-P|--project-prop=|--?|(?=\w+=))([a-z]{2,})(?:=(.*))?$/.exec(word) ?? []
+    const [, profile] = (isMaven && /^(?:-P|--activate-profiles=?)(.*)$/.exec(word)) || []
+    if (profile !== undefined && PRODUCTION_PROFILE.test(profile || (words[index + 1] ?? ''))) return true
+    const [, letter] = (hasLetter && /^-e=?(.*)$/.exec(word)) || []
+    if (letter !== undefined && PRODUCTION.test(letter || (words[index + 1] ?? ''))) return true
+    const [, name = '', given] = /^(?:-[PD]|--project-prop=|--?|(?=\w+=))([a-z]{2,})(?:=(.*))?$/.exec(word) ?? []
     const [, attached] = (isDbt && /^-[a-su-z]*t=?(.*)$/.exec(word)) || []
     const isChosen = attached !== undefined || (name !== '' && ENVIRONMENT.some((option) => option.startsWith(name)))
     return (
@@ -553,6 +578,7 @@ const reachesProduction = (words: ReadonlyArray<string>) => {
 }
 /** Where production is only a way to build or to test. */
 const BUILDS = /^(build|bundle|test|tst|t|e2e|lint)(?![a-z])/i
+const MAVEN_BUILDS = /^(package|verify|compile)$/
 /** Those whose tasks work on a database, whatever they are called. */
 const ON_DATABASE = /^(dbt|artisan)$/
 const isBuild = (rule: string, words: ReadonlyArray<string>) => {
@@ -562,9 +588,12 @@ const isBuild = (rule: string, words: ReadonlyArray<string>) => {
   const tool = words.map(programOf).find((word) => word === 'turbo' || OWN_TASKS.test(word))
   const end = tool === 'turbo' ? endOfOptions(words) : -1
   const more = tool ? words.slice(known.length, end === -1 ? undefined : end) : []
+  const isMaven = /^mvnw?$/.test(tool ?? '')
+  const builds = (word: string) => BUILDS.test(word) || (isMaven && MAVEN_BUILDS.test(word))
+  const isValue = (option = '') => NAMED.test(`${tool} ${option}`) || (isMaven && option === '-P')
   return (
-    (known.includes('webpack') || BUILDS.test(known.at(-1) ?? '')) &&
-    more.every((word, index) => /^-|=/.test(word) || BUILDS.test(word) || NAMED.test(`${tool} ${more[index - 1]}`))
+    (known.includes('webpack') || builds(known.at(-1) ?? '')) &&
+    more.every((word, index) => /^-|=/.test(word) || builds(word) || isValue(more[index - 1]))
   )
 }
 /** The rule for a command, or null when it can't have one. */
@@ -747,6 +776,6 @@ export const isFinal = (pattern: string) => {
   if (tool === 'gh') return !GH.has(third)
   // Claude often names only what starts it, as in `npm run *`.
   if (TWO_WORDS.has(tool)) return ruleFor(words) === null || isTaskless(words)
-  if (RUNS_ANYTHING.has(tool) || GROUP.test(words.join(' ')) || reachesProduction(words)) return true
+  if (RUNS_ANYTHING.has(tool) || GROUP.test(words.join(' ')) || reachesProduction([named, ...rest])) return true
   return words.some((word) => !WRAPPERS.has(word) && (GRAVE.test(word) || isGraveTask(word)))
 }

@@ -1262,12 +1262,38 @@ describe('missingRules', () => {
       ['npm run migrate -- --env production', 'npm run migrate'],
       ['npx nx migrate-db --env=prod', 'npx nx'],
       ['node scripts/seed.mjs --env=production', 'node scripts/seed.mjs'],
+      ['npx sst diff --stage prod', 'npx sst diff'],
+      ['npx serverless invoke --stage=production', 'npx serverless invoke'],
+      ['npx wrangler dev -e production', 'npx wrangler dev'],
+      ['./scripts/run.sh migrate -e=prod', './scripts/run.sh migrate'],
+      ['./gradlew flywayMigrate -Denv=prod', './gradlew flywayMigrate'],
+      ['mvn flyway:migrate -Dstage=prod', 'mvn flyway:migrate'],
+      ['mvn flyway:migrate -Pprod', 'mvn flyway:migrate'],
+      ['./mvnw flyway:migrate -P eu,prod', './mvnw flyway:migrate'],
+      ['mvn package flyway:migrate -Pprod', 'mvn package'],
+      ['./scripts/run.sh migrate prod', './scripts/run.sh migrate'],
+      ['./scripts/run.sh migrate -- live', './scripts/run.sh migrate'],
+      ['node scripts/x.mjs migrate prod', 'node scripts/x.mjs migrate'],
+      ['uv run manage.py migrate prod', 'uv run manage.py migrate'],
+      ['go run ./cmd/db migrate prod', 'go run ./cmd/db migrate'],
+      ['npm run migrate -- prod', 'npm run migrate'],
+      ['npm start production', 'npm start'],
+      ['pnpm migrate prod', 'pnpm migrate'],
+      ['pnpm --filter api migrate prod', 'pnpm --filter api migrate'],
+      ['yarn workspace api migrate prod', 'yarn workspace api migrate'],
+      ['bun run migrate prod', 'bun run migrate'],
+      ['make migrate prod', 'make migrate'],
+      ['uv run make migrate prod', 'uv run make migrate'],
+      ['just migrate prod', 'just migrate'],
+      ['rake db:migrate prod', 'rake db:migrate'],
+      ['./gradlew -q flywayMigrate prod', './gradlew flywayMigrate'],
       ['cargo sqlx migrate revert', 'cargo sqlx migrate'],
       ['npx typeorm migration:revert', 'npx typeorm'],
     ] as const)
       expect(missingRules(line, [rule], '/repo'), line).toBeNull()
     expect(isFinal('uv run dbt run --target prod *')).toBe(true)
     expect(isFinal('./manage.py migrate --database=prod *')).toBe(true)
+    expect(isFinal('./scripts/run.sh migrate prod *')).toBe(true)
   })
   it('goes on allowing other targets, builds and tests with the settings of production', () => {
     for (const [line, rule] of [
@@ -1288,6 +1314,34 @@ describe('missingRules', () => {
       ['npm test -- --env=production', 'npm test'],
       ['./build.sh --force', './build.sh'],
       ['git revert abc', 'git revert'],
+      ['npx sst dev --stage dev', 'npx sst dev'],
+      ['npx wrangler dev -e dev', 'npx wrangler dev'],
+      ['npm run build -- --stage prod', 'npm run build'],
+      ['./gradlew build -Denv=prod', './gradlew build'],
+      ['mvn package -Pprod', 'mvn package'],
+      ['./mvnw -q verify -P prod -DskipTests', './mvnw verify'],
+      ['mvn compile -Pdev,prod', 'mvn compile'],
+      ['mvn spring-boot:run -Pdev', 'mvn spring-boot:run'],
+      ["mvn spring-boot:run -P '!prod'", 'mvn spring-boot:run'],
+      ['npm test prod', 'npm test'],
+      ['npm run lint prod', 'npm run lint'],
+      ['./run.sh build prod', './run.sh build'],
+      ['./run.sh migrate live-data', './run.sh migrate'],
+      // A branch, a file, a test or a service.
+      ['git diff prod', 'git diff'],
+      ['git log production', 'git log'],
+      ['git grep -e prod', 'git grep'],
+      ['git ls-files --stage prod', 'git ls-files'],
+      ['npx vitest live', 'npx vitest'],
+      ['pnpm vitest live', 'pnpm vitest'],
+      ['.venv/bin/pytest live', '.venv/bin/pytest'],
+      ['node_modules/.bin/mocha test live', 'node_modules/.bin/mocha test'],
+      ['pytest -k prod', 'pytest'],
+      ['bundle exec rspec -e live', 'bundle exec rspec'],
+      ['npx @biomejs/biome check prod', 'npx @biomejs/biome'],
+      ['npx cdk synth prod', 'npx cdk synth'],
+      ['pnpm why live', 'pnpm why'],
+      ['docker compose up prod', 'docker compose up'],
     ] as const)
       expect(missing(line, rule), line).toEqual([])
   })
