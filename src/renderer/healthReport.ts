@@ -1,6 +1,6 @@
 import { PROVIDER_NAMES } from '../shared/domain.ts'
 import { addDays } from '../shared/report.ts'
-import type { Health, Installed } from '../shared/rpc/health.ts'
+import { type Health, type Installed, PATIENCE } from '../shared/rpc/health.ts'
 import { dayOf } from '../shared/usage.ts'
 
 const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 })
@@ -34,7 +34,7 @@ const ofTool = (name: string, tool: Installed): HealthRow => {
       }
     case 'Broken':
       return tool.isSlow
-        ? { name, value: tool.path, advice: 'It did not answer within 10 seconds. Check again.' }
+        ? { name, value: tool.path, advice: `It did not answer within ${PATIENCE} seconds. Check again.` }
         : { name, value: tool.path, advice: `It does not start. ${tool.install}` }
     case 'Missing':
       return { name, value: 'Not found', advice: tool.install }

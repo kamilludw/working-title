@@ -16,9 +16,11 @@ import {
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { NodeServices } from '@effect/platform-node'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
-import { Context, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream } from 'effect'
+import { Context, type Duration, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as ClaudeDriver from '../src/backend/claude/ClaudeDriver.ts'
 import { makeLauncher } from '../src/backend/claude/process.ts'
@@ -205,8 +207,39 @@ describe('finding Codex', () => {
       assert.strictEqual(yield* why, `Codex at ${path} does not start.`)
       writeFileSync(path, '#!/nowhere/node\n')
       assert.match(yield* why, /^Codex at \S+ does not start/)
-      script('codex', 'exec sleep 60')
-      assert.strictEqual(yield* why, `Codex at ${path} did not answer within 10 seconds. Try again.`)
+    }).pipe(Effect.provide(NodeServices.layer)),
+  )
+
+  it.effect('waits for a copy on a busy Mac, but not for one that hangs', () =>
+    Effect.gen(function* () {
+      const [asked, ready] = [join(dir, 'asked'), join(dir, 'ready')]
+      const path = script(
+        'codex',
+        `echo >> '${asked}'; until [ -e '${ready}' ]; do sleep 0.05; done; echo codex-cli 9.0.0`,
+      )
+      const look = (bundled: ReadonlyArray<string>) =>
+        locate({ ...CODEX, bundled: async () => bundled }, { PATH: `${dir}:/usr/bin:/bin` })
+      /** What comes of it when it is left waiting for so long. */
+      const after = Effect.fnUntraced(function* <A, E, R>(looking: Effect.Effect<A, E, R>, time: Duration.Input) {
+        rmSync(asked, { force: true })
+        const fiber = yield* Effect.forkChild(looking)
+        yield* Effect.promise(async () => {
+          while (!existsSync(asked)) await sleep(20)
+        })
+        yield* TestClock.adjust(time)
+        return fiber
+      })
+      const hanging = yield* after(Effect.flip(look([])), '30 seconds')
+      assert.strictEqual(
+        (yield* Fiber.join(hanging)).message,
+        `Codex at ${path} did not answer within 30 seconds. Try again.`,
+      )
+      const inApp = script('in-app', 'echo codex-cli 9.0.0')
+      assert.strictEqual(yield* Fiber.join(yield* after(look([inApp]), '30 seconds')), inApp)
+
+      const slow = yield* after(look([]), '29 seconds')
+      writeFileSync(ready, '')
+      assert.strictEqual(yield* Fiber.join(slow), path)
     }).pipe(Effect.provide(NodeServices.layer)),
   )
 

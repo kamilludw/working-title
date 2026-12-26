@@ -3,6 +3,7 @@ import { access, readdir } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { Effect, Fiber, Option, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
+import { PATIENCE } from '../shared/rpc/health.ts'
 import { ProviderError } from './Driver.ts'
 import { agentEnv, type Env, ShellAnswer } from './LoginEnv.ts'
 
@@ -133,7 +134,7 @@ export const lookFor = Effect.fn('lookFor')(function* (cli: Cli, env: Env) {
     if (!(yield* Effect.promise(() => isExecutable(path)))) continue
     const answer = yield* askVersion(path, env).pipe(
       Effect.orElseSucceed(() => ({ version: null, error: '' })),
-      Effect.timeoutOption('10 seconds'),
+      Effect.timeoutOption(`${PATIENCE} seconds`),
       Effect.map(Option.getOrElse(() => ({ version: null, error: null }))),
     )
     const { error, version } = answer
@@ -145,7 +146,7 @@ export const lookFor = Effect.fn('lookFor')(function* (cli: Cli, env: Env) {
 })
 
 const troubleOf = (error: string | null) => {
-  if (error === null) return 'did not answer within 10 seconds. Try again.'
+  if (error === null) return `did not answer within ${PATIENCE} seconds. Try again.`
   return error === '' ? 'does not start.' : `does not start: ${error}`
 }
 

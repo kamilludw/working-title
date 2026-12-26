@@ -2,6 +2,9 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { HostedProvider } from '../domain.ts'
 
+/** How long one may take to tell its version, in seconds. A busy Mac can need more than ten to start an agent. */
+export const PATIENCE = 30
+
 /** A program of the user's. Paths never name the home folder. */
 export const Installed = Schema.Union([
   Schema.TaggedStruct('Found', {

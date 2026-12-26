@@ -165,7 +165,7 @@ describe('health', () => {
   it('says what to do about a tool that is there but does not work', () => {
     const git = { _tag: 'Broken', path: '/usr/bin/git', isSlow: false, install: 'Install it.' } as const
     assert.include(reportOf({ ...healthy, git }), 'git: /usr/bin/git (It does not start. Install it.)')
-    const slow = 'git: /usr/bin/git (It did not answer within 10 seconds. Check again.)'
+    const slow = 'git: /usr/bin/git (It did not answer within 30 seconds. Check again.)'
     assert.include(reportOf({ ...healthy, git: { ...git, isSlow: true } }), slow)
   })
 
