@@ -6,7 +6,16 @@ import type { CodeSymbol } from '../../shared/rpc/language.ts'
 import { Backend } from '../backend.ts'
 import { messageOf } from '../call.ts'
 import { headingsIn, isMarkdown } from '../files/headings.ts'
-import { bufferAtom, comparedAtom, folderAtom, goToAtom, inHalf, previewAtom, tabsAtom } from '../files/state.ts'
+import {
+  bufferAtom,
+  comparedAtom,
+  folderAtom,
+  goToAtom,
+  inHalf,
+  isOpenAtom,
+  previewAtom,
+  tabsAtom,
+} from '../files/state.ts'
 import { sideOf } from '../files/tabs.ts'
 import { best } from '../fuzzy.ts'
 import { Icon } from '../Icon.tsx'
@@ -29,6 +38,8 @@ export const useSymbols = (place: Place, query: string) => {
   const registry = useContext(RegistryContext)
   const tabs = useAtomValue(tabsAtom(folder))
   const { shown } = tabs
+  /** Asks again once the text of the file is there. */
+  const isOpen = useAtomValue(isOpenAtom(`${folder}/${shown}`))
   const search = useAtomSet(searchSymbolsAtom, { mode: 'promiseExit' })
   const scope = query.startsWith('@') ? 'file' : query.startsWith('#') ? 'project' : null
   const [answered, setFound] = useState<{
@@ -100,7 +111,7 @@ export const useSymbols = (place: Place, query: string) => {
       wanted = false
       clearTimeout(timer)
     }
-  }, [scope, asked, place, folder, shown, registry, search, settled])
+  }, [scope, asked, place, folder, shown, isOpen, registry, search, settled])
 
   if (scope === null) return null
   const found = answered?.scope === scope ? answered : null

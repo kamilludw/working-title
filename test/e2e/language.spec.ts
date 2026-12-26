@@ -190,6 +190,27 @@ test('a click and ⌘⇧O wait for a language server that is only just looked fo
   await expect(panel.getByRole('tab', { selected: true })).toContainText('price.ts')
 })
 
+test('finds the symbols of a file that was still being read', async ({ hearthside }) => {
+  const { editor, open, page, panel } = await setUp(hearthside)
+  const palette = page.getByRole('dialog', { name: 'Open file' })
+  await expect(panel.getByRole('treeitem', { name: 'total.ts' })).toBeVisible()
+  for (const [name, text, symbol, note] of [
+    ['total.ts', 'def total', 'total', 'Open a file with a language server first.'],
+    ['README.md', 'Shop', 'Shop', 'No headings.'],
+  ] as const) {
+    await hearthside.beforeAnswers(async () => {
+      await open(name)
+      await page.keyboard.press('Meta+p')
+      await page.keyboard.type('@')
+      await expect(palette.getByRole('status')).toHaveText(note)
+    })
+    await expect(palette.getByRole('option', { name: symbol })).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    await expect(palette).toBeHidden()
+    await expect(editor).toContainText(text)
+  }
+})
+
 test('finds symbols of the project without an open file', async ({ hearthside }) => {
   const { editor, open, page, panel, told } = await setUp(hearthside)
   await panel.getByRole('button', { name: 'Show the chat too' }).click()
