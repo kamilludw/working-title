@@ -206,6 +206,26 @@ describe('checkpoints', () => {
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
+  it.effect('never delete a file they left out when git calls its folder something else', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      // As on a Mac, whose disk doesn't tell `d` from `D`.
+      git('config', 'core.ignorecase', 'true')
+      write('d/x', 'x')
+      git('add', '.')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'd')
+      renameSync(join(dir, 'd'), join(dir, 'between'))
+      renameSync(join(dir, 'between'), join(dir, 'D'))
+      write('D/big', '')
+      truncateSync(join(dir, 'D/big'), 11 * 1024 * 1024)
+      yield* saveCheckpoint(dir, thread, first)
+      write('D/big', 'small')
+      git('add', 'D/big')
+      yield* restore(dir, thread, first, undo)
+      assert.strictEqual(read('D/big'), 'small')
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
   it.effect('put back a new file that was kept with the message, however much an agent added since', () =>
     Effect.gen(function* () {
       const { dir, read, write } = yield* repo

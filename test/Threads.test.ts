@@ -3284,6 +3284,51 @@ describe('going back', () => {
     }),
   )
 
+  it.live('keeps a chat away that was put away while its files are put back', () =>
+    Effect.gen(function* () {
+      const { calls, dir: home, emit, launch, ready, tools } = yield* setup
+      const dir = join(home, 'repo')
+      mkdirSync(dir)
+      yield* Deferred.succeed(ready, undefined)
+      const file = join(dir, 'a.txt')
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+      git('init', '-q')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'one')
+      yield* stateIs(threads, id, 'Running')
+      writeFileSync(file, 'one')
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      const [message] = (yield* snapshot(threads, id)).items
+      if (!message) return assert.fail('no message')
+
+      const held = yield* Deferred.make<void>()
+      tools.held = held
+      const asking = yield* Effect.forkChild(Effect.exit(threads.restoreFiles(id, message.id)))
+      yield* stateIs(threads, id, 'Starting')
+      yield* threads.queueMessage(id, { text: 'waits', images: [] }, 'now')
+      yield* threads.archive(id, true)
+      // Back again too early: it still has to wait for the files.
+      yield* threads.archive(id, false)
+      assert.include((yield* Effect.flip(threads.sendTurn(id, 'early'))).message, 'still working')
+      yield* threads.archive(id, true)
+      tools.held = null
+      yield* Deferred.succeed(held, undefined)
+      assert.isTrue(Exit.isSuccess(yield* Fiber.join(asking)))
+      assert.isFalse(existsSync(file))
+      const { archived, queue, state } = yield* threads.findThread(id)
+      assert.isTrue(archived)
+      assert.deepStrictEqual(state, { _tag: 'Idle' })
+      assert.deepStrictEqual(
+        queue.map(({ text }) => text),
+        ['waits'],
+      )
+      assert.notInclude(calls.join(), 'waits')
+    }),
+  )
+
   it.live('forgets the copies for undo of deleted chats once their folder is back', () =>
     Effect.gen(function* () {
       const { dir: home, launch } = yield* setup

@@ -42,6 +42,7 @@ import {
   isActive,
   isChecking,
   isRefusal,
+  isRestoring,
   type Message,
   NEW_REVIEW,
   NEW_THREAD,
@@ -2217,7 +2218,8 @@ export class Threads extends Context.Service<
             yield* patchThread(id, patch)
             thread.session = null
             yield* loseLeft(thread, 'Putting the chat away ended')
-            const working = isActive(stateOf(id))
+            // While its files are put back there is no turn to end. That goes on, and lets go of the chat itself.
+            const working = isActive(stateOf(id)) && !isRestoring(stateOf(id))
             const { scope: running } = thread
             // A message may bring the thread back before the old agent has stopped.
             thread.scope = yield* Scope.fork(threadScopes, 'parallel')

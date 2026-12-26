@@ -373,9 +373,10 @@ const isTaken = async (root: string, path: string, known: ReadonlySet<number>) =
  * could bring them back. So do those that git ignored then, or a change of .gitignore would delete them.
  */
 const planRestore = Effect.fnUntraced(function* ({ commit, ignored, leftOut, root }: Checkpoint, now: string) {
-  const wasThere = [...leftOut, ...ignored]
+  // Where a disk doesn't tell `d` from `D`, git may have another name for the same folder by now.
+  const wasThere = [...leftOut, ...ignored].map((path) => path.toLowerCase())
   const changes = (yield* changesBetween(root, now, commit)).filter(
-    ({ kind, path }) => kind !== 'delete' || !isAmong(path, wasThere),
+    ({ kind, path }) => kind !== 'delete' || !isAmong(path.toLowerCase(), wasThere),
   )
   return yield* Effect.promise(async () => {
     const going = changes.filter(({ kind }) => kind === 'delete')
