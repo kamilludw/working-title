@@ -549,11 +549,13 @@ const ON_DATABASE = /^(dbt|artisan)$/
 const isBuild = (rule: string, words: ReadonlyArray<string>) => {
   const known = rule.split(' ').map(programOf)
   if (known.some((word) => ON_DATABASE.test(word))) return false
-  // Each argument of these is one more task.
-  const more = words.some((word) => OWN_TASKS.test(programOf(word))) ? words.slice(known.length) : []
+  // Each argument of these is one more task. After `--` Turbo has what goes to the tasks.
+  const tool = words.map(programOf).find((word) => word === 'turbo' || OWN_TASKS.test(word))
+  const end = tool === 'turbo' ? endOfOptions(words) : -1
+  const more = tool ? words.slice(known.length, end === -1 ? undefined : end) : []
   return (
     (known.includes('webpack') || BUILDS.test(known.at(-1) ?? '')) &&
-    more.every((word) => /^-|=/.test(word) || BUILDS.test(word))
+    more.every((word, index) => /^-|=/.test(word) || BUILDS.test(word) || NAMED.test(`${tool} ${more[index - 1]}`))
   )
 }
 /** The rule for a command, or null when it can't have one. */
