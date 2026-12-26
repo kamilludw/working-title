@@ -106,3 +106,13 @@ test('right-click in a terminal and in a file', async ({ hearthside }) => {
   await page.waitForTimeout(500)
   expect(await app.evaluate(() => (globalThis as unknown as Offered).offered)).toBeNull()
 })
+
+test('right-click in a file that is only to read', async ({ hearthside }) => {
+  const { page } = hearthside
+  const path = join(hearthside.home, 'report.md')
+  await hearthside.send(`outside ${path}`)
+  await page.getByText(`Changed ${path}`).click()
+  await page.getByRole('button', { name: path, exact: true }).click()
+  const line = page.getByRole('region', { name: 'File', exact: true }).locator('.cm-line').first()
+  expect(await rightClick(hearthside, line, { x: 30, y: 8 })).toEqual(['Copy'])
+})

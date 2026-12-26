@@ -357,14 +357,15 @@ const makeWindow = (page: string, options: BrowserWindowConstructorOptions) => {
   // Not where the page shows a menu of its own, as Electron doesn't tell of those.
   made.webContents.on('context-menu', async (_, clicked) => {
     const contents = made.webContents
-    // Its hidden text field, which looks like any other from here.
-    const isTerminal = await contents.executeJavaScript(
-      "document.activeElement?.matches('.xterm-helper-textarea') === true",
+    // A terminal's hidden text field and a file that is only to read look like any other text field from here.
+    const [isTerminal, isReadOnly] = await contents.executeJavaScript(
+      "['.xterm-helper-textarea', '[aria-readonly=true]'].map((kind) => document.activeElement?.matches(kind) === true)",
     )
+    const isEditable = clicked.isEditable && !isReadOnly
     const canCut = clicked.editFlags.canCut && !isTerminal
     // Not Electron's roles: they act on the main window when Quick ask was clicked.
     const items = textMenuOf(
-      { ...clicked, editFlags: { ...clicked.editFlags, canCut } },
+      { ...clicked, isEditable, editFlags: { ...clicked.editFlags, canCut } },
       {
         cut: () => contents.cut(),
         copy: () => contents.copy(),
