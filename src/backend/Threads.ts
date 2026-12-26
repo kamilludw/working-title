@@ -902,11 +902,23 @@ export class Threads extends Context.Service<
         return update(thread, { providerThreadId, providerThreadOf: account, context: null, ...known })
       }
 
+      /**
+       * From the agent that used it last, which saves starting one just for this. Any other Claude may answer with what
+       * was so a minute ago.
+       */
+      const usageOf = Effect.fnUntraced(function* (id: AccountId, last?: Live) {
+        const running = [...live.values()].filter(({ row, session }) => row.account === id && session)
+        const { session } = last ?? running.toSorted((a, b) => b.endedAt - a.endedAt)[0] ?? {}
+        const known = session?.api.usage
+        const ask = accounts.usage(id)
+        return yield* known ? Effect.catch(known, () => ask) : ask
+      })
+
       /** Not every agent says which limit it was, but the account does. */
-      const withLimit = Effect.fnUntraced(function* (account: AccountId, failure: Failure) {
+      const withLimit = Effect.fnUntraced(function* (thread: Live, failure: Failure) {
         const { obstacle, reason } = failure
         if (obstacle?._tag !== 'Limit' || obstacle.resetsAt !== null) return failure
-        const limits = yield* accounts.usage(account).pipe(
+        const limits = yield* usageOf(thread.row.account, thread).pipe(
           Effect.timeout('10 seconds'),
           Effect.catchCause(() => Effect.succeed([])),
         )
@@ -1013,7 +1025,7 @@ export class Threads extends Context.Service<
         const isCutOff = thread.lostTimer && !thread.transcript.items.some(isOnItsWay)
         const failure =
           reported &&
-          (yield* withLimit(thread.row.account, {
+          (yield* withLimit(thread, {
             ...(isCutOff && { obstacle: { _tag: 'CutOff' } }),
             ...reported,
           }))
@@ -2423,7 +2435,7 @@ export class Threads extends Context.Service<
 
         usage: Effect.fn('Threads.usage')(function* (id) {
           yield* waitUntilFree(id)
-          return yield* accounts.usage(id)
+          return yield* usageOf(id)
         }),
 
         watch: (id) =>

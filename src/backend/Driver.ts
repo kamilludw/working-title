@@ -144,6 +144,8 @@ export interface Session {
   readonly stopTask: (id: string) => Effect.Effect<void, ProviderError>
   /** Whether something would be lost with the session between two turns: a command or a timer the agent left running. */
   readonly isNeeded: Effect.Effect<boolean>
+  /** As the driver's, for an agent that would have to be started for that one. */
+  readonly usage?: Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError>
 }
 
 /** The folder where an added account's agent keeps its login, settings and conversations. Null: the user's own. */

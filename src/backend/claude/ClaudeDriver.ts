@@ -50,7 +50,7 @@ import { type Launcher, makeLauncher } from './process.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
 import { askedOnlyInCodex, linkSkills } from './skills.ts'
 import { ASK_PLAINLY, type Ask, makeConversation, PLAN_SHOWN, proposalOf, translateAsk } from './translate.ts'
-import { readUsage } from './usage.ts'
+import { readUsage, usageOf } from './usage.ts'
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -393,6 +393,11 @@ export const openSession = Effect.fnUntraced(function* (
       }),
     stopTask: (id) => Effect.tryPromise({ try: () => claude.stopTask(id), catch: failed }),
     isNeeded: Effect.sync(() => hasSetOne || timer !== null || conversation.hasBackground()),
+    usage: within(
+      Effect.tryPromise({ try: () => usageOf(claude), catch: failed }),
+      5_000,
+      () => new ProviderError({ message: 'Claude didn’t tell its usage in time.' }),
+    ),
   } satisfies Session
 })
 

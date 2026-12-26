@@ -43,6 +43,7 @@ import {
   type ThreadId,
   type ThreadState,
   UNSET,
+  type UsageLimit,
   type Worktree,
 } from '../src/shared/domain.ts'
 import { SET_BY_AGENT } from '../src/shared/followUp.ts'
@@ -93,6 +94,8 @@ const setup = Effect.gen(function* () {
   const steering = { works: false }
   /** What the agent does with the next message, once it does. */
   const taking = { slow: null as Deferred.Deferred<void, ProviderError> | null }
+  /** What a running agent says of its plan. Null for one that can't. */
+  const plan = { told: null as Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError> | null }
   /** Whether the agent left something running. */
   const leftRunning = { is: false }
   const conversation = { id: 'provider-1', closing: null as Duration.Duration | null }
@@ -190,6 +193,7 @@ const setup = Effect.gen(function* () {
               return Effect.void
             }),
           interrupt: Effect.sync(() => void calls.push('interrupt')),
+          ...(plan.told && { usage: plan.told }),
           stopTask: (task) => Effect.sync(() => void calls.push(`stop ${task}`)),
           isNeeded: Effect.sync(() => leftRunning.is),
           respond: (id, answer) => Effect.sync(() => void calls.push(`respond ${id} ${JSON.stringify(answer)}`)),
@@ -258,6 +262,7 @@ const setup = Effect.gen(function* () {
     conversation,
     steering,
     taking,
+    plan,
     leftRunning,
     forgotten,
     copying,
@@ -3187,6 +3192,47 @@ describe('going back', () => {
 })
 
 describe('Accounts', () => {
+  it.live('asks the agent that ran last on the account for its usage, and starts one only when that can’t tell', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, plan, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const asked = () => calls.filter((call) => call.endsWith('usage'))
+      assert.deepStrictEqual(yield* threads.usage(CLAUDE), [])
+      assert.deepStrictEqual(asked(), ['claude usage'])
+      calls.length = 0
+
+      const limit = { period: 'Week', model: null, percent: 12, resetsAt: null }
+      let answer: Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError> = Effect.succeed([limit])
+      plan.told = Effect.suspend(() => answer)
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual(yield* threads.usage(CLAUDE), [limit])
+      assert.deepStrictEqual(asked(), [])
+      // Not one of another account.
+      assert.deepStrictEqual(yield* threads.usage(CODEX), [])
+      assert.deepStrictEqual(asked(), ['usage'])
+      answer = Effect.fail(new ProviderError({ message: 'no' }))
+      assert.deepStrictEqual(yield* threads.usage(CLAUDE), [])
+      assert.deepStrictEqual(asked(), ['usage', 'claude usage'])
+      answer = Effect.succeed([limit])
+
+      // The one that used it last, as only that one is sure to know.
+      const other = { ...limit, percent: 13 }
+      plan.told = Effect.succeed([other])
+      const { projectId } = (yield* threadOf(threads, id)) ?? assert.fail()
+      const second = yield* threads.createThread(projectId)
+      yield* threads.sendTurn(second.id, 'b')
+      yield* stateIs(threads, second.id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, second.id, 'Idle')
+      assert.deepStrictEqual(yield* threads.usage(CLAUDE), [other])
+    }),
+  )
+
   const accountsOf = (threads: Service) =>
     Stream.runHead(threads.workspace).pipe(Effect.map((workspace) => Option.getOrThrow(workspace).accounts))
   const threadOf = (threads: Service, id: ThreadId) =>

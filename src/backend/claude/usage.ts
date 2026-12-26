@@ -1,4 +1,4 @@
-import type { Options } from '@anthropic-ai/claude-agent-sdk/core'
+import type { Options, Query } from '@anthropic-ai/claude-agent-sdk/core'
 import { Schema } from 'effect'
 import type { UsageLimit } from '../../shared/domain.ts'
 import { askClaude } from './ask.ts'
@@ -30,18 +30,20 @@ const toLimit = (period: string, model: string | null, limit: typeof Limit.Type 
       ]
     : []
 
+export const usageOf = async (claude: Query): Promise<ReadonlyArray<UsageLimit>> => {
+  // The SDK may rename this at any time, which then shows as an error under Settings.
+  const answer = await claude.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })
+  const { rate_limits: limits, rate_limits_available: hasPlan } = await decodeUsage(answer)
+  if (!limits) {
+    if (hasPlan) throw new Error('Its server gave no answer.')
+    return []
+  }
+  return [
+    ...toLimit('5 hours', null, limits.five_hour),
+    ...toLimit('Week', null, limits.seven_day),
+    ...(limits.model_scoped ?? []).flatMap((limit) => toLimit('Week', limit.display_name, limit)),
+  ]
+}
+
 export const readUsage = (options: Options, launcher: Launcher) =>
-  askClaude(options, launcher, 'tell its usage', async (claude): Promise<ReadonlyArray<UsageLimit>> => {
-    // The SDK may rename this at any time, which then shows as an error under Settings.
-    const answer = await claude.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })
-    const { rate_limits: limits, rate_limits_available: hasPlan } = await decodeUsage(answer)
-    if (!limits) {
-      if (hasPlan) throw new Error('Its server gave no answer.')
-      return []
-    }
-    return [
-      ...toLimit('5 hours', null, limits.five_hour),
-      ...toLimit('Week', null, limits.seven_day),
-      ...(limits.model_scoped ?? []).flatMap((limit) => toLimit('Week', limit.display_name, limit)),
-    ]
-  })
+  askClaude(options, launcher, 'tell its usage', usageOf)

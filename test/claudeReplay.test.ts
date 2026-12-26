@@ -248,6 +248,18 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('tells the usage of its plan, unless Claude has no answer', () =>
+    Effect.gen(function* () {
+      const five_hour = { utilization: 12, resets_at: null }
+      let answer: object = { rate_limits_available: true, rate_limits: { five_hour } }
+      const { launcher } = scripted(undefined, '', { get_usage: () => answer })
+      const { usage } = yield* openSession(OPTIONS, launcher, null, [])
+      assert.deepStrictEqual(yield* usage, [{ period: '5 hours', model: null, percent: 12, resetsAt: null }])
+      answer = { rate_limits_available: true }
+      assert.include((yield* Effect.flip(usage)).message, 'no answer')
+    }),
+  )
+
   it.effect('gives the reason when Claude dies', () =>
     Effect.gen(function* () {
       const { crash, launcher } = scripted()
