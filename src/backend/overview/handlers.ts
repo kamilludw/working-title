@@ -1,5 +1,6 @@
 import { Effect, Semaphore, Stream } from 'effect'
 import type { Place, Thread, ThreadId } from '../../shared/domain.ts'
+import { totalOf } from '../../shared/rpc/git.ts'
 import { type Activity, OverviewRpc } from '../../shared/rpc/overview.ts'
 import { branchIn } from '../../shared/rpc/worktrees.ts'
 import { Exec } from '../Exec.ts'
@@ -56,11 +57,7 @@ export const overviewHandlers = Effect.gen(function* () {
         const folder = yield* threads.folderOf(place)
         const thread = place.threadId === null ? null : yield* threads.findThread(place.threadId)
         const changes = yield* readChanges(folder, thread?.worktree?.base ?? null, 'branch')
-        if (changes._tag === 'NoRepository') return null
-        const files = changes.groups.flatMap((group) => group.files)
-        const sum = (of: 'added' | 'removed') => files.reduce((all, { lines }) => all + (lines?.[of] ?? 0), 0)
-        const unlisted = changes.groups.reduce((all, group) => all + group.unlisted, 0)
-        return { files: files.length + unlisted, added: sum('added'), removed: sum('removed') }
+        return changes._tag === 'NoRepository' ? null : totalOf(changes.groups)
       }).pipe(run, comparing.withPermit),
 
     ReadBranchPullRequests: ({ places }) =>

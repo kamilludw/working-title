@@ -114,15 +114,19 @@ const Totals = (props: { readonly place: Place; readonly working: boolean; reado
   }, [atom, props.working, props.state])
   const totals = Option.getOrNull(AsyncResult.value(result))
   if (!totals?.files) return null
-  const { added, files, removed } = totals
+  const { files, lines } = totals
   return (
     <span
       className="flex shrink-0 gap-1.5 text-muted tabular-nums @max-[700px]/chat:hidden"
       title="Changes in its folder"
     >
       {files} {files === 1 ? 'file' : 'files'}
-      <span className="text-good">+{added}</span>
-      <span className="text-bad">−{removed}</span>
+      {lines && (
+        <>
+          <span className="text-good">+{lines.added}</span>
+          <span className="text-bad">−{lines.removed}</span>
+        </>
+      )}
     </span>
   )
 }

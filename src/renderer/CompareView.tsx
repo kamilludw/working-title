@@ -4,6 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { type ItemId, type ItemStatus, isActive, PROVIDER_NAMES, type Thread } from '../shared/domain.ts'
 import { progressOf } from '../shared/obstacleText.ts'
+import { totalOf } from '../shared/rpc/git.ts'
 import { branchIn } from '../shared/rpc/worktrees.ts'
 import { checkIn } from '../shared/transcript.ts'
 import { catalogsAtom, transcriptAtom } from './backend.ts'
@@ -31,17 +32,19 @@ const DiffTotals = ({ thread, onOpen }: { readonly thread: Thread; readonly onOp
     if (!AsyncResult.isInitial(result)) refresh()
   }, [atom])
   if (!AsyncResult.isSuccess(result) || result.value._tag === 'NoRepository') return null
-  const { groups } = result.value
-  const files = groups.flatMap((group) => group.files)
-  const unlisted = groups.reduce((sum, group) => sum + group.unlisted, 0)
-  const total = (of: 'added' | 'removed') => files.reduce((sum, { lines }) => sum + (lines?.[of] ?? 0), 0)
-  if (files.length === 0) return <span className="text-muted">No changes</span>
+  const { base, groups } = result.value
+  const { files, lines } = totalOf(groups)
+  if (files === 0) return <span className="text-muted">{base === null ? 'Nothing to compare with' : 'No changes'}</span>
   return (
     <button type="button" className="flex items-center gap-2 tabular-nums hover:underline" onClick={onOpen}>
       <Icon name="diff" className="text-muted" />
-      {files.length + unlisted === 1 ? '1 file' : `${files.length + unlisted} files`}
-      <span className="text-good">+{total('added')}</span>
-      <span className="text-bad">−{total('removed')}</span>
+      {files === 1 ? '1 file' : `${files} files`}
+      {lines && (
+        <>
+          <span className="text-good">+{lines.added}</span>
+          <span className="text-bad">−{lines.removed}</span>
+        </>
+      )}
     </button>
   )
 }

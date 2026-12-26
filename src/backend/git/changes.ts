@@ -10,6 +10,7 @@ import {
   Commit,
   type Comparison,
   type Distance,
+  MAX_COUNTED,
 } from '../../shared/rpc/git.ts'
 import { gitDirOf } from '../worktrees/head.ts'
 import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
@@ -21,8 +22,6 @@ const SUBMODULE = '160000'
 const STATUSES: Record<string, ChangedFile['status']> = { A: 'added', D: 'deleted', R: 'renamed', U: 'conflicted' }
 /** More than this in one group helps nobody, and slows down the window. */
 const MAX_FILES = 10_000
-/** What git doesn't tell of untracked files, such as their lines, we find out when they are few. */
-const MAX_COUNTED = 300
 export const MAX_FILE_SIZE = 1024 * 1024
 
 export const isBinary = (content: Buffer) => content.subarray(0, 8_000).includes(0)

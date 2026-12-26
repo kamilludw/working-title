@@ -45,6 +45,23 @@ export const ChangedGroup = Schema.Struct({
 })
 export type ChangedGroup = typeof ChangedGroup.Type
 
+/** What git doesn't tell of untracked files, such as their lines, the app only finds out for up to this many. */
+export const MAX_COUNTED = 300
+/** `lines` is null when not all were counted, or none could be. */
+export const DiffTotals = Schema.Struct({ files: Schema.Number, lines: ChangedFile.fields.lines })
+export type DiffTotals = typeof DiffTotals.Type
+export const totalOf = (groups: ReadonlyArray<ChangedGroup>): DiffTotals => {
+  const listed = groups.flatMap(({ files }) => files)
+  const unlisted = groups.reduce((sum, group) => sum + group.unlisted, 0)
+  const counted = listed.flatMap(({ lines }) => lines ?? [])
+  const isWhole = unlisted === 0 && listed.filter(({ status }) => status === 'untracked').length <= MAX_COUNTED
+  const sum = (of: 'added' | 'removed') => counted.reduce((all, lines) => all + lines[of], 0)
+  return {
+    files: listed.length + unlisted,
+    lines: isWhole && counted.length > 0 ? { added: sum('added'), removed: sum('removed') } : null,
+  }
+}
+
 /** How many commits a branch and another one don't share. */
 export const Distance = Schema.Struct({ from: Schema.String, ahead: Schema.Number, behind: Schema.Number })
 export type Distance = typeof Distance.Type

@@ -11,7 +11,7 @@ import {
   pathsOf,
   spotIn,
 } from '../src/renderer/changedFiles.ts'
-import { type ChangedFile, Commit, type Comparison } from '../src/shared/rpc/git.ts'
+import { type ChangedFile, Commit, type Comparison, totalOf } from '../src/shared/rpc/git.ts'
 
 const file = (path: string, value: Partial<ChangedFile> = {}): ChangedFile => ({
   ...{ path, from: null, status: 'modified', submodule: false, lines: { added: 1, removed: 0 } },
@@ -31,6 +31,28 @@ describe('a changed file in the editor', () => {
     expect(editable(unstaged, file('a.ts', { status: 'deleted' }), '')).toBeNull()
     expect(editable(unstaged, file('lib', { submodule: true }), '')).toBeNull()
     expect(editable({ _tag: 'InCommit', commit, parent: null }, file('a.ts'), '')).toBeNull()
+  })
+})
+
+describe('how much changed', () => {
+  const lines = { added: 2, removed: 1 }
+  const created = (count: number) =>
+    Array.from({ length: count }, (_, n) => file(`new/${n}.ts`, { status: 'untracked', lines: null }))
+  it('adds up the lines of all files', () => {
+    expect(totalOf([])).toEqual({ files: 0, lines: null })
+    const both = [group(staged, file('a.ts', { lines })), group(unstaged, file('b.ts', { lines }))]
+    expect(totalOf(both)).toEqual({ files: 2, lines: { added: 4, removed: 2 } })
+  })
+  it('says nothing of lines that nobody counted', () => {
+    const image = file('a.png', { lines: null })
+    expect(totalOf([group(unstaged, image)])).toEqual({ files: 1, lines: null })
+    expect(totalOf([group(unstaged, image, file('b.ts', { lines }))])).toEqual({ files: 2, lines })
+  })
+  it('never gives the lines of some files for those of all', () => {
+    const counted = file('a.ts', { lines })
+    expect(totalOf([group(unstaged, counted, ...created(300))])).toEqual({ files: 301, lines })
+    expect(totalOf([group(unstaged, counted, ...created(301))])).toEqual({ files: 302, lines: null })
+    expect(totalOf([{ ...group(unstaged, counted), unlisted: 5 }])).toEqual({ files: 6, lines: null })
   })
 })
 

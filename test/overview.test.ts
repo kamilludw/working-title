@@ -470,10 +470,10 @@ describe('asked of the backend', () => {
       assert.isBelow(Math.abs((again?.at ?? 0) - (chat.at ?? 0)), 1_000)
 
       const place = { projectId: chat.projectId, threadId: chat.id }
-      assert.deepStrictEqual(yield* overview.ReadDiffTotals({ place }), { files: 0, added: 0, removed: 0 })
+      assert.deepStrictEqual(yield* overview.ReadDiffTotals({ place }), { files: 0, lines: null })
       writeFileSync(join(folder, 'README.md'), 'One\nTwo\n')
       writeFileSync(join(folder, 'new.md'), 'New\n')
-      assert.deepStrictEqual(yield* overview.ReadDiffTotals({ place }), { files: 2, added: 3, removed: 1 })
+      assert.deepStrictEqual(yield* overview.ReadDiffTotals({ place }), { files: 2, lines: { added: 3, removed: 1 } })
     }).pipe(Effect.scoped),
   )
 

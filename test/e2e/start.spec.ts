@@ -514,6 +514,20 @@ test('ask both agents the same, and keep one', async ({ hearthside }) => {
   expect(branchIn(second)).toBe('ADPLAT-9-write-codex')
 })
 
+test('compare says nothing of changes when it can’t tell', async ({ hearthside }) => {
+  const { page } = hearthside
+  // Nothing says that this is the main branch.
+  hearthside.git('branch', '-m', 'trunk')
+  await box(hearthside).fill('write ADPLAT-9')
+  await page.getByRole('button', { name: 'Ask both' }).click()
+  for (const name of ['Claude', 'Codex']) {
+    const side = page.getByRole('region', { name, exact: true })
+    await expect(side).toContainText('Wrote it.')
+    await expect(side).toContainText('Nothing to compare with')
+    await expect(side).not.toContainText('No changes')
+  }
+})
+
 test('⌘K and what is passed on know which of two compared chats is meant', async ({ hearthside }) => {
   const { page } = hearthside
   const command = async (words: string) => {

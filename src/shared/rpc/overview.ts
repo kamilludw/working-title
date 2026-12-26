@@ -3,6 +3,7 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 import { Approval, Item, Place, ProjectId, ThreadId } from '../domain.ts'
 import { GitHubError, PullRequest, PullRequestSummary } from '../pullRequest.ts'
 import { Rejected } from '../rejected.ts'
+import { DiffTotals } from './git.ts'
 
 /** What a chat does or waits for, or how it ended, without its transcript. */
 export const Activity = Schema.Struct({
@@ -20,10 +21,6 @@ export const Activity = Schema.Struct({
   asking: Schema.Array(Item),
 })
 export type Activity = typeof Activity.Type
-
-/** All that a folder has and its base hasn't, in files and lines. */
-export const DiffTotals = Schema.Struct({ files: Schema.Number, added: Schema.Number, removed: Schema.Number })
-export type DiffTotals = typeof DiffTotals.Type
 
 /** The pull request of a branch of a project. */
 export const BranchPullRequest = Schema.Struct({
@@ -47,7 +44,7 @@ export type BranchPullRequests = typeof BranchPullRequests.Type
 export const OverviewRpc = RpcGroup.make(
   /** First those of all chats that aren't archived, then those that changed. */
   Rpc.make('WatchActivity', { success: Schema.Array(Activity), stream: true }),
-  /** Null outside a repo. */
+  /** All that a folder has and its base hasn't. Null outside a repo. */
   Rpc.make('ReadDiffTotals', { payload: { place: Place }, success: Schema.NullOr(DiffTotals), error: Rejected }),
   /** Asks GitHub once per repo. With very many branches, only for those of the first places. */
   Rpc.make('ReadBranchPullRequests', {
