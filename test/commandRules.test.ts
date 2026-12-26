@@ -1348,7 +1348,6 @@ describe('missingRules', () => {
       'cargo run -- drop',
       'cargo run db drop',
       'cargo run --bin=reset-db',
-      'cargo run --bin web',
       'cargo run --manifest-path=docs/Cargo.toml',
       'cargo run -- ../x',
       'terraform -chdir=docs validate',
@@ -1359,6 +1358,70 @@ describe('missingRules', () => {
       'terraform state rm x',
     ])
       expect(missingRules(line, ['cargo run', 'terraform', 'terraform fmt'], '/repo'), line).toBeNull()
+  })
+  it('names the program that cargo runs, when it is given by name', () => {
+    for (const [line, rule] of [
+      ['cargo run --bin api', 'cargo run --bin api'],
+      ['cargo run -p cli -- --help', 'cargo run -p cli'],
+      ['cargo run --package cli --release -- list', 'cargo run --package cli'],
+      ['cargo run --example hello', 'cargo run --example hello'],
+    ] as const) {
+      expect(missing(line), line).toEqual([rule])
+      expect(missing(line, rule), line).toEqual([])
+      expect(missing(line, 'cargo run'), line).toEqual([rule])
+    }
+    for (const line of [
+      'cargo run --bin reset-db',
+      'cargo run --bin install',
+      'cargo run --bin api -- drop',
+      'cargo run --bin api -- --env=prod',
+      'cargo run --bin api -- ../x',
+      'cargo run --bin api -p cli',
+      'cargo run --bin api -pcli',
+      'cargo run --bin api --package=cli',
+      'cargo run --bin api db',
+      'cargo run --bin ../x',
+      'cargo run --release --bin api',
+      'cargo run --target-dir=/x --bin api',
+      'cargo run --bin api --target-dir=/x',
+      'cargo run --manifest-path=docs/Cargo.toml --bin api',
+    ])
+      expect(missingRules(line, ['cargo run', 'cargo run --bin api', 'cargo run --bin'], '/repo'), line).toBeNull()
+  })
+  it('names the script that Python is given, also without a folder or after uv run', () => {
+    for (const [line, rule] of [
+      ['uv run python scripts/a.py', 'uv run python scripts/a.py'],
+      ['poetry run python3 scripts/a.py --fast', 'poetry run python3 scripts/a.py'],
+      ['python manage.py test shop', 'python manage.py test'],
+      ['uv run python manage.py test', 'uv run python manage.py test'],
+      ['python3 a.py', 'python3 a.py'],
+    ] as const) {
+      expect(missing(line), line).toEqual([rule])
+      expect(missing(line, rule), line).toEqual([])
+    }
+    expect(missing('uv run python manage.py migrate', 'uv run python manage.py test')).toHaveLength(1)
+    expect(missing('uv run python scripts/b.py', 'uv run python scripts/a.py')).toHaveLength(1)
+    const allowed = ['python', 'uv run python', 'python manage.py test', 'uv run manage.py test', 'uv run python a.py']
+    for (const line of [
+      'uv run python -c x',
+      'uv run python -m shop.load',
+      'uv run python -i a.py',
+      'uv run python ../a.py',
+      'uv run python /x/a.py',
+      'uv run python a.py ../x',
+      'python reset_db.py',
+      'python manage.py flush',
+      'uv run python manage.py shell',
+      'uv run python manage.py migrate --database=prod',
+      'python notes.txt',
+      'python /repo/a.py',
+      // There it is another script.
+      'cd docs && python manage.py test',
+      'cd docs && uv run manage.py test',
+      'cd docs && uv run python a.py',
+      'cd docs && bun index.ts',
+    ])
+      expect(missingRules(line, allowed, '/repo'), line).toBeNull()
   })
   it('lets everyday options through', () => {
     for (const [line, rule] of [

@@ -179,6 +179,8 @@ const NX_TASKS = /^(-|(run|run-many|affected)$)/
 const isPlain = (word: string) =>
   /^[\w@./:+=-]+$/.test(word) && !word.startsWith('-') && !word.split('/').includes('..')
 const isScript = (word: string) => word.includes('/') && !isAbsolute(word)
+/** Also in the folder itself, where runners and interpreters look for it. */
+const isScriptFile = (word: string) => /\.(py|[cm]?[jt]sx?)$/.test(word)
 
 /**
  * Whether a shell could turn a word into an option, or a path out of the folder: the names of files are the project's,
@@ -506,6 +508,9 @@ const ruleWithOwnTask = (start: ReadonlyArray<string>, args: ReadonlyArray<strin
   return named.some((word) => runsAnything(word) || isGrave(word)) ? null : ruleFrom([...start, ...named])
 }
 
+/** How cargo is told which program to run. */
+const CARGO_PROGRAM = /^(-p|--(bin|package|example))$/
+const isPython = (word: string) => /^python3?$/.test(word)
 /** Whether Python is to find a module, for which it looks in the folder first. */
 const runsModule = ([tool = '', option]: ReadonlyArray<string>) => /^python/.test(programOf(tool)) && option === '-m'
 const isArtisan = (word: string) => programOf(word) === 'artisan'
@@ -566,6 +571,10 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
     const start = [tool, ...args].slice(0, count)
     if (start.every((word) => !word.includes(' ')) && PYTHON_MODULE.test(start.join(' '))) return start.join(' ')
   }
+  if (/^(uv|poetry)$/.test(tool) && second === 'run' && isPython(third)) {
+    const inside = ruleOf(args.slice(1))
+    return inside && `${tool} ${second} ${inside}`
+  }
   // With that it no longer asks before it changes production.
   if (isArtisan(tool) && /^(migrate|db:seed)/.test(second) && args.some((arg) => arg.startsWith('--f'))) return null
   if (isArtisan(tool))
@@ -579,8 +588,14 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
     // The code that `cargo test` runs too, but with tasks of its own.
     if (args.some((arg) => arg !== '--release' && isGraveTask(arg))) return null
     const end = args.indexOf('--')
-    const options = end === -1 ? args.slice(1) : args.slice(1, end)
-    if (options.every((arg) => arg.startsWith('-'))) return rule(tool, second)
+    const [option = '', name = '', ...more] = end === -1 ? args.slice(1) : args.slice(1, end)
+    if ([option, name, ...more].every((arg) => arg === '' || arg.startsWith('-'))) return rule(tool, second)
+    // A second one could be of another package.
+    const isNamed =
+      CARGO_PROGRAM.test(option) && PACKAGE.test(name) && (!GRAVE.test(name) || NAMES_PART.test(`${option} ${name}`))
+    return isNamed && more.every((arg) => /^-(?!p|-(bin|package|example)\b)/.test(arg))
+      ? [tool, second, option, name].join(' ')
+      : null
   }
   if (isScript(tool)) {
     const program = programOf(tool)
@@ -628,7 +643,7 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
       ? ruleWithTask([tool, second, third], args.slice(2))
       : rule(tool, second, third)
   }
-  if (INTERPRETERS.has(tool) && isScript(second))
+  if ((INTERPRETERS.has(tool) && isScript(second)) || (isPython(tool) && /^[^/]+\.py$/.test(second)))
     return isGrave(basename(second)) ? null : ruleWithTask([tool, second], args.slice(1))
   if (TWO_WORDS.has(tool)) {
     if (second === '' || runsAnything(second) || isGrave(second)) return null
@@ -665,8 +680,8 @@ export const missingRules = (
     // `@org/tool` is a package.
     runs.some(
       ([tool = '', second = '']) =>
-        (isScript(tool) && !tool.startsWith('@')) ||
-        (INTERPRETERS.has(tool) && (isScript(second) || isArtisan(second))) ||
+        ((isScript(tool) || isScriptFile(tool)) && !tool.startsWith('@')) ||
+        (INTERPRETERS.has(tool) && (isScript(second) || isScriptFile(second) || isArtisan(second))) ||
         runsModule([tool, second]),
     )
   )
@@ -679,7 +694,7 @@ export const missingRules = (
       if (rule === null || REACH.has(words[0] ?? '')) return rule
       const known = rule.split(' ')
       const args = words.slice(known.length)
-      return args.some((arg) => leaves(arg, folder)) || isLoose(known.at(-1) ?? '', args) ? null : rule
+      return words.some((arg) => leaves(arg, folder)) || isLoose(known.at(-1) ?? '', args) ? null : rule
     })
   return rules.every((rule) => rule !== null) ? [...new Set(rules)].filter((rule) => !allowed.includes(rule)) : null
 }
