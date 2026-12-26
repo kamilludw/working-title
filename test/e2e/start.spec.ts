@@ -548,6 +548,39 @@ test('⌘K and what is passed on know which of two compared chats is meant', asy
   await expect(page.getByRole('region', { name: 'Follow-up' })).toBeHidden()
 })
 
+test('pass on to a new chat in the same folder, also when there is no other', async ({ hearthside }) => {
+  const { page } = hearthside
+  const options = page.getByRole('dialog', { name: 'Pass on to' }).getByRole('option')
+  const passOn = () => page.getByRole('button', { name: 'Pass on to another chat' }).last().click()
+  const where = page.getByRole('button', { name: /^Works in/ })
+  await hearthside.send('look at the till')
+  await expect(hearthside.transcript()).toContainText('Echo: look at the till')
+  await passOn()
+  await expect(options).toHaveText(['In a new chat'])
+  await page.keyboard.type('till')
+  // Or Enter would make a chat instead of finding one.
+  await expect(options).toHaveCount(0)
+  await page.keyboard.press('Meta+a')
+  await page.keyboard.type('new')
+  await page.screenshot({ path: test.info().outputPath('pass.png') })
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
+  await expect(box(hearthside)).toHaveValue(/^From the chat “look at the till”:\n[\s\S]*Echo: look at the till/)
+  await expect(box(hearthside)).toBeFocused()
+  await expect(hearthside.transcript()).not.toContainText('Echo')
+  await expect(where).toHaveText(/^Project folder/)
+
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  await dialog(hearthside).getByLabel('Tickets').fill('tidy docs')
+  await dialog(hearthside).getByRole('button', { name: 'Start', exact: true }).click()
+  await expect(hearthside.transcript()).toContainText('Echo: tidy docs')
+  await passOn()
+  await expect(options.last()).toHaveText('In a new chat')
+  await options.last().click()
+  await expect(box(hearthside)).toHaveValue(/^From the chat “tidy docs”/)
+  await expect(where).toHaveText('tidy-docs')
+})
+
 test('ask both takes no room from the message box', async ({ hearthside }) => {
   const { page } = hearthside
   const message = await box(hearthside).boundingBox()
