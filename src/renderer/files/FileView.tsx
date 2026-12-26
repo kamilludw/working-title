@@ -193,18 +193,19 @@ const CodeEditor = (props: {
 
   const inView = (work: (view: EditorView) => unknown) => () => void (own.current && work(own.current))
   useHalfCommands([
-    { id: 'next-change', run: inView((view) => stepChange(view, 1)) },
-    { id: 'previous-change', run: inView((view) => stepChange(view, -1)) },
-    { id: 'show-change', run: inView(toggleChange) },
+    { id: 'next-change', showsEditor: true, run: inView((view) => stepChange(view, 1)) },
+    { id: 'previous-change', showsEditor: true, run: inView((view) => stepChange(view, -1)) },
+    { id: 'show-change', showsEditor: true, run: inView(toggleChange) },
     {
       id: 'edit-here',
+      showsEditor: true,
       run: inView((view) => {
         // While it is read-only, the agent works on the lines that are marked.
         if (!wishBox.current?.readOnly) view.dispatch(begin(view.state))
         wishBox.current?.focus()
       }),
     },
-    { id: 'wrap-lines', run: () => setWraps({ ...wraps, [kind]: !wraps[kind] }) },
+    { id: 'wrap-lines', showsEditor: true, run: () => setWraps({ ...wraps, [kind]: !wraps[kind] }) },
     ...(isTestFile(path)
       ? [
           { id: 'run-file-tests' as const, run: inView(({ state }) => runTests(allTests(state, path))) },

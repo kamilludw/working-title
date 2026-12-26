@@ -830,3 +830,46 @@ test('a held key moves one file to the Trash, and opens a folder once', async ({
   await expect(files).toHaveText(['c.txt', 'd.txt'])
   await page.keyboard.up('Meta')
 })
+
+test('commands about the open file show it when the search covers it', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  hearthside.write('cart.ts', 'one\ntwo\n')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Cart')
+  hearthside.write('cart.ts', 'one\ntwo and more\n')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
+  await hearthside.panel('Files')
+  await item(hearthside, 'cart.ts').click()
+  await expect(editor(hearthside)).toBeFocused()
+  await expect(panel(hearthside).locator('.cm-change-changed')).toHaveCount(1)
+  await page.keyboard.press('Meta+\\')
+  const left = panel(hearthside).getByRole('region', { name: 'Left half' }).locator('.cm-content')
+  const right = panel(hearthside).getByRole('region', { name: 'Right half' }).locator('.cm-content')
+  await expect(right).toBeFocused()
+  const result = panel(hearthside).getByRole('region', { name: 'cart.ts' }).getByRole('button')
+  const search = async () => {
+    await page.keyboard.press('Meta+Shift+f')
+    await page.getByRole('textbox', { name: 'Search in files' }).fill('one')
+    await expect(result).toBeVisible()
+    await expect(right).toBeHidden()
+  }
+  await search()
+  // Saving isn't about seeing the file.
+  await page.keyboard.press('Meta+s')
+  await expect(result).toBeVisible()
+  await expect(right).toBeHidden()
+
+  await page.keyboard.press('Alt+F5')
+  await expect(right).toBeFocused()
+  await expect(right.locator('.cm-activeLine')).toHaveText('two and more')
+  await expect(left).toBeVisible()
+  await search()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('show blame')
+  await page.keyboard.press('Enter')
+  await expect(panel(hearthside).locator('.cm-blame')).toHaveCount(2)
+  await expect(panel(hearthside).locator('.cm-blame').last()).toBeVisible()
+  // The results are still there to go back to.
+  await panel(hearthside).getByRole('button', { name: 'All files' }).last().click()
+  await expect(result).toBeVisible()
+})

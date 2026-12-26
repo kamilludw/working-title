@@ -127,7 +127,7 @@ const HistoryButtons = ({ path, place }: { readonly place: Place; readonly path:
     setPanel('changes')
   }
   useHalfCommands([
-    { id: 'blame', title: blaming ? 'Hide blame' : 'Show blame', run: () => setBlaming(!blaming) },
+    { id: 'blame', title: blaming ? 'Hide blame' : 'Show blame', showsEditor: true, run: () => setBlaming(!blaming) },
     { id: 'file-history', run: showHistory },
   ])
   return (
@@ -158,7 +158,7 @@ const useViewCommands = (place: Place, path: string, isSplit: boolean) => {
   const setTabs = useAtomSet(tabsAtom(useAtomValue(folderAtom(place))))
   useHalfCommands([
     { id: 'open-beside', run: () => openBeside(path) },
-    ...(isSplit ? [{ id: 'other-half' as const, run: () => setTabs(switchHalf) }] : []),
+    ...(isSplit ? [{ id: 'other-half' as const, showsEditor: true as const, run: () => setTabs(switchHalf) }] : []),
     { id: 'compare-file', run: () => compareWithFile(path) },
     { id: 'compare-clipboard', run: () => void compareWithClipboard(path) },
     { id: 'compare-base', run: () => compareWithBase(path) },

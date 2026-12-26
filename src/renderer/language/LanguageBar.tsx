@@ -60,12 +60,12 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
   useHalfCommands([
     { id: 'definition', ...inEditor, run: actions.goToDefinitionHere },
     { id: 'references', ...inEditor, run: actions.findReferences },
-    { id: 'rename-symbol', ...inEditor, run: actions.rename },
-    { id: 'quick-fix', ...inEditor, run: actions.quickFixes },
-    { id: 'format', ...inEditor, run: actions.format },
+    { id: 'rename-symbol', ...inEditor, showsEditor: true, run: actions.rename },
+    { id: 'quick-fix', ...inEditor, showsEditor: true, run: actions.quickFixes },
+    { id: 'format', ...inEditor, showsEditor: true, run: actions.format },
     { id: 'send-selection', ...inEditor, run: actions.sendSelection },
-    { id: 'next-problem', run: actions.next },
-    { id: 'previous-problem', run: actions.previous },
+    { id: 'next-problem', showsEditor: true, run: actions.next },
+    { id: 'previous-problem', showsEditor: true, run: actions.previous },
     // Elsewhere these keys add a project.
     { id: 'file-symbols', ...inEditor, run: () => setQuickOpen('@') },
     {
