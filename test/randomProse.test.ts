@@ -96,7 +96,7 @@ it('shows what looks like the address of a link that isn’t there', () => {
     'See [docs].\n\n[docs]: https://a.example',
     '[//]: # (hidden)',
   ]
-  expect(draw(`It says:\n\n${log}`)).toContain('<p>[Error]: no such file<br/>[Warning]: old</p>')
+  expect(draw(`It says:\n\n${log}`)).toContain('<p>[Error]: no such file<br/>\n[Warning]: old</p>')
   expect(draw(link)).toBe(
     '<div class="prose"><p>See <a href="https://a.example" title="https://a.example" target="_blank" rel="noreferrer">docs</a>.</p></div>',
   )
