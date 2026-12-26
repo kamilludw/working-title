@@ -7,7 +7,7 @@ import { branchIn, type ListedWorktree, type TicketPlace, type WorktreeState } f
 import { hasTicket, ticketIn } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
 import { changedUnseen } from '../git/checkpoints.ts'
-import { git, Hookless, NO_HOOKS, tryGit } from '../git/git.ts'
+import { FETCH, git, Hookless, NO_HOOKS, tryGit } from '../git/git.ts'
 import { lostTo, NOTHING, nameSome } from '../git/overwritten.ts'
 import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
@@ -409,7 +409,7 @@ const exists = (cwd: string, ref: string) =>
 
 /** Null when the branch is up to date now, or not on the remote at all. Otherwise what went wrong. */
 const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
-  tryGit(['fetch', '--quiet', '--no-tags', '--', remote, `+${LOCAL}${branch}:${REMOTE}${remote}/${branch}`], {
+  tryGit([...FETCH, '--quiet', '--no-tags', '--', remote, `+${LOCAL}${branch}:${REMOTE}${remote}/${branch}`], {
     cwd,
     timeout: FETCH_TIMEOUT,
   }).pipe(
@@ -740,7 +740,7 @@ const fetchPull = Effect.fnUntraced(function* (
     stdout.trim(),
   )
   const previous = yield* readPull
-  yield* git(['fetch', '--quiet', '--no-tags', '--', remote, `+${pull}:${pull}`], { cwd, timeout: FOLDER_TIMEOUT })
+  yield* git([...FETCH, '--quiet', '--no-tags', '--', remote, `+${pull}:${pull}`], { cwd, timeout: FOLDER_TIMEOUT })
   const [commit, safely] = [yield* readPull, hooksOff(isFork)]
   // Whatever stops this before a checkout is moved, the next time it has to be known as what that was at.
   if (previous !== '') yield* git([...safely, 'update-ref', pull, previous], { cwd })

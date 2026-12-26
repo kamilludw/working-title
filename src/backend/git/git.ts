@@ -19,6 +19,9 @@ const PLAIN = ['-c', 'core.quotePath=false', '-c', 'log.showSignature=false']
 /** A repo can bring its own hooks. */
 export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null']
 
+/** For a branch of our choice. FETCH_HEAD stays what the user or an agent fetched, who may be about to merge it. */
+export const FETCH = ['fetch', '--no-write-fetch-head']
+
 /**
  * Whether git leaves out the repo's hooks, for an action where a stranger's branch is checked out in a folder without a
  * mark. Found out once, by `isStrange`, as asking for it takes git too.

@@ -6,7 +6,7 @@ import { Commit, type GitAction, type Stopped, type WayBack } from '../../shared
 import { addsNothing, PARENT } from '../worktrees/repo.ts'
 import { readStatus } from './changes.ts'
 import { isReplaced, ownIndex, QUIET } from './checkpoints.ts'
-import { commitAt, git, halfway, inStash, loudGit, setting, tryGit, watchHead, wholeGit } from './git.ts'
+import { commitAt, FETCH, git, halfway, inStash, loudGit, setting, tryGit, watchHead, wholeGit } from './git.ts'
 import { refuseLoss, refuseLossOfAbort, refuseLossOfMerge, refuseLossOfRepeat } from './overwritten.ts'
 import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
 
@@ -103,7 +103,7 @@ export const findBranch = Effect.fnUntraced(function* (root: string, base: strin
     const remotes = (yield* git(['remote'], { cwd: root })).split('\n').filter(Boolean)
     const remote = remotes.find((name) => base.startsWith(`${name}/`))
     const branch = `refs/heads/${base.slice((remote ?? '').length + 1)}`
-    const fetch = remote ? ['fetch', '--', remote, `+${branch}:refs/remotes/${base}`] : null
+    const fetch = remote ? [...FETCH, '--', remote, `+${branch}:refs/remotes/${base}`] : null
     return { ref: `refs/remotes/${base}`, fetch, kind: 'remote-tracking branch' }
   }
   if (yield* exists(`refs/heads/${base}`)) return { ref: `refs/heads/${base}`, fetch: null, kind: 'branch' }

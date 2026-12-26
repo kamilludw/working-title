@@ -1141,6 +1141,51 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('leaves what the user fetched to the user', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      const colleague = join(dir, 'colleague')
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      let count = 0
+      const push = (...refs: ReadonlyArray<string>) => {
+        commit(colleague, { 'b.txt': `${++count}\n` })
+        git(colleague, 'push', '-qf', 'origin', ...refs.map((ref) => `HEAD:${ref}`))
+        return git(colleague, 'rev-parse', 'HEAD')
+      }
+      push('refs/heads/hotfix')
+      git(shop, 'fetch', '-q', 'origin', 'hotfix')
+      const fetched = readFileSync(join(shop, '.git/FETCH_HEAD'), 'utf8')
+      const own = { number: 7, remote: 'origin', base: 'main', head: 'basket', isFork: false }
+      const fork = { ...own, number: 8, head: 'patch', isFork: true }
+      /** Whether the step got `ref`, without touching what a terminal's `git merge FETCH_HEAD` would take. */
+      const check = Effect.fnUntraced(function* <E, R>(
+        ref: string,
+        pushed: ReadonlyArray<string>,
+        step: Effect.Effect<unknown, E, R>,
+      ) {
+        const latest = push(...pushed)
+        yield* step
+        assert.strictEqual(git(shop, 'rev-parse', ref), latest)
+        assert.strictEqual(readFileSync(join(shop, '.git/FETCH_HEAD'), 'utf8'), fetched)
+      })
+      const checkOut = (source: typeof own) => Repo.checkOutPullRequest(shop, source, Effect.void)
+      const pulls = ['refs/pull/7/head', 'refs/heads/basket']
+      yield* Effect.gen(function* () {
+        yield* check('origin/main', ['refs/heads/main'], Repo.addWorktree(shop, 'new', Effect.void))
+        yield* check('origin/theirs', ['refs/heads/theirs'], Repo.addWorktree(shop, 'theirs', Effect.void))
+        yield* check('origin/basket', pulls, checkOut(own))
+        yield* check('refs/pull/8/head', ['refs/pull/8/head'], checkOut(fork))
+        yield* check('refs/pull/7/head', pulls, Repo.catchUp(join(dir, 'shop-basket'), 'basket', own))
+        const update = Stream.runDrain(runAction(shop, { _tag: 'Update', base: 'origin/main', how: 'merge' }))
+        const desktop = { trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void }
+        yield* check('origin/main', ['refs/heads/main'], Effect.provideService(update, Desktop, desktop))
+        const start = { _tag: 'Base', name: 'origin/main' } as const
+        const make = runBranchAction(shop, { _tag: 'NewBranch', name: 'made', start, stash: false })
+        yield* check('made', ['refs/heads/main'], Stream.runDrain(make))
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('checks out a pull request at its latest commit, once', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools, write } = yield* setup
