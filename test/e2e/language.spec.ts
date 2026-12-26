@@ -141,7 +141,7 @@ test('what a name is, where it is from and where it is used', async ({ hearthsid
   await goTo(1, 5)
   await page.keyboard.press('Shift+F12')
   const found = panel.getByRole('region', { name: 'Found' })
-  await expect(found.getByRole('status')).toHaveText('price: 3 in 2 files')
+  await expect(found.getByRole('status')).toHaveText('price: 3 lines in 2 files')
   await found.getByRole('button', { name: 'price and price' }).first().click()
   await expect(panel.getByRole('tab', { selected: true })).toContainText('total.ts')
   // It lasts until the next search.
@@ -369,7 +369,7 @@ test('a new name everywhere, in saved and unsaved files', async ({ hearthside })
   await page.keyboard.type('cost')
   await page.keyboard.press('Enter')
   await expect(panel.getByRole('region', { name: 'Found' }).getByRole('status')).toHaveText(
-    'Renamed to cost: 4 in 2 files',
+    'Renamed to cost: 4 lines in 2 files',
   )
   await expect(editor.locator('.cm-line')).toHaveText(['def total', 'cost and cost', 'MEH then BAD', 'cost unsaved'])
   expect(onDisk('price.ts')).toBe('def cost\nuse cost\n')
@@ -392,7 +392,7 @@ test('takes a new name back everywhere, but not where something changed since', 
     await page.keyboard.type('cost')
     await page.keyboard.press('Enter')
     await expect(panel.getByRole('region', { name: 'Found' }).getByRole('status')).toHaveText(
-      'Renamed to cost: 5 in 4 files',
+      'Renamed to cost: 5 lines in 4 files',
     )
   }
   await rename()
@@ -428,7 +428,7 @@ test('a file that gets another name takes its imports along, and back', async ({
   await panel.getByLabel('New name').fill('cost.ts')
   await page.keyboard.press('Enter')
   const found = panel.getByRole('region', { name: 'Found' })
-  await expect(found.getByRole('status')).toHaveText('Renamed to cost.ts: 2 in 2 files')
+  await expect(found.getByRole('status')).toHaveText('Renamed to cost.ts: 2 lines in 2 files')
   // The tree had the focus, and gets it back with the list gone.
   await expect(found.getByRole('button', { name: 'Close the list' })).toBeFocused()
   expect(onDisk('cost.ts')).toBe('def price\nuse price\n')
@@ -468,7 +468,7 @@ test('a file shows its new name while its imports are looked for', async ({ hear
 
   rmSync(hold)
   await expect(panel.getByRole('region', { name: 'Found' }).getByRole('status')).toHaveText(
-    'Renamed to cost.ts: 3 in 3 files',
+    'Renamed to cost.ts: 3 lines in 3 files',
   )
 })
 
@@ -495,7 +495,7 @@ test('a file is moved without the imports in files that changed meanwhile', asyn
   hearthside.write('late.ts', 'late from ./price\n')
   rmSync(hold)
   const found = panel.getByRole('region', { name: 'Found' })
-  await expect(found.getByRole('status')).toHaveText('Renamed to cost.ts: 1 in 1 file')
+  await expect(found.getByRole('status')).toHaveText('Renamed to cost.ts: 1 line in 1 file')
   await expect(found.getByRole('alert')).toHaveText('Left as they were: cart.ts and 1 more')
   expect(onDisk('shop.ts')).toBe('from ./cost\n')
   expect(onDisk('late.ts')).toBe('late from ./price\n')
@@ -518,7 +518,7 @@ test('says below the title that a list may be incomplete', async ({ hearthside }
   await goTo(1, 5)
   await page.keyboard.press('Shift+F12')
   const found = panel.getByRole('region', { name: 'Found' })
-  await expect(found.getByRole('status')).toHaveText('price: 4 in 3 files')
+  await expect(found.getByRole('status')).toHaveText('price: 4 lines in 3 files')
   await expect(found.getByRole('alert')).toHaveText('May be incomplete')
 })
 

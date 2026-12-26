@@ -107,10 +107,11 @@ export const walkResults = (event: KeyboardEvent<HTMLElement>) => {
   all[at + step]?.focus()
 }
 
-/** Such as `12 in 3 files`. */
+/** Such as `12 lines in 3 files`. Replace counts each match in them. */
 export const countOf = (matches: ReadonlyArray<SearchMatch>, capped = false) => {
   const files = new Set(matches.map(({ path }) => path)).size
-  return `${matches.length.toLocaleString('en')}${capped ? '+' : ''} in ${files} ${files === 1 ? 'file' : 'files'}`
+  const lines = `${matches.length.toLocaleString('en')}${capped ? '+' : ''} ${matches.length === 1 ? 'line' : 'lines'}`
+  return `${lines} in ${files} ${files === 1 ? 'file' : 'files'}`
 }
 
 /** By their text, so that the one with the focus stays the same when lines are added above it. */

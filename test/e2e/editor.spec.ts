@@ -301,3 +301,15 @@ test('fold, wrap and the list of shortcuts', async ({ hearthside }) => {
   await page.keyboard.press('Escape')
   await expect(list).toBeHidden()
 })
+
+test('search counts lines, and replace each match in them', async ({ hearthside }) => {
+  hearthside.write('cart.ts', 'price + price\nprice\n')
+  hearthside.write('one.ts', 'cost\n')
+  const { page, panel } = await setUp(hearthside)
+  await page.keyboard.press('Meta+Shift+f')
+  await page.keyboard.type('price')
+  await expect(panel.getByRole('status')).toHaveText('2 lines in 1 file')
+  await page.keyboard.press('Meta+Shift+h')
+  await expect(panel.getByRole('status')).toHaveText('3 in 1 file')
+  await expect(panel.getByRole('button', { name: 'Replace 3' })).toBeVisible()
+})
