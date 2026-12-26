@@ -458,6 +458,48 @@ test('amend only the message while there are other changes', async ({ hearthside
   expect(hearthside.git('log', '--format=%s')).toBe('Better words\nFirst')
 })
 
+test('amend what was begun before a restart, but no newer commit', async ({ hearthside }) => {
+  prepare(hearthside)
+  /** The page is a new one after each start. */
+  const box = () => {
+    const panel = hearthside.page.getByRole('complementary', { name: 'Changes' })
+    return { amend: panel.getByLabel('Amend'), message: panel.getByLabel('Commit message'), panel }
+  }
+  const subjects = () => hearthside.git('log', '--format=%s')
+  const before = subjects()
+  await hearthside.panel('Changes')
+  const first = box()
+  await first.amend.check()
+  await expect(first.message).not.toHaveValue('')
+  await first.message.fill('Better words')
+  await hearthside.restart()
+  const second = box()
+  await expect(second.message).toHaveValue('Better words')
+  await expect(second.amend).toBeChecked()
+  await second.message.press('Meta+Enter')
+  await expect(second.amend).not.toBeChecked()
+  await expect(second.message).toHaveValue('')
+  const amended = before.replace(/^.*/, 'Better words')
+  expect(subjects()).toBe(amended)
+
+  // The panel hears of the new commit a moment later.
+  await expect(async () => {
+    await second.amend.uncheck()
+    await second.amend.check()
+    await expect(second.message).toHaveValue('Better words', { timeout: 500 })
+  }).toPass()
+  await second.message.fill('Best words')
+  await hearthside.app.close()
+  hearthside.git('commit', '-q', '--allow-empty', '-m', 'Elsewhere')
+  await hearthside.launch()
+  const third = box()
+  await expect(third.amend).toBeChecked()
+  await third.message.press('Meta+Enter')
+  await expect(third.panel.getByRole('region', { name: 'Git' })).toContainText('The last commit has changed since')
+  await expect(third.message).toHaveValue('Best words')
+  expect(subjects()).toBe(`Elsewhere\n${amended}`)
+})
+
 test('push a branch, and see all of it', async ({ hearthside }) => {
   const { page } = hearthside
   const server = join(hearthside.home, 'server.git')

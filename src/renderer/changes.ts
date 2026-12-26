@@ -100,9 +100,12 @@ export const enteringAtom = Atom.family((_: Place) =>
 
 /** The message of the next commit. */
 export const messageAtom = Atom.family(({ projectId, threadId }: Place) => saved(`commit-${projectId}/${threadId}`, ''))
-/** The commit that the next one replaces, as it was when the user chose that: an agent may commit meanwhile. */
-export const amendAtom = Atom.family((_: PlaceIn) =>
-  Atom.make<Pick<Repository, 'commit' | 'message'> | null>(null).pipe(Atom.keepAlive),
+/**
+ * The commit that the next one replaces, as it was when the user chose that: an agent may commit meanwhile. Kept as long
+ * as the message, or the old one would be there for a second commit.
+ */
+export const amendAtom = Atom.family(({ folder, place: { projectId, threadId } }: PlaceIn) =>
+  saved<Pick<Repository, 'commit' | 'message'> | null>(`amend-${projectId}/${threadId}/${folder}`, null),
 )
 
 const didOf = (action: SlowGitAction, { finished, way }: Extract<GitEvent, { _tag: 'Moved' }>) => {
