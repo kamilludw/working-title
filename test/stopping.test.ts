@@ -221,6 +221,37 @@ describe('a Stop', () => {
       isClean(repo)
     }))
 
+  test('in a hook puts what somebody staged meanwhile in a stash', (repo) =>
+    Effect.gen(function* () {
+      const { filesOf, git, hook, root, stopped, text, write } = repo
+      const meddled = there(join(root, '.git/began')).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            write('agent.txt', 'agent\n')
+            write('a.txt', 'agent\n')
+            write('f0.txt', 'agent\n')
+            git('add', 'agent.txt', 'a.txt')
+          }),
+        ),
+      )
+      const pick: SlowAction = { _tag: 'CherryPick', commit: Commit.make(git('rev-parse', 'feature')) }
+      git('commit', '-q', '--allow-empty', '-m', 'Mine')
+      for (const [action, name, stash] of [
+        [update, 'pre-merge-commit', 'Before aborting the merge'],
+        [pick, 'prepare-commit-msg', 'Before aborting the cherry-pick'],
+      ] as const) {
+        hook(name, 'touch .git/began\nsleep 30')
+        const end = yield* stopped(action, meddled)
+        assert.strictEqual(end.message, `Your changes are in the stash “${stash}”.`)
+        for (const path of ['agent.txt', 'a.txt', 'f0.txt'])
+          assert.strictEqual(git('show', `stash@{0}:${path}`), 'agent')
+        assert.strictEqual(filesOf(), 'main')
+        assert.strictEqual(text('a.txt'), 'main')
+        isClean(repo)
+        rmSync(join(root, '.git/began'))
+      }
+    }))
+
   test('in a hook after the commit of a pick or a revert ends that as well, and it can be undone', (repo) =>
     Effect.gen(function* () {
       const { filesOf, git, hook, root, stopped } = repo

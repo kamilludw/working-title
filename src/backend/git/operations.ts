@@ -62,12 +62,14 @@ export const mergeIn = (
         const why = [...(isDone || isSettled ? [] : [halfway(name)]), ...(isStashed ? [inStash('autostash')] : [])]
         if (why.length > 0) return yield* new Rejected({ message: why.join('\n') })
         if (isDone) return
-        // Leaves alone what isn't staged, and does nothing when that is in its way.
-        yield* Effect.mapError(
-          git(['reset', '--merge'], { cwd: root, timeout: 600_000 }),
-          () => new Rejected({ message: halfway(name) }),
-        )
-        return yield* Effect.interrupt
+        // As an abort does it, but git may not have noted down yet that there is one.
+        const stash = yield* Effect.gen(function* () {
+          yield* refuseLossOfAbort(root, 'HEAD', false)
+          const stash = yield* stashOthers(root, kind, [])
+          yield* git(['reset', '--merge'], { cwd: root, timeout: 600_000 })
+          return stash
+        }).pipe(Effect.mapError(() => new Rejected({ message: halfway(name) })))
+        return yield* stash === null ? Effect.interrupt : new Rejected({ message: inStash(stash) })
       })
       return wholeGit(args, { cwd: root, isSettled, onStopped })
     }),
@@ -218,7 +220,10 @@ const BROUGHT = {
   revert: ['--merge-base=REVERT_HEAD', 'HEAD', 'REVERT_HEAD^'],
 } as const
 
-/** Aborting also resets files it has nothing to do with. What somebody changed in those goes to the stashes. */
+/**
+ * Aborting also resets files it has nothing to do with. What somebody changed in those goes to the stashes, by the name
+ * that this returns.
+ */
 const stashOthers = Effect.fnUntraced(function* (
   root: string,
   kind: keyof typeof COMMANDS,
@@ -229,15 +234,20 @@ const stashOthers = Effect.fnUntraced(function* (
     Effect.map(git(['diff', ...names, ...from, '--'], { cwd: root }), (said) => said.split('\0').filter(Boolean))
   const options = ['--write-tree', '--no-messages', '--name-only', '-z']
   const brought = yield* tryGit(['merge-tree', ...options, ...BROUGHT[kind]], { cwd: root })
-  // Without an answer, too much goes to the stashes, which loses nothing.
-  const [tree = '', ...stoppedAt] = brought.code > 1 ? ['HEAD'] : brought.stdout.split('\0').filter(Boolean)
+  // Stopped in a hook, git may only have noted down what it made. Without that either, too much goes to the stashes,
+  // which loses nothing.
+  const made = Effect.map(
+    tryGit(['rev-parse', '--verify', '--quiet', 'AUTO_MERGE^{tree}'], { cwd: root }),
+    ({ stdout }) => stdout.trim() || 'HEAD',
+  )
+  const [tree = yield* made, ...stoppedAt] = brought.stdout.split('\0').filter(Boolean)
   const staged = yield* differing('--cached', 'HEAD')
   // Except in a rebase, git leaves alone what isn't staged.
   const lost = new Set(kind === 'rebase' ? [...staged, ...(yield* differing('HEAD'))] : staged)
   const edited = new Set([...(yield* differing('--cached', tree)), ...(yield* differing(tree))])
   const solved = new Set([...conflicted, ...stoppedAt])
   const others = [...lost].filter((path) => edited.has(path) && !solved.has(path))
-  if (others.length === 0) return
+  if (others.length === 0) return null
   const rest = [...new Set([...solved, ...staged])].filter((path) => !others.includes(path))
   // `git stash` refuses while there are conflicts.
   const env = { ...(yield* ownIndex(root)), GIT_LITERAL_PATHSPECS: '1' }
@@ -263,6 +273,7 @@ const stashOthers = Effect.fnUntraced(function* (
   yield* run(['stash', 'store', `--message=${message}`, yield* commit('-p', index)])
   // Git won't abort when a file is not as it is staged.
   for (const { args, input } of take) yield* git([...QUIET, ...args], { cwd: root, input })
+  return message
 }, Effect.scoped)
 
 /**
