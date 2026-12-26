@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { _electron, test as base, type ElectronApplication, expect, type Page } from '@playwright/test'
+import { _electron, test as base, type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'
 
 /** Hearthside with the fake agent, on a home folder and a project folder of its own. */
 export class Hearthside {
@@ -116,6 +116,31 @@ export class Hearthside {
     await this.page.getByRole('toolbar', { name: 'Panels' }).getByRole('button', { name }).click()
   }
 }
+
+/** How well text stands out from all that is behind it, as WCAG counts it. `highlight`: where the page marks it so. */
+export const contrastOf = (text: Locator, highlight?: string) =>
+  text.evaluate((element, highlight) => {
+    const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+    if (!canvas) throw new Error('There is no canvas.')
+    const luminance = () => {
+      const [red = 0, green = 0, blue = 0] = [...canvas.getImageData(0, 0, 1, 1).data].map((value) => {
+        const part = value / 255
+        return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    }
+    const paint = (colour: string) => {
+      canvas.fillStyle = colour
+      canvas.fillRect(0, 0, 1, 1)
+    }
+    const looks = highlight ? [getComputedStyle(element, `::highlight(${highlight})`)] : []
+    for (let at: Element | null = element; at; at = at.parentElement) looks.push(getComputedStyle(at))
+    for (const { backgroundColor } of looks.toReversed()) paint(backgroundColor)
+    const behind = luminance()
+    paint(looks[0]?.color ?? '')
+    const [dark = 0, light = 0] = [behind, luminance()].sort((a, b) => a - b)
+    return (light + 0.05) / (dark + 0.05)
+  }, highlight)
 
 /** Starts it again with a git that fails, for arguments like `which`, for as long as the file is there that this gives. */
 export const withBreakableGit = async (hearthside: Hearthside, which: string) => {

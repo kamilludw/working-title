@@ -106,7 +106,10 @@ const look = EditorView.theme({
   },
   '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--accent) 14%, transparent)' },
   '.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--warn) 30%, transparent)' },
-  '.cm-searchMatch-selected': { backgroundColor: 'color-mix(in srgb, var(--warn) 65%, transparent)' },
+  '.cm-searchMatch-selected': { backgroundColor: 'var(--warn)' },
+  // Also what is in them, as the colours of code can't be read on these.
+  '.cm-searchMatch, .cm-searchMatch *': { color: 'var(--text)' },
+  '.cm-searchMatch-selected, .cm-searchMatch-selected *': { color: 'var(--bg)' },
   '.cm-specialChar': { color: 'var(--bad)' },
   '.cm-panels': { backgroundColor: 'var(--panel)', color: 'var(--text)', font: '12px system-ui, sans-serif' },
   '.cm-panels-top': { borderBottom: '1px solid var(--line)' },

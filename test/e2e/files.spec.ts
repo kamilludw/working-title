@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { expect, type Hearthside, test } from './harness.ts'
+import { contrastOf, expect, type Hearthside, test } from './harness.ts'
 
 const panel = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Files' })
 const item = (hearthside: Hearthside, name: string) => panel(hearthside).getByRole('treeitem', { name, exact: true })
@@ -387,6 +387,32 @@ test('find files by name, by text and from what the agent says', async ({ hearth
   await editor(hearthside).press('Meta+f')
   await page.keyboard.type('price19')
   await expect(panel(hearthside).locator('.cm-searchMatch').first()).toHaveText('price19')
+})
+
+test('what the search finds can be read, in the editor and in the chat', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('a.ts', "// the total\nconst total = 'total'\nreturn total(1)\n")
+  await hearthside.send('say > the total\n\n`total`')
+  await hearthside.panel('Files')
+  await item(hearthside, 'a.ts').click()
+  await editor(hearthside).press('Meta+f')
+  await page.keyboard.type('total')
+  const matches = panel(hearthside).locator('.cm-searchMatch')
+  await expect(matches).toHaveCount(4)
+  await expect(matches.locator('span')).toHaveCount(3)
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    // Each is the current one in its turn. Most have their colour from what is in them.
+    for (const at of [1, 2, 3, 4]) {
+      await page.keyboard.press('Enter')
+      await expect(panel(hearthside)).toContainText(`${at} of 4`)
+      for (const match of await panel(hearthside).locator('.cm-searchMatch:not(:has(*)), .cm-searchMatch *').all())
+        expect.soft(await contrastOf(match), `${colorScheme} ${at}`).toBeGreaterThanOrEqual(4.5)
+    }
+    for (const text of [hearthside.transcript().locator('blockquote'), hearthside.transcript().locator('code').last()])
+      for (const highlight of ['find', 'find-now'])
+        expect.soft(await contrastOf(text, highlight), `${colorScheme} ${highlight}`).toBeGreaterThanOrEqual(4.5)
+  }
 })
 
 test('results of a search stay right while files change, and are selected', async ({ hearthside }) => {

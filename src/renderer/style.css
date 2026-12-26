@@ -289,7 +289,9 @@ body {
 
 ::highlight(find) {
   background: light-dark(#ffe9a8, #5c4a12);
+  color: var(--text);
 }
 ::highlight(find-now) {
-  background: light-dark(#ffb84d, #b3780a);
+  background: var(--warn);
+  color: var(--bg);
 }
