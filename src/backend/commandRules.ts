@@ -142,8 +142,8 @@ const GRAVE_TASK =
 const GRAVE_TASK_PART = /^(shell|tinker|flush|wipe|fresh|downgrade|rollback|revert)$/i
 /** Options with which any task of such a one is grave. dbt also has a letter for the first. */
 const GRAVE_OPTION = /^--?(full-refresh|auto-approve)(=|$)/
-/** What a migration goes to when it may go back: before the first one, or to one by its number. Nothing tells which way. */
-const GOES_BACK = /^(-t|--?[\w-]+=)?(zero|first|prev|current-\d+|(0|\d{4})\w*)$/
+/** What a migration goes to when it may go back: before the first one, or to one by its number or a date. Nothing tells which way. */
+const GOES_BACK = /^(-[dt]|--?[\w-]+=)?(zero|first|prev|current-\d+|(0|\d{4}).*)$/
 /** The task that takes such a one. Symfony, and so Doctrine and Phinx, takes the start of its name too. */
 const MIGRATE = /(migrate|(^|:)m[igrat]*)$/
 /** What can be nothing but a task, also after an option, where most words are its value. */

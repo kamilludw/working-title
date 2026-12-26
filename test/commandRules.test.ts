@@ -1327,6 +1327,10 @@ describe('missingRules', () => {
       ['bin/console doctrine:mig:mig', 'prev'],
       ['vendor/bin/phinx mi', '-t 0'],
       ['php bin/console doctrine:migrations:migrate', 'current-1'],
+      ['vendor/bin/phinx migrate', '--date=2020-01-01'],
+      ['vendor/bin/phinx migrate', '-d 2020-01-01'],
+      ['vendor/bin/phinx migrate', '-d20200101'],
+      ['vendor/bin/phinx migrate', "--date='2020-01-01 10:00'"],
     ] as const)
       expect(missingRules(`${rule} ${args}`, [rule, `${rule} ${args}`], '/repo'), `${rule} ${args}`).toBeNull()
     for (const args of ['', 'latest', 'next', 'current+1'])
