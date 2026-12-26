@@ -1044,7 +1044,7 @@ describe('worktrees', () => {
         commit(path, { 'a.txt': 'mine\n' })
         const mine = head()
         git(author, 'reset', '-q', '--hard', 'HEAD~1')
-        push({ 'b.txt': 'again\n' }, ...own)
+        const again = push({ 'b.txt': 'again\n' }, ...own)
         assert.include((yield* Effect.flip(catchUp)).message, 'work of its own')
         assert.strictEqual(head(), mine)
 
@@ -1052,6 +1052,19 @@ describe('worktrees', () => {
         const other = head()
         assert.include((yield* Effect.flip(catchUp)).message, 'no longer checked out')
         assert.strictEqual(head(), other)
+        // Back on it, the folder is still known to be at what the author has replaced since.
+        git(path, 'checkout', '-q', 'basket')
+        git(path, 'reset', '-q', '--hard', rebased)
+        yield* catchUp
+        assert.strictEqual(head(), again)
+        // Also when something fails on the way.
+        git(author, 'reset', '-q', '--hard', 'HEAD~1')
+        const last = push({ 'b.txt': 'last\n' }, ...own)
+        git(path, 'config', 'status.showUntrackedFiles', 'broken')
+        assert.notInclude((yield* Effect.flip(catchUp)).message, 'of its own')
+        git(path, 'config', '--unset', 'status.showUntrackedFiles')
+        yield* catchUp
+        assert.strictEqual(head(), last)
 
         // A fork's hooks stay off, in the project folder too.
         const ran = join(dir, 'ran')

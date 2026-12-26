@@ -729,7 +729,10 @@ const fetchPull = Effect.fnUntraced(function* (
   )
   const previous = yield* readPull
   yield* git(['fetch', '--quiet', '--no-tags', '--', remote, `+${pull}:${pull}`], { cwd, timeout: FOLDER_TIMEOUT })
-  return { pull, commit: yield* readPull, previous, safely: hooksOff(isFork) } satisfies Latest
+  const [commit, safely] = [yield* readPull, hooksOff(isFork)]
+  // Whatever stops this before a checkout is moved, the next time it has to be known as what that was at.
+  if (previous !== '') yield* git([...safely, 'update-ref', pull, previous], { cwd })
+  return { pull, commit, previous, safely } satisfies Latest
 })
 
 /**
@@ -738,17 +741,16 @@ const fetchPull = Effect.fnUntraced(function* (
  */
 const update = Effect.fnUntraced(function* (path: string, { commit, previous, pull, safely }: Latest) {
   const readHead = Effect.map(git(['rev-parse', 'HEAD'], { cwd: path }), (sha) => sha.trim())
+  const isThere = Effect.as(git([...safely, 'update-ref', pull, commit], { cwd: path }), [])
   const head = yield* readHead
-  if (head === commit) return []
+  if (head === commit) return yield* isThere
   const isClean = (yield* git(['status', '--porcelain'], { cwd: path, timeout: STATUS_TIMEOUT })) === ''
   const how = head === previous ? ['reset', '--quiet', '--keep'] : ['merge', '--quiet', '--ff-only']
   // Status doesn't tell of what git ignores, and git replaces that without a word.
   const { paths } = isClean ? yield* lostTo(path, commit) : NOTHING
   if (isClean && paths.length === 0) yield* tryGit([...safely, ...how, commit], { cwd: path, timeout: FOLDER_TIMEOUT })
   // With commits of its own on top, git has nothing to do and is content.
-  if ((yield* readHead) === commit) return []
-  // The next time it still has to be known as what the checkout was at.
-  if (previous !== '') yield* git([...safely, 'update-ref', pull, previous], { cwd: path })
+  if ((yield* readHead) === commit) return yield* isThere
   const own = paths.length === 0 ? 'work' : nameSome(paths)
   return [`This folder has ${own} of its own, so it is not at the pull request’s latest commit, ${commit.slice(0, 7)}.`]
 })
@@ -777,7 +779,9 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
     : yield* checkOut(
         cwd,
         branch,
-        isKnown ? null : { options: [isOurs ? '--track' : '--no-track'], start: isOurs ? `${remote}/${head}` : pull },
+        isKnown
+          ? null
+          : { options: [isOurs ? '--track' : '--no-track'], start: isOurs ? `${remote}/${head}` : latest.commit },
         safely,
       )
   if (isFork) yield* Effect.promise(() => markAsFork(path))
