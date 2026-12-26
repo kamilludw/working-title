@@ -869,6 +869,42 @@ esac; done`,
       }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 
+  it.live('keeps the folders that the user lets Codex write in, but not for a stranger’s code', () =>
+    Effect.gen(function* () {
+      const cwd = join(dir, 'repo')
+      mkdirSync(join(cwd, '.git'), { recursive: true })
+      const codex = yield* CodexDriver.make(null)
+      const memory = (yield* load(cwd)).memoryDir
+      const started = Effect.fnUntraced(function* (answer: string, it: object = {}) {
+        rmSync(join(dir, 'codex.log'), { force: true })
+        script(
+          'codex',
+          `[ "$1" = --version ] && { echo 99.0.0; exit; }
+while read line; do echo "$line" >> "$0.log"; id=$(echo "$line" | sed 's/.*"id":\\([0-9]*\\).*/\\1/'); case "$line" in
+  *'"initialize"'*) echo '{"id":0,"result":{}}';;
+  *account/read*) echo '{"id":'$id',"result":{"account":null,"requiresOpenaiAuth":false}}';;
+  *config/read*'"cwd"'*) echo '{"id":'$id',"result":{"config":{"sandbox_workspace_write":{"writable_roots":["/theirs"]}}}}';;
+  *config/read*) echo '{"id":'$id',${answer}}';;
+  *thread/goal/get*) echo '{"id":'$id',"error":{"message":"unknown"}}';;
+  *thread/start*|*thread/resume*) echo '{"id":'$id',"result":{"thread":{"id":"t"},"model":"m"}}';;
+esac; done`,
+        )
+        const config = { cwd, home: null, isStrange: false, resume: null, title: 'x', grants: [], tools: null }
+        yield* Effect.scoped(codex.start({ ...config, permission: 'edit', ...it }))
+        const [line = ''] = logOf('codex').filter((line) => /thread\/(start|resume)/.test(line))
+        return JSON.parse(line).params.config.sandbox_workspace_write.writable_roots
+      })
+      const own = (roots: unknown) =>
+        `"result":{"config":${JSON.stringify({ sandbox_workspace_write: { writable_roots: roots } })}}`
+      assert.deepStrictEqual(yield* started(own(['/cache', memory])), ['/cache', memory])
+      assert.deepStrictEqual(yield* started(own(['/cache']), { resume: 't' }), ['/cache', memory])
+      assert.deepStrictEqual(yield* started(own(['/cache']), { isStrange: true }), [memory])
+      assert.deepStrictEqual(yield* started(own(['/cache']), { permission: 'ask' }), [memory])
+      for (const answer of [own(['cache']), own('x'), own(null), '"result":{"config":{}}', '"error":{"message":"no"}'])
+        assert.deepStrictEqual(yield* started(answer), [memory], answer)
+    }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
   it.live('says in a new session of either agent which shared MCP server has a wrong entry', () =>
     Effect.gen(function* () {
       script(

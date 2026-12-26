@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { Context, Effect, Exit, Queue, RcMap, Schedule, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId, QueuedId } from '../../shared/domain.ts'
@@ -93,6 +93,24 @@ const withThoughts = (server: AppServer.AppServer, { config, cwd }: ThreadParams
       own === null ? { ...config, model_reasoning_summary: 'auto' } : config,
     ),
     Effect.orElseSucceed(() => config),
+  )
+
+const Writable = Schema.Struct({
+  config: Schema.Struct({ sandbox_workspace_write: Schema.Struct({ writable_roots: Schema.Array(Schema.String) }) }),
+})
+/**
+ * Lets Codex also write where the user's own config says, such as a cache: the list that a thread is given replaces that
+ * one. Asked without the folder, or a project's config could widen it.
+ */
+const withOwnFolders = (server: AppServer.AppServer, params: ReturnType<typeof threadParams>) =>
+  server.request('config/read', { includeLayers: false }, Writable).pipe(
+    Effect.map(({ config }) => config.sandbox_workspace_write.writable_roots.filter((folder) => isAbsolute(folder))),
+    Effect.orElseSucceed(() => []),
+    Effect.map((own) => {
+      const { writable_roots } = params.config.sandbox_workspace_write
+      const all = [...new Set([...own, ...writable_roots])]
+      return { ...params, config: { ...params.config, sandbox_workspace_write: { writable_roots: all } } }
+    }),
   )
 
 /** A message that `turn/steer` gave the turn, which Codex says once its model gets it. */
@@ -768,7 +786,8 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
         })
         const projects = isStrange ? { config: {}, notices: [] } : yield* addProjects(server, cwd, context.mcpServers)
         const all = { ...mcp, config: { ...projects.config, ...mcp.config } }
-        const params = threadParams(cwd, context, all, permission, grants, runtime, isStrange)
+        const given = threadParams(cwd, context, all, permission, grants, runtime, isStrange)
+        const params = permission === 'edit' && !isStrange ? yield* withOwnFolders(server, given) : given
         const intro = introFor(context.memoryDir, permission, grants, tools)
         const said = [...mcp.notices, ...projects.notices, ...notices]
         const session = yield* openSession(server, params, resume, said, intro)
