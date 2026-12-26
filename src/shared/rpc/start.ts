@@ -39,7 +39,7 @@ export const StartRpc = RpcGroup.make(
     error: Rejected,
   }),
   Rpc.make('SetBranchPattern', { payload: { projectId: ProjectId, pattern: Schema.String }, error: Rejected }),
-  /** Null when `gh` can't tell. Fails when GitHub can't be reached or takes too long. */
+  /** Null when `gh` can't tell. Fails when asking again can help, as when GitHub can't be reached. */
   Rpc.make('ReadIssue', {
     payload: { projectId: ProjectId, url: Schema.String },
     success: Schema.NullOr(Issue),

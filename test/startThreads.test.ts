@@ -459,8 +459,15 @@ describe('chats for tickets', () => {
       assert.strictEqual(readFileSync(join(dir, 'asked'), 'utf8'), `issue view --json=title,body -- ${url}\n`)
       fakeGh('not signed in')
       assert.isNull(yield* read(url))
-      writeFileSync(join(dir, 'bin/gh'), '#!/bin/sh\necho "error connecting to api.github.com" >&2; exit 1\n')
-      assert.strictEqual((yield* Effect.flip(read(url))).message, 'Couldn’t read the issue: GitHub can’t be reached.')
+      for (const [said, why] of [
+        ['error connecting to api.github.com', 'GitHub can’t be reached.'],
+        ['GraphQL: API rate limit exceeded for user ID 1.', 'GitHub got too many requests.'],
+        ['HTTP 503: Service Unavailable', 'HTTP 503: Service Unavailable'],
+      ]) {
+        writeFileSync(join(dir, 'bin/gh'), `#!/bin/sh\necho "${said}" >&2; exit 1\n`)
+        const { message } = yield* Effect.flip(read(url))
+        assert.strictEqual(message, `Couldn’t read the issue: ${why}`)
+      }
     }).pipe(Effect.scoped),
   )
 })
