@@ -217,7 +217,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 
 | Feature | What it is | Purpose | Rationale |
 |---|---|---|---|
-| Pull request panel | The pull request of the open chat's branch: state, reviews, checks, open review comments that lead to their lines, description and conversation | See what holds it up without a browser | On your own `gh`, so your login, single sign-on and Enterprise host apply |
+| Pull request panel | The pull request of the open chat's branch: state, reviews, checks, open review comments that lead to their lines, description and conversation | See what holds it up without a browser | On your own `gh`, so your login, single sign-on and Enterprise host apply. After a switch, nothing of the branch before stays |
 | New pull request | A form filled in from the commits, the branch's ticket and the repo's template. It pushes first when needed. What you typed is kept | From commit to review in one step | Never forces a push. Starts as a draft until you say otherwise, per project |
 | Merge, draft and checks | Merge the way the repo allows, mark ready or back to draft, run failed checks again, reply to and resolve comments, ask a reviewer to look again | Finish where you started | Merging asks first, names work that is only on this Mac, and stops if there are newer commits than you saw. After “Merge when ready” GitHub merges by itself |
 | Fix and Address | Put a failing check with the end of its log, or review comments with their place in the code, in the message box | The agent gets the facts, not your summary | You send it; the text of others is marked as data |
