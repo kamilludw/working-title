@@ -7,7 +7,7 @@ import { Clock, Effect, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { PUSH_IT } from '../src/shared/asks.ts'
 import { setup } from './careSetup.ts'
-import { checkRun, checksOf, type FakeGh, PASSED, rawPullRequest } from './fakeGh.ts'
+import { checkRun, checksOf, type FakeGh, PASSED, rawPullRequest, reviewThread } from './fakeGh.ts'
 import { asBefore } from './oldDatabase.ts'
 import { sleepingMac } from './sleeping.ts'
 
@@ -95,6 +95,50 @@ describe('a chat that looks after its pull request', () => {
         assert(last?.content._tag === 'UserMessage')
         assert.include(last.content.text, 'CI / lint')
         assert.notInclude(last.content.text, 'CI / unit')
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'hears nothing more of a comment that the user sent it, whoever answers there later',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        const discussing = (...comments: ReadonlyArray<readonly ['User' | 'Bot', string]>) => {
+          const nodes = comments.map(([__typename, id]) => ({
+            ...{ id, body: `${id}?`, author: { login: 'ben', __typename }, authorAssociation: 'MEMBER' },
+            ...{ createdAt: '2026-12-23T14:00:00Z', diffHunk: '' },
+          }))
+          gitHub.set({
+            pullRequests: [rawPullRequest({ reviewThreads: { nodes: [reviewThread({ comments: { nodes } })] } })],
+          })
+        }
+        const { care, idle, itemsOf, lastly, newThread, quit, story, threads, until } = yield* launch
+        const id = yield* newThread
+        const look = Effect.gen(function* () {
+          const before = looksOf(gitHub)
+          yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+          yield* until(
+            Effect.sync(() => looksOf(gitHub)),
+            (looks) => looks > before,
+          )
+          yield* Effect.promise(() => setTimeout(500))
+        })
+        discussing(['User', 'c1'])
+        yield* threads.sendTurn(id, `\`src/basket.ts:3\`\n\`\`\`text\n@ben: c1?\n\`\`\`\n\n${PUSH_IT}`)
+        yield* idle(id)
+        yield* look
+        discussing(['User', 'c1'], ['Bot', 'c2'])
+        yield* look
+        assert.deepStrictEqual(yield* story(id), ['user'])
+        discussing(['User', 'c1'], ['Bot', 'c2'], ['User', 'c3'])
+        yield* look
+        yield* lastly(id, 'pullRequest')
+        const last = (yield* itemsOf(id)).findLast(({ content }) => content._tag === 'UserMessage')
+        assert(last?.content._tag === 'UserMessage')
+        assert.include(last.content.text, 'c3?')
+        assert.notInclude(last.content.text, 'c1?')
         yield* quit
       }),
     120_000,

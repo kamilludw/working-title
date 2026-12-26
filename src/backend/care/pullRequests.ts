@@ -72,7 +72,10 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
   const act = Effect.fnUntraced(function* (id: ThreadId, cwd: string, pullRequest: PullRequest, before: LookedAfter) {
     const since = before.since ?? 0
     const items = yield* checks.itemsOf(id)
-    const care = { ...before, seen: [...new Set([...before.seen, ...toldByUser(pullRequest, items)])] }
+    const told = toldByUser(pullRequest, items).filter((key) => !before.seen.includes(key))
+    const care = { ...before, seen: [...before.seen, ...told] }
+    // Now, as the text no longer matches once somebody answers there.
+    if (told.length > 0) yield* store.save(id, { pullRequest: care })
     const sent = sentTo(items, since)
     const step = nextStep(pullRequest, { seen: care.seen, since, sent, now: yield* Clock.currentTimeMillis })
     const remember = (...keys: ReadonlyArray<string>) =>
