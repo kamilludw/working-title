@@ -67,6 +67,14 @@ const change = (edit: (servers: Json) => Effect.Effect<Json, Rejected>) =>
     })
   }).pipe(changing.withPermit)
 
+/** Why what somebody pasted can't start a server. It would be saved, with any secret in it, and fail in every chat. */
+const whyNoCommand = (line: string) => {
+  if (/^(\{|"[^"]*"\s*:)/.test(line)) return 'Give only the command and its arguments, without the JSON around it.'
+  if (/^(claude|codex)\s+mcp\s+add/.test(line)) return 'Give only the command or address at the end of that line.'
+  const variable = /^([A-Za-z_]\w*)=/.exec(line)?.[1]
+  return variable ? `Put ${variable} under Variables, and set its value in your shell.` : null
+}
+
 export const listMcpServers = (env: Env) =>
   Effect.map(load, ({ servers }) => Object.entries(servers).map(([name, server]) => describe(name, server, env)))
 
@@ -95,6 +103,8 @@ export const addMcpServer = ({
       const headers = token && { headers: { Authorization: 'Bearer ${NAME}'.replace('NAME', token) } }
       return Effect.succeed({ ...servers, [name]: { url: runs.trim(), ...headers } })
     }
+    const why = whyNoCommand(runs.trim())
+    if (why !== null) return new Rejected({ message: why })
     const { done, open } = words(runs.trim())
     const [command, ...args] = open === null ? done : [...done, open]
     if (!command) return new Rejected({ message: 'Give a command or an address.' })

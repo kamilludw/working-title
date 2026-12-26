@@ -575,6 +575,44 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('refuse what can’t start an MCP server, without telling a value, and take what only looks like it', () =>
+    Effect.gen(function* () {
+      const { read, write } = yield* home
+      const before = '{ "mcpServers": {} }'
+      write('.agents/mcp.json', before)
+      const add = (runs: string, name = 'x') => addMcpServer({ name, runs, needs: [] })
+      const [json, line, variable] = [
+        'Give only the command and its arguments, without the JSON around it.',
+        'Give only the command or address at the end of that line.',
+        'Put DATABASE_URL under Variables, and set its value in your shell.',
+      ]
+      for (const [runs, why] of [
+        ['{ "mcpServers": { "db": { "command": "npx", "env": { "KEY": "secret" } } } }', json],
+        [' "db": { "command": "npx" }', json],
+        ['claude mcp add db -- npx -y db', line],
+        ['codex  mcp add db --env KEY=secret -- npx -y db', line],
+        ['DATABASE_URL=postgres://me:secret@host/db npx -y db', variable],
+        ['DATABASE_URL="a secret" npx -y db', variable],
+      ] as const)
+        assert.strictEqual((yield* Effect.flip(add(runs))).message, why)
+      assert.strictEqual(read('.agents/mcp.json'), before)
+
+      const good = [
+        'npx -y x',
+        'env A=b npx x',
+        'https://mcp.example.com/v1?a=b',
+        'npx x --set a=b \'{"a":1}\'',
+        '"/Applications/My App/server" --stdio',
+        'claude mcp serve',
+      ]
+      for (const [at, runs] of good.entries()) yield* add(runs, `good${at}`)
+      assert.deepStrictEqual(
+        (yield* listMcpServers({})).map(({ runs }) => runs),
+        good.map((runs) => runs.replaceAll('"/Applications/My App/server"', "'/Applications/My App/server'")),
+      )
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('leave out one MCP server that is not valid, by name only, and keep the others', () =>
     Effect.gen(function* () {
       const { dir, write } = yield* home
