@@ -1,0 +1,108 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Locator } from '@playwright/test'
+import { expect, type Hearthside, test } from './harness.ts'
+
+type Offered = { offered: Array<string> | null }
+
+/** In the second word of the message. */
+const ON_WORD = 37
+
+/** Right-clicks, and resolves to all that the menu offered, which is the system's own: `pick` is chosen in the main process. */
+const rightClick = async (
+  { app }: Hearthside,
+  target: Locator,
+  { pick = null, x, y = 20 }: { readonly pick?: string | null; readonly x?: number; readonly y?: number } = {},
+) => {
+  await app.evaluate(({ Menu }, pick) => {
+    Object.assign(globalThis, { offered: null })
+    Menu.prototype.popup = function (options) {
+      Object.assign(globalThis, { offered: this.items.map(({ label, type }) => (type === 'separator' ? '-' : label)) })
+      this.items.find(({ label }) => label === pick)?.click()
+      options?.callback?.()
+    }
+  }, pick)
+  await target.click({ button: 'right', ...(x !== undefined && { position: { x, y } }) })
+  const offered = () => app.evaluate(() => (globalThis as unknown as Offered).offered)
+  await expect.poll(offered).not.toBeNull()
+  // Paste is there when the clipboard has something, which is that of whoever uses this computer.
+  return ((await offered()) ?? []).filter((label) => label !== 'Paste')
+}
+
+test('right-click on text', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const box = page.getByLabel('Message', { exact: true })
+  await hearthside.send('hello world')
+  const reply = hearthside.transcript().getByText('Echo: hello world')
+  await reply.selectText()
+  expect(await rightClick(hearthside, reply)).toEqual(['Copy'])
+
+  await box.pressSequentially('I recieve it ')
+  // The words are checked a moment after they were typed.
+  await expect(async () => {
+    expect(await rightClick(hearthside, box, { x: ON_WORD })).toContain('receive')
+  }).toPass()
+  await rightClick(hearthside, box, { x: ON_WORD, pick: 'receive' })
+  await expect(box).toHaveValue('I receive it ')
+  expect(await rightClick(hearthside, box, { x: ON_WORD })).toEqual(['Cut', 'Copy'])
+
+  // The app’s own menu, and only that.
+  const chat = hearthside.sidebar().getByRole('button', { name: /^(Claude|Codex) hello world/ })
+  expect((await rightClick(hearthside, chat))[0]).toBe('Rename')
+  await page.waitForTimeout(300)
+  expect(await app.evaluate(() => (globalThis as unknown as Offered).offered?.[0])).toBe('Rename')
+})
+
+test('right-click in Quick ask', async ({ hearthside }) => {
+  const { app } = hearthside
+  await app.evaluate(() => {
+    const shared = globalThis as unknown as { tray: Electron.Tray; trayMenu: Electron.Menu }
+    shared.tray.emit('right-click')
+    shared.trayMenu.items.find(({ label }) => label === 'Quick Ask…')?.click()
+  })
+  const found = () => app.windows().find((it) => it.url().endsWith('quick.html'))
+  await expect.poll(() => found() !== undefined).toBe(true)
+  const box = found()?.getByLabel('Message')
+  if (!box) throw new Error('no window')
+  await box.pressSequentially('I recieve it ')
+  await expect(async () => {
+    expect(await rightClick(hearthside, box, { x: ON_WORD })).toContain('receive')
+  }).toPass()
+  await rightClick(hearthside, box, { x: ON_WORD, pick: 'receive' })
+  await expect(box).toHaveValue('I receive it ')
+})
+
+test('right-click in a terminal and in a file', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await hearthside.panel('Files')
+  await page.getByRole('treeitem', { name: 'README.md' }).click()
+  const heading = page.locator('.cm-line').first()
+  expect(await rightClick(hearthside, heading, { x: 30, y: 8 })).toEqual(['Cut', 'Copy'])
+  await hearthside.panel('Files')
+
+  writeFileSync(join(hearthside.home, '.zshrc'), 'PROMPT="%1~ $ "\nunsetopt PROMPT_SP\n')
+  await page.keyboard.press('Meta+j')
+  const screen = page.locator('.xterm-screen')
+  await expect(screen).toContainText('shop $')
+  expect(await rightClick(hearthside, screen, { x: 10, y: 8 })).toEqual(['Copy'])
+  const copied = await page.evaluate(() => {
+    const clipboardData = new DataTransfer()
+    const options = { bubbles: true, cancelable: true, clipboardData }
+    document.activeElement?.dispatchEvent(new ClipboardEvent('copy', options))
+    return clipboardData.getData('text/plain')
+  })
+  expect(copied).toBe('shop')
+
+  // A program that takes the mouse may have a menu of its own there.
+  await page.keyboard.type("printf '\\e[?1000h'; echo t''aken")
+  await page.keyboard.press('Enter')
+  await expect(screen).toContainText('taken')
+  await app.evaluate(({ BrowserWindow }) => {
+    Object.assign(globalThis, { offered: null })
+    const tell = () => void Object.assign(globalThis, { offered: ['something'] })
+    BrowserWindow.getAllWindows()[0]?.webContents.on('context-menu', tell)
+  })
+  await screen.click({ button: 'right', position: { x: 10, y: 8 } })
+  await page.waitForTimeout(500)
+  expect(await app.evaluate(() => (globalThis as unknown as Offered).offered)).toBeNull()
+})

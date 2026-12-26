@@ -41,6 +41,7 @@ import { makeAwake } from './awake.ts'
 import { type GitQuestion, wordsFor } from './gitQuestions.ts'
 import icon from './icon.png?asset'
 import { makeQuickAsk } from './quickAsk.ts'
+import { isOutside, textMenuOf } from './textMenu.ts'
 import trayIcon from './trayIcon.png?asset'
 import trayIconDot from './trayIconDot.png?asset'
 import { makeWindowState } from './windowState.ts'
@@ -333,11 +334,32 @@ const makeWindow = (page: string, options: BrowserWindowConstructorOptions) => {
   })
   // Agent output can contain any link: web and mail links open in the user's own apps, everything else is blocked.
   made.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^(https?:\/\/|mailto:)/.test(url)) void shell.openExternal(url)
+    if (isOutside(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
   made.webContents.on('will-navigate', (event) => {
     if (!event.url.startsWith(page)) event.preventDefault()
+  })
+  // Not where the page shows a menu of its own, as Electron doesn't tell of those.
+  made.webContents.on('context-menu', async (_, clicked) => {
+    const contents = made.webContents
+    // Its hidden text field, which looks like any other from here.
+    const isTerminal = await contents.executeJavaScript(
+      "document.activeElement?.matches('.xterm-helper-textarea') === true",
+    )
+    const canCut = clicked.editFlags.canCut && !isTerminal
+    // Not Electron's roles: they act on the main window when Quick ask was clicked.
+    const items = textMenuOf(
+      { ...clicked, editFlags: { ...clicked.editFlags, canCut } },
+      {
+        cut: () => contents.cut(),
+        copy: () => contents.copy(),
+        paste: () => contents.paste(),
+        replaceMisspelling: (word) => contents.replaceMisspelling(word),
+        copyLink: (url) => clipboard.writeText(url),
+      },
+    )
+    if (items.length > 0 && !made.isDestroyed()) Menu.buildFromTemplate(items).popup({ window: made })
   })
   void made.loadURL(page)
   return made

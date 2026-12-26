@@ -210,6 +210,10 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
     },
     true,
   )
+  // A program that takes the mouse gets the click, and may have a menu of its own.
+  element.addEventListener('contextmenu', (event) => {
+    if (terminal.modes.mouseTrackingMode !== 'none') event.preventDefault()
+  })
   terminal.attachCustomKeyEventHandler((event) => {
     const known =
       terminal.buffer.active.type === 'normal' ? IN_SHELL : fullScreenKeys(terminal.modes.applicationCursorKeysMode)
