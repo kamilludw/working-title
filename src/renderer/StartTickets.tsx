@@ -1,7 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { type KeyboardEvent, useEffect, useLayoutEffect, useState } from 'react'
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   type Account,
   AccountId,
@@ -142,6 +142,12 @@ export const StartTickets = (props: {
     // This has to be chosen each time.
     else if (allowed === 'full') choose({ allowed: null })
   }, [])
+  /** Whether the lines are still those from an earlier opening. */
+  const isKept = useRef(lines.trim() !== '')
+  const dropKept = () => {
+    if (isKept.current) setChoices(NO_CHOICES)
+    isKept.current = false
+  }
   const [templateId, setTemplateId] = useAtom(templateAtom)
   const [busy, setBusy] = useAtom(busyAtom)
   const [problems, setProblems] = useAtom(problemsAtom)
@@ -287,10 +293,15 @@ export const StartTickets = (props: {
           readOnly={busy}
           className="field-sizing-content max-h-[30vh] min-h-16 w-full resize-none rounded border border-line bg-bg px-3 py-2"
           value={lines}
+          // Typing or pasting over all of them never leaves the box empty.
+          onBeforeInput={({ currentTarget: { selectionEnd, selectionStart, value } }) => {
+            if (selectionStart === 0 && selectionEnd === value.length) dropKept()
+          }}
           onChange={({ target }) => {
             setLines(target.value)
+            if (target.value.trim() === '') dropKept()
             // They are meant for this one, whichever is open later.
-            choose({ projectId: project.id })
+            else choose({ projectId: project.id })
           }}
           onKeyDown={onKeyDown}
         />
