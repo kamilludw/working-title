@@ -1305,7 +1305,7 @@ const RepositoryView = ({
         </div>
       </div>
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 border-b border-line pr-3 pb-1.5 pl-3">
-        <div role="toolbar" aria-label="Show" className="flex shrink-0 rounded-md bg-panel p-0.5 text-xs">
+        <div role="toolbar" aria-label="Show" className="flex min-w-0 flex-wrap rounded-md bg-panel p-0.5 text-xs">
           {(Object.keys(SCOPES) as ReadonlyArray<ChangesScope>).map((id) => (
             <button
               key={id}

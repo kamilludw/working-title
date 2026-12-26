@@ -152,3 +152,46 @@ test('the names in Usage can be read in any window', async ({ hearthside }) => {
     }
   }
 })
+
+test('with large text in a narrow window, nothing of Changes, Shortcuts and plan limits is cut', async ({
+  hearthside,
+}) => {
+  const { app, page } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  hearthside.write('a.ts', 'x\n')
+  await hearthside.panel('Changes')
+  const show = page.getByRole('toolbar', { name: 'Show' })
+  await expect(show.getByRole('button', { name: 'History' })).toBeVisible()
+  const enlarge = async (zoom: number) => {
+    await app.evaluate(({ BrowserWindow }, zoom) => {
+      BrowserWindow.getAllWindows()[0]?.setSize(640, 760)
+      BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(zoom)
+    }, zoom)
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(Math.round(640 / zoom))
+  }
+  const beyond = (parts: ReturnType<typeof page.locator>) =>
+    parts.evaluateAll((all) => all.filter((it) => it.getBoundingClientRect().right > innerWidth).length)
+  for (const zoom of [1.25, 1.5]) {
+    await enlarge(zoom)
+    expect.soft(await beyond(show.getByRole('button')), `Changes at ${zoom}`).toBe(0)
+  }
+  await page.keyboard.press('Meta+Comma')
+  await page.getByRole('button', { name: 'Shortcuts', exact: true }).click()
+  const names = page.getByRole('region', { name: 'Shortcuts', exact: true }).locator('[data-row] > span')
+  await expect(names.first()).toBeVisible()
+  const cut = () => names.evaluateAll((all) => all.filter((it) => it.scrollWidth > it.clientWidth).map(String))
+  for (const zoom of [1.25, 1.5]) {
+    await enlarge(zoom)
+    expect.soft(await cut(), `Shortcuts at ${zoom}`).toEqual([])
+  }
+  await page.getByRole('button', { name: 'Anthropic' }).click()
+  const limits = page.getByRole('list', { name: 'Usage of' })
+  await expect(limits).toContainText('resets')
+  for (const zoom of [1.25, 1.5]) {
+    await enlarge(zoom)
+    expect.soft(await beyond(limits.locator('span')), `Limits at ${zoom}`).toBe(0)
+    for (const meter of await limits.getByRole('meter').all())
+      expect.soft((await meter.boundingBox())?.width, `Meter at ${zoom}`).toBeGreaterThan(30)
+  }
+})

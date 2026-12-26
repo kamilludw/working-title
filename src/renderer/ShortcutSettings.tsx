@@ -66,7 +66,7 @@ const Row = (props: {
   return (
     <li>
       <div data-row className="flex items-center rounded pl-2 hover:bg-panel">
-        <span className="min-w-0 flex-1 truncate">{title}</span>
+        <span className="min-w-0 flex-1">{title}</span>
         <button
           ref={button}
           type="button"
