@@ -1,6 +1,6 @@
 import { Effect, Latch, Option, Queue, Stream } from 'effect'
-import type { Item, ItemId, Place, ThreadId } from '../../shared/domain.ts'
-import { isOwnWords } from '../../shared/limits.ts'
+import type { Item, Place, ThreadId } from '../../shared/domain.ts'
+import { isGoingOn } from '../../shared/limits.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { FileStyle, FileVersion } from '../../shared/rpc/files.ts'
 import type { DiffOf, QuickAction } from '../../shared/rpc/git.ts'
@@ -9,7 +9,7 @@ import type { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
 import { runAction } from './actions.ts'
-import { findRoot, readChanges, requireRoot } from './changes.ts'
+import { type Asked, findRoot, readChanges, requireRoot } from './changes.ts'
 import { readConflict, saveConflict } from './conflicts.ts'
 import { makeDiffReader, makeVersionsReader } from './diff.ts'
 import { inTurn, listen } from './turns.ts'
@@ -64,28 +64,25 @@ export const wantedBase =
       }),
     )
 
-/**
- * The messages that ask for something new. Not one that is still on its way, as nothing is kept for it yet, nor what the
- * app sends so that the agent mends what came of the last one, or goes on with it, nor Go on.
- */
-const asksAnew = ({ content, status }: Item) =>
-  content._tag === 'UserMessage' &&
-  !content.during &&
-  status !== 'running' &&
-  (content.by === 'followUp' || isOwnWords(content))
+/** Not one that is still on its way, as nothing is kept for it yet. */
+const heardIn = ({ content, status }: Item) =>
+  content._tag === 'UserMessage' && !content.during && status !== 'running' ? content : null
+/** With one more message. What the app sends so that the agent mends what came of the last one is in none. */
+const asking = (turns: Asked, item: Item): Asked => {
+  const message = heardIn(item)
+  if (!message || turns.some((ids) => ids.includes(item.id))) return turns
+  const [last, ...older] = turns
+  if (last && isGoingOn(message)) return [[...last, item.id], ...older]
+  return message.by === undefined || message.by === 'followUp' ? [[item.id], ...turns] : turns
+}
 /** The messages that asked a chat's agent for something new, newest first, and again with every next one. */
 export const askedIn = (threads: Pick<Threads['Service'], 'watch'>, id: ThreadId) =>
   threads.watch(id).pipe(
     Stream.scan(
-      (): ReadonlyArray<ItemId> => [],
-      (asked, event) => {
-        if (event._tag === 'Snapshot')
-          return event.items
-            .filter(asksAnew)
-            .map(({ id }) => id)
-            .toReversed()
-        if (event._tag !== 'ItemUpserted' || !asksAnew(event.item) || asked.includes(event.item.id)) return asked
-        return [event.item.id, ...asked]
+      (): Asked => [],
+      (turns, event) => {
+        if (event._tag === 'Snapshot') return event.items.reduce(asking, [])
+        return event._tag === 'ItemUpserted' ? asking(turns, event.item) : turns
       },
     ),
     // The seed.

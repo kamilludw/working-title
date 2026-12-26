@@ -183,19 +183,27 @@ export const findCheckpoint = Effect.fnUntraced(function* (cwd: string, thread: 
   if (about === null) return (yield* isWorktree(root)) ? null : { root, commit, leftOut: paths(text), ignored: [] }
   return about.root === root ? { root, commit, leftOut: about.leftOut, ignored: about.ignored ?? [] } : null
 })
-/** What was kept before the newest of the `older` messages at which the files were others than at the first one. */
+/** What was kept before the first of these messages that has something in this folder. */
+export const findFirst = Effect.fnUntraced(function* (root: string, thread: ThreadId, messages: ReadonlyArray<ItemId>) {
+  for (const message of messages) {
+    const found = yield* findCheckpoint(root, thread, message)
+    if (found) return found
+  }
+  return null
+})
+/** What was kept before the newest of the `older` messages at which the files were others than at `kept`. */
 export const findEarlier = Effect.fnUntraced(function* (
   root: string,
   thread: ThreadId,
-  [newest, ...older]: ReadonlyArray<ItemId>,
+  kept: Checkpoint,
+  older: ReadonlyArray<ItemId>,
 ) {
   const format = '--format=%(refname) %(tree)'
   const refs = (yield* git(['for-each-ref', format, `${refsOf(thread)}/`], { cwd: root })).split('\n')
   const trees = new Map(refs.map((line) => [line.slice(0, line.indexOf(' ')), line.slice(line.indexOf(' ') + 1)]))
-  const treeOf = (message: ItemId | undefined) => message && trees.get(refOf(thread, message))
-  const now = treeOf(newest)
+  const now = (yield* git(['rev-parse', `${kept.commit}^{tree}`], { cwd: root })).trim()
   for (const message of older) {
-    const tree = treeOf(message)
+    const tree = trees.get(refOf(thread, message))
     if (tree === undefined || tree === now) continue
     const found = yield* findCheckpoint(root, thread, message)
     if (found) return found

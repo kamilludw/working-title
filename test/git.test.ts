@@ -139,8 +139,8 @@ describe('the last turn', () => {
       )
       const began = yield* Stream.runCollect(askedIn({ watch: () => events }, ThreadId.make('t')))
       assert.deepStrictEqual(
-        began.map((ids) => ids.join('')),
-        ['21', '521', '7521'],
+        began.map((turns) => turns.map((ids) => ids.join('')).join(' ')),
+        ['20 1', '5 20 1', '58 20 1', '589 20 1', '7 589 20 1'],
       )
     }),
   )
@@ -380,7 +380,7 @@ describe('changes', () => {
     Effect.gen(function* () {
       const [thread, message] = [ThreadId.make('t1'), ItemId.make('m1')]
       const since = (message: ItemId | null) =>
-        Effect.map(readChanges(root, null, { thread, messages: message ? [message] : [] }), (changes) => {
+        Effect.map(readChanges(root, null, { thread, messages: message ? [[message]] : [] }), (changes) => {
           assert(changes._tag === 'Repository')
           return changes
         })
@@ -427,9 +427,9 @@ describe('changes', () => {
   test('since a message are those since an earlier one when it only asked', ({ root, write }) =>
     Effect.gen(function* () {
       const thread = ThreadId.make('t1')
-      const messages: Array<ItemId> = []
+      const messages: Array<ReadonlyArray<ItemId>> = []
       const send = (id: string) => {
-        messages.unshift(ItemId.make(id))
+        messages.unshift([ItemId.make(id)])
         return saveCheckpoint(root, thread, ItemId.make(id))
       }
       const turn = Effect.map(readChanges(root, null, { thread, messages }), (changes) => {
@@ -444,7 +444,7 @@ describe('changes', () => {
       yield* send('why?')
       assert.deepStrictEqual(yield* turn, ['added one.txt +1 -0'])
       // Nothing was kept for it, as at a time without git.
-      messages.splice(1, 0, ItemId.make('lost'))
+      messages.splice(1, 0, [ItemId.make('lost')])
       yield* send('and why?')
       assert.deepStrictEqual(yield* turn, ['added one.txt +1 -0'])
       write('two.txt', 'two\n')
@@ -452,6 +452,32 @@ describe('changes', () => {
       // Undone, what is left is of the round before.
       rmSync(join(root, 'two.txt'))
       assert.deepStrictEqual(yield* turn, ['added one.txt +1 -0'])
+    }))
+
+  test('since a message are those since Go on when nothing was kept here for the message', ({ git, root, write }) =>
+    Effect.gen(function* () {
+      const thread = ThreadId.make('t1')
+      const [asked, goOn, later, why] = ['asked', 'go on', 'later', 'why?'].map((id) => ItemId.make(id))
+      assert(asked && goOn && later && why)
+      const tree = join(root, '.git/its-own')
+      git('worktree', 'add', '-q', '-b', 'its-own', tree)
+      const turn = (...messages: ReadonlyArray<ReadonlyArray<ItemId>>) =>
+        Effect.map(readChanges(tree, null, { thread, messages }), (changes) => {
+          assert(changes._tag === 'Repository')
+          return changes.turnKept ? changes.groups.flatMap(({ files }) => files.map(short)) : null
+        })
+      // The agent went to a worktree of its own after the message.
+      write('mine.txt', 'mine\n')
+      yield* saveCheckpoint(root, thread, asked)
+      writeFileSync(join(tree, 'before.txt'), 'x\n')
+      assert.isNull(yield* turn([asked]))
+      yield* saveCheckpoint(tree, thread, goOn)
+      writeFileSync(join(tree, 'one.txt'), 'one\n')
+      yield* saveCheckpoint(tree, thread, later)
+      assert.deepStrictEqual(yield* turn([asked, goOn, later]), ['added one.txt +1 -0'])
+      // Also as the round before a question.
+      yield* saveCheckpoint(tree, thread, why)
+      assert.deepStrictEqual(yield* turn([why], [asked, goOn, later]), ['added one.txt +1 -0'])
     }))
 
   test('since a message name every conflict, also one that left the file as it was', ({ git, root, write }) =>
@@ -468,7 +494,7 @@ describe('changes', () => {
       try {
         git(...as, 'merge', '-q', 'theirs')
       } catch {}
-      const read = Effect.map(readChanges(root, null, { thread, messages: [message] }), (changes) => {
+      const read = Effect.map(readChanges(root, null, { thread, messages: [[message]] }), (changes) => {
         assert(changes._tag === 'Repository')
         return changes.groups.flatMap(({ files }) => files.map(({ path, status }) => `${status} ${path}`))
       })

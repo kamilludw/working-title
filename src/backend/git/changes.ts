@@ -13,7 +13,7 @@ import {
 } from '../../shared/rpc/git.ts'
 import { gitDirOf } from '../worktrees/head.ts'
 import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
-import { type Checkpoint, findCheckpoint, findEarlier, indexSince, indexWith } from './checkpoints.ts'
+import { type Checkpoint, findEarlier, findFirst, indexSince, indexWith } from './checkpoints.ts'
 import { commitAt, git, setting, tryGit } from './git.ts'
 import { readStopped } from './stopped.ts'
 
@@ -210,11 +210,15 @@ export const readCommitted = Effect.fnUntraced(function* (
   return { comparison, ...cut(yield* readGroup(root, comparison)) } satisfies ChangedGroup
 })
 
+/**
+ * The messages that asked for something new, newest first, each with those that only made the agent go on with it. These
+ * count when nothing was kept for the first in this folder, as when the agent went to a worktree of its own after it.
+ */
+export type Asked = ReadonlyArray<ReadonlyArray<ItemId>>
 /** What changed since a chat's newest message, or since one before it when that was only a question. */
 interface Turn {
   readonly thread: ThreadId
-  /** Those that asked for something new, newest first. */
-  readonly messages: ReadonlyArray<ItemId>
+  readonly messages: Asked
 }
 const readSince = Effect.fnUntraced(function* (kept: Checkpoint, conflicted: ReadonlyArray<string>) {
   const { commit, root } = kept
@@ -232,14 +236,13 @@ const readSince = Effect.fnUntraced(function* (kept: Checkpoint, conflicted: Rea
 }, Effect.scoped)
 const readTurn = Effect.fnUntraced(function* (
   root: string,
-  { messages, thread }: Turn,
+  { messages: [newest = [], ...older], thread }: Turn,
   conflicted: ReadonlyArray<string>,
 ) {
-  const [newest] = messages
-  const kept = newest && (yield* findCheckpoint(root, thread, newest))
+  const kept = yield* findFirst(root, thread, newest)
   if (!kept) return null
   const turn = yield* readSince(kept, conflicted)
-  const earlier = turn.files.length === 0 ? yield* findEarlier(root, thread, messages) : null
+  const earlier = turn.files.length === 0 ? yield* findEarlier(root, thread, kept, older.flat()) : null
   return earlier ? yield* readSince(earlier, conflicted) : turn
 })
 
