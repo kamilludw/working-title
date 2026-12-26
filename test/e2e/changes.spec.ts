@@ -369,6 +369,36 @@ test('the list, a diff and the message stay while git fails, and go on by themse
   await expect(file(page, 'c.txt')).toBeVisible()
 })
 
+test('commit all takes no text that an open diff failed to show', async ({ hearthside }) => {
+  const broken = await withBreakableGit(hearthside, '*cat-file\\ blob*')
+  const { page } = hearthside
+  hearthside.write('README.md', 'one\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'README.md').click()
+  const diff = panel.getByLabel('Diff of README.md')
+  await expect(diff).toContainText('one')
+  await expect(panel.getByTitle(/\(seen\)$/)).toBeVisible()
+  const message = panel.getByLabel('Commit message')
+  await message.fill('Two')
+
+  writeFileSync(broken, '')
+  hearthside.write('README.md', 'two\n')
+  await expect(panel.getByText('broken')).toBeVisible()
+  // The other questions about the file are answered.
+  await expect(panel.getByTitle(/\(seen\)$/)).toHaveCount(0)
+  await expect(diff).toContainText('one')
+  await message.press('Meta+Enter')
+  await expect(panel.getByRole('region', { name: 'Git' })).toContainText('The files changed meanwhile. Look again.')
+  expect(hearthside.git('log', '-1', '--format=%s')).toBe('First')
+
+  rmSync(broken)
+  await expect(diff).toContainText('two', { timeout: 20_000 })
+  await message.press('Meta+Enter')
+  await expect(message).toHaveValue('')
+  expect(hearthside.git('show', 'HEAD:README.md')).toBe('two')
+})
+
 test('amend only the message while there are other changes', async ({ hearthside }) => {
   const { page } = hearthside
   prepare(hearthside)

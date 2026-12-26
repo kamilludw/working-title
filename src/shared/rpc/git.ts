@@ -100,6 +100,7 @@ export type Changes = typeof Changes.Type
 /** `size` is in bytes. */
 export const Picture = Schema.Struct({ url: Schema.String, size: Schema.Number })
 export type Picture = typeof Picture.Type
+/** What has something to see has its `version`, as `WatchVersions` tells it. */
 export const Diff = Schema.Union([
   /** A side is null when the file wasn't there. */
   Schema.TaggedStruct('Text', {
@@ -107,8 +108,13 @@ export const Diff = Schema.Union([
     after: Schema.NullOr(Schema.String),
     /** Git's names for the two. */
     ids: Schema.Struct({ before: Schema.NullOr(Schema.String), after: Schema.NullOr(Schema.String) }),
+    version: Schema.String,
   }),
-  Schema.TaggedStruct('Image', { before: Schema.NullOr(Picture), after: Schema.NullOr(Picture) }),
+  Schema.TaggedStruct('Image', {
+    before: Schema.NullOr(Picture),
+    after: Schema.NullOr(Picture),
+    version: Schema.String,
+  }),
   Schema.TaggedStruct('Binary', {}),
   Schema.TaggedStruct('TooLarge', {}),
   /** What git says about the commits in between. */

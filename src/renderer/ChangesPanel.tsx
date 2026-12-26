@@ -697,12 +697,18 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   const opened = useAtomValue(openFilesAtom(place))
   const [versions, refreshVersions] = useVersions(place, taken ?? NO_FILES)
   useFresh(place, refreshVersions)
+  const registry = useContext(RegistryContext)
+  const folder = useAtomValue(folderAtom(place))
   /** So that nothing goes in that came after this was drawn. */
   const shown = ({ comparison, files, unlisted }: Group): Shown => ({
     paths: unlisted > 0 ? null : files.flatMap(({ from, path }) => (from === null ? [path] : [from, path])),
-    open: files.flatMap(({ from, path }) => {
+    open: files.flatMap(({ from, path, submodule }) => {
       const key = openKey(comparison, path)
-      const version = opened.has(key) ? versions[key] : undefined
+      if (!opened.has(key)) return []
+      const of = diffKey(place, folder, { comparison, from, path, submodule })
+      const diff = Option.getOrNull(AsyncResult.value(registry.get(diffAtom(of))))
+      // The diff may be older than what is known of the file by now, above all when reading it failed.
+      const version = diff && 'version' in diff ? diff.version : versions[key]
       return version === undefined ? [] : [{ path, from, version }]
     }),
   })

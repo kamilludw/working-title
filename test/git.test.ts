@@ -486,13 +486,22 @@ describe('diffs', () => {
       assert.deepStrictEqual(yield* diff(UNSTAGED, 'a.txt'), { _tag: 'TooLarge' })
     }))
 
-  test('of a picture have it as it was and is, byte for byte', ({ diff, git, root, write }) =>
+  test('of a picture have it as it was and is, byte for byte', ({ git, root, write }) =>
     Effect.gen(function* () {
       const bytes = (first: number) => Buffer.from([first, 0, ...Array.from({ length: 256 }, (_, byte) => 255 - byte)])
       const save = (path: string, content: Buffer) => writeFileSync(join(root, path), content)
       const picture = (type: string, content: Buffer) => ({
         url: `data:image/${type};base64,${content.toString('base64')}`,
         size: content.length,
+      })
+      /** With the version that the list knows it by. */
+      const diff = Effect.fnUntraced(function* (comparison: Comparison, path: string, from: string | null = null) {
+        const of = { comparison, path, from, submodule: false }
+        const found = yield* makeDiffReader(root, of)
+        if (found?._tag !== 'Image') return found
+        const { version, ...picture } = found
+        assert.deepStrictEqual(yield* makeVersionsReader(root, [of]), [version])
+        return picture
       })
       save('new.png', bytes(1))
       const added = { _tag: 'Image', before: null, after: picture('png', bytes(1)) } as const

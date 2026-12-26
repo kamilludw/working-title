@@ -119,17 +119,23 @@ const sha1 = (...parts: ReadonlyArray<string | Buffer>) =>
 /** As git names it, so that a file is still the same once it is staged. */
 const blobId = (content: Buffer) => sha1(`blob ${content.length}\0`, content)
 
+/** Stands for two sides, by git's names for them. */
+const versionOf = (before: Side | null, after: string | null) =>
+  sha1(`${before?.version ?? ''} ${after ?? ''}`).slice(0, 16)
+
 const toDiff = Effect.fnUntraced(function* ({ after, before }: Read, { from, path }: DiffOf) {
   if (Math.max(before?.size ?? 0, after?.size ?? 0) > MAX_FILE_SIZE) return { _tag: 'TooLarge' } satisfies Diff
   const [old, now] = yield* Effect.forEach([before, after], (side) => side?.read ?? Effect.succeed(null), {
     concurrency: 2,
   })
   const [was, is] = [pictureOf(from ?? path, old), pictureOf(path, now)]
-  // Every side that is there has to be one.
-  if ((was || is) && !old === !was && !now === !is) return { _tag: 'Image', before: was, after: is } satisfies Diff
-  if ((old && isBinary(old)) || (now && isBinary(now))) return { _tag: 'Binary' } satisfies Diff
   const ids = { before: old ? blobId(old) : null, after: now ? blobId(now) : null }
-  return { _tag: 'Text', before: old?.toString() ?? null, after: now?.toString() ?? null, ids } satisfies Diff
+  const version = versionOf(before, ids.after)
+  // Every side that is there has to be one.
+  if ((was || is) && !old === !was && !now === !is)
+    return { _tag: 'Image', before: was, after: is, version } satisfies Diff
+  if ((old && isBinary(old)) || (now && isBinary(now))) return { _tag: 'Binary' } satisfies Diff
+  return { _tag: 'Text', before: old?.toString() ?? null, after: now?.toString() ?? null, ids, version } satisfies Diff
 })
 
 export const readDiff = (root: string, of: DiffOf) => Effect.flatMap(readBoth(root, of), (sides) => toDiff(sides, of))
@@ -178,9 +184,7 @@ export const makeVersionsReader = (root: string, diffs: ReadonlyArray<DiffOf>) =
     return yield* Effect.forEach(diffs, (diff, index) =>
       (all[index] ?? Effect.succeed({ before: null, after: null })).pipe(
         Effect.flatMap(({ after, before }) =>
-          Effect.map(after === null ? Effect.succeed('') : idOf(diff, after), (now) =>
-            sha1(`${before?.version ?? ''} ${now}`).slice(0, 16),
-          ),
+          Effect.map(after === null ? Effect.succeed(null) : idOf(diff, after), (now) => versionOf(before, now)),
         ),
         Effect.catchTag('Rejected', () => Effect.succeed(null)),
       ),
