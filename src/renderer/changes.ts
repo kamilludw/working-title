@@ -5,7 +5,7 @@ import type { Place, ThreadId } from '../shared/domain.ts'
 import { isBranchAction } from '../shared/rpc/branches.ts'
 import type { DiffOf, GitEvent, Repository, SlowGitAction } from '../shared/rpc/git.ts'
 import { MAX_SAID, type SlowAction } from '../shared/rpc/slowGit.ts'
-import { again } from './again.ts'
+import { again, askNow } from './again.ts'
 import { Backend } from './backend.ts'
 import { blockedAtom, leftText, noteBranchEvent, undoAtom } from './branches.ts'
 import { countComments, type Spot } from './changedFiles.ts'
@@ -151,6 +151,7 @@ export const slowActionAtom = Atom.family((place: Place) =>
           (said, text) => (said + text).slice(-MAX_SAID),
         ),
         Stream.map((said) => ({ action: action._tag, said })),
+        Stream.ensuring(Effect.sync(askNow)),
       )
     })
     .pipe(Atom.keepAlive),

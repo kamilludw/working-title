@@ -1,7 +1,7 @@
 import { Stream } from 'effect'
 import { AsyncResult, Atom, AtomRegistry } from 'effect/reactivity'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { again } from '../src/renderer/again.ts'
+import { again, askNow } from '../src/renderer/again.ts'
 
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
@@ -36,6 +36,19 @@ test('what failed is asked for again after a rest, and what was known stays mean
   await vi.advanceTimersByTimeAsync(10_000)
   expect(count()).toBe(3)
   expect(read()).toMatchObject({ _tag: 'Success', value: 'two' })
+})
+
+test('what the user does ends the rest, but only of what failed and is shown', async () => {
+  const { atom, count, read, stop } = started([failing, Stream.concat(Stream.succeed('one'), Stream.never)])
+  await vi.advanceTimersByTimeAsync(1_000)
+  askNow()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(read()).toMatchObject({ _tag: 'Success', value: 'one' })
+  askNow()
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(count()).toBe(2)
+  stop()
+  expect(atom).toBeDefined()
 })
 
 test('nothing is asked for once nobody shows it, nor twice after a refresh', async () => {

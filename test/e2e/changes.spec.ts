@@ -369,6 +369,30 @@ test('the list, a diff and the message stay while git fails, and go on by themse
   await expect(file(page, 'c.txt')).toBeVisible()
 })
 
+test('after git failed, what you do yourself shows at once', async ({ hearthside }) => {
+  const broken = await withBreakableGit(hearthside, '*')
+  const { page } = hearthside
+  hearthside.write('a.txt', 'one\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await expect(file(page, 'a.txt')).toBeVisible()
+  const act = async (name: string) => {
+    writeFileSync(broken, '')
+    hearthside.write(`${name}.log`, '')
+    await expect(panel.getByRole('button', { name: 'Try again' })).toBeVisible()
+    rmSync(broken)
+    await panel.getByRole('button', { name, exact: true }).click()
+  }
+  // Well before it would be read again by itself.
+  const soon = { timeout: 5_000 }
+  await file(page, 'a.txt').hover()
+  await act('Stage a.txt')
+  await expect(panel.getByRole('region', { name: 'Staged', exact: true })).toContainText('a.txt', soon)
+  await panel.getByLabel('Commit message').fill('One')
+  await act('Commit 1')
+  await expect(panel.getByRole('region', { name: 'Staged', exact: true })).toHaveCount(0, soon)
+})
+
 test('commit all takes no text that an open diff failed to show', async ({ hearthside }) => {
   const broken = await withBreakableGit(hearthside, '*cat-file\\ blob*')
   const { page } = hearthside

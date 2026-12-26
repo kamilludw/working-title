@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { Cause, Exit } from 'effect'
 import { Atom, type AtomRegistry } from 'effect/reactivity'
 import { useCallback, useContext } from 'react'
+import { askNow } from './again.ts'
 import { type Call, send } from './backend.ts'
 
 /** What went wrong last, shown above everything until dismissed. */
@@ -51,6 +52,7 @@ export const useCall = () => {
         ),
       )
       report(actions, exit)
+      askNow()
       return Exit.isSuccess(exit)
     },
     [registry],
