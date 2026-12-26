@@ -143,7 +143,9 @@ const GRAVE_TASK_PART = /^(shell|tinker|flush|wipe|fresh|downgrade|rollback|reve
 /** Options with which any task of such a one is grave. dbt also has a letter for the first. */
 const GRAVE_OPTION = /^--?(full-refresh|auto-approve)(=|$)/
 /** What a migration goes to when it may go back: before the first one, or to one by its number. Nothing tells which way. */
-const GOES_BACK = /^(-t|--?[\w-]+=)?(zero|first|prev|(0|\d{4})\w*)$/
+const GOES_BACK = /^(-t|--?[\w-]+=)?(zero|first|prev|current-\d+|(0|\d{4})\w*)$/
+/** The task that takes such a one. Symfony, and so Doctrine and Phinx, takes the start of its name too. */
+const MIGRATE = /(migrate|(^|:)m[igrat]*)$/
 /** What can be nothing but a task, also after an option, where most words are its value. */
 const SURE_TASK = /^(run|build|seed|snapshot|migrate|load|import|sync|start|up)(?![a-z])/i
 /** An option that may take the next word as its value. */
@@ -479,7 +481,7 @@ const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>)
   const [first = ''] = args
   // As with `cargo test`, the rest are names of tests.
   if (program === 'nextest' && first === 'run') return ruleFrom([...start, first])
-  if (/migrate$/.test(first) && args.some((arg) => GOES_BACK.test(arg))) return null
+  if (MIGRATE.test(first) && args.some((arg) => GOES_BACK.test(arg))) return null
   const tasks = args.filter((arg, index) => isTask(arg) && !isSelected(program, args, index))
   // After a task, `fresh_orders` is the name of a test or a model.
   if (tasks.some((task) => isGraveTask(task, isTask(first) && task !== first ? /[^a-zA-Z_]+/ : undefined))) return null

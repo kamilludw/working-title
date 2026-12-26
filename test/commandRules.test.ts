@@ -1322,8 +1322,15 @@ describe('missingRules', () => {
       ['go tool goose', 'down'],
       ['go tool goose', 'postgres down-to 0'],
       ['bin/rails', 'db:migrate:redo'],
+      // Symfony takes the start of each part of a name.
+      ['bin/console d:m:m', 'first'],
+      ['bin/console doctrine:mig:mig', 'prev'],
+      ['vendor/bin/phinx mi', '-t 0'],
+      ['php bin/console doctrine:migrations:migrate', 'current-1'],
     ] as const)
       expect(missingRules(`${rule} ${args}`, [rule, `${rule} ${args}`], '/repo'), `${rule} ${args}`).toBeNull()
+    for (const args of ['', 'latest', 'next', 'current+1'])
+      expect(missing(`bin/console d:m:m ${args}`, 'bin/console d:m:m'), args).toEqual([])
     expect(missing('pnpm knex migrate:latest', 'pnpm knex')).toEqual([])
     expect(missing('go tool goose up', 'go tool goose')).toEqual(['go tool goose up'])
     expect(missing('go tool cover -func=c.out')).toEqual(['go tool cover'])
