@@ -2,6 +2,7 @@ import { useAtom, useAtomValue } from '@effect/atom-react'
 import { Cause, Option } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useEffect, useState } from 'react'
+import { PUSH_IT } from '../shared/asks.ts'
 import { isActive, type Place } from '../shared/domain.ts'
 import type { PullRequestAnswer } from '../shared/pullRequest.ts'
 import { goodFor } from '../shared/pullRequestPace.ts'
@@ -9,6 +10,7 @@ import type { BranchAction } from '../shared/rpc/branches.ts'
 import { NewBranch } from './BranchMenu.tsx'
 import { workspaceAtom } from './backend.ts'
 import { useBranches, useUndisturbed } from './branches.ts'
+import { useLookedAfter } from './Care.tsx'
 import { messageOf } from './call.ts'
 import { useChangesAtom } from './changes.ts'
 import { folderAtom } from './files/state.ts'
@@ -116,6 +118,7 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
   )
   const hand = useHandToChat()
   const { threadId } = place
+  const lookedAfter = useLookedAfter(threadId)
   const known: PullRequestAnswer | null = Option.getOrNull(AsyncResult.value(result))
   const head = useAtomValue(headAtom(useAtomValue(folderAtom(place))))
   const changes = useAtomValue(useChangesAtom(place, 'uncommitted'))
@@ -174,7 +177,12 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
           pullRequest={shown}
           refreshing={result.waiting}
           // The files in the chat's folder belong to another branch.
-          askAgent={shown.isHere && threadId !== null ? (...what) => hand(threadId, ...what) : null}
+          askAgent={
+            shown.isHere && threadId !== null
+              ? // The one that looks after it would send it again, if this didn't say to push.
+                (text, mayGo) => hand(threadId, text, mayGo, lookedAfter === shown.number ? PUSH_IT : '')
+              : null
+          }
           isOwn={isLast || (chosen === null && shown.isHere)}
           onRefresh={refresh}
         />

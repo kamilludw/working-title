@@ -5,6 +5,7 @@ import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
 import { Clock, Effect, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
+import { PUSH_IT } from '../src/shared/asks.ts'
 import { setup } from './careSetup.ts'
 import { checkRun, checksOf, type FakeGh, PASSED, rawPullRequest } from './fakeGh.ts'
 import { asBefore } from './oldDatabase.ts'
@@ -61,6 +62,40 @@ describe('a chat that looks after its pull request', () => {
         assert.isNull((yield* next.state).threads[id]?.pullRequest)
         assert.deepStrictEqual(gitHub.changes(), [])
         yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'hears nothing more of a check that the user sent it, but of the next one',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        const url = 'https://ci.example.com/1'
+        const failing = (...names: ReadonlyArray<string>) =>
+          rawPullRequest({ commits: checksOf(names.map((name) => checkRun(name, 'FAILURE', { detailsUrl: url }))) })
+        gitHub.set({ pullRequests: [failing('unit')], failedLog: 'expected 2' })
+        const { care, idle, itemsOf, lastly, newThread, quit, story, threads, until } = yield* launch
+        const id = yield* newThread
+        yield* threads.sendTurn(id, `Fix the failing check “CI / unit” of pull request #12.\n\n${url}\n\n${PUSH_IT}`)
+        yield* idle(id)
+        const before = looksOf(gitHub)
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* until(
+          Effect.sync(() => looksOf(gitHub)),
+          (looks) => looks > before,
+        )
+        yield* Effect.promise(() => setTimeout(500))
+        assert.deepStrictEqual(yield* story(id), ['user'])
+        gitHub.set({ pullRequests: [failing('unit', 'lint')] })
+        // Rather than waiting for the next look.
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* lastly(id, 'pullRequest')
+        const last = (yield* itemsOf(id)).findLast(({ content }) => content._tag === 'UserMessage')
+        assert(last?.content._tag === 'UserMessage')
+        assert.include(last.content.text, 'CI / lint')
+        assert.notInclude(last.content.text, 'CI / unit')
+        yield* quit
       }),
     120_000,
   )

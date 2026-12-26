@@ -94,6 +94,11 @@ export const toMessage = (comments: ReadonlyArray<ReviewComment>, prefix: string
       }),
   ].join('\n')
 
-/** Puts something for the agent after what is already in the message box, with room below for what the user has to say. */
-export const addToDraft = (draft: string, text: string) =>
-  `${draft.trim() === '' ? '' : `${draft.trimEnd()}\n\n`}${text.trimEnd()}\n\n`
+/**
+ * Puts something for the agent after what is already in the message box, with room below for what the user has to say.
+ * `end` goes below all of it, once.
+ */
+export const addToDraft = (draft: string, text: string, end = '') => {
+  const before = draft.replace(end, '').trimEnd()
+  return `${[before, text.trimEnd(), end].filter((part) => part.trim() !== '').join('\n\n')}\n\n`
+}

@@ -1,7 +1,7 @@
 import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import type { Item, Place, ProjectId, Thread } from '../shared/domain.ts'
+import type { Item, Place, ProjectId, Thread, ThreadId } from '../shared/domain.ts'
 import type { Care } from '../shared/rpc/care.ts'
 import { waitingNews } from '../shared/transcript.ts'
 import { Backend } from './backend.ts'
@@ -68,12 +68,17 @@ export const CareSwitches = ({ thread }: { readonly thread: Thread }) => {
   )
 }
 
+/** The number of the pull request that a thread looks after. */
+export const useLookedAfter = (threadId: ThreadId | null) => {
+  const { threads } = useAtomValue(careAtom)
+  return threadId === null ? null : (threads[threadId]?.pullRequest ?? null)
+}
+
 /** Lets the agent of a thread look after the pull request of its branch. */
 export const LookAfter = ({ number, thread }: { readonly number: number; readonly thread: Thread }) => {
   const { id: threadId } = thread
-  const { threads } = useAtomValue(careAtom)
   const call = useCall()
-  const isOn = threads[threadId]?.pullRequest === number
+  const isOn = useLookedAfter(threadId) === number
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-muted">
       <Switch

@@ -116,6 +116,10 @@ describe('review comments', () => {
     expect(addToDraft('Do this\n', 'x\n')).toBe('Do this\n\nx\n\n')
     expect(addToDraft(addToDraft('', 'x'), 'y')).toBe('x\n\ny\n\n')
   })
+  it('keeps what ends it at the end, once', () => {
+    expect(addToDraft('', 'x', 'Push.')).toBe('x\n\nPush.\n\n')
+    expect(addToDraft(addToDraft('', 'x', 'Push.'), 'y', 'Push.')).toBe('x\n\ny\n\nPush.\n\n')
+  })
 })
 
 describe('what a reviewer is told that the user asked for', () => {

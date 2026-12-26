@@ -1,6 +1,7 @@
-import { askToAddress, askToFix, oneLine, PUSH_IT, quoted } from '../../shared/asks.ts'
+import { askToAddress, askToFix, discussionOf, oneLine, PUSH_IT, placesOf, quoted } from '../../shared/asks.ts'
 import type { Item } from '../../shared/domain.ts'
 import type { Check, PullRequest, ReviewThread } from '../../shared/pullRequest.ts'
+import { isCleared } from '../../shared/transcript.ts'
 
 /** How many messages an agent gets about a pull request before the user says something. */
 export const MESSAGES = 5
@@ -41,6 +42,47 @@ const keyOf = ({ headSha }: PullRequest, what: string) => `${headSha} ${what}`
  */
 const checkKey = (pullRequest: PullRequest, { completedAt, name }: Check) =>
   keyOf(pullRequest, `check ${name} ${completedAt}`)
+
+/**
+ * The keys of what the user has sent the agent with Fix or Address, and the request to push it. It goes by the text, and
+ * whatever isn't certain doesn't count: twice is better than never.
+ */
+export const toldByUser = (pullRequest: PullRequest, items: ReadonlyArray<Item>): ReadonlyArray<string> => {
+  const messages = items
+    .slice(items.findLastIndex(isCleared) + 1)
+    .flatMap(({ at = 0, content, status }) =>
+      status === 'completed' &&
+      content._tag === 'UserMessage' &&
+      content.by === undefined &&
+      placesOf(content.text, PUSH_IT).length > 0
+        ? [{ at, text: content.text }]
+        : [],
+    )
+  const checks = pullRequest.checks.filter(({ isFixable }) => isFixable)
+  const untold = checks.filter((check) => {
+    const { completedAt } = check
+    const ask = askToFix(pullRequest, check, null)
+    return completedAt === null || !messages.some(({ at, text }) => at >= completedAt && placesOf(text, ask).length > 0)
+  })
+  const untoldKeys = new Set(untold.map((check) => checkKey(pullRequest, check)))
+  const sayTheSame = (a: ReviewThread, b: ReviewThread) => a.path === b.path && discussionOf(a) === discussionOf(b)
+  const all = [...pullRequest.threads, ...pullRequest.resolved]
+  const threads = pullRequest.threads.filter((thread) => {
+    if (all.filter((other) => sayTheSame(thread, other)).length > 1) return false
+    const discussion = discussionOf(thread)
+    const path = `\`${oneLine(thread.path)}`
+    return messages.some(({ text }) =>
+      placesOf(text, discussion).some((at) => {
+        const where = text.slice(text.lastIndexOf('\n', at - 2) + 1, at)
+        return where.startsWith(`${path}\``) || where.startsWith(`${path}:`)
+      }),
+    )
+  })
+  return [
+    ...checks.map((check) => checkKey(pullRequest, check)).filter((key) => !untoldKeys.has(key)),
+    ...threads.flatMap(({ comments }) => comments.map(({ id }) => id)),
+  ]
+}
 
 const isIdle = ({ checks }: PullRequest, now: number) =>
   !checks.some(({ state }) => state === 'running') ||

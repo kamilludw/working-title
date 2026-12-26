@@ -13,7 +13,7 @@ import { Threads } from '../Threads.ts'
 import { makeAwaiting } from './awaiting.ts'
 import type { CareStore, LookedAfter } from './CareStore.ts'
 import type { Checks } from './checks.ts'
-import { MESSAGES, messageAbout, type News, nextStep, sentTo } from './looking.ts'
+import { MESSAGES, messageAbout, type News, nextStep, sentTo, toldByUser } from './looking.ts'
 
 /** Further checks that fail are only named: one message has to stay readable. */
 const MAX_LOGS = 3
@@ -69,9 +69,10 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
   })
 
   /** Does what there is to do. Whether to go on looking. */
-  const act = Effect.fnUntraced(function* (id: ThreadId, cwd: string, pullRequest: PullRequest, care: LookedAfter) {
-    const since = care.since ?? 0
+  const act = Effect.fnUntraced(function* (id: ThreadId, cwd: string, pullRequest: PullRequest, before: LookedAfter) {
+    const since = before.since ?? 0
     const items = yield* checks.itemsOf(id)
+    const care = { ...before, seen: [...new Set([...before.seen, ...toldByUser(pullRequest, items)])] }
     const sent = sentTo(items, since)
     const step = nextStep(pullRequest, { seen: care.seen, since, sent, now: yield* Clock.currentTimeMillis })
     const remember = (...keys: ReadonlyArray<string>) =>

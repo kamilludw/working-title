@@ -365,6 +365,27 @@ test('Enter after Fix or Address sends it, once', async ({ gitHub, hearthside })
   await expect(commit).toHaveValue('Baskets')
 })
 
+test('what you hand over is to be pushed while the chat looks after it, said once', async ({ gitHub, hearthside }) => {
+  gitHub.set({ ...BUSY, pullRequests: BUSY.pullRequests?.map((raw) => ({ ...raw, commits: checksOf([]) })) ?? [] })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  const address = (where: string) => panel.getByRole('button', { name: `Address ${where}` }).click()
+  await address('src/basket.ts:3')
+  await expect(message(hearthside)).toHaveValue(/last item\.\n```\n\n$/)
+  await message(hearthside).fill('')
+
+  const lookAfter = panel.getByRole('switch', { name: 'Look after it' })
+  await lookAfter.click()
+  await expect(lookAfter).toBeChecked()
+  await address('src/basket.ts:3')
+  await expect(message(hearthside)).toHaveValue(/```\n\nWhen it is done and checked, commit it and push this branch/)
+  await address('src/checkout/payment.ts:40-41')
+  await expect(message(hearthside)).toHaveValue(
+    /basket\.ts:3`[\s\S]*payment\.ts:40-41`[\s\S]*When it is done and checked/,
+  )
+  expect((await message(hearthside).inputValue()).split('push this branch')).toHaveLength(2)
+})
+
 test('ask a reviewer to look again', async ({ gitHub, hearthside }) => {
   gitHub.set(BUSY)
   await hearthside.panel('Pull request')

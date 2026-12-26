@@ -6,9 +6,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { afterFailure, isForPullRequest, wasFixing } from '../src/backend/care/fixing.ts'
-import { MESSAGES, messageAbout, nextStep, sentTo } from '../src/backend/care/looking.ts'
+import { MESSAGES, messageAbout, nextStep, sentTo, toldByUser } from '../src/backend/care/looking.ts'
 import { type RawPullRequest, toPullRequest } from '../src/backend/github/queries.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
+import { askToAddress, askToFix, PUSH_IT } from '../src/shared/asks.ts'
 import {
   type Errand,
   type Item,
@@ -20,7 +21,7 @@ import {
 } from '../src/shared/domain.ts'
 import { GO_ON } from '../src/shared/limits.ts'
 import type { Check, PullRequest } from '../src/shared/pullRequest.ts'
-import { WAITING, WAITING_FOR_CHAT } from '../src/shared/transcript.ts'
+import { clearedBy, WAITING, WAITING_FOR_CHAT } from '../src/shared/transcript.ts'
 import { setup, waitFor } from './careSetup.ts'
 import { checkRun, checksOf, PASSED, pageOf, rawPullRequest, reviewThread } from './fakeGh.ts'
 
@@ -159,6 +160,79 @@ describe('looking after a pull request', () => {
     assert.deepStrictEqual(stepFor(pullRequest, step.keys), { _tag: 'Wait' })
     // The same check on a newer commit is news.
     assert.strictEqual(stepFor({ ...pullRequest, headSha: 'b' }, step.keys)._tag, 'Ask')
+  })
+
+  describe('when the user has sent the agent some of it', () => {
+    const broken = (minute = 1, detailsUrl = 'https://ci.example.com/1') =>
+      pullRequestOf({
+        commits: checksOf([checkRun('unit', 'FAILURE', { completedAt: `2026-12-23T15:0${minute}:00Z`, detailsUrl })]),
+      })
+    const failing = (pullRequest: PullRequest, log: string | null = null) =>
+      pullRequest.checks.map((check) => askToFix(pullRequest, check, log)).join('\n\n')
+    const sent = (text: string, status: ItemStatus = 'completed', by?: Errand) =>
+      item({ _tag: 'UserMessage', text, ...(by && { by }) }, status, now)
+    /** What is left for the app to send after these messages. */
+    const left = (pullRequest: PullRequest, ...items: ReadonlyArray<Item>) =>
+      stepFor(pullRequest, toldByUser(pullRequest, items))._tag
+
+    it('says nothing more of a check that it was asked to fix and push', () => {
+      const pullRequest = broken()
+      for (const log of [null, 'it broke'])
+        assert.strictEqual(
+          left(pullRequest, sent(`Hi\n\n${failing(pullRequest, log)}\n\n${PUSH_IT}\n\nThanks`)),
+          'Wait',
+        )
+    })
+    it('sends what was not asked for, may not have arrived, or was not to be pushed', () => {
+      const pullRequest = broken()
+      const text = `${failing(pullRequest)}\n\n${PUSH_IT}`
+      for (const items of [
+        [sent(failing(pullRequest))],
+        [sent(`Don’t ${text}`)],
+        [sent(text, 'failed')],
+        [sent(text, 'completed', 'followUp')],
+        [sent(text), item({ _tag: 'Notice', text: clearedBy('claude') })],
+        [sent(`${failing(broken(1, 'https://ci.example.com/12'))}\n\n${PUSH_IT}`)],
+      ])
+        assert.strictEqual(left(pullRequest, ...items), 'Ask')
+      // It failed again since.
+      assert.strictEqual(left(broken(3), sent(text)), 'Ask')
+      // One without an end may have run again.
+      const outside = { __typename: 'StatusContext', context: 'ci', state: 'FAILURE', targetUrl: null, createdAt: TIME }
+      const status = pullRequestOf({ commits: checksOf([outside]) })
+      assert.strictEqual(left(status, sent(`${failing(status)}\n\n${PUSH_IT}`)), 'Ask')
+    })
+    it('is not misled by what others wrote', () => {
+      const pullRequest = broken()
+      const quoting = (body: string) => {
+        const other = pullRequestOf(threadWith(['stranger', 'c1']))
+        return askToAddress(
+          other,
+          other.threads.map((thread) => ({ ...thread, comments: thread.comments.map((it) => ({ ...it, body })) })),
+        )
+      }
+      assert.strictEqual(left(pullRequest, sent(`${quoting(failing(pullRequest))}\n\n${PUSH_IT}`)), 'Ask')
+      assert.strictEqual(left(pullRequest, sent(`${failing(pullRequest)}\n\n${quoting(PUSH_IT)}`)), 'Ask')
+    })
+    it('says nothing more of a review comment either, also once its code has changed', () => {
+      const pullRequest = pullRequestOf(threadWith(['team', 'c1'], ['bot', 'c2']))
+      const message = sent(`${askToAddress(pullRequest, pullRequest.threads)}\n\n${PUSH_IT}`)
+      assert.strictEqual(left(pullRequest, message), 'Wait')
+      const change = (changes: Partial<PullRequest['threads'][number]>) => ({
+        ...pullRequest,
+        threads: pullRequest.threads.map((thread) => ({ ...thread, ...changes })),
+      })
+      assert.strictEqual(left(change({ outdated: true }), message), 'Wait')
+      assert.strictEqual(left(change({ line: 9 }), message), 'Wait')
+      assert.strictEqual(left(change({ path: 'src/basket.tsx' }), message), 'Ask')
+      assert.strictEqual(left(pullRequestOf(threadWith(['team', 'c1'], ['bot', 'c2'], ['team', 'c3'])), message), 'Ask')
+      // Two that say the same: nobody can tell which one it was.
+      const [thread] = pullRequest.threads
+      assert(thread)
+      const twin = { ...thread, id: 'twin', comments: thread.comments.map((it) => ({ ...it, id: `twin ${it.id}` })) }
+      assert.strictEqual(left({ ...pullRequest, threads: [thread, twin] }, message), 'Ask')
+      assert.strictEqual(left({ ...pullRequest, threads: [twin], resolved: [thread] }, message), 'Ask')
+    })
   })
 
   it('asks again when a check that was run again fails on the same commit', () => {

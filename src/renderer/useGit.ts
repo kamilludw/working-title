@@ -59,12 +59,12 @@ export const useSlowAction = (place: Place) => {
 
 /**
  * Puts something from a panel in the message box of a chat, and goes there. What took a while says with `mayGo` whether
- * the user still waits for it.
+ * the user still waits for it. `end` goes below all that is in the box.
  */
 export const useHandToChat = () => {
   const registry = useContext(RegistryContext)
-  return (threadId: ThreadId, text: string, mayGo: () => boolean = () => true) => {
-    registry.update(draftAtom(threadId), (draft) => addToDraft(draft, text))
+  return (threadId: ThreadId, text: string, mayGo: () => boolean = () => true, end = '') => {
+    registry.update(draftAtom(threadId), (draft) => addToDraft(draft, text, end))
     if (!mayGo()) return
     registry.set(revealAtom, undefined)
     requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
