@@ -477,8 +477,10 @@ describe('language servers', () => {
   const isReady = ({ servers }: DocumentState) =>
     servers !== null && servers.length > 0 && servers.every(({ state }) => state._tag === 'Ready')
   const isOff = ({ servers }: DocumentState) => servers === null
-  const live = (test: (handlers: Handlers) => Effect.Effect<void, unknown, import('effect').Scope.Scope>) =>
-    Effect.flatMap(languageHandlers, test).pipe(Effect.scoped, Effect.provide(services()), Effect.orDie)
+  const live = (
+    test: (handlers: Handlers) => Effect.Effect<void, unknown, import('effect').Scope.Scope>,
+    path?: string,
+  ) => Effect.flatMap(languageHandlers, test).pipe(Effect.scoped, Effect.provide(services(path)), Effect.orDie)
   const isAlive = (pid: number) => {
     try {
       return process.kill(pid, 0)
@@ -661,6 +663,58 @@ describe('language servers', () => {
         write('.git/commondir', '..')
         yield* Effect.promise(() => markAsFork(root))
         assert.deepStrictEqual(yield* format(handlers, 'a.ts'), [])
+      }),
+    )
+  })
+
+  it.live('format Python on save only where the project chose Ruff', () => {
+    installLanguageServer(join(home, 'mine'), { command: 'ruff' })
+    write('api/a.py', '')
+    const ruled = [edit(0, 3, 5, '')]
+    return live(
+      (handlers) =>
+        Effect.gen(function* () {
+          const file = yield* opened(handlers, 'api/a.py', 'one  \n')
+          yield* file.until(isReady)
+          const format = (onSave: boolean) =>
+            handlers.FormatDocument({ place, path: 'api/a.py', tabSize: 4, insertSpaces: true, onSave })
+          assert.deepStrictEqual(yield* format(true), [])
+          assert.deepStrictEqual(yield* format(false), ruled)
+          for (const [name, text, expected] of [
+            ['pyproject.toml', '[tool.black]\nline-length = 100\n', []],
+            ['pyproject.toml', '[tool.black]\n[tool.ruff.lint]\n', []],
+            ['pyproject.toml', '[tool.black]\n[tool.ruff.format]\n', ruled],
+            ['pyproject.toml', '[tool.ruff]\n', ruled],
+            ['pyproject.toml', '[project]\n', []],
+            ['ruff.toml', '', ruled],
+            ['.ruff.toml', '', ruled],
+          ] as const) {
+            write(name, text)
+            assert.deepStrictEqual(yield* format(true), expected, text)
+            rmSync(join(root, name))
+          }
+          write('pyproject.toml', '[tool.black]\n')
+          write('ruff.toml', 'line-length = 100\n')
+          assert.deepStrictEqual(yield* format(true), [])
+          write('api/ruff.toml', '')
+          assert.deepStrictEqual(yield* format(true), ruled)
+        }),
+      [join(home, 'mine/node_modules/.bin'), '/usr/bin', '/bin'].join(delimiter),
+    )
+  })
+
+  it.live('format Python on save with the Ruff that the project has installed', () => {
+    installLanguageServer(home, { command: 'ruff' })
+    mkdirSync(join(root, '.venv/bin'), { recursive: true })
+    symlinkSync(join(home, 'node_modules/.bin/ruff'), join(root, '.venv/bin/ruff'))
+    write('a.py', '')
+    return live((handlers) =>
+      Effect.gen(function* () {
+        yield* (yield* opened(handlers, 'a.py', 'one  \n')).until(isReady)
+        const format = handlers.FormatDocument({ place, path: 'a.py', tabSize: 4, insertSpaces: true, onSave: true })
+        assert.deepStrictEqual(yield* format, [edit(0, 3, 5, '')])
+        write('pyproject.toml', '[tool.black]\n')
+        assert.deepStrictEqual(yield* format, [])
       }),
     )
   })

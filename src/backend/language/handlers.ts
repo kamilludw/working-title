@@ -785,10 +785,13 @@ export const languageHandlers = Effect.gen(function* () {
       const { file, root } = document
       yield* look(root)
       const text = document.text ?? ''
+      const servers = onSave
+        ? yield* Effect.filter(document.servers, ({ server }) => Effect.promise(() => server.isChosen(file)))
+        : document.servers
       const askThose = (withOwnStyle: boolean) =>
         ask(
           // Only these are waited for.
-          { ...document, servers: document.servers.filter(({ server }) => server.ownStyle === withOwnStyle) },
+          { ...document, servers: servers.filter(({ server }) => server.ownStyle === withOwnStyle) },
           'textDocument/formatting',
           () => ({ textDocument: { uri: uriIn(root, file) }, options: { tabSize, insertSpaces } }),
           (able) => able.slice(-1),

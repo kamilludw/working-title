@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { access, stat } from 'node:fs/promises'
+import { access, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, dirname, extname, join } from 'node:path'
 import { Effect } from 'effect'
@@ -54,6 +54,8 @@ interface Candidate {
   readonly partial?: boolean
   /** It formats in a style that no project chose. */
   readonly ownStyle?: boolean
+  /** Whether a project wants its files as this program, `file`, formats them. Without it, always. */
+  readonly isChosen?: (root: string, path: string, file: string) => Promise<boolean>
   readonly env?: Readonly<Record<string, string>>
   readonly options?: unknown
   /** Its settings, by section. */
@@ -63,6 +65,23 @@ interface Candidate {
 // Otherwise they fetch types for JavaScript projects from npm.
 const NO_DOWNLOADS = { disableAutomaticTypeAcquisition: true }
 const JAVASCRIPT = ['typescript', 'typescriptreact', 'javascript', 'javascriptreact']
+
+/**
+ * Whether the nearest settings are Ruff's, or without any the project has a Ruff of its own. Many use it only to lint,
+ * and format with Black.
+ */
+const choseRuff = async (root: string, path: string, file: string) => {
+  const textIn = (folder: string, name: string) => readFile(join(folder, name), 'utf8').catch(() => null)
+  for (let at = dirname(join(root, path)); at.length >= root.length; at = dirname(at)) {
+    const own = (await textIn(at, '.ruff.toml')) ?? (await textIn(at, 'ruff.toml'))
+    const shared = (await textIn(at, 'pyproject.toml')) ?? ''
+    if (/^\[tool\.black\]/m.test(shared))
+      return own === null ? /^\[tool\.ruff\.format[\].]/m.test(shared) : /^\[format[\].]/m.test(own)
+    if (own !== null || /^\[tool\.ruff[\].]/m.test(shared)) return true
+    if (at === root) break
+  }
+  return file.startsWith(`${root}/`)
+}
 
 /**
  * The servers this app knows. A file gets the first candidate that is there from every row for its language. When
@@ -105,7 +124,10 @@ const KNOWN: ReadonlyArray<{
       { name: 'Pyright', command: 'pyright-langserver', args: ['--stdio'] },
     ],
   },
-  { languages: ['python'], candidates: [{ name: 'Ruff', command: 'ruff', args: ['server'] }] },
+  {
+    languages: ['python'],
+    candidates: [{ name: 'Ruff', command: 'ruff', args: ['server'], isChosen: choseRuff }],
+  },
   { languages: ['go'], candidates: [{ name: 'gopls', command: 'gopls', args: [] }] },
   {
     languages: ['rust'],

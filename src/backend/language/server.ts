@@ -38,6 +38,8 @@ export interface LanguageServer {
   readonly partial: boolean
   /** It formats in a style that no project chose. */
   readonly ownStyle: boolean
+  /** Whether the project wants this file as it formats it. */
+  readonly isChosen: (path: string) => Promise<boolean>
   readonly state: () => ServerState
   /** Once it has started, or failed to. */
   readonly settled: Promise<void>
@@ -156,7 +158,17 @@ const run = (file: string, args: ReadonlyArray<string>, options: SpawnOptionsWit
 
 /** Starts a server for a folder. `onNews` is called when its state or what it knows of an open file is different. */
 export const startServer = (
-  { args, file, name, options, ownStyle = false, partial = false, settings, env: extra }: FoundServer,
+  {
+    args,
+    file,
+    isChosen = async () => true,
+    name,
+    options,
+    ownStyle = false,
+    partial = false,
+    settings,
+    env: extra,
+  }: FoundServer,
   root: string,
   env: Env,
   onNews: () => void,
@@ -384,6 +396,7 @@ export const startServer = (
     name,
     partial,
     ownStyle,
+    isChosen: (path) => isChosen(root, path, file),
     state: () => state,
     settled,
     supports,
