@@ -18,7 +18,7 @@ import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { findMemory, memoryDirOf, repoRoot } from '../SharedContext.ts'
 import { notThere } from '../worktrees/head.ts'
-import { attempt, missing, replaceFile, saving } from './sharedDocs.ts'
+import { attempt, DELETED, missing, replaceFile, saving } from './sharedDocs.ts'
 
 const INDEX = 'MEMORY.md'
 
@@ -32,11 +32,12 @@ const notesIn = async (dir: string) =>
     .map(({ name }) => name)
 
 const missingNotes = async (from: string, to: string) => {
-  const ours = new Set(await notesIn(to))
-  return (await notesIn(from)).filter((name) => !ours.has(name))
+  const deleted = (await readFile(join(to, DELETED), 'utf8').catch(missing)) ?? ''
+  const known = new Set([...(await notesIn(to)), ...deleted.split('\n')])
+  return (await notesIn(from)).filter((name) => !known.has(name))
 }
 
-/** Claude's notes that the shared memory has no file for. */
+/** Claude's notes that the shared memory has no file for, except those deleted there. */
 export const missingClaudeNotes = (from: string, to: string) =>
   attempt("read Claude's memory", () => missingNotes(from, to))
 
@@ -51,7 +52,7 @@ const addLines = async (dir: string, index: string, names: ReadonlyArray<string>
   await replaceFile(join(dir, INDEX), `${[...(before === '' ? [] : [before]), ...lines].join('\n')}\n`)
 }
 
-/** Copies the notes that `to` has no file for, with their lines in the index. */
+/** Copies the missing notes to `to`, with their lines in the index. */
 export const bringNotes = (from: string, to: string) =>
   attempt('copy the notes', async () => {
     const names = await missingNotes(from, to)

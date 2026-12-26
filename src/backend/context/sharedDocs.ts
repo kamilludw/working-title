@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, readlink, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, readlink, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Effect, Semaphore } from 'effect'
@@ -8,6 +8,8 @@ import type { MemoryNote, SharedDoc, SharedSkill } from '../../shared/rpc/contex
 import { readSkill } from '../skillFile.ts'
 
 const INDEX = 'MEMORY.md'
+/** Beside the notes: the names of those deleted here, so that Claude's own copies aren't offered again. */
+export const DELETED = '.deleted'
 export const agentsDir = () => join(homedir(), '.agents')
 /** An empty one is like none: the app makes one itself when it starts. */
 const versionOf = (text: string) => (text === '' ? null : createHash('sha256').update(text).digest('hex'))
@@ -120,6 +122,7 @@ export const deleteNote = <R>(
     yield* trash(path)
     const index = join(dir, INDEX)
     yield* attempt('change the index', async () => {
+      await appendFile(join(dir, DELETED), `${file}\n`)
       const before = await readFile(index, 'utf8').catch(missing)
       const after = before && withoutNote(before, file)
       if (after !== null && after !== before) await replaceFile(index, after)

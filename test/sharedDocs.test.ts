@@ -125,7 +125,10 @@ describe('shared docs', () => {
       const trash = (path: string) => Effect.sync(() => renameSync(path, join(dir, 'trash', basename(path))))
       const remove = (file: string, how: Parameters<typeof deleteNote>[3] = trash) =>
         deleteNote(file, statSync(join(dir, 'memory', file)).mtimeMs, memory, how)
-      const left = () => readdirSync(join(dir, 'memory')).sort()
+      const left = () =>
+        readdirSync(join(dir, 'memory'))
+          .filter((file) => file !== '.deleted')
+          .sort()
       mkdirSync(join(dir, 'trash'))
       for (const file of ['tea.md', 'black tea.md', 'jam.md', 'last.md']) write(`memory/${file}`, file)
       yield* remove('last.md')
@@ -247,6 +250,31 @@ describe('shared docs', () => {
       assert.strictEqual(read('shared/MEMORY.md'), '- [Same](same.md) — ours\n- [New](new.md) — hook\n')
       assert.strictEqual(read(`${theirs}/new.md`), 'new')
       assert.deepStrictEqual(yield* missingClaudeNotes(from, to), [])
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('never offer a note again that was deleted here', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* home
+      const [from, to] = [join(dir, 'theirs'), join(dir, 'shared')]
+      const remove = (file: string) =>
+        deleteNote(file, statSync(join(to, file)).mtimeMs, Effect.succeed(to), (path) =>
+          Effect.sync(() => rmSync(path)),
+        )
+      write('shared/MEMORY.md', '')
+      write('theirs/MEMORY.md', '- [Wrong](wrong.md)\n- [Old](old.md)\n')
+      for (const name of ['wrong', 'old']) write(`theirs/${name}.md`, name)
+      yield* bringNotes(from, to)
+      yield* remove('wrong.md')
+      yield* remove('old.md')
+      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), [])
+
+      write('theirs/new.md', 'new')
+      write('theirs/MEMORY.md', '- [Wrong](wrong.md)\n- [New](new.md)\n')
+      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), ['new.md'])
+      yield* bringNotes(from, to)
+      assert.strictEqual(read('shared/MEMORY.md'), '- [New](new.md)\n')
+      assert.isFalse(existsSync(join(to, 'wrong.md')))
     }).pipe(Effect.scoped),
   )
 
