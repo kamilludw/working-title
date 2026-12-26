@@ -99,7 +99,7 @@ export const FollowUpLine = ({ active, threadId }: { readonly active: boolean; r
   return (
     <section
       aria-label="Follow-up"
-      className="mx-auto flex w-full max-w-3xl items-center gap-1 px-5 pb-2 text-xs text-muted"
+      className="mx-auto flex w-full max-w-3xl items-center gap-1 pr-[25px] pb-2 pl-5 text-xs text-muted"
     >
       <Icon name="history" />
       <span className="shrink-0" title={moment}>

@@ -575,7 +575,7 @@ export const ThreadView = ({
           onPermission={permit}
           onPlanning={plan}
         />
-        <span className="order-last flex flex-wrap gap-x-4 empty:hidden">
+        <span className="order-last flex flex-wrap gap-x-4 empty:hidden *:min-h-6">
           <CareSwitches thread={thread} />
         </span>
       </Composer>
