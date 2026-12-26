@@ -1,0 +1,110 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
+import { Context, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
+import * as Announcements from '../src/backend/Announcements.ts'
+import { careHandlers } from '../src/backend/care/handlers.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import { FollowUps } from '../src/backend/FollowUps.ts'
+import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Preferences } from '../src/backend/Preferences.ts'
+import { Store } from '../src/backend/Store.ts'
+import { Threads, UndoPatience } from '../src/backend/Threads.ts'
+import { Watch } from '../src/backend/Watch.ts'
+import { Ports } from '../src/backend/worktrees/Ports.ts'
+import type { ThreadId } from '../src/shared/domain.ts'
+import type { ToMain } from '../src/shared/host.ts'
+import type { Care } from '../src/shared/rpc/care.ts'
+import { pretending } from './agents.ts'
+import { FakeGh } from './fakeGh.ts'
+
+/** The app's backend with the fake agent, on a repo with a branch `basket`. */
+export const setup = Effect.gen(function* () {
+  const dir = yield* Effect.acquireRelease(
+    Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'care-')))),
+    (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+  )
+  const folder = join(dir, 'shop')
+  mkdirSync(folder)
+  const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: folder, encoding: 'utf8' })
+  git('init', '-qb', 'basket')
+  git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+  git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
+  const gitHub = new FakeGh(join(dir, 'bin'))
+
+  const launch = Effect.gen(function* () {
+    const scope = yield* Scope.make()
+    const said: Array<ToMain> = []
+    const main = { postMessage: (message: ToMain) => said.push(message), on: () => {}, off: () => {} }
+    const context = yield* Layer.buildWithScope(
+      Layer.fresh(
+        Announcements.layer(main).pipe(
+          Layer.provide(FollowUps.layer),
+          Layer.provideMerge(Threads.layer),
+          // Without the copy only what the agent says tells what changed, and the pretend one doesn't say what it writes.
+          Layer.provide(Layer.succeed(UndoPatience, '1 day')),
+          Layer.provideMerge(Preferences.layer),
+          Layer.provide(pretending(dir)),
+          Layer.provideMerge(Exec.layer),
+          Layer.provideMerge(Watch.layer),
+          Layer.provideMerge(
+            Layer.succeed(
+              LoginEnv,
+              Effect.succeed({ ...process.env, PATH: gitHub.path, SHELL: '/bin/sh' } as unknown as Env),
+            ),
+          ),
+          Layer.provideMerge(Layer.succeed(FolderEnv, (cwd) => Effect.succeed({ PORT: '1', NODE_FOR: cwd }))),
+          Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
+        ),
+      ),
+      scope,
+    )
+    const threads = Context.get(context, Threads)
+    const ports = Context.get(context, Ports)
+    const care = yield* careHandlers.pipe(Effect.provide(context), Scope.provide(scope))
+    const { id: projectId } = yield* threads.addProject(folder)
+    const itemsOf = (id: ThreadId) =>
+      threads.watch(id).pipe(
+        Stream.runHead,
+        Effect.map((first) => {
+          const snapshot = Option.getOrThrow(first)
+          return snapshot._tag === 'Snapshot' ? snapshot.items : []
+        }),
+      )
+    /** Checks, notices and the app's own messages, in short. */
+    const story = (id: ThreadId) =>
+      Effect.map(itemsOf(id), (all) =>
+        all.flatMap(({ content, status }) => {
+          if (content._tag === 'Check') return [`check ${status}`]
+          if (content._tag === 'Notice') return [content.text]
+          return content._tag === 'UserMessage' ? [content.by ?? 'user'] : []
+        }),
+      )
+    const until = <A, E>(read: Effect.Effect<A, E>, is: (value: A) => boolean) =>
+      read.pipe(
+        Effect.tap((value) => (is(value) ? Effect.void : Effect.promise(() => setTimeout(30)))),
+        Effect.repeat({ until: is }),
+      )
+    const state = Effect.map(Stream.runHead(care.WatchCare()), (first): Care => Option.getOrThrow(first))
+    const lastly = (id: ThreadId, text: string) => until(story(id), (all) => all.at(-1)?.includes(text) === true)
+    /** Once whatever follows a turn is over, so that what isn't there won't come. Never ends while a check hangs. */
+    const settled = Effect.andThen(
+      Effect.promise(() => setTimeout(500)),
+      until(Effect.map(Stream.runHead(threads.isUnderway), Option.getOrThrow), (is) => !is),
+    )
+    /** What macOS was asked to show. */
+    const told = () => said.flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
+    return {
+      ...{ threads, care, ports, projectId, itemsOf, story, until, state, lastly, settled, told },
+      newThread: Effect.map(threads.createThread(projectId), ({ id }) => id),
+      idle: (id: ThreadId) => until(threads.findThread(id), (thread) => thread.state._tag === 'Idle'),
+      quit: Scope.close(scope, Exit.void),
+    }
+  })
+  return { folder, git, gitHub, launch }
+})
+
+/** A check that takes as long as the test needs, however busy the Mac is. */
+export const waitFor = (file: string) => `until [ -e '${file}' ]; do sleep 0.1; done`

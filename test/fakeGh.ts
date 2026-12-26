@@ -64,6 +64,7 @@ export const checkRun = (name: string, conclusion: string | null, changes: Recor
   ...changes,
 })
 
+export const PASSED = checksOf([checkRun('unit', 'SUCCESS')])
 export const reviewThread = (changes: Record<string, unknown> = {}) => ({
   id: 'PRRT_1',
   isResolved: false,

@@ -1,0 +1,504 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { setTimeout } from 'node:timers/promises'
+import { assert, describe, it } from '@effect/vitest'
+import { Clock, Effect, Option, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+import { setup } from './careSetup.ts'
+import { checkRun, checksOf, PASSED, rawPullRequest } from './fakeGh.ts'
+import { asBefore } from './oldDatabase.ts'
+import { sleepingMac } from './sleeping.ts'
+
+describe('a chat that looks after its pull request', () => {
+  const broken = (sha: string) =>
+    rawPullRequest({ headRefOid: sha.repeat(40), commits: checksOf([checkRun('unit', 'FAILURE')]) })
+
+  it.live(
+    'hears once what is new, also after a restart, and nothing changes on GitHub',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const first = yield* launch
+        const id = yield* first.newThread
+        const other = yield* first.newThread
+        yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* first.until(first.story(id), (all) => all.length > 0)
+        const [message] = yield* first.itemsOf(id)
+        assert(message?.content._tag === 'UserMessage')
+        assert.strictEqual(message.content.by, 'pullRequest')
+        assert.include(message.content.text, 'expected 2')
+        const refused = yield* Effect.flip(first.care.LookAfter({ threadId: other, pullRequest: 12 }))
+        assert.include(refused.message, 'already')
+        // One in the archive doesn't look, so it is in nobody's way.
+        const archived = yield* first.newThread
+        yield* first.threads.archive(id, true)
+        yield* first.care.LookAfter({ threadId: archived, pullRequest: 12 })
+        assert.isNull((yield* first.state).threads[id]?.pullRequest)
+        yield* first.care.LookAfter({ threadId: archived, pullRequest: null })
+        yield* first.threads.archive(id, false)
+        yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* first.quit
+
+        const asked = gitHub.calls().length
+        const next = yield* launch
+        assert.strictEqual((yield* next.state).threads[id]?.pullRequest, 12)
+        // It has looked again.
+        yield* next.until(
+          Effect.sync(() => gitHub.calls().length),
+          (calls) => calls > asked + 1,
+        )
+        gitHub.set({ pullRequests: [rawPullRequest({ state: 'MERGED' })] })
+        yield* next.care.LookAfter({ threadId: id, pullRequest: 12 })
+        const story = yield* next.lastly(id, '#12 was merged')
+        // The user may not have been there when it was.
+        yield* next.until(next.threads.findThread(id), ({ unread }) => unread !== null)
+        assert.strictEqual(story.filter((what) => what === 'pullRequest').length, 1)
+        assert.isNull((yield* next.state).threads[id]?.pullRequest)
+        assert.deepStrictEqual(gitHub.changes(), [])
+        yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'hears nothing by itself after a turn that was stopped or cut off, but the user hears once that there is news',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const NEWS = 'Pull request #12 has news. The agent gets it once you go on.'
+        const first = yield* launch
+        const id = yield* first.newThread
+        yield* first.threads.sendTurn(id, 'wait')
+        yield* first.until(first.threads.findThread(id), ({ state }) => state._tag === 'Running')
+        yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* first.threads.interrupt(id)
+        assert.deepStrictEqual(yield* first.lastly(id, 'has news'), ['user', 'Stopped.', NEWS])
+        yield* first.quit
+
+        const looked = () => gitHub.calls().length
+        const before = looked()
+        const next = yield* launch
+        yield* next.until(Effect.sync(looked), (calls) => calls > before)
+        yield* Effect.promise(() => setTimeout(500))
+        assert.deepStrictEqual(yield* next.story(id), ['user', 'Stopped.', NEWS])
+        yield* next.threads.sendTurn(id, 'wait')
+        yield* next.until(next.threads.findThread(id), ({ state }) => state._tag === 'Running')
+        yield* next.quit
+
+        const last = yield* launch
+        const quit = 'The app was quit while the agent was working.'
+        assert.deepStrictEqual(yield* last.lastly(id, 'has news'), ['user', 'Stopped.', NEWS, 'user', quit, NEWS])
+        yield* last.threads.sendTurn(id, 'hello')
+        yield* last.idle(id)
+        // Rather than waiting for the next look.
+        yield* last.care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* last.lastly(id, 'pullRequest')
+        yield* last.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'hears the news after such a turn with one click, also when an older build has told of it',
+    () =>
+      Effect.gen(function* () {
+        const { folder, gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const NEWS = 'Pull request #12 has news. The agent gets it once you go on.'
+        const first = yield* launch
+        const id = yield* first.newThread
+        yield* first.threads.sendTurn(id, 'wait')
+        yield* first.until(first.threads.findThread(id), ({ state }) => state._tag === 'Running')
+        yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* first.threads.interrupt(id)
+        yield* first.lastly(id, 'has news')
+        yield* first.quit
+        const db = new DatabaseSync(join(folder, '..', 'data.db'))
+        db.exec("UPDATE items SET json = json_remove(json, '$.content.newsOf')")
+        db.close()
+
+        const next = yield* launch
+        assert.deepStrictEqual(yield* next.until(next.story(id), (all) => all.length > 3), [
+          'user',
+          'Stopped.',
+          NEWS,
+          NEWS,
+        ])
+        yield* next.care.SendNews({ threadId: id })
+        assert.deepStrictEqual(yield* next.lastly(id, 'pullRequest'), ['user', 'Stopped.', NEWS, NEWS, 'pullRequest'])
+        yield* next.idle(id)
+        // There is none any more.
+        yield* next.care.SendNews({ threadId: id })
+        yield* Effect.promise(() => setTimeout(500))
+        assert.deepStrictEqual(yield* next.story(id), ['user', 'Stopped.', NEWS, NEWS, 'pullRequest'])
+        yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'hears the news with one click after a turn that failed too, and by itself from then on',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const { care, idle, lastly, newThread, quit, threads, until } = yield* launch
+        const id = yield* newThread
+        yield* threads.sendTurn(id, 'crash')
+        yield* until(threads.findThread(id), ({ state }) => state._tag === 'Failed')
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* lastly(id, 'has news')
+        yield* care.SendNews({ threadId: id })
+        yield* lastly(id, 'pullRequest')
+        yield* idle(id)
+        assert.isFalse(yield* threads.isHalted(id))
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'hears nothing either after a follow-up on such a turn, whose own work is checked but not fixed',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const NEWS = 'Pull request #12 has news. The agent gets it once you go on.'
+        const first = yield* launch
+        yield* first.care.SetCheckCommand({ projectId: first.projectId, command: 'exit 1' })
+        const [stopped, cutOff] = [yield* first.newThread, yield* first.newThread]
+        for (const id of [stopped, cutOff]) {
+          yield* first.care.SetFixing({ threadId: id, on: true })
+          yield* first.threads.sendTurn(id, 'wait')
+          yield* first.until(first.threads.findThread(id), ({ state }) => state._tag === 'Running')
+        }
+        yield* first.threads.interrupt(stopped)
+        yield* first.idle(stopped)
+        yield* first.quit
+
+        const next = yield* launch
+        const quit = 'The app was quit while the agent was working.'
+        for (const [id, before] of [
+          [stopped, ['user', 'Stopped.']],
+          [cutOff, ['user', quit]],
+        ] as const) {
+          yield* next.threads.sendTurn(id, `write ${id}.txt`, [], 'later')
+          yield* next.lastly(id, 'check failed')
+          yield* next.care.LookAfter({ threadId: id, pullRequest: 12 })
+          assert.deepStrictEqual(yield* next.lastly(id, 'has news'), [...before, 'user', 'check failed', NEWS])
+          yield* next.care.LookAfter({ threadId: id, pullRequest: null })
+        }
+        yield* next.care.SetCheckCommand({ projectId: next.projectId, command: '' })
+        yield* next.threads.sendTurn(stopped, 'hello')
+        yield* next.idle(stopped)
+        yield* next.care.LookAfter({ threadId: stopped, pullRequest: 12 })
+        yield* next.lastly(stopped, 'pullRequest')
+        yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'hears nothing by itself after a turn that failed, also after a restart',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const first = yield* launch
+        const id = yield* first.newThread
+        yield* first.threads.sendTurn(id, 'crash')
+        yield* first.until(first.threads.findThread(id), ({ state }) => state._tag === 'Failed')
+        yield* first.quit
+
+        const next = yield* launch
+        yield* next.care.LookAfter({ threadId: id, pullRequest: 12 })
+        const news = ['user', 'The fake agent crashed.', 'Pull request #12 has news. The agent gets it once you go on.']
+        assert.deepStrictEqual(yield* next.until(next.story(id), (all) => all.length > 2), news)
+        yield* next.threads.sendTurn(id, 'hello')
+        yield* next.idle(id)
+        yield* next.care.LookAfter({ threadId: id, pullRequest: 12 })
+        assert.deepStrictEqual(yield* next.lastly(id, 'pullRequest'), [...news, 'user', 'pullRequest'])
+        yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'hears nothing by itself after an update from a version that never noted what was stopped',
+    () =>
+      Effect.gen(function* () {
+        const { folder, gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [rawPullRequest({})] })
+        const file = join(folder, '..', 'data.db')
+        const halted = () => {
+          const db = new DatabaseSync(file)
+          const value = db.prepare("SELECT value FROM settings WHERE key = 'halted'").get()?.value
+          db.close()
+          return value
+        }
+        const first = yield* launch
+        const [on, off] = [yield* first.newThread, yield* first.newThread]
+        yield* first.threads.sendTurn(on, 'wait')
+        yield* first.until(first.threads.findThread(on), ({ state }) => state._tag === 'Running')
+        yield* first.threads.interrupt(on)
+        yield* first.idle(on)
+        yield* first.care.LookAfter({ threadId: off, pullRequest: 12 })
+        yield* first.care.LookAfter({ threadId: off, pullRequest: null })
+        yield* first.care.LookAfter({ threadId: on, pullRequest: 12 })
+        yield* first.quit
+        asBefore(file, () => {})
+
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const next = yield* launch
+        assert.strictEqual(halted(), JSON.stringify([on]))
+        const news = ['user', 'Stopped.', 'Pull request #12 has news. The agent gets it once you go on.']
+        assert.deepStrictEqual(yield* next.lastly(on, 'has news'), news)
+        yield* next.threads.sendTurn(on, 'hello')
+        yield* next.idle(on)
+        yield* next.care.LookAfter({ threadId: on, pullRequest: 12 })
+        yield* next.lastly(on, 'pullRequest')
+        yield* next.quit
+
+        // A build that kept it knows better.
+        asBefore(file, (db) => db.exec("INSERT INTO settings VALUES ('halted', '[]')"))
+        yield* (yield* launch).quit
+        assert.strictEqual(halted(), '[]')
+      }),
+    120_000,
+  )
+
+  it.effect(
+    'hears nothing in the seconds that a sleeping Mac wakes, but once it is there to stay',
+    () =>
+      Effect.gen(function* () {
+        const mac = yield* sleepingMac
+        const { gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [rawPullRequest({})] })
+        const looked = Effect.sync(() => gitHub.calls().length)
+        yield* Effect.gen(function* () {
+          const { care, lastly, newThread, quit, story, until } = yield* launch
+          const id = yield* newThread
+          yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+          // It asks which repo it is, and then for the pull request.
+          yield* until(looked, (calls) => calls > 1)
+          // Until it waits for its next look.
+          yield* Effect.promise(() => setTimeout(1_000))
+          gitHub.set({ pullRequests: [broken('a')] })
+          const before = yield* looked
+          yield* TestClock.adjust('115 seconds')
+          assert.strictEqual(yield* looked, before)
+          yield* mac.sleep(3_600_000)
+          yield* TestClock.adjust('5 seconds')
+          yield* Effect.promise(() => setTimeout(1_000))
+          assert.strictEqual(yield* looked, before)
+          assert.deepStrictEqual(yield* story(id), [])
+          yield* TestClock.adjust('70 seconds')
+          yield* lastly(id, 'pullRequest')
+          yield* quit
+        }).pipe(Effect.provide(mac.layer))
+      }),
+    120_000,
+  )
+
+  it.effect(
+    'keeps the Mac awake for its checks, but not for more than two hours',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        const running = (sha: string) =>
+          rawPullRequest({ headRefOid: sha.repeat(40), commits: checksOf([checkRun('unit', null)]) })
+        const { care, idle, newThread, quit, threads, until } = yield* launch
+        const isUnderway = Effect.map(Stream.runHead(threads.isUnderway), Option.getOrThrow)
+        const becomes = (wanted: boolean) => until(isUnderway, (is) => is === wanted)
+        /** Goes on in small steps, as time that passes while it asks GitHub brings no next look. */
+        const inTime = (is: Effect.Effect<boolean>) =>
+          Effect.andThen(
+            TestClock.adjust('30 seconds'),
+            Effect.promise(() => setTimeout(50)),
+          ).pipe(Effect.andThen(is), Effect.repeat({ until: (done) => done }))
+        gitHub.set({ pullRequests: [running('a')] })
+        const id = yield* newThread
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* becomes(true)
+        yield* TestClock.adjust('118 minutes')
+        assert.isTrue(yield* isUnderway)
+        yield* TestClock.adjust('3 minutes')
+        yield* becomes(false)
+        const before = gitHub.calls().length
+        yield* inTime(Effect.sync(() => gitHub.calls().length > before + 3))
+        assert.isFalse(yield* isUnderway)
+        // Another commit, until its checks are done.
+        gitHub.set({ pullRequests: [running('b')] })
+        yield* inTime(isUnderway)
+        gitHub.set({ pullRequests: [rawPullRequest({ headRefOid: 'b'.repeat(40), commits: PASSED })] })
+        yield* inTime(Effect.map(isUnderway, (is) => !is))
+        // The agent may have pushed, and its checks have yet to begin.
+        yield* threads.sendTurn(id, 'hello')
+        yield* idle(id)
+        yield* becomes(true)
+        yield* TestClock.adjust('6 minutes')
+        yield* becomes(false)
+        // The same commit once more: somebody ran them again.
+        gitHub.set({ pullRequests: [running('b')] })
+        yield* inTime(isUnderway)
+        yield* care.LookAfter({ threadId: id, pullRequest: null })
+        yield* becomes(false)
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* inTime(isUnderway)
+        // Nobody looks at the checks of a chat that is archived.
+        const archivedAt = yield* Clock.currentTimeMillis
+        yield* threads.archive(id, true)
+        yield* inTime(Effect.map(isUnderway, (is) => !is))
+        assert.isBelow((yield* Clock.currentTimeMillis) - archivedAt, 3_600_000)
+        yield* threads.archive(id, false)
+        yield* inTime(isUnderway)
+        // Nor while it waits for a yes, and then again once it is done.
+        yield* threads.sendTurn(id, 'approve')
+        const { state } = yield* until(threads.findThread(id), ({ state }) => state._tag === 'AwaitingApproval')
+        const askedAt = yield* Clock.currentTimeMillis
+        yield* inTime(Effect.map(isUnderway, (is) => !is))
+        assert.isBelow((yield* Clock.currentTimeMillis) - askedAt, 3_600_000)
+        if (state._tag === 'AwaitingApproval') yield* threads.respond(id, state.approvalId, 'accept')
+        yield* idle(id)
+        yield* TestClock.adjust('6 minutes')
+        yield* inTime(isUnderway)
+        // Nor while its queue waits for the user.
+        yield* threads.sendTurn(id, 'wait')
+        yield* until(threads.findThread(id), ({ state }) => state._tag === 'Running')
+        yield* threads.queueMessage(id, { text: 'later', images: [] }, 'afterTurn')
+        yield* threads.interrupt(id)
+        const stoppedAt = yield* Clock.currentTimeMillis
+        yield* inTime(Effect.map(isUnderway, (is) => !is))
+        assert.isBelow((yield* Clock.currentTimeMillis) - stoppedAt, 3_600_000)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.effect(
+    'says once what only the user can mend on the way to GitHub, and goes on looking',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        const signedOut = { code: 1, stderr: 'gh: Bad credentials (HTTP 401)' }
+        const NOTICE =
+          'Pull request #12 can’t be looked after for now. Not signed in to GitHub. Run gh auth login in the terminal.'
+        const looks = Effect.sync(() => gitHub.calls().length)
+        /** Until two more looks are dealt with, as a later one began. The clock goes on with each try: one may take long. */
+        const again = Effect.fnUntraced(function* (until: (typeof first)['until']) {
+          const before = yield* looks
+          yield* until(Effect.andThen(TestClock.adjust('20 seconds'), looks), (calls) => calls > before + 2)
+        })
+        gitHub.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
+        const first = yield* launch
+        const id = yield* first.newThread
+        yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* again(first.until)
+        assert.deepStrictEqual(yield* first.story(id), [])
+        gitHub.set({ fail: signedOut })
+        for (let i = 0; i < 2; i++) yield* again(first.until)
+        assert.deepStrictEqual(yield* first.story(id), [NOTICE])
+        assert.isNumber((yield* first.threads.findThread(id)).unread)
+        yield* first.quit
+
+        const next = yield* launch
+        for (let i = 0; i < 2; i++) yield* again(next.until)
+        assert.deepStrictEqual(yield* next.story(id), [NOTICE])
+        assert.strictEqual((yield* next.state).threads[id]?.pullRequest, 12)
+        gitHub.set({ fail: null, pullRequests: [rawPullRequest({})] })
+        yield* again(next.until)
+        gitHub.set({ fail: signedOut })
+        for (let i = 0; i < 2; i++) yield* again(next.until)
+        assert.deepStrictEqual(yield* next.story(id), [NOTICE, NOTICE])
+        gitHub.set({ fail: null, pullRequests: [broken('a')] })
+        // Notes may follow the message: with this clock, saving the files for it seems to take too long.
+        const story = Effect.andThen(TestClock.adjust('20 seconds'), next.story(id))
+        yield* next.until(story, (all) => all.includes('pullRequest'))
+        yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.effect(
+    'waits while it is busy or has messages that wait, and tells when all is well, and what GitHub lacks',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, gitHub, launch } = yield* setup
+        git('update-ref', 'refs/remotes/origin/basket', 'HEAD')
+        gitHub.set({ pullRequests: [rawPullRequest({ commits: PASSED })] })
+        const { care, idle, lastly, newThread, quit, story, threads, until } = yield* launch
+        const id = yield* newThread
+        yield* threads.sendTurn(id, 'wait')
+        yield* threads.queueMessage(id, { text: 'later', images: [] }, 'afterTurn')
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* threads.interrupt(id)
+        yield* idle(id)
+        // Another chat, which is free, shows that there was time to look.
+        yield* care.LookAfter({ threadId: yield* newThread, pullRequest: 13 })
+        const looksAt = (number: number) => gitHub.calls().filter(({ input }) => input.includes(`"number":${number}`))
+        for (const times of [1, 2]) {
+          yield* until(
+            Effect.sync(() => looksAt(13).length),
+            (looks) => looks >= times,
+          )
+          yield* TestClock.adjust('5 minutes')
+        }
+        assert.deepStrictEqual(looksAt(12), [])
+        const [queued] = (yield* threads.findThread(id)).queue
+        assert(queued)
+        yield* threads.unqueueMessage(id, queued.id)
+        yield* TestClock.adjust('2 seconds')
+        assert.deepStrictEqual(yield* lastly(id, 'all checks passed'), [
+          'user',
+          'Stopped.',
+          'Pull request #12: all checks passed and nothing is open.',
+        ])
+        assert.isNumber((yield* threads.findThread(id)).unread)
+        git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'y')
+        writeFileSync(join(folder, 'left.txt'), 'x')
+        gitHub.set({ pullRequests: [rawPullRequest({ commits: PASSED, reviewDecision: 'APPROVED' })] })
+        yield* TestClock.adjust('2 minutes')
+        yield* lastly(
+          id,
+          'Pull request #12: approved, and can be merged. Not in it: 1 unpushed commit, 1 uncommitted file.',
+        )
+        yield* care.LookAfter({ threadId: id, pullRequest: null })
+        assert.strictEqual((yield* story(id)).length, 4)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'is asked to push what mends its check too, for as long as it looks after it',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [rawPullRequest({})] })
+        const { care, itemsOf, lastly, newThread, projectId, quit, threads } = yield* launch
+        const lines = 'wc -l < fixes.txt'
+        yield* care.SetCheckCommand({
+          projectId,
+          command: `touch fixes.txt; ${lines}; test $(${lines}) -ge 2 && rm fixes.txt`,
+        })
+        const asked = Effect.fnUntraced(function* (isLookedAfter: boolean) {
+          const id = yield* newThread
+          yield* care.SetFixing({ threadId: id, on: true })
+          yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+          if (!isLookedAfter) yield* care.LookAfter({ threadId: id, pullRequest: null })
+          yield* threads.sendTurn(id, `write ${id}.txt`, [], 'pullRequest')
+          yield* lastly(id, 'check completed')
+          return (yield* itemsOf(id)).flatMap(({ content }) =>
+            content._tag === 'UserMessage' && content.by === 'check' ? [content.text.includes('push this branch')] : [],
+          )
+        })
+        assert.deepStrictEqual(yield* asked(false), [false, false])
+        assert.deepStrictEqual(yield* asked(true), [true, true])
+        yield* quit
+      }),
+    120_000,
+  )
+})
