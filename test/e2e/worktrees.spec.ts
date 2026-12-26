@@ -414,6 +414,29 @@ test('keep unsaved text when a project gets another folder, or only other capita
   await expect(files.locator('.cm-content')).not.toContainText('mine')
 })
 
+test('keep unsaved text in a worktree inside a project that gets other capitals', async ({ hearthside }) => {
+  const { page, project } = hearthside
+  const tree = join(project, '.claude', 'worktrees', 'try-it')
+  hearthside.git('worktree', 'add', '-q', '-b', 'try-it', tree)
+  await hearthside.send(`enter ${tree}`)
+  await expect(where(hearthside)).toHaveText('try-it')
+  await hearthside.panel('Files')
+  const files = page.getByRole('complementary', { name: 'Files' })
+  await files.getByRole('treeitem', { name: 'README.md', exact: true }).click()
+  await files.locator('.cm-content').click()
+  await page.keyboard.type('mine ')
+
+  const respelled = sibling(hearthside, 'Shop')
+  renameSync(project, respelled)
+  await hearthside.send('still there?')
+  await expect(hearthside.transcript()).toContainText('Echo: still there?')
+  await openProject(hearthside)
+  await expect(page.getByRole('main').getByText(respelled, { exact: true })).toBeVisible()
+  await hearthside.sidebar().getByText('enter', { exact: false }).click()
+  await expect(files.getByRole('tab', { name: /README\.md/ })).toBeVisible()
+  await expect(files.locator('.cm-content')).toContainText('mine')
+})
+
 test('deleting a project says what unsaved text is lost, and leaves none', async ({ hearthside }) => {
   const { app, page } = hearthside
   hearthside.write('cart.ts', 'const one = 1\n')

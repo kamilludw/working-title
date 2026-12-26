@@ -154,9 +154,15 @@ const keptIn = (
     ),
   }
 }
-/** After a folder got another path. What is open there already stays as it is. */
-export const moveFiles = (registry: AtomRegistry.AtomRegistry, from: string, to: string) => {
-  const { drawn, files, folders } = keptIn(registry, [from])
+/** After a folder got another path, unlike the `others`. What is open there already stays as it is. */
+export const moveFiles = (
+  registry: AtomRegistry.AtomRegistry,
+  from: string,
+  to: string,
+  others: ReadonlyArray<string>,
+) => {
+  const inside = others.filter((other) => other !== from && isIn(other, from))
+  const { drawn, files, folders } = keptIn(registry, [from], inside)
   const moved = (path: string) => movedPath(path, from, to)
   for (const file of files) {
     const buffer = registry.get(bufferAtom(file))
@@ -206,10 +212,13 @@ export const followProjects = (registry: AtomRegistry.AtomRegistry) => {
     workspaceAtom,
     (workspace) => {
       if (!AsyncResult.isSuccess(workspace)) return
-      const paths = new Map(workspace.value.projects.map(({ id, path }) => [id, path]))
+      const { projects, threads } = workspace.value
+      const paths = new Map(projects.map(({ id, path }) => [id, path]))
+      // A worktree keeps its path, and a project inside another moves by itself.
+      const others = [...before.values(), ...threads.flatMap(({ worktree }) => worktree?.path ?? [])]
       for (const [id, from] of before) {
         const to = paths.get(id)
-        if (to !== undefined && to !== from) moveFiles(registry, from, to)
+        if (to !== undefined && to !== from) moveFiles(registry, from, to, others)
       }
       before = paths
     },

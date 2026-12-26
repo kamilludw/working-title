@@ -165,7 +165,7 @@ describe('what is kept of the files of a folder', () => {
     assert.isNull(registry.get(bufferAtom('/m/store/a.ts')))
     assert.strictEqual(registry.get(tabsAtom('/m/store')), NO_TABS)
 
-    moveFiles(registry, '/m/shop', '/m/store')
+    moveFiles(registry, '/m/shop', '/m/store', [])
     assert.deepStrictEqual([...unsavedIn(registry, '/m/store')].sort(), ['a.ts', 'src/b.csv'])
     assert.strictEqual(registry.get(tabsAtom('/m/store')).shown, 'src/b.csv')
     assert.deepStrictEqual(registry.get(expandedAtom('/m/store')), ['src'])
@@ -185,6 +185,27 @@ describe('what is kept of the files of a folder', () => {
       'unsaved-/m/store/a.ts',
       'unsaved-/m/store/src/b.csv',
     ])
+  })
+
+  it('stays with a worktree in a project that gets another folder', () => {
+    vi.useFakeTimers()
+    const tree = '/p/shop/.claude/worktrees/x'
+    const its = {
+      [`files-${tree}`]: JSON.stringify(show(NO_TABS, 'a.ts')),
+      [`folders-${tree}`]: '["src"]',
+      [`unsaved-${tree}/a.ts`]: draft('mine'),
+      [`drawn-left-${tree}/a.md`]: 'true',
+    }
+    const kept = storage({ ...its, 'files-/p/shop': JSON.stringify(show(NO_TABS, 'b.ts')) })
+    const registry = AtomRegistry.make()
+    // Another project can be around this one.
+    moveFiles(registry, '/p/shop', '/p/Shop', [tree, '/p'])
+    vi.advanceTimersByTime(2_000)
+    assert.deepStrictEqual(Object.fromEntries(kept), {
+      ...its,
+      'files-/p/Shop': JSON.stringify(show(NO_TABS, 'b.ts')),
+    })
+    assert.deepStrictEqual(unsavedIn(registry, tree), ['a.ts'])
   })
 
   it('goes with a deleted project, unless another one has the folder too', () => {
@@ -227,7 +248,7 @@ describe('what is kept of the files of a folder', () => {
       'unsaved-/n/Shop/a.ts': draft('new'),
     })
     const registry = AtomRegistry.make()
-    moveFiles(registry, '/n/shop', '/n/Shop')
+    moveFiles(registry, '/n/shop', '/n/Shop', [])
     vi.advanceTimersByTime(2_000)
     assert.strictEqual(registry.get(bufferAtom('/n/Shop/a.ts'))?.doc.toString(), 'new')
     assert.strictEqual(kept.get('unsaved-/n/shop/a.ts'), draft('old'))
