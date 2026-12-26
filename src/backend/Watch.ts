@@ -13,8 +13,11 @@ export const isNoise = (path: string) => {
   const parts = path.split(sep)
   if (parts.includes('node_modules') || parts.at(-1) === '.DS_Store') return true
   const git = parts.indexOf('.git')
-  // Worktrees keep their state in the main repo's folder; each is somebody else's.
-  return git >= 0 && (['objects', 'worktrees'].includes(parts[git + 1] ?? '') || path.endsWith('.lock'))
+  if (git < 0) return false
+  const [kind = '', name] = parts.slice(git + 1)
+  // Worktrees keep their state in the main repo's folder; each is somebody else's. The app's own undo points, made at
+  // every message, are not the user's state.
+  return ['objects', 'worktrees'].includes(kind) || (kind === 'refs' && name === 'hearthside') || path.endsWith('.lock')
 }
 
 /** Where the folder's checkout keeps its state when that is outside the folder, as with a worktree. */

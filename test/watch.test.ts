@@ -46,9 +46,12 @@ const linkedFolder = Effect.tap(temporaryFolder, (folder) =>
 
 describe('Watch', () => {
   it('knows what is noise', () => {
+    const own = ['.git/refs/hearthside', '.git/refs/hearthside/chat/message']
     const paths = ['a/node_modules/b.js', '.git/objects/ab/cd', '.git/index.lock', '.git/worktrees/x/HEAD', '.DS_Store']
-    assert.deepStrictEqual(paths.filter(isNoise), paths)
-    assert.deepStrictEqual(['src/a.ts', '.git/index', '.git/HEAD', 'yarn.lock', 'objects/a'].filter(isNoise), [])
+    assert.deepStrictEqual([...paths, ...own].filter(isNoise), [...paths, ...own])
+    const refs = ['.git/refs', '.git/refs/heads/main', '.git/refs/heads/hearthside', '.git/refs/stash']
+    const others = ['src/a.ts', '.git/index', '.git/HEAD', 'yarn.lock', 'objects/a', 'refs/hearthside/a']
+    assert.deepStrictEqual([...refs, ...others].filter(isNoise), [])
   })
 
   it.live('tells every subscriber once about a burst, and nothing about noise', () =>
@@ -114,6 +117,20 @@ describe('Watch', () => {
       yield* Queue.clear(inTree)
       git(main, 'stash', 'drop', '-q', 'stash@{1}')
       yield* Queue.take(inTree)
+    }).pipe(Effect.scoped, Effect.provide(Watch.layer)),
+  )
+
+  it.live('stays quiet about the undo points of the app, but hears of a branch', () =>
+    Effect.gen(function* () {
+      const folder = yield* temporaryFolder
+      git(folder, 'init', '-qb', 'main')
+      git(folder, 'commit', '-q', '--allow-empty', '-m', 'First')
+      const heard = yield* listen(folder)
+      for (const message of ['one', 'two']) git(folder, 'update-ref', `refs/hearthside/chat/${message}`, 'HEAD')
+      yield* pause(1_000)
+      assert.strictEqual(yield* Queue.size(heard), 0)
+      git(folder, 'update-ref', 'refs/heads/other', 'HEAD')
+      yield* Queue.take(heard).pipe(soon)
     }).pipe(Effect.scoped, Effect.provide(Watch.layer)),
   )
 
