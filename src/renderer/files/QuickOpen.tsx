@@ -86,7 +86,7 @@ const FileFinder = (props: {
       initial={props.initial}
       choicesFor={symbols ? () => symbols.choices : choicesFor}
       note={symbols ? symbols.note : note}
-      stale={symbols?.stale ?? false}
+      stale={symbols ? symbols.stale : files === null && !AsyncResult.isFailure(result)}
       onQuery={setQuery}
       onClose={props.onClose}
     />

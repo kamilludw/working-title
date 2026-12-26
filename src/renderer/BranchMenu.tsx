@@ -221,6 +221,13 @@ const Branches = (props: {
       setError(`${name} is checked out in ${worktree.path}, which is gone. Remove that worktree first.`)
     else openChatIn(worktree.path)
   }
+  /** Whether Enter was pressed before the list was there. */
+  const [picking, setPicking] = useState(false)
+  useEffect(() => {
+    if (!picking || AsyncResult.isInitial(result)) return
+    setPicking(false)
+    if (found[0]) pick(found[0])
+  }, [picking, result])
   const remove = async ({ commit, name }: Branch) => {
     onClose()
     let state = { unmerged: 0, alone: 0 }
@@ -259,8 +266,11 @@ const Branches = (props: {
         ref={search}
         label="Search branches"
         query={query}
-        onQuery={setQuery}
-        onEnter={() => found[0] && pick(found[0])}
+        onQuery={(query) => {
+          setQuery(query)
+          setPicking(false)
+        }}
+        onEnter={() => setPicking(true)}
       />
       <ul aria-label="Branches" className="max-h-80 overflow-y-auto">
         {found.map((branch) => {

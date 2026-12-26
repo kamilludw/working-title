@@ -205,6 +205,19 @@ test('what is typed while a closing file is saved keeps it open', async ({ heart
   await expect(editor(hearthside)).toHaveText('my own one')
 })
 
+test('Enter in ⌘P before the files are listed', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('stock.ts', 'export const quantity = 1\n')
+  await hearthside.beforeAnswers(async () => {
+    await page.keyboard.press('Meta+p')
+    await page.keyboard.type('stoc')
+    await expect(page.getByRole('dialog', { name: 'Open file' })).toContainText('Loading files…')
+    await page.keyboard.press('Enter')
+  })
+  await expect(tab(hearthside, 'stock.ts')).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Open file' })).toBeHidden()
+})
+
 test('create, rename, copy the path of and trash files from the menu', async ({ hearthside }) => {
   const { app, page } = hearthside
   hearthside.write('src/app.ts', 'x\n')

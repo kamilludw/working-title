@@ -36,6 +36,34 @@ test('say which ignored file is in the way of another branch', async ({ hearthsi
   expect(branch(hearthside)).toBe('main')
 })
 
+test('Enter before the branches are there', async ({ hearthside }) => {
+  hearthside.git('branch', 'basket')
+  await hearthside.panel('Changes')
+  /** Types a name before there is a list, and then the keys. */
+  const search = async (...keys: ReadonlyArray<string>) => {
+    const { page } = hearthside
+    const name = changes(hearthside).getByRole('button', { name: 'Branch: ' })
+    const menu = page.getByRole('dialog', { name: 'Branches' })
+    await expect(name).toHaveText('main')
+    await hearthside.beforeAnswers(async () => {
+      await name.click()
+      await expect(menu).toContainText('Loading…')
+      await page.keyboard.type('bask')
+      for (const key of keys) await page.keyboard.press(key)
+    })
+    return { menu, name }
+  }
+  const typedOn = await search('Enter', 'e')
+  await expect(typedOn.menu.getByRole('listitem')).toHaveCount(1)
+  await expect(typedOn.name).toHaveText('main')
+
+  // It forgets the list.
+  await hearthside.restart()
+  const { menu, name } = await search('Enter')
+  await expect(name).toHaveText('basket')
+  await expect(menu).toBeHidden()
+})
+
 test('switch, make, rename and delete branches', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.git('checkout', '-qb', 'basket')
