@@ -73,6 +73,50 @@ test('keep prompts as templates, and fill in their blanks', async ({ hearthside 
   await expect(hearthside.page.getByLabel('Template message')).toHaveValue('take the red one')
 })
 
+test('Enter stops at a blank of a template that is left', async ({ hearthside }) => {
+  const { page } = hearthside
+  await openProject(hearthside)
+  await page.getByRole('button', { name: 'Add template' }).click()
+  await page.keyboard.type('Check')
+  await page
+    .getByLabel('Template message')
+    .fill(`Hello${'\n'.repeat(30)}Review {{file}}${'\n'.repeat(30)}and check {{what}}${'\n'.repeat(30)}Thanks`)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Change Check' })).toBeVisible()
+  await hearthside.sidebar().getByText('New chat', { exact: true }).click()
+  await box(hearthside).fill('/check')
+  await expect(page.getByRole('option', { name: 'Check' })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => selected(hearthside)).toBe('{{file}}')
+  await expect.poll(() => box(hearthside).evaluate((it) => it.scrollTop)).toBeGreaterThan(100)
+  await page.keyboard.type('basket.ts')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => selected(hearthside)).toBe('{{what}}')
+  // Out of sight, Enter would seem to do nothing.
+  await expect.poll(() => box(hearthside).evaluate((it) => it.scrollTop)).toBeGreaterThan(700)
+  await page.screenshot({ path: test.info().outputPath('blank.png') })
+  await page.keyboard.press('ArrowRight')
+  for (const name of ['Send', 'Ask both']) {
+    await page.getByRole('button', { name, exact: true }).click()
+    await expect.poll(() => selected(hearthside)).toBe('{{what}}')
+    await expect(box(hearthside)).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+  }
+  await page.keyboard.press('Meta+Enter')
+  await expect.poll(() => selected(hearthside)).toBe('{{what}}')
+  await expect(hearthside.transcript()).not.toContainText('Echo')
+  await page.keyboard.type('the total')
+  await page.keyboard.press('Enter')
+  await expect(hearthside.transcript()).toContainText('and check the total')
+
+  // Selected, it goes as it is.
+  await box(hearthside).fill('Again {{what}}')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => selected(hearthside)).toBe('{{what}}')
+  await page.keyboard.press('Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: Again {{what}}')
+})
+
 test('start from tickets, each in a worktree of its own', async ({ hearthside }) => {
   const bin = join(hearthside.home, 'bin')
   mkdirSync(bin)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { isTooEarly, markedIn, withTemplates } from '../src/renderer/matching.ts'
 import { messageFor, titleFor } from '../src/renderer/tickets.ts'
 import { branchOf, repeatsBranch } from '../src/renderer/worktrees.ts'
-import { fill, namesIn, nextBlank } from '../src/shared/placeholders.ts'
+import { blankLeft, fill, namesIn, nextBlank } from '../src/shared/placeholders.ts'
 import { type Template, TemplateId } from '../src/shared/rpc/start.ts'
 import { BRANCH_PATTERN, branchFor, suggestBranch, ticketFrom } from '../src/shared/ticket.ts'
 
@@ -55,6 +55,17 @@ describe('placeholders', () => {
     expect(nextBlank(text, one, -1)).toBeNull()
     expect(nextBlank(text, two, -1)).toEqual(one)
     expect(nextBlank('none', { from: 0, to: 0 })).toBeNull()
+  })
+  it('of a template hold a message back until they are filled in or selected', () => {
+    const names = ['ticket', 'where']
+    const end = { from: 99, to: 99 }
+    expect(blankLeft('Look at the shop', names, end)).toBeNull()
+    expect(blankLeft('Look at {{where}}', names, end)).toEqual({ from: 8, to: 17 })
+    expect(blankLeft('{{ ticket }} {{where}}', names, end)).toEqual({ from: 0, to: 12 })
+    expect(blankLeft('Look at {{where}}', names, { from: 8, to: 17 })).toBeNull()
+    expect(blankLeft('Look at {{where}}', names, { from: 8, to: 8 })).toEqual({ from: 8, to: 17 })
+    // Code has them too.
+    expect(blankLeft('<b>{{price}}</b>', names, end)).toBeNull()
   })
 })
 

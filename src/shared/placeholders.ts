@@ -16,8 +16,18 @@ export interface Range {
   readonly from: number
   readonly to: number
 }
+const blanksIn = (text: string) =>
+  [...text.matchAll(PLACEHOLDER)].map(({ 0: all, 1: name = '', index }) => ({
+    name,
+    range: { from: index, to: index + all.length },
+  }))
 /** The next blank after a selection, or the one before it. Null at the ends, or Tab could never leave the text. */
 export const nextBlank = (text: string, { from, to }: Range, step: 1 | -1 = 1): Range | null => {
-  const blanks = [...text.matchAll(PLACEHOLDER)].map(({ 0: all, index }) => ({ from: index, to: index + all.length }))
+  const blanks = blanksIn(text).map(({ range }) => range)
   return (step === 1 ? blanks.find((it) => it.from >= to) : blanks.findLast((it) => it.to <= from)) ?? null
+}
+/** The first blank with one of these names. Null while one is selected: the user has it in view and sends it on purpose. */
+export const blankLeft = (text: string, names: ReadonlyArray<string>, { from, to }: Range): Range | null => {
+  const left = blanksIn(text).flatMap(({ name, range }) => (names.includes(name) ? [range] : []))
+  return left.some((it) => it.from === from && it.to === to) ? null : (left[0] ?? null)
 }

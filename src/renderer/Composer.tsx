@@ -20,7 +20,7 @@ import {
   type Thread,
 } from '../shared/domain.ts'
 import { wakesText } from '../shared/obstacleText.ts'
-import { fill, namesIn, nextBlank, type Range } from '../shared/placeholders.ts'
+import { blankLeft, fill, namesIn, nextBlank, type Range } from '../shared/placeholders.ts'
 import { branchIn } from '../shared/rpc/worktrees.ts'
 import { ticketIn } from '../shared/ticket.ts'
 import { isAct } from './areas.ts'
@@ -64,6 +64,18 @@ const TWICE = 1_000
 
 /** Whether something above the box, such as a plan, waits for the user and has a button to go to. A limit may have none. */
 const isAsked = () => document.querySelector('[data-asks] button:enabled') !== null
+
+/** Selects a blank and brings it in sight, which a browser only does for what is typed. */
+const showBlank = (box: HTMLTextAreaElement, { from, to }: Range) => {
+  box.focus()
+  box.setSelectionRange(from, to)
+  // Only the height of a text that ends there says where it is.
+  const upTo = box.cloneNode() as HTMLTextAreaElement
+  upTo.value = box.value.slice(0, to)
+  box.after(upTo)
+  box.scrollTop = upTo.scrollHeight - box.clientHeight / 2
+  upTo.remove()
+}
 
 export const Composer = (props: {
   readonly input: RefObject<HTMLTextAreaElement | null>
@@ -112,7 +124,8 @@ export const Composer = (props: {
     nextSelection.current = null
     const box = input.current
     if (!box) return
-    if (next) box.setSelectionRange(next.from, next.to)
+    if (next && next.from !== next.to) showBlank(box, next)
+    else if (next) box.setSelectionRange(next.from, next.to)
     // Only typing brings the cursor in sight by itself.
     if (box.selectionStart === text.length) box.scrollTop = box.scrollHeight
   }, [text, input])
@@ -189,7 +202,11 @@ export const Composer = (props: {
   const isWaiting = isTooEarly({ choice, isLoading: completing.isLoading, moved, query })
 
   const send = async (deliver: (message: Message) => Promise<boolean>) => {
-    if (blocked) return
+    const box = input.current
+    if (blocked || !box) return
+    const names = own.flatMap((template) => namesIn(template.text))
+    const left = blankLeft(text, names, { from: box.selectionStart, to: box.selectionEnd })
+    if (left) return showBlank(box, left)
     // At once, or what is typed next would go too.
     change('')
     setImages([])
@@ -292,7 +309,7 @@ export const Composer = (props: {
     const blank = key === 'Tab' ? nextBlank(text, { from, to }, event.shiftKey ? -1 : 1) : null
     if (blank) {
       event.preventDefault()
-      event.currentTarget.setSelectionRange(blank.from, blank.to)
+      showBlank(event.currentTarget, blank)
     } else if (key === 'Escape' && active && !event.repeat) {
       if (event.timeStamp - escaped.current < TWICE) props.onStop()
       escaped.current = event.timeStamp
