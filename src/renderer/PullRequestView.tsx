@@ -231,7 +231,8 @@ const Thread = (props: {
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return
-    if (isFinishKey(event)) void send()
+    // Held down, it would try again and again when GitHub refuses.
+    if (isFinishKey(event)) event.repeat || void send()
     else if (event.key === 'Escape' && reply?.trim() === '') setReply(null)
     else return
     event.preventDefault()

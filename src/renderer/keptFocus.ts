@@ -83,10 +83,15 @@ const hiding = new ResizeObserver(() => {
   if (held?.target.isConnected && !held.target.checkVisibility()) keepFocus(held.area)
 })
 
+/** Where a held Enter goes on, as it writes lines. A terminal has a text area too. */
+const isMultiline = (target: EventTarget | null) =>
+  target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)
+
 /**
  * Keeps the focus when the control that has it is disabled for a while, goes away or is hidden. The part of the window
  * it was in gets it, or what comes in place of that. In what is marked with `data-keep`, a list gives it to its next
- * row, or once it is empty to the `data-otherwise` in or beside it.
+ * row, or once it is empty to the `data-otherwise` in or beside it. And a held Enter or Space stays with what it was
+ * pressed on, where Enter presses a button and sends a form once.
  */
 export const startKeepingFocus = () => {
   document.addEventListener('focusin', ({ target }) => {
@@ -101,11 +106,21 @@ export const startKeepingFocus = () => {
   })
   // Before what they do. A form can also be sent with a key.
   for (const press of ['click', 'submit']) document.addEventListener(press, () => hold(true), true)
-  // A press moves the focus, so a key held down too long would press the next button too.
+  // A press can move the focus, so a key held down too long would also press, run or write something there.
+  let pressedOn: EventTarget | null = null
   document.addEventListener(
     'keydown',
-    (event) =>
-      event.repeat && event.key === 'Enter' && event.target instanceof HTMLButtonElement && event.preventDefault(),
+    (event) => {
+      const { key, repeat, target } = event
+      if (key !== 'Enter' && key !== ' ') return
+      if (!repeat) {
+        pressedOn = target
+        return
+      }
+      if (target !== pressedOn) event.stopPropagation()
+      else if (key === ' ' || isMultiline(target)) return
+      event.preventDefault()
+    },
     true,
   )
   // To somewhere else, where maybe nothing can have it.

@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { problemWith, shortcutsWith } from '../../src/shared/commands.ts'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -314,4 +316,73 @@ test('every control has a name for screen readers', async ({ hearthside }) => {
     await section.click()
     await check(`settings: ${await section.textContent()}`)
   }
+})
+
+/** Only a second `down` without an `up` is a repeat. */
+const holdEnter = async ({ page }: Hearthside) => {
+  for (let held = 0; held < 4; held++) {
+    await page.keyboard.down('Enter')
+    await page.waitForTimeout(150)
+  }
+}
+
+test('a held Enter runs nothing in what it opened', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('package.json', '{"scripts":{"deploy":"touch ran-it","build":"true"}}')
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('run a project')
+  await holdEnter(hearthside)
+  const dialog = page.getByRole('dialog', { name: 'Project commands' })
+  await expect(dialog.getByRole('option')).toHaveCount(2)
+  // Now that there is something to run.
+  await page.keyboard.down('Enter')
+  await page.waitForTimeout(300)
+  await expect(dialog).toBeVisible()
+  await expect(page.getByRole('tab')).toHaveCount(0)
+  await page.keyboard.up('Enter')
+  await page.keyboard.press('Enter')
+  // On a busy Mac npm alone takes seconds to start.
+  await expect(page.getByRole('tab', { name: 'Succeeded deploy' })).toBeVisible({ timeout: 60_000 })
+  expect(existsSync(join(hearthside.project, 'ran-it'))).toBe(true)
+})
+
+test('a held Enter writes nothing into the file it opened', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('src/app.ts', 'const one = 1\n')
+  hearthside.write('other.ts', 'const two = 2\n')
+  const files = page.getByRole('complementary', { name: 'Files' })
+  const lines = files.locator('.cm-content .cm-line')
+  await page.keyboard.press('Meta+p')
+  await page.keyboard.type('app.ts')
+  await expect(page.getByRole('dialog', { name: 'Open file' }).getByRole('option')).toHaveCount(1)
+  await holdEnter(hearthside)
+  await page.keyboard.up('Enter')
+  await expect(files.locator('.cm-content')).toBeFocused()
+  await expect(lines).toHaveText(['const one = 1', ''])
+  // Pressed there, it goes on.
+  await holdEnter(hearthside)
+  await page.keyboard.up('Enter')
+  await expect(lines).toHaveCount(6)
+  for (let undone = 0; undone < 4; undone++) await page.keyboard.press('Meta+z')
+  await files.getByRole('button', { name: 'Fill the window' }).click()
+  await files.getByRole('tree').focus()
+  await page.keyboard.press('o')
+  await holdEnter(hearthside)
+  await page.keyboard.up('Enter')
+  await expect(lines).toHaveText(['const two = 2', ''])
+  expect(readFileSync(join(hearthside.project, 'other.ts'), 'utf8')).toBe('const two = 2\n')
+})
+
+test('a held Enter sends a form once', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+,')
+  await page.getByRole('button', { name: 'Shared context' }).click()
+  await page.getByRole('button', { name: 'Add server' }).click()
+  await page.getByLabel('Command or address').fill('npx -y some-server')
+  await page.getByLabel('Name', { exact: true }).fill('github')
+  for (let held = 0; held < 4; held++) await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  await expect(page.getByRole('region', { name: 'MCP servers' })).toContainText('github')
+  await page.waitForTimeout(500)
+  await expect(page.getByRole('alert')).toBeHidden()
 })
