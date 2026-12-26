@@ -426,6 +426,37 @@ test('close the window for tickets while the chats are being made', async ({ hea
   await expect(dialog(hearthside).getByLabel('Tickets')).toHaveValue('')
 })
 
+test('an issue that GitHub doesn’t give stays in the window, and the others start', async ({ hearthside }) => {
+  const bin = join(hearthside.home, 'bin')
+  mkdirSync(bin)
+  const online = join(hearthside.home, 'online')
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/sh\n[ -e '${online}' ] || { echo 'error connecting to api.github.com' >&2; exit 1; }\necho '{"title":"Fix the price","body":""}'\n`,
+  )
+  chmodSync(join(bin, 'gh'), 0o755)
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: `${bin}:${process.env.PATH}` })
+  const { page } = hearthside
+  await expect(box(hearthside)).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  const tickets = dialog(hearthside).getByLabel('Tickets')
+  const issue = 'https://github.com/acme/shop/issues/12'
+  await tickets.fill(`${issue}\ntidy docs`)
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(dialog(hearthside).getByRole('alert')).toHaveText(
+    `${issue}: Couldn’t read the issue: GitHub can’t be reached.`,
+  )
+  await expect(tickets).toHaveValue(issue)
+  await expect(hearthside.sidebar().getByText('tidy docs')).toHaveCount(1)
+  await expect(hearthside.sidebar().getByText('#12')).toHaveCount(0)
+
+  writeFileSync(online, '')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(dialog(hearthside)).toBeHidden()
+  await expect(page.getByRole('heading', { level: 1, name: '#12 Fix the price' })).toBeVisible()
+})
+
 test('compare says why an agent can’t start, and ends when one is deleted', async ({ hearthside }) => {
   const { page } = hearthside
   await openProject(hearthside)

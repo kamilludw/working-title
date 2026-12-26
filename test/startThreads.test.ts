@@ -446,7 +446,7 @@ describe('chats for tickets', () => {
       assert.lengthOf(yield* all, 1)
     }).pipe(Effect.scoped),
   )
-  it.live('ask gh about GitHub’s issues only, and never fail for it', () =>
+  it.live('ask gh about GitHub’s issues only, and fail only when asking again can help', () =>
     Effect.gen(function* () {
       const { dir, fakeGh, plain, start, threads } = yield* setup
       const { id: projectId } = yield* threads.addProject(plain)
@@ -459,6 +459,8 @@ describe('chats for tickets', () => {
       assert.strictEqual(readFileSync(join(dir, 'asked'), 'utf8'), `issue view --json=title,body -- ${url}\n`)
       fakeGh('not signed in')
       assert.isNull(yield* read(url))
+      writeFileSync(join(dir, 'bin/gh'), '#!/bin/sh\necho "error connecting to api.github.com" >&2; exit 1\n')
+      assert.strictEqual((yield* Effect.flip(read(url))).message, 'Couldn’t read the issue: GitHub can’t be reached.')
     }).pipe(Effect.scoped),
   )
 })

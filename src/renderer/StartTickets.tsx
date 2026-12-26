@@ -1,5 +1,5 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { Effect } from 'effect'
+import { Effect, Result } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -222,13 +222,20 @@ export const StartTickets = (props: {
         const issues = yield* Effect.forEach(
           tickets,
           ({ ticket: { issue: url } }) =>
-            url === null ? Effect.succeed(null) : client('ReadIssue', { projectId: project.id, url }),
+            url === null
+              ? Effect.succeed(Result.succeed(null))
+              : Effect.result(client('ReadIssue', { projectId: project.id, url })),
           { concurrency: 4 },
         )
         // Whoever types fast hasn't seen them yet.
         const known = unknown.length === 0 ? places : yield* lookUp(client, unknown)
         for (const [index, { line, ticket: written }] of tickets.entries()) {
-          const issue = issues[index] ?? null
+          const read = issues[index]
+          if (read && Result.isFailure(read)) {
+            failed.push({ line, why: read.failure.message })
+            continue
+          }
+          const issue = read?.success ?? null
           const ticket = { ...written, words: written.words || (issue?.title ?? '') }
           const place = apart.has(line) ? null : placeOf(known, written)
           const branch = place?.branch ?? branchOf(ticket)
