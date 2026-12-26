@@ -14,9 +14,9 @@ import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-40'
 
 const AskAgent = (props: { readonly threadId: ThreadId; readonly request: string }) => {
-  const hand = useHandToChat(props.threadId)
+  const hand = useHandToChat()
   return (
-    <button type="button" className={BUTTON} onClick={() => hand(props.request)}>
+    <button type="button" className={BUTTON} onClick={() => hand(props.threadId, props.request)}>
       Let the agent solve it
     </button>
   )

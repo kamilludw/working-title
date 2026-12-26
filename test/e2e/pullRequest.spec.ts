@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync } from 'node:fs'
+import { chmodSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { checkRun, checksOf, FakeGh, type GitHubState, rawPullRequest, reviewThread } from '../fakeGh.ts'
 import { test as base, expect, type Hearthside } from './harness.ts'
@@ -281,6 +281,38 @@ test('hand failing checks and review comments to the agent', async ({ gitHub, he
   await expect(panel.getByText('Merges by itself when ready')).toBeVisible()
   await panel.getByRole('button', { name: 'Don’t merge by itself' }).click()
   await expect(panel.getByRole('button', { name: 'Merge when ready…' })).toBeVisible()
+})
+
+test('Enter after Fix or Address sends it, once', async ({ gitHub, hearthside }) => {
+  const { page } = hearthside
+  gitHub.set(BUSY)
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  const asked = {
+    'Fix CI / unit': 'Fix the failing check',
+    'Address src/basket.ts:3': '@ben',
+    'Address all': 'these 2',
+  }
+  for (const [name, text] of Object.entries(asked)) {
+    await panel.getByRole('button', { name }).click()
+    await expect(message(hearthside)).toBeFocused()
+    expect((await message(hearthside).inputValue()).split(text)).toHaveLength(2)
+    await page.keyboard.press('Enter')
+    await expect(message(hearthside)).toHaveValue('')
+    await expect(hearthside.transcript()).toContainText(text)
+  }
+
+  // The log takes a while. Whoever writes something else by then stays there.
+  const answers = join(hearthside.home, 'answers')
+  gitHub.set({ waitsFor: answers })
+  await panel.getByRole('button', { name: 'Fix CI / unit' }).click()
+  await hearthside.panel('Changes')
+  const commit = page.getByLabel('Commit message')
+  await commit.click()
+  writeFileSync(answers, '')
+  await expect(message(hearthside)).toHaveValue(/^Fix the failing check/)
+  await page.keyboard.type('Baskets')
+  await expect(commit).toHaveValue('Baskets')
 })
 
 test('ask a reviewer to look again', async ({ gitHub, hearthside }) => {

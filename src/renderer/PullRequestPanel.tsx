@@ -1,4 +1,4 @@
-import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomValue } from '@effect/atom-react'
 import { Cause, Option } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useEffect } from 'react'
@@ -13,25 +13,10 @@ import { NewPullRequest } from './NewPullRequest.tsx'
 import { PullRequestView } from './PullRequestView.tsx'
 import { chosenPullRequestAtom, numberedPullRequestAtom, pullRequestAtom } from './pullRequestAtoms.ts'
 import { isOfOther } from './pullRequests.ts'
-import { addToDraft } from './review.ts'
-import { draftAtom, revealAtom, terminalAtom } from './ui.ts'
+import { terminalAtom } from './ui.ts'
 import { useFresh } from './useFresh.ts'
+import { useHandToChat } from './useGit.ts'
 import { headAtom } from './worktrees.ts'
-
-const NO_DRAFT = Atom.writable(
-  () => '',
-  () => {},
-)
-/** Puts text in the message box of the place's chat. Null when the place has no chat. */
-const useAskAgent = ({ threadId }: Place) => {
-  const setDraft = useAtomSet(threadId === null ? NO_DRAFT : draftAtom(threadId))
-  const reveal = useAtomSet(revealAtom)
-  if (threadId === null) return null
-  return (text: string) => {
-    setDraft((draft) => addToDraft(draft, text))
-    reveal(undefined)
-  }
-}
 
 const Problem = (props: { readonly cause: Cause.Cause<unknown> }) => {
   const [terminal, setTerminal] = useAtom(terminalAtom)
@@ -74,7 +59,8 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
     goodFor,
     moment,
   )
-  const askAgent = useAskAgent(place)
+  const hand = useHandToChat()
+  const { threadId } = place
   const known: PullRequestAnswer | null = Option.getOrNull(AsyncResult.value(result))
   const head = useAtomValue(headAtom(useAtomValue(folderAtom(place))))
   const changes = useAtomValue(useChangesAtom(place, 'uncommitted'))
@@ -133,7 +119,7 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
           pullRequest={shown}
           refreshing={result.waiting}
           // The files in the chat's folder belong to another branch.
-          askAgent={shown.isHere ? askAgent : null}
+          askAgent={shown.isHere && threadId !== null ? (...what) => hand(threadId, ...what) : null}
           isOwn={isLast || (chosen === null && shown.isHere)}
           onRefresh={refresh}
         />

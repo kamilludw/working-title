@@ -14,6 +14,7 @@ import {
   type PullRequestAction,
   type ReviewThread,
 } from '../shared/pullRequest.ts'
+import { askForFocus } from './areas.ts'
 import { useUndisturbed } from './branches.ts'
 import { LookAfter } from './Care.tsx'
 import { useCall } from './call.ts'
@@ -494,8 +495,8 @@ export const PullRequestView = (props: {
   readonly place: Place
   readonly pullRequest: PullRequest
   readonly refreshing: boolean
-  /** Puts text in the message box of a chat that works on this branch. Null when there is none. */
-  readonly askAgent: ((text: string) => void) | null
+  /** Puts text in the message box of a chat that works on this branch, see `useHandToChat`. Null when there is none. */
+  readonly askAgent: ((text: string, mayGo?: () => boolean) => void) | null
   /** Whether it is what the place's branch has, and not one that was looked up. */
   readonly isOwn: boolean
   readonly onRefresh: () => void
@@ -552,9 +553,10 @@ export const PullRequestView = (props: {
       askAgent(askToFix(pullRequest, check, null))
       return true
     }
+    const mayGo = askForFocus()
     return call((client) =>
       client('ReadFailedLog', { place, jobId: action.jobId }).pipe(
-        Effect.tap((log) => Effect.sync(() => askAgent(askToFix(pullRequest, check, log)))),
+        Effect.tap((log) => Effect.sync(() => askAgent(askToFix(pullRequest, check, log), mayGo))),
       ),
     )
   }

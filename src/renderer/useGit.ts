@@ -1,4 +1,4 @@
-import { RegistryContext, useAtom, useAtomMount, useAtomSet } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomMount } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
 import { useContext } from 'react'
 import type { Place, ThreadId } from '../shared/domain.ts'
@@ -40,13 +40,16 @@ export const useSlowAction = (place: Place) => {
   return { result, run, stop, isStopping, dismiss: () => start(Atom.Reset), busy: result.waiting }
 }
 
-/** Puts something from a panel in the message box, and shows that. */
-export const useHandToChat = (threadId: ThreadId) => {
-  const setDraft = useAtomSet(draftAtom(threadId))
-  const reveal = useAtomSet(revealAtom)
-  return (text: string) => {
-    setDraft((draft) => addToDraft(draft, text))
-    reveal(undefined)
+/**
+ * Puts something from a panel in the message box of a chat, and goes there. What took a while says with `mayGo` whether
+ * the user still waits for it.
+ */
+export const useHandToChat = () => {
+  const registry = useContext(RegistryContext)
+  return (threadId: ThreadId, text: string, mayGo: () => boolean = () => true) => {
+    registry.update(draftAtom(threadId), (draft) => addToDraft(draft, text))
+    if (!mayGo()) return
+    registry.set(revealAtom, undefined)
     requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
   }
 }

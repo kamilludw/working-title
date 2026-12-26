@@ -602,12 +602,12 @@ const DOING = {
 } as const
 
 const SendFailure = ({ text, threadId }: { readonly text: string; readonly threadId: ThreadId }) => {
-  const hand = useHandToChat(threadId)
+  const hand = useHandToChat()
   return (
     <button
       type="button"
       className="rounded border border-line px-2 text-xs leading-6 hover:bg-panel"
-      onClick={() => hand(text)}
+      onClick={() => hand(threadId, text)}
     >
       Send to chat
     </button>
@@ -908,11 +908,11 @@ const ReviewBar = ({
 }) => {
   const [open, setOpen] = useState(false)
   const [all, setAll] = useAtom(reviewAtom(threadId))
-  const hand = useHandToChat(threadId)
+  const hand = useHandToChat()
   const written = all.filter(isWritten)
   if (written.length === 0) return null
   const send = () => {
-    hand(toMessage(written, prefix))
+    hand(threadId, toMessage(written, prefix))
     setAll(NO_COMMENTS)
   }
   return (
