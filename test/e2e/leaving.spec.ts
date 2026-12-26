@@ -22,11 +22,40 @@ test('a deleted chat can come back for a moment, and then is gone', async ({ hea
 
   await row().click()
   await expect(sidebar()).toContainText('Deleted wait for me')
+  // As an older build kept it.
+  await hearthside.page.evaluate(() => {
+    const leaving = JSON.parse(localStorage.getItem('leaving') ?? '[]')
+    localStorage.setItem('leaving', JSON.stringify(leaving.map(({ at: _, ...chat }: { at?: number }) => chat)))
+  })
   await hearthside.restart()
   await expect(sidebar().getByRole('button', { name: /^Chats of/ })).toBeVisible()
   await expect(row()).toHaveCount(0)
   await expect.poll(() => hearthside.page.evaluate(() => localStorage.getItem('leaving'))).toBeNull()
+  await expect(sidebar()).not.toContainText('Deleted')
   await expect(sidebar()).not.toContainText('Archived')
+})
+
+test('a deleted chat can still come back after the window was loaded again', async ({ hearthside }) => {
+  const { page } = hearthside
+  const sidebar = hearthside.sidebar()
+  await hearthside.send('keep me')
+  await expect(hearthside.transcript()).toContainText('Echo: keep me')
+  const row = sidebar.getByRole('button', { name: 'Delete keep me' })
+  await row.click()
+  await expect(sidebar).toContainText('Deleted keep me')
+  await page.reload()
+  await sidebar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(row).toBeVisible()
+  await expect(hearthside.transcript()).toContainText('Echo: keep me')
+
+  await row.click()
+  await expect(sidebar).toContainText('Deleted keep me')
+  await page.reload()
+  await expect(sidebar).toContainText('Deleted keep me')
+  await expect(sidebar).not.toContainText('Deleted keep me', { timeout: 15_000 })
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('leaving'))).toBeNull()
+  await expect(row).toHaveCount(0)
+  await expect(sidebar).not.toContainText('Archived')
 })
 
 test('a deleted chat goes by itself', async ({ hearthside }) => {

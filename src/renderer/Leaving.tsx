@@ -3,13 +3,8 @@ import { Effect } from 'effect'
 import { useCallback, useEffect } from 'react'
 import type { Thread, ThreadId } from '../shared/domain.ts'
 import { useCall } from './call.ts'
-import { leavingAtom } from './leavingChats.ts'
+import { leavingAtom, timeLeft } from './leavingChats.ts'
 import { forget } from './storage.ts'
-
-/** So long the user can have a chat back, in milliseconds. */
-const PATIENCE = 10_000
-/** Those that were deleted since the app started. */
-const recent = new Set<ThreadId>()
 
 /** Deletes chats. They are archived at first, so that their agent stops and they can come back. */
 export const useDeleteThread = () => {
@@ -17,8 +12,7 @@ export const useDeleteThread = () => {
   const setLeaving = useAtomSet(leavingAtom)
   return useCallback(
     ({ archived, id, title }: Thread) => {
-      recent.add(id)
-      setLeaving((leaving) => [...leaving, { id, title, archived }])
+      setLeaving((leaving) => [...leaving, { id, title, archived, at: Date.now() }])
       // Also one from the archive: a follow-up brings those back.
       void call((client) => client('ArchiveThread', { threadId: id, on: 'leaving' }))
     },
@@ -30,7 +24,7 @@ export const useDeleteThread = () => {
 export const useUndoDelete = () => {
   const call = useCall()
   const [leaving, setLeaving] = useAtom(leavingAtom)
-  const last = leaving.findLast(({ id }) => recent.has(id))
+  const last = leaving.findLast(({ at }) => timeLeft(at, Date.now()) > 0)
   if (!last) return null
   const undo = () => {
     setLeaving((leaving) => leaving.filter(({ id }) => id !== last.id))
@@ -40,7 +34,7 @@ export const useUndoDelete = () => {
 }
 
 /** Deletes a chat for good once it can no longer come back. */
-const Farewell = ({ id }: { readonly id: ThreadId }) => {
+const Farewell = ({ at, id }: { readonly at: number | undefined; readonly id: ThreadId }) => {
   const call = useCall()
   const setLeaving = useAtomSet(leavingAtom)
   useEffect(() => {
@@ -50,10 +44,9 @@ const Farewell = ({ id }: { readonly id: ThreadId }) => {
       if (isGone) forget(id)
       setLeaving((leaving) => leaving.filter((other) => other.id !== id))
     }
-    // The app was closed before it was time.
-    const timer = setTimeout(forGood, recent.has(id) ? PATIENCE : 0)
+    const timer = setTimeout(forGood, timeLeft(at, Date.now()))
     return () => clearTimeout(timer)
-  }, [id, call, setLeaving])
+  }, [at, id, call, setLeaving])
   return null
 }
-export const Farewells = () => useAtomValue(leavingAtom).map(({ id }) => <Farewell key={id} id={id} />)
+export const Farewells = () => useAtomValue(leavingAtom).map(({ at, id }) => <Farewell key={id} at={at} id={id} />)
