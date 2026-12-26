@@ -530,11 +530,11 @@ const ruleInPackages = (chosen: ReadonlyArray<string>, args: ReadonlyArray<strin
 /** What an environment is chosen with. Many tools accept the start of it too. */
 const ENVIRONMENT = ['target', 'environment', 'database']
 const PRODUCTION = /^(prod|production|live)$/i
-/** Whether an option chooses production. Gradle has its own way to write one, and dbt a letter. */
+/** Whether an option or a variable (`env=prod`) chooses production. Gradle has its own ways to write one, dbt a letter. */
 const reachesProduction = (words: ReadonlyArray<string>) => {
   const isDbt = words.some((word) => programOf(word) === 'dbt')
   return words.some((word, index) => {
-    const [, name = '', given] = /^(?:-P|--?)([a-z]{2,})(?:=(.*))?$/.exec(word) ?? []
+    const [, name = '', given] = /^(?:-P|--project-prop=|--?|(?=\w+=))([a-z]{2,})(?:=(.*))?$/.exec(word) ?? []
     const [, attached] = (isDbt && /^-[a-su-z]*t=?(.*)$/.exec(word)) || []
     const isChosen = attached !== undefined || (name !== '' && ENVIRONMENT.some((option) => option.startsWith(name)))
     return (
@@ -553,7 +553,7 @@ const isBuild = (rule: string, words: ReadonlyArray<string>) => {
   const more = words.some((word) => OWN_TASKS.test(programOf(word))) ? words.slice(known.length) : []
   return (
     (known.includes('webpack') || BUILDS.test(known.at(-1) ?? '')) &&
-    more.every((word) => word.startsWith('-') || BUILDS.test(word))
+    more.every((word) => /^-|=/.test(word) || BUILDS.test(word))
   )
 }
 /** The rule for a command, or null when it can't have one. */
