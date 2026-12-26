@@ -17,6 +17,7 @@ import {
 } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { opensOutside } from '../../shared/rpc/files.ts'
+import { again } from '../again.ts'
 import { Backend } from '../backend.ts'
 import { errorAtom, messageOf, useCall } from '../call.ts'
 import { loadLanguage } from '../editor.ts'
@@ -240,7 +241,7 @@ const Committed = ({ own, path, place }: InEditor) => {
     useMemo(
       () =>
         Backend.runtime.atom(
-          Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchCommitted', { place, path })))),
+          again(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchCommitted', { place, path }))))),
         ),
       [place, path],
     ),
@@ -260,7 +261,7 @@ const Blame = ({ file, own, path, place }: InEditor & { readonly file: string })
     useMemo(
       () =>
         Backend.runtime.atom(
-          Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchBlame', { place, path })))),
+          again(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchBlame', { place, path }))))),
         ),
       [place, path],
     ),
@@ -287,7 +288,9 @@ const Blame = ({ file, own, path, place }: InEditor & { readonly file: string })
   )
   const problem = AsyncResult.isFailure(result) ? messageOf(result.cause) : null
   useEffect(() => {
-    if (problem !== null) setError(problem)
+    if (problem === null) return
+    setError(problem)
+    return () => setError((now) => (now === problem ? null : now))
   }, [problem, setError])
   useHalfCommands([
     {

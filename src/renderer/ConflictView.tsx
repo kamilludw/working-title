@@ -1,7 +1,7 @@
 import type { EditorState, TransactionSpec } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { Effect, Stream } from 'effect'
+import { Effect, Option, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { findConflicts } from '../shared/conflictMarks.ts'
@@ -9,6 +9,7 @@ import type { Place } from '../shared/domain.ts'
 import { seenFrom } from '../shared/paths.ts'
 import type { Conflict } from '../shared/rpc/conflicts.ts'
 import type { ConflictSide } from '../shared/rpc/git.ts'
+import { again } from './again.ts'
 import { Backend } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
 import { conflictMarks, goToNext, SIDE_COLORS, type Sides, takeAll } from './conflictEditor.ts'
@@ -313,14 +314,14 @@ export const ConflictView = (props: {
     useMemo(
       () =>
         Backend.runtime.atom(
-          Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchConflict', { place, path })))),
+          again(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchConflict', { place, path }))))),
         ),
       [place, path],
     ),
   )
   const back = useRef<HTMLButtonElement>(null)
   useEffect(() => back.current?.focus(), [])
-  const conflict = AsyncResult.isSuccess(result) ? result.value : null
+  const conflict = Option.getOrNull(AsyncResult.value(result))
   const slash = path.lastIndexOf('/') + 1
   const of = { place, path, sides, onSolved: () => setShown(next) }
   return (

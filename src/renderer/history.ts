@@ -3,6 +3,7 @@ import { Effect, Option, Stream } from 'effect'
 import { Atom } from 'effect/reactivity'
 import type { Place } from '../shared/domain.ts'
 import type { Commit, Repository } from '../shared/rpc/git.ts'
+import { again } from './again.ts'
 import { Backend } from './backend.ts'
 import { openKey } from './changedFiles.ts'
 import { openFilesAtom, scopeAtom } from './changes.ts'
@@ -58,7 +59,7 @@ export const writersAtom = Atom.family((of: { readonly place: Place; readonly co
 export const stashesAtom = Atom.family((place: Place) =>
   Backend.runtime.atom((get) => {
     get(folderAtom(place))
-    return Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchStashes', { place }))))
+    return again(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchStashes', { place })))))(get)
   }),
 )
 

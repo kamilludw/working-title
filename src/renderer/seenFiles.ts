@@ -4,6 +4,7 @@ import { AsyncResult, Atom } from 'effect/reactivity'
 import { useEffect, useRef } from 'react'
 import type { Place, ProjectId, ThreadId } from '../shared/domain.ts'
 import type { ChangedGroup, DiffOf } from '../shared/rpc/git.ts'
+import { again } from './again.ts'
 import { Backend } from './backend.ts'
 import { openKey } from './changedFiles.ts'
 import { folderAtom } from './files/state.ts'
@@ -53,22 +54,24 @@ const versionsAtom = Atom.family((key: string) => {
   const [projectId, threadId, _folder, diffs] = JSON.parse(key) as [ProjectId, ThreadId | null, string, Array<DiffOf>]
   const keys = diffs.map(({ comparison, path }) => openKey(comparison, path))
   return Backend.runtime.atom(
-    diffs.length === 0
-      ? Stream.succeed({})
-      : whileVisible(
-          Stream.unwrap(
-            Backend.use((client) =>
-              Effect.succeed(client('WatchVersions', { place: placeOf(projectId, threadId), diffs })),
+    again(
+      diffs.length === 0
+        ? Stream.succeed({})
+        : whileVisible(
+            Stream.unwrap(
+              Backend.use((client) =>
+                Effect.succeed(client('WatchVersions', { place: placeOf(projectId, threadId), diffs })),
+              ),
+            ),
+          ).pipe(
+            Stream.map(
+              (versions): Readonly<Record<string, string>> =>
+                Object.fromEntries(
+                  versions.flatMap((version, index) => (version === null ? [] : [[keys[index], version]])),
+                ),
             ),
           ),
-        ).pipe(
-          Stream.map(
-            (versions): Readonly<Record<string, string>> =>
-              Object.fromEntries(
-                versions.flatMap((version, index) => (version === null ? [] : [[keys[index], version]])),
-              ),
-          ),
-        ),
+    ),
   )
 })
 

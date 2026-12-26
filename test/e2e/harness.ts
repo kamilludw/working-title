@@ -117,6 +117,22 @@ export class Hearthside {
   }
 }
 
+/** Starts it again with a git that fails, for arguments like `which`, for as long as the file is there that this gives. */
+export const withBreakableGit = async (hearthside: Hearthside, which: string) => {
+  const bin = join(hearthside.home, 'bin')
+  const broken = join(bin, 'broken')
+  const git = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  mkdirSync(bin)
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\ncase "$*" in ${which}) [ -e '${broken}' ] && echo broken >&2 && exit 1;; esac\nexec '${git}' "$@"\n`,
+    { mode: 0o755 },
+  )
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: `${bin}:${process.env.PATH}` })
+  return broken
+}
+
 /** `hearthside` is a running app with the project and an empty thread in it. */
 export const test = base.extend<{ hearthside: Hearthside }>({
   hearthside: async ({ browserName: _ }, use) => {

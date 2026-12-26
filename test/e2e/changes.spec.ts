@@ -1,8 +1,7 @@
-import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
-import { expect, type Hearthside, test } from './harness.ts'
+import { expect, type Hearthside, test, withBreakableGit } from './harness.ts'
 
 const file = (page: Page, name: string) => page.getByRole('button', { name, expanded: false })
 const lines = (count: number, change: (line: number) => string = String) =>
@@ -318,17 +317,7 @@ test('commit all takes no more than what the list showed', async ({ hearthside }
 })
 
 test('commit all goes on after git failed for a moment', async ({ hearthside }) => {
-  const bin = join(hearthside.home, 'bin')
-  const broken = join(bin, 'broken')
-  const git = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
-  mkdirSync(bin)
-  writeFileSync(
-    join(bin, 'git'),
-    `#!/bin/sh\ncase "$*" in *batch-check*) [ -e '${broken}' ] && echo broken >&2 && exit 1;; esac\nexec '${git}' "$@"\n`,
-  )
-  chmodSync(join(bin, 'git'), 0o755)
-  await hearthside.app.close()
-  await hearthside.launch({ PATH: `${bin}:${process.env.PATH}` })
+  const broken = await withBreakableGit(hearthside, '*batch-check*')
   const { page } = hearthside
 
   hearthside.write('a.txt', 'one\n')
@@ -351,6 +340,33 @@ test('commit all goes on after git failed for a moment', async ({ hearthside }) 
     await expect(message).toHaveValue('', { timeout: 2_000 })
   }).toPass({ timeout: 15_000 })
   expect(hearthside.git('show', 'HEAD:a.txt')).toBe('two')
+})
+
+test('the list, a diff and the message stay while git fails, and go on by themselves', async ({ hearthside }) => {
+  const broken = await withBreakableGit(hearthside, '*')
+  const { page } = hearthside
+  hearthside.write('a.txt', 'one\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'a.txt').click()
+  const diff = panel.getByLabel('Diff of a.txt')
+  await expect(diff).toContainText('one')
+  await panel.getByLabel('Commit message').fill('Two')
+
+  writeFileSync(broken, '')
+  hearthside.write('a.txt', 'two\n')
+  hearthside.write('b.txt', 'b\n')
+  await expect(panel.getByRole('button', { name: 'Try again' })).toBeVisible()
+  await expect(panel.getByText('broken')).toHaveCount(2)
+  await expect(diff).toContainText('one')
+  await expect(panel.getByLabel('Commit message')).toHaveValue('Two')
+
+  rmSync(broken)
+  await expect(file(page, 'b.txt')).toBeVisible({ timeout: 20_000 })
+  await expect(diff).toContainText('two', { timeout: 20_000 })
+  await expect(panel.getByText('broken')).toHaveCount(0)
+  hearthside.write('c.txt', 'c\n')
+  await expect(file(page, 'c.txt')).toBeVisible()
 })
 
 test('amend only the message while there are other changes', async ({ hearthside }) => {

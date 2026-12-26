@@ -260,28 +260,30 @@ const FileDiff = ({
   const atom = diffAtom(diffKey(place, useAtomValue(folderAtom(place)), { comparison, from, path, submodule }))
   const result = useAtomValue(atom)
   useFresh(place, useAtomRefresh(atom))
-  const diff = AsyncResult.isSuccess(result) ? result.value : null
+  const diff = Option.getOrNull(AsyncResult.value(result))
   const review = useReview(place.threadId, path, comparison, diff?._tag === 'Text' ? diff.ids : null)
   const { actions, ref } = usePartActions(place, comparison, file, diff)
   const key = openKey(comparison, path)
   const leave = useContext(Stepping)
   const [wanted, setWanted] = useAtom(enteringAtom(place))
   const entering = wanted?.key === key ? wanted.step : null
-  const instead = AsyncResult.isFailure(result) ? (
-    <Note>{messageOf(result.cause)}</Note>
-  ) : AsyncResult.isSuccess(result) ? (
-    withoutLines(result.value)
-  ) : (
-    <Loading />
-  )
+  const problem = AsyncResult.isFailure(result) && <Note>{messageOf(result.cause)}</Note>
+  const instead = diff ? withoutLines(diff) : problem || <Loading />
   const isPassed = entering !== null && instead !== null && !AsyncResult.isInitial(result)
   useEffect(() => {
     if (isPassed) leave(key, entering)
   }, [isPassed])
-  if (instead !== null || !AsyncResult.isSuccess(result) || result.value._tag !== 'Text') return instead
-  const { after, before } = result.value
+  if (diff?._tag !== 'Text' || instead !== null)
+    return (
+      <>
+        {diff && problem}
+        {instead}
+      </>
+    )
+  const { after, before } = diff
   return (
     <div ref={ref}>
+      {problem}
       <DiffView
         path={path}
         before={before}
@@ -1385,24 +1387,28 @@ export const ChangesPanel = ({ place }: { readonly place: Place }) => {
   const result = useAtomValue(atom)
   const refresh = useAtomRefresh(atom)
   useFresh(place, refresh)
-  if (AsyncResult.isFailure(result))
-    return (
-      <div className="space-y-2 p-5">
-        <p className="text-bad">{messageOf(result.cause)}</p>
-        <button type="button" className="rounded border border-line px-3 py-1 hover:bg-panel" onClick={refresh}>
-          Try again
-        </button>
-      </div>
-    )
-  if (!AsyncResult.isSuccess(result)) return <Loading />
-  if (result.value._tag === 'NoRepository') return <p className="p-5 text-muted">Not a git repository</p>
+  const problem = AsyncResult.isFailure(result) ? messageOf(result.cause) : null
+  const known = Option.getOrNull(AsyncResult.value(result))
   return (
-    <RepositoryView
-      key={`${place.projectId} ${place.threadId} ${folder}`}
-      place={place}
-      repository={result.value}
-      scope={scope}
-      setScope={setScope}
-    />
+    <>
+      {/* What was read before stays, below why there is nothing newer. */}
+      {problem !== null && (
+        <div className="flex shrink-0 items-center border-b border-line pr-3">
+          <p className="min-w-0 flex-1 px-3 py-2 text-xs wrap-anywhere text-bad">{problem}</p>
+          <IconButton icon="refresh" label="Try again" title="Try again" onClick={refresh} />
+        </div>
+      )}
+      {known?._tag === 'Repository' && (
+        <RepositoryView
+          key={`${place.projectId} ${place.threadId} ${folder}`}
+          place={place}
+          repository={known}
+          scope={scope}
+          setScope={setScope}
+        />
+      )}
+      {known?._tag === 'NoRepository' && <p className="p-5 text-muted">Not a git repository</p>}
+      {known === null && problem === null && <Loading />}
+    </>
   )
 }

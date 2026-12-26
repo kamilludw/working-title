@@ -5,6 +5,7 @@ import type { Place, ThreadId } from '../shared/domain.ts'
 import { isBranchAction } from '../shared/rpc/branches.ts'
 import type { DiffOf, GitEvent, Repository, SlowGitAction } from '../shared/rpc/git.ts'
 import { MAX_SAID, type SlowAction } from '../shared/rpc/slowGit.ts'
+import { again } from './again.ts'
 import { Backend } from './backend.ts'
 import { blockedAtom, leftText, noteBranchEvent, undoAtom } from './branches.ts'
 import { countComments, type Spot } from './changedFiles.ts'
@@ -32,7 +33,9 @@ const changesIn = Atom.family(
     readonly scope: 'uncommitted' | 'turn' | 'branch'
   }) =>
     Backend.runtime.atom(
-      whileVisible(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchChanges', { place, scope }))))),
+      again(
+        whileVisible(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchChanges', { place, scope }))))),
+      ),
     ),
 )
 /** What a place changed in the folder that it works in now. */
@@ -54,9 +57,11 @@ export const diffAtom = Atom.family((key: string) => {
   const [projectId, threadId, _folder, comparison, path, from, submodule] = JSON.parse(key)
   const diff: DiffOf = { comparison, path, from, submodule }
   return Backend.runtime.atom(
-    whileVisible(
-      Stream.unwrap(
-        Backend.use((client) => Effect.succeed(client('WatchDiff', { place: placeOf(projectId, threadId), diff }))),
+    again(
+      whileVisible(
+        Stream.unwrap(
+          Backend.use((client) => Effect.succeed(client('WatchDiff', { place: placeOf(projectId, threadId), diff }))),
+        ),
       ),
     ),
   )

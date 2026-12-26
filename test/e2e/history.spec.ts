@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { addCommits } from '../commits.ts'
 import { FakeGh, rawPullRequest } from '../fakeGh.ts'
-import { expect, type Hearthside, test } from './harness.ts'
+import { expect, type Hearthside, test, withBreakableGit } from './harness.ts'
 
 const changes = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Changes' })
 const files = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Files' })
@@ -203,6 +203,21 @@ test('see who changed a line, and what else happened to the file', async ({ hear
   await changes(hearthside).getByRole('button', { name: 'History of shop.ts' }).click()
   await changes(hearthside).getByRole('button', { name: 'Show all commits' }).click()
   await expect(commits).toHaveCount(4)
+})
+
+test('blame goes on by itself after git failed', async ({ hearthside }) => {
+  const broken = await withBreakableGit(hearthside, '*blame*')
+  commit(hearthside, 'Add prices', { 'shop.ts': 'export const milk = 1\n' })
+  await hearthside.panel('Files')
+  const panel = files(hearthside)
+  await panel.getByRole('treeitem', { name: 'shop.ts' }).click()
+  writeFileSync(broken, '')
+  await panel.getByRole('button', { name: 'Blame' }).click()
+  const problem = hearthside.page.getByText('broken')
+  await expect(problem).toBeVisible()
+  rmSync(broken)
+  await expect(panel.locator('.cm-blame [data-commit]')).toHaveCount(1, { timeout: 20_000 })
+  await expect(problem).toBeHidden()
 })
 
 test('put changes away and take them back', async ({ hearthside }) => {
