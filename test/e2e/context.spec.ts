@@ -306,3 +306,29 @@ test('after a note is deleted, Enter doesn’t take what was typed in the next o
   await expect(line('b')).toBeHidden()
   await expect(line('c')).toBeFocused()
 })
+
+test('why a server can’t be added stands in its form, and goes with it', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+,')
+  await page.getByRole('button', { name: 'Shared context' }).click()
+  const servers = page.getByRole('region', { name: 'MCP servers' })
+  const runs = page.getByLabel('Command or address')
+  const add = page.getByRole('button', { name: 'Add', exact: true })
+  const alert = page.getByRole('alert')
+  const refuse = async () => {
+    await page.getByRole('button', { name: 'Add server' }).click()
+    await page.getByLabel('Name', { exact: true }).fill('some')
+    await runs.fill('TOKEN=abc npx some')
+    await add.click()
+    await expect(alert).toHaveCount(1)
+    await expect(servers.locator('form').getByRole('alert')).toContainText('TOKEN')
+  }
+  await refuse()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(alert).toHaveCount(0)
+  await refuse()
+  await runs.fill('npx some')
+  await add.click()
+  await expect(servers.getByRole('listitem')).toContainText('npx some')
+  await expect(alert).toHaveCount(0)
+})

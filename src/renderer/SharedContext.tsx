@@ -1,10 +1,11 @@
 import { RegistryContext, useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import { Exit } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useContext, useState } from 'react'
 import type { ProjectId } from '../shared/domain.ts'
 import type { MemoryNote, SharedDoc, SharedSkill } from '../shared/rpc/context.ts'
 import { About } from './About.tsx'
-import { claudeNotesAtom, docAtom, mcpServersAtom, memoryAtom, sharedSkillsAtom } from './backend.ts'
+import { claudeNotesAtom, docAtom, mcpServersAtom, memoryAtom, send, sharedSkillsAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
 import { DocEditor, editedAtom } from './DocEditor.tsx'
 import { useEditing, useFormDraft } from './formDraft.ts'
@@ -127,7 +128,8 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
 }
 
 const ServerForm = (props: { readonly onAdded: () => void; readonly onClose: () => void }) => {
-  const call = useCall()
+  const registry = useContext(RegistryContext)
+  const [refusal, setRefusal] = useState<string | null>(null)
   const { finish, form, kept } = useFormDraft('mcp/new')
   const close = () => {
     finish()
@@ -140,8 +142,11 @@ const ServerForm = (props: { readonly onAdded: () => void; readonly onClose: () 
     const needs = of('needs')
       .split(/[\s,]+/)
       .filter(Boolean)
-    const added = await call((client) => client('AddMcpServer', { name: of('name'), runs: of('runs'), needs }))
-    if (added) close()
+    setRefusal(null)
+    const server = { name: of('name'), runs: of('runs'), needs }
+    const added = await send(registry, (client) => client('AddMcpServer', server))
+    if (Exit.isSuccess(added)) close()
+    else setRefusal(messageOf(added.cause))
     props.onAdded()
   }
   return (
@@ -178,6 +183,11 @@ const ServerForm = (props: { readonly onAdded: () => void; readonly onClose: () 
       <button type="button" className="px-1 text-muted hover:text-text" onClick={close}>
         Cancel
       </button>
+      {refusal !== null && (
+        <p role="alert" className="basis-full text-xs text-bad">
+          {refusal}
+        </p>
+      )}
       <div className="basis-full">
         <About>
           The command that starts it, or its web address. If it needs a secret, give the name of the variable that your
