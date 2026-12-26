@@ -347,11 +347,13 @@ export const ThreadView = ({
   const unsent = active ? null : unsentIn(items)
   const isPlanAbove =
     active && steps?.status === 'running' && steps.content._tag === 'Plan' && steps.content.steps.length > 0
-  const isLimitTold = obstacle?._tag === 'Limit' && obstacle.resetsAt !== null
+  // Only the agent's own words may have the time of a limit without one.
+  const isTold =
+    obstacle !== null && obstacle._tag !== 'CutOff' && !(obstacle._tag === 'Limit' && obstacle.resetsAt === null)
   /** What is said outside the transcript for now. */
   const elsewhere = isPlanAbove
     ? steps
-    : isLimitTold
+    : isTold
       ? items.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')
       : undefined
   const approvals = transcript?.approvals
@@ -482,6 +484,7 @@ export const ThreadView = ({
           <div data-asks>
             <ObstacleCard
               obstacle={obstacle}
+              reason={elsewhere?.content._tag === 'Notice' ? elsewhere.content.text : undefined}
               thread={thread}
               accounts={accounts}
               onGoOn={() => void thenFocus(() => send(GO_ON, false))}

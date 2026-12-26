@@ -134,16 +134,23 @@ test('continue with the other account of the same agent, once it is signed in', 
   await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
 })
 
-for (const [name, word, dot, why] of [
-  ['busy', 'busy', 'Service was busy', 'A temporary problem with the agent’s service'],
-  ['out of reach', 'offline', 'No connection', 'can’t be reached. Check your connection.'],
+for (const [name, word, dot, why, reason] of [
+  ['busy', 'busy', 'Service was busy', 'A temporary problem with the agent’s service', 'API Error: 529 Overloaded.'],
+  [
+    'out of reach',
+    'offline',
+    'No connection',
+    'can’t be reached. Check your connection.',
+    'API Error: Connection refused.',
+  ],
 ] as const)
   test(`try again when the service is ${name}, also after a restart`, async ({ hearthside }) => {
     await hearthside.send(word)
     await expect(hearthside.page.getByRole('region', { name: 'Temporary problem' })).toBeVisible()
     await hearthside.restart()
     const { page } = hearthside
-    await expect(page.getByRole('region', { name: 'Temporary problem' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Temporary problem' }).getByTitle(reason)).toContainText(why)
+    await expect(hearthside.transcript()).not.toContainText('API Error')
     await expect(hearthside.sidebar()).toContainText(dot)
     await page.keyboard.press('Meta+Shift+D')
     const stopped = page.getByRole('main').getByRole('region', { name: 'Stopped' })
@@ -156,12 +163,15 @@ for (const [name, word, dot, why] of [
       .click()
     await expect(hearthside.transcript()).toContainText('Resumed echo: Go on where you stopped.')
     await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden()
+    await expect(hearthside.transcript()).toContainText(reason)
   })
 
 test('go on once signed in again, also after a restart', async ({ hearthside }) => {
   const card = () => hearthside.page.getByRole('region', { name: 'Signed out' })
   await hearthside.send('expired')
-  await expect(card()).toContainText('Claude’s sign-in no longer works.')
+  const reason = 'API Error: 401 The login has expired.'
+  await expect(card().getByTitle(reason)).toHaveText('Claude’s sign-in no longer works.')
+  await expect(hearthside.transcript()).not.toContainText('API Error')
   await expect(card()).toContainText('Run claude login in a terminal.')
   await expect(card().getByRole('button')).toHaveText(['', 'Go on', 'Continue with Codex'])
   await hearthside.restart()
@@ -174,6 +184,7 @@ test('go on once signed in again, also after a restart', async ({ hearthside }) 
   await card().getByRole('button', { name: 'Go on' }).click()
   await expect(hearthside.transcript()).toContainText('Resumed echo: Go on where you stopped.')
   await expect(card()).toBeHidden()
+  await expect(hearthside.transcript()).toContainText(reason)
 })
 
 test('sign an added account in again from its chat', async ({ hearthside }) => {

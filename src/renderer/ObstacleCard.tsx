@@ -69,13 +69,15 @@ const OwnSignInAgain = ({ id }: Pick<Account, 'id'>) => {
 /** Why the last turn stopped, and the ways to go on. */
 export const ObstacleCard = (props: {
   readonly obstacle: Obstacle
+  /** The agent's own words for it, when the transcript leaves them out. */
+  readonly reason: string | undefined
   readonly thread: Thread
   readonly accounts: ReadonlyArray<Account>
   readonly onGoOn: () => void
   readonly onWait: () => void
   readonly onSwitch: (account: Account, settings: Settings) => void
 }) => {
-  const { accounts, obstacle, thread } = props
+  const { accounts, obstacle, reason, thread } = props
   const workspace = useAtomValue(workspaceAtom)
   const setSettings = useAtomSet(settingsAtom)
   const resetsAt = obstacle._tag === 'Limit' ? obstacle.resetsAt : null
@@ -85,7 +87,9 @@ export const ObstacleCard = (props: {
   if (obstacle._tag === 'Busy' || obstacle._tag === 'Offline')
     return (
       <section aria-label="Temporary problem" className="flex flex-wrap items-center gap-2">
-        <span className="mr-2 text-muted">{obstacle._tag === 'Busy' ? BUSY : OFFLINE}</span>
+        <span className="mr-2 text-muted" title={reason}>
+          {obstacle._tag === 'Busy' ? BUSY : OFFLINE}
+        </span>
         {goOn}
       </section>
     )
@@ -105,7 +109,7 @@ export const ObstacleCard = (props: {
   const signIn = isSignedOut ? accounts.find(({ id }) => id === thread.account)?.kind : null
   return (
     <section aria-label={isSignedOut ? 'Signed out' : 'Plan limit'} className="space-y-2">
-      <p className="text-muted">
+      <p className="text-muted" title={reason}>
         {isSignedOut
           ? signedOutText(thread.provider)
           : limitText(obstacle, isOver, isOver ? undefined : thread.queue[0]?.at)}
