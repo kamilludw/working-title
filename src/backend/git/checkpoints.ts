@@ -122,9 +122,12 @@ const largestOver = (files: ReadonlyArray<{ readonly path: string; readonly size
   return over
 }
 
-/** Those of the files in `commit` that are still there, but that git ignores by now. */
-const ignoredSince = Effect.fnUntraced(function* (root: string, commit: string, ignored: ReadonlyArray<string>) {
-  const then = paths(yield* git(['ls-tree', '-rz', '--name-only', '--full-tree', commit], { cwd: root }))
+/** Those of the files of `then` that are still there, but that git ignores by now. */
+const ignoredSince = Effect.fnUntraced(function* (
+  root: string,
+  then: ReadonlyArray<string>,
+  ignored: ReadonlyArray<string>,
+) {
   const hidden = then.filter((path) => isAmong(path, ignored))
   const isThere = async (path: string) =>
     (await look(join(root, path))) !== null && !(await isReplaced(root, path)) && isKeepable(join(root, path))
@@ -134,8 +137,8 @@ const ignoredSince = Effect.fnUntraced(function* (root: string, commit: string, 
 
 /**
  * Commits everything in the folder, except what git ignores and repos inside, without the user's branch or index noticing.
- * For undo it notes what git ignores, and takes what is in `since` of that. The index in `env` stays until the scope
- * closes.
+ * For undo it notes what git ignores, and takes what is in `since` of that, and of the new files whatever they add up
+ * to: undo only puts back what it has a copy of. The index in `env` stays until the scope closes.
  */
 const commitAll = Effect.fnUntraced(function* (
   { head, index, root }: Place,
@@ -152,10 +155,16 @@ const commitAll = Effect.fnUntraced(function* (
   )
   const untracked = paths(others)
   const sizes = yield* Effect.promise(() => Promise.all(untracked.map((path) => sizeToKeep(join(root, path)))))
-  const over = largestOver(untracked.map((path, index) => ({ path, size: sizes[index] ?? 0 })))
+  const then = undo?.since
+    ? paths(yield* git(['ls-tree', '-rz', '--name-only', '--full-tree', undo.since], { cwd: root }))
+    : []
+  const wasKept = new Set(then)
+  const over = largestOver(
+    untracked.flatMap((path, index) => (wasKept.has(path) ? [] : [{ path, size: sizes[index] ?? 0 }])),
+  )
   const isOver = new Set(over)
   const leftOut = untracked.filter((path, index) => isRepo(path) || sizes[index] === null || isOver.has(path))
-  const hidden = undo?.since ? yield* ignoredSince(root, undo.since, ignored) : []
+  const hidden = yield* ignoredSince(root, then, ignored)
   yield* git([...QUIET, 'add', '-u', '--sparse'], { cwd: root, env, timeout: 20_000 })
   const isLeftOut = new Set(leftOut)
   const added = [...untracked.filter((path) => !isLeftOut.has(path)), ...hidden]

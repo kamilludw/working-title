@@ -193,16 +193,38 @@ describe('checkpoints', () => {
       ])
       assert.deepStrictEqual([read('kept.txt'), read('note.txt')], ['mine\n', 'mine'])
 
-      // The first copy has it as it was, but there is none of how it is now.
+      // The first copy has it as it was.
       yield* restore(dir, thread, first, undo)
-      assert.strictEqual(read('out/a.bin')?.length, 10 * MB)
+      assert.strictEqual(read('out/a.bin'), 'small')
       assert.isNull(read('out/b.bin'))
 
       // Nor is it deleted when it could be kept by now.
       yield* restore(dir, thread, second, undo)
-      assert.strictEqual(read('out/a.bin')?.length, 10 * MB)
+      assert.strictEqual(read('out/a.bin'), 'small')
       assert.strictEqual(read('out/b.bin')?.length, 10 * MB)
       assert.isNull(yield* seeFiles(dir))
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('put back a new file that was kept with the message, however much an agent added since', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* repo
+      const grow = (path: string, size: number) => {
+        write(path, '')
+        truncateSync(join(dir, path), size * 1024 * 1024)
+      }
+      write('notes.db', 'mine')
+      yield* saveCheckpoint(dir, thread, first)
+      grow('notes.db', 9)
+      for (let index = 0; index < 13; index++) grow(`out/${index}`, 8)
+      const preview = yield* previewRestore(dir, thread, first)
+      assert.deepInclude(preview, { path: 'notes.db', kind: 'update' })
+      // The largest of the others stay, as there is no copy of them.
+      assert.lengthOf(preview, 13)
+      assert.deepStrictEqual(yield* restore(dir, thread, first, undo), preview)
+      assert.strictEqual(read('notes.db'), 'mine')
+      yield* restore(dir, thread, undo, second)
+      assert.strictEqual(read('notes.db')?.length, 9 * 1024 * 1024)
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
