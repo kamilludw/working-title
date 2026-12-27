@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { realpath, rm, stat } from 'node:fs/promises'
+import { uptime } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import { Effect, Exit } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
@@ -87,13 +88,29 @@ const isRunning = (pid: number) => {
   }
 }
 
+/**
+ * Whether git was cut off while it made a worktree, which it keeps locked until all files are there. Only sure when the
+ * Mac has started since: any git may be making one now.
+ */
+const isHalfMade = async ({ lock, path }: { readonly lock: string | null; readonly path: string }) => {
+  if (lock !== 'initializing') return false
+  const dir = await gitDirOf(path).catch(() => null)
+  return dir !== null && (await mtime(join(dir, 'locked'))) < Date.now() - uptime() * 1000
+}
+
 const readWorktrees = Effect.fnUntraced(function* (cwd: string) {
   const { code, stdout } = yield* tryGit(['worktree', 'list', '--porcelain', '-z'], { cwd })
   if (code !== 0) return []
   const known = parseWorktrees(stdout)
   for (const it of known) if (it.isMain && existsSync(it.path)) it.path = yield* withFiles(it.path)
   return yield* Effect.promise(() =>
-    Promise.all(known.map(async (it) => ({ ...it, path: await realpath(it.path).catch(() => it.path) }))),
+    Promise.all(
+      known.map(async (it) => ({
+        ...it,
+        path: await realpath(it.path).catch(() => it.path),
+        isHalfMade: await isHalfMade(it),
+      })),
+    ),
   )
 })
 
@@ -101,12 +118,12 @@ const readWorktrees = Effect.fnUntraced(function* (cwd: string) {
 export const listWorktrees = Effect.fnUntraced(function* (cwd: string, projects: ReadonlyArray<string>) {
   const parsed = yield* readWorktrees(cwd)
   const inside = (path: string) => (other: string) => other.startsWith(path + sep)
-  const fixedBy = ({ isMain, lock, path }: (typeof parsed)[number]): ListedWorktree['fixed'] => {
+  const fixedBy = ({ isHalfMade, isMain, lock, path }: (typeof parsed)[number]): ListedWorktree['fixed'] => {
     if (isMain) return 'main'
     if (projects.includes(path)) return 'project'
     if ([...projects, ...parsed.map((other) => other.path)].some(inside(path))) return 'parent'
     // Whether Claude still runs there only counts once the app has stopped its own.
-    return lock === null || claudeIn(lock) ? null : 'locked'
+    return lock === null || isHalfMade || claudeIn(lock) ? null : 'locked'
   }
   const listed = yield* Effect.promise(() =>
     Promise.all(
@@ -864,11 +881,10 @@ export const catchUp = Effect.fnUntraced(function* (
 
 /** What `inspect` found must be known to the user. With submodules git wants force, also when they are clean. */
 export const removeWorktree = Effect.fnUntraced(function* (cwd: string, path: string, force: boolean) {
-  const claude = claudeIn((yield* readWorktrees(cwd)).find((other) => other.path === path)?.lock ?? null)
-  if (claude) {
-    if (isRunning(claude)) return yield* new Rejected({ message: 'Claude still runs there.' })
-    yield* git(['worktree', 'unlock', '--', path], { cwd })
-  }
+  const found = (yield* readWorktrees(cwd)).find((other) => other.path === path)
+  const claude = claudeIn(found?.lock ?? null)
+  if (claude && isRunning(claude)) return yield* new Rejected({ message: 'Claude still runs there.' })
+  if (claude || found?.isHalfMade) yield* git(['worktree', 'unlock', '--', path], { cwd })
   yield* git(['worktree', 'remove', ...(force || hasSubmodules(path) ? ['--force'] : []), '--', path], {
     cwd,
     timeout: FOLDER_TIMEOUT,

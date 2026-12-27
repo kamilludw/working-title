@@ -847,6 +847,28 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('go when git was cut off while it made them, but only once the Mac has started since', () =>
+    Effect.gen(function* () {
+      const { add, git, shop, tools } = yield* setup
+      yield* Effect.gen(function* () {
+        const [left, making] = [yield* add('left'), yield* add('making')]
+        for (const path of [left, making]) {
+          git(shop, 'worktree', 'lock', '--reason', 'initializing', path)
+          // As not all files are there yet.
+          rmSync(join(path, 'a.txt'))
+        }
+        const longAgo = new Date(Date.now() - 365 * 86_400_000)
+        utimesSync(join(git(left, 'rev-parse', '--absolute-git-dir'), 'locked'), longAgo, longAgo)
+        const fixed = (yield* Repo.listWorktrees(shop, [])).map((it) => [it.branch, it.fixed])
+        assert.deepStrictEqual(Object.fromEntries(fixed), { main: 'main', left: null, making: 'locked' })
+        yield* Repo.removeWorktree(shop, left, true)
+        assert.isFalse(existsSync(left))
+        assert.include((yield* Effect.flip(Repo.removeWorktree(shop, making, true))).message, 'initializing')
+        assert.isTrue(existsSync(making))
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('copies from deep folders, skips checkouts inside, and makes no folder outside', () =>
     Effect.gen(function* () {
       const { add, dir, git, shop, tools, write } = yield* setup
