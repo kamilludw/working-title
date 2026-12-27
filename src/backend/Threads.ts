@@ -280,6 +280,8 @@ interface Live {
   stopped: boolean
   /** The turn began without the user while messages were queued, so those go on waiting for the user. */
   held: boolean
+  /** A turn was stopped or failed since putting files back last began. `halted` may be from one before that. */
+  cutShort: boolean
   /** When the agent began the turn by itself, in milliseconds. Null for one that a message began. */
   wokenAt: number | null
   /** Every message that was queued to go first. They keep their order, also when a turn ends before all have gone. */
@@ -823,6 +825,7 @@ export class Threads extends Context.Service<
           stopRequested: false,
           stopped: false,
           held: false,
+          cutShort: false,
           wokenAt: null,
           urgent: new Set(),
           steering: new Set(),
@@ -1082,7 +1085,10 @@ export class Threads extends Context.Service<
         thread.handed.clear()
         yield* tellHanded(thread)
         const wasHalted = halted.has(id)
-        if (stopped || failure !== null) yield* setHalted(id, true)
+        if (stopped || failure !== null) {
+          thread.cutShort = true
+          yield* setHalted(id, true)
+        }
         thread.endedAt = yield* Clock.currentTimeMillis
         // Whoever stops a message right after sending it knows.
         const isNews = !(stopped && Date.now() - startedAt < 5_000) && isMissed(thread)
@@ -2056,7 +2062,7 @@ export class Threads extends Context.Service<
             // What it left running may have woken the agent, and then the state is that turn's.
             isRestoring(stateOf(id)) ? Effect.andThen(setState(id, before), settle(id)) : Effect.void,
           )
-          thread.stopRequested = thread.stopped = false
+          thread.stopRequested = thread.stopped = thread.cutShort = false
           const waiting = new Set(thread.row.queue.map(({ id }) => id))
           const undo = ItemId.make(randomUUID())
           const to =
@@ -2074,7 +2080,7 @@ export class Threads extends Context.Service<
             const isStopped = thread.stopped || (thread.stopRequested && thread.steering.size === 0)
             if (!sent || isStopped || live.get(id) !== thread) return yield* putBack
             // A woken turn that is over already leaves it to the user if it failed or was stopped.
-            if (isRestoring(stateOf(id)) || (!halted.has(id) && (yield* claim(id)))) {
+            if (isRestoring(stateOf(id)) || (!thread.cutShort && (yield* claim(id)))) {
               // From here on it is a turn, which putting the chat away has to end.
               yield* setState(id, { _tag: 'Starting' })
               return yield* orGiveUp(thread, beginQueued(thread, sent))

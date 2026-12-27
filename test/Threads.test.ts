@@ -3422,12 +3422,16 @@ describe('going back', () => {
         Effect.andThen(emit({ _tag: 'TurnStarted' }), Effect.andThen(stateIs(threads, id, 'Running'), Effect.void))
       const send = (id: ThreadId) => threads.queueMessage(id, { text: 'meanwhile', images: [] }, 'afterTurn')
       /** Does that while the files of a new chat are put back. */
-      const during = Effect.fnUntraced(function* (meanwhile: (id: ThreadId) => Effect.Effect<unknown, unknown>) {
+      const during = Effect.fnUntraced(function* (
+        meanwhile: (id: ThreadId) => Effect.Effect<unknown, unknown>,
+        isStopped = false,
+      ) {
         const id = yield* newThread(threads, dir)
         yield* threads.sendTurn(id, 'one')
         yield* stateIs(threads, id, 'Running')
         writeFileSync(file, 'one')
         yield* emit({ _tag: 'TurnStarted' })
+        if (isStopped) yield* threads.interrupt(id)
         yield* emit(end)
         yield* stateIs(threads, id, 'Idle')
         const [message] = (yield* snapshot(threads, id)).items
@@ -3465,20 +3469,25 @@ describe('going back', () => {
       yield* emit(end)
       yield* stateIs(threads, waits, 'Idle')
 
-      const over = yield* during((id) =>
-        Effect.gen(function* () {
-          yield* send(id)
-          yield* wake(id)
-          yield* emit(end)
-          yield* stateIs(threads, id, 'Idle')
-        }),
-      )
-      yield* stateIs(threads, over, 'Running')
-      assert.deepStrictEqual(yield* now(over), ['Running'])
-      assert.lengthOf(calls, 1)
-      assert.match(calls[0] ?? '', sent)
-      yield* emit(end)
-      yield* stateIs(threads, over, 'Idle')
+      // Also in a chat that was stopped before: the user has sent something since.
+      for (const isStopped of [false, true]) {
+        const over = yield* during(
+          (id) =>
+            Effect.gen(function* () {
+              yield* send(id)
+              yield* wake(id)
+              yield* emit(end)
+              yield* stateIs(threads, id, 'Idle')
+            }),
+          isStopped,
+        )
+        yield* stateIs(threads, over, 'Running')
+        assert.deepStrictEqual(yield* now(over), ['Running'])
+        assert.lengthOf(calls, 1)
+        assert.match(calls[0] ?? '', sent)
+        yield* emit(end)
+        yield* stateIs(threads, over, 'Idle')
+      }
 
       // Put away while the agent still gets ready for it, it is a turn like any other.
       const slow = yield* Deferred.make<void, ProviderError>()
@@ -3506,16 +3515,20 @@ describe('going back', () => {
       yield* emit(end)
       yield* stateIs(threads, stopped, 'Idle')
       assert.deepStrictEqual(yield* now(stopped), ['Idle', 'meanwhile'])
-      const stoppedLater = yield* during((id) =>
-        Effect.gen(function* () {
-          yield* send(id)
-          yield* wake(id)
-          yield* threads.interrupt(id)
-          yield* emit(end)
-          yield* stateIs(threads, id, 'Idle')
-        }),
-      )
-      assert.deepStrictEqual(yield* now(stoppedLater), ['Idle', 'meanwhile'])
+      for (const isStopped of [false, true]) {
+        const stoppedLater = yield* during(
+          (id) =>
+            Effect.gen(function* () {
+              yield* send(id)
+              yield* wake(id)
+              yield* threads.interrupt(id)
+              yield* emit(end)
+              yield* stateIs(threads, id, 'Idle')
+            }),
+          isStopped,
+        )
+        assert.deepStrictEqual(yield* now(stoppedLater), ['Idle', 'meanwhile'])
+      }
 
       const away = yield* during((id) =>
         Effect.gen(function* () {
