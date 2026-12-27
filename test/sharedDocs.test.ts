@@ -279,6 +279,34 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('never offer a deleted note again after the project moved, or moved back', () =>
+    Effect.gen(function* () {
+      const { dir, write } = yield* home
+      const move = (from: string, to: string) => {
+        renameSync(join(dir, from), join(dir, to))
+        return moveMemory(join(dir, from), join(dir, to))
+      }
+      const missingIn = Effect.fnUntraced(function* (name: string) {
+        const root = join(dir, name)
+        return yield* missingClaudeNotes(claudeMemoryDir(root), yield* findMemory(root))
+      })
+      // Claude has the same folder for the first two names.
+      write('my_app/.git/HEAD', 'ref: refs/heads/main')
+      const theirs = claudeMemoryDir(join(dir, 'my_app'))
+      write(`${theirs.slice(dir.length + 1)}/wrong.md`, 'wrong')
+      const memory = yield* findMemory(join(dir, 'my_app'))
+      mkdirSync(memory, { recursive: true })
+      yield* bringNotes(theirs, memory)
+      const { mtimeMs } = statSync(join(memory, 'wrong.md'))
+      yield* deleteNote('wrong.md', mtimeMs, Effect.succeed(memory), (path) => Effect.sync(() => rmSync(path)))
+      yield* move('my_app', 'my-app')
+      assert.deepStrictEqual(yield* missingIn('my-app'), [])
+      yield* move('my-app', 'store')
+      yield* move('store', 'my_app')
+      assert.deepStrictEqual(yield* missingIn('my_app'), [])
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('bring in the rest of what Claude remembers after a note that could not be read', () =>
     Effect.gen(function* () {
       const { dir, read, write } = yield* home

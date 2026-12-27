@@ -1,5 +1,6 @@
 import { constants } from 'node:fs'
 import {
+  appendFile,
   copyFile,
   lstat,
   mkdir,
@@ -31,9 +32,11 @@ const notesIn = async (dir: string) =>
     .filter((entry) => entry.isFile() && entry.name.endsWith('.md') && entry.name !== INDEX)
     .map(({ name }) => name)
 
+const deletedIn = async (dir: string) =>
+  ((await readFile(join(dir, DELETED), 'utf8').catch(missing)) ?? '').split('\n').filter(Boolean)
+
 const missingNotes = async (from: string, to: string) => {
-  const deleted = (await readFile(join(to, DELETED), 'utf8').catch(missing)) ?? ''
-  const known = new Set([...(await notesIn(to)), ...deleted.split('\n')])
+  const known = new Set([...(await notesIn(to)), ...(await deletedIn(to))])
   return (await notesIn(from)).filter((name) => !known.has(name))
 }
 
@@ -112,6 +115,11 @@ const joinMemory = async (from: string, to: string) => {
   for (const name of await filesIn(from)) await bringNewer(join(from, name), join(to, name)).catch(unlessInTheWay)
   // Both may have notes that the newer index doesn't know.
   for (const index of indexes) await addLines(to, index, await filesIn(to)).catch(unlessInTheWay)
+  const known = new Set(await deletedIn(to))
+  const deleted = (await deletedIn(from)).filter((name) => !known.has(name))
+  if (deleted.length === 0) return
+  await mkdir(to, { recursive: true })
+  await appendFile(join(to, DELETED), deleted.map((name) => `${name}\n`).join(''))
 }
 
 /**
