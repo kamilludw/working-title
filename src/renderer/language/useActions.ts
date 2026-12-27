@@ -169,7 +169,7 @@ export const useActions = (
         void withView((view, _, mayOpen) => view.state.doc === clicked && goToDefinition(view, at, mayOpen))()
       },
       goToDefinitionHere: withView((view, _, mayOpen) => goToDefinition(view, view.state.selection.main.head, mayOpen)),
-      findReferences: withView(async (view, known) => {
+      findReferences: withView(async (view, known, mayOpen) => {
         const { main } = view.state.selection
         const word = nameAt(view.state, main.head)
         const position = positionIn(view.state.doc, word ? firstWordOf(view.state, word) : main.head)
@@ -178,6 +178,7 @@ export const useActions = (
         if (!answer) return
         const { complete, matches } = answer.value
         if (matches.length === 0) return say('No references found.')
+        if (!mayOpen()) return say('References found. Ask again to see them.')
         say(null)
         list(word ? view.state.sliceDoc(word.from, word.to) : 'References', matches, complete)
       }),

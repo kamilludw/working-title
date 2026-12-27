@@ -7,13 +7,23 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { assert, expect, it, vi } from 'vitest'
 import { bufferOf, isUnsaved } from '../src/renderer/files/buffer.ts'
-import { bufferAtom, folderAtom, formatOnSaveAtom, inHalf, tabsAtom } from '../src/renderer/files/state.ts'
+import {
+  browsingAtom,
+  bufferAtom,
+  folderAtom,
+  formatOnSaveAtom,
+  inHalf,
+  tabsAtom,
+} from '../src/renderer/files/state.ts'
 import { NO_TABS, show } from '../src/renderer/files/tabs.ts'
 import { type Buffers, savers, useBuffers, views } from '../src/renderer/files/useBuffers.ts'
 import { openDocument, openDocuments } from '../src/renderer/language/documents.ts'
+import { noteAtom } from '../src/renderer/language/state.ts'
 import { type Actions, useActions } from '../src/renderer/language/useActions.ts'
+import { openedAtom } from '../src/renderer/ui.ts'
 import { type Place, ProjectId } from '../src/shared/domain.ts'
 import { type FileNow, FileVersion, NO_STYLE, type SaveResult } from '../src/shared/rpc/files.ts'
+import type { DocumentState } from '../src/shared/rpc/language.ts'
 
 const backend = vi.hoisted(() => ({ client: null as unknown }))
 vi.mock('../src/renderer/call.ts', async (original) => ({
@@ -128,7 +138,7 @@ it('a removed folder closes its files, but not one with unsaved text', () => {
 })
 
 /** `lib/a.ts` on screen, with Format on save on and a formatter that does `format`. */
-const openFormatted = (format: () => Promise<Exit.Exit<unknown, unknown>>) => {
+const openFormatted = (format: () => Promise<Exit.Exit<unknown, unknown>>, servers: DocumentState['servers'] = []) => {
   const window = open()
   const { actions, file, registry } = window
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
@@ -144,7 +154,7 @@ const openFormatted = (format: () => Promise<Exit.Exit<unknown, unknown>>) => {
   const run = (request: (client: never) => unknown) =>
     request(((tag: string) => (tag === 'SyncDocument' ? Promise.resolve(Exit.succeed(1)) : format())) as never)
   const document = openDocument(registry, run as never, { place: PLACE, path: 'lib/a.ts', file }, () => {})
-  document.receive({ servers: [], triggers: { completion: '', signature: '' }, problems: [] })
+  document.receive({ servers, triggers: { completion: '', signature: '' }, problems: [] })
   openDocuments.set(file, document)
   savers.set(inHalf('left', file), actions.save)
   return window
@@ -206,4 +216,23 @@ it('keeps a file open that is saved formatted but was refused', async () => {
   sent[0]?.answer({ _tag: 'Changed', now: onDisk('theirs', 9, 1) })
   await closed
   assert.deepStrictEqual([tabs().length, text()], [2, 'one, two'])
+})
+
+it('lists references that come late only for who still waits for them', async () => {
+  const server = { name: 'TypeScript', state: { _tag: 'Ready' } } as const
+  for (const goesOn of [false, true]) {
+    const { promise, resolve } = Promise.withResolvers<Exit.Exit<unknown>>()
+    const { actions, registry, type } = openFormatted(() => promise, [server])
+    registry.mount(openedAtom)
+    type('price')
+    registry.set(browsingAtom, false)
+    await actions.findReferences()
+    assert.strictEqual(registry.get(noteAtom), 'Looking…')
+    if (goesOn) registry.set(openedAtom, ProjectId.make('other'))
+    resolve(Exit.succeed({ complete: true, matches: [{ path: 'lib/b.ts', line: 1, text: 'price', ranges: [] }] }))
+    const note = goesOn ? 'References found. Ask again to see them.' : null
+    await vi.waitFor(() =>
+      assert.deepStrictEqual([registry.get(noteAtom), registry.get(browsingAtom)], [note, !goesOn]),
+    )
+  }
 })

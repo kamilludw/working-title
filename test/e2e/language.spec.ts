@@ -390,6 +390,11 @@ test('what is found late leaves you where you went meanwhile', async ({ hearthsi
   await expect(message).toBeFocused()
   await expect(message).toHaveValue('onetwothree')
 
+  await askAt(5, 'Shift+F12', 'references', write('four'))
+  await expect(note).toHaveText('References found. Ask again to see them.')
+  await expect(panel.getByRole('region', { name: 'Found' })).toBeHidden()
+  await expect(message).toBeFocused()
+
   // The search that somebody went back to stays, too.
   await askAt(5, 'F12', 'definition', async () => {
     await page.keyboard.press('Meta+Shift+f')
