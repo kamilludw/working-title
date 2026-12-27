@@ -7,9 +7,10 @@ import { Effect, Layer } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
 import { findReplaceable, replaceIn } from '../src/backend/files/replace.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { backFrom, keysAfter, keysOf, stepFor } from '../src/renderer/files/replacing.ts'
 import { applyChanges } from '../src/shared/edits.ts'
 import { inverseOf, matcherFor, replaceableIn, replacementFor } from '../src/shared/replace.ts'
-import { type SearchOptions, WHOLE } from '../src/shared/rpc/files.ts'
+import { FileVersion, type SearchOptions, WHOLE } from '../src/shared/rpc/files.ts'
 
 const PLAIN: SearchOptions = { matchCase: false, wholeWord: false, regex: false }
 const all = (text: string, query: string, typed: string, options: Partial<SearchOptions> = {}) => {
@@ -60,6 +61,27 @@ describe('replacing', () => {
       matches.map(({ old }) => old),
     )
     assert.strictEqual(applyChanges(text, back), 'one two one\none')
+  })
+
+  it('leaves out the same match when a deletion right beside it is taken back', () => {
+    const was = 'foofoofoo'
+    const fileOf = (text: string, version: string) => ({
+      path: 'a.ts',
+      source: { _tag: 'Disk' as const, version: FileVersion.make(version) },
+      matches: all(text, 'foo', '').matches,
+    })
+    for (const kept of [0, 1, 2]) {
+      const before = fileOf(was, '1')
+      const step = stepFor(before, '', false, (index) => index === kept)
+      const now = fileOf(applyChanges(was, step.changes), '2')
+      const undo = backFrom(step, now.source)
+      const left = keysAfter(new Set([keysOf(before)[kept] ?? '']), [undo], [now])
+      assert.deepStrictEqual([...left], keysOf(now))
+
+      const again = fileOf(applyChanges('foo', undo.changes), '3')
+      const leftAgain = keysAfter(left, [backFrom(undo, again.source)], [again])
+      assert.deepStrictEqual([...leftAgain], [keysOf(before)[kept]])
+    }
   })
 })
 

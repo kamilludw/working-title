@@ -156,8 +156,9 @@ export const backFrom = ({ changes, leftOut = [], olds, path }: Omit<Step, 'sour
   source,
   changes: inverseOf(changes, olds),
   olds: changes.map(({ insert }) => insert),
+  // A change that begins where a match was left out puts back what was deleted before it.
   leftOut: leftOut.map((at) =>
-    changes.reduce((moved, { from, insert, to }) => (from < at ? moved + insert.length - (to - from) : moved), at),
+    changes.reduce((moved, { from, insert, to }) => (from <= at ? moved + insert.length - (to - from) : moved), at),
   ),
 })
 
