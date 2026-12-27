@@ -11,7 +11,7 @@ import { bufferOf } from '../src/renderer/files/buffer.ts'
 import { bufferAtom } from '../src/renderer/files/state.ts'
 import { documentNews, openDocument, openDocuments, placeProblems } from '../src/renderer/language/documents.ts'
 import { nameAt } from '../src/renderer/language/name.ts'
-import { problemsAsText, selectionAsText } from '../src/renderer/language/useActions.ts'
+import { finer, problemsAsText, selectionAsText } from '../src/renderer/language/useActions.ts'
 import { languages } from '../src/renderer/languages.ts'
 import { ProjectId } from '../src/shared/domain.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
@@ -212,6 +212,19 @@ describe('the name at the cursor', () => {
     expect(await nameIn('a.txt', 'one tw|o')).toBe('two')
     expect(await nameIn('a.ts', 'a = | 1')).toBeNull()
   })
+})
+
+it('leaves the cursor where it is when a formatter changes a long file in a few places', () => {
+  const lines = Array.from({ length: 600 }, (_, at) => `const value${at} = compute(${at % 90}, 'some text')`)
+  const text = lines.join('\n')
+  const formatted = lines.map((line, at) => ([5, 200, 400, 590].includes(at) ? `${line};` : line)).join('\n')
+  const before = EditorState.create({ doc: text })
+  const anchor = before.doc.line(300).from + 4
+  const { state } = before
+    .update({ selection: { anchor } })
+    .state.update({ changes: finer(text, { from: 0, to: text.length, insert: formatted }) })
+  expect(state.doc.toString()).toBe(formatted)
+  expect(state.doc.lineAt(state.selection.main.head).number).toBe(300)
 })
 
 it('writes the problems of a file for an agent, without the hints', () => {

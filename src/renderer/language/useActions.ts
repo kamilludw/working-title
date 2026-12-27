@@ -7,6 +7,7 @@ import { useContext, useMemo } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { type Change, toChanges } from '../../shared/edits.ts'
 import { inCodeBlock } from '../../shared/failure.ts'
+import { byLine } from '../../shared/lineDiff.ts'
 import { askToOpen } from '../areas.ts'
 import { useCall } from '../call.ts'
 import { bufferAtom, folderAtom, formatOnSaveAtom, unsavedAtom } from '../files/state.ts'
@@ -38,8 +39,8 @@ export const selectionAsText = (path: string, { doc, selection }: EditorState, i
 }
 
 /** Only what is different in a change, so that the cursor stays where it is when all of the text comes anew. */
-const finer = (text: string, { from, insert, to }: Change): ReadonlyArray<Change> =>
-  diff(text.slice(from, to), insert, { scanLimit: 500, timeout: 100 }).map(({ fromA, fromB, toA, toB }) => ({
+export const finer = (text: string, { from, insert, to }: Change): ReadonlyArray<Change> =>
+  diff(text.slice(from, to), insert, byLine({ scanLimit: 500, timeout: 100 })).map(({ fromA, fromB, toA, toB }) => ({
     from: from + fromA,
     to: from + toA,
     insert: insert.slice(fromB, toB),
