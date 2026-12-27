@@ -310,7 +310,8 @@ export const terminalHandlers = Effect.gen(function* () {
   })
   const openCommand = Effect.fnUntraced(
     function* (place: Place, root: string, command: Command, size: Size) {
-      const here = SubscriptionRef.getUnsafe(list).filter((one) => isSamePlace(one.place, place))
+      // What still runs in the folder that a chat has left goes on with the code there.
+      const here = SubscriptionRef.getUnsafe(list).filter((one) => one.root === root && isSamePlace(one.place, place))
       const earlier =
         here.find((one) => one.command && isSameCommand(one.command, command)) ??
         // Trying one test after the other must not leave a tab for each.

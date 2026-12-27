@@ -240,13 +240,15 @@ const setup = Effect.fnUntraced(function* (
   } = {},
 ) {
   const root = yield* inFolder({ 'src/app.ts': '', ...files })
+  /** The chat's, which can move. */
+  const folder = { now: root }
   const workspace = yield* SubscriptionRef.make({
     projects: [{ id: projectId, name: 'shop', path: root }],
     threads: [{ id: PLACE.threadId }],
   } as unknown as Workspace)
   const threads = {
     workspace: SubscriptionRef.changes(workspace),
-    folderOf: () => Effect.succeed(root),
+    folderOf: () => Effect.sync(() => folder.now),
     findThread: (wanted: ThreadId) =>
       Effect.suspend(() => {
         const thread = SubscriptionRef.getUnsafe(workspace).threads.find(({ id }) => id === wanted)
@@ -290,7 +292,7 @@ const setup = Effect.fnUntraced(function* (
     return { seen, fiber }
   })
   const type = (terminalId: TerminalId, data: string) => api.WriteTerminal({ terminalId, data })
-  return { api, root, scope, workspace, open, watch, type, list: () => list }
+  return { api, root, folder, scope, workspace, open, watch, type, list: () => list }
 })
 const live = (name: string, test: () => Effect.Effect<void, unknown, Scope.Scope>) =>
   it.live(name, () => test().pipe(Effect.scoped, Effect.provide(NodeServices.layer)), 20_000)
@@ -605,6 +607,26 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
       ])
         assert.include((yield* Effect.flip(open(command))).message, 'no longer in this project')
       assert.strictEqual((yield* Effect.flip(open(dev))).message, 'npm is not installed.')
+    }),
+  )
+
+  live('start a command again once the chat has another folder, beside the one that runs in the old', () =>
+    Effect.gen(function* () {
+      const Makefile = 'dev:\n\tsleep 60\n'
+      const { folder, list, open, root } = yield* setup({ Makefile, 'two/Makefile': Makefile })
+      const dev = { kind: 'make', name: 'dev', folder: '' } as const
+      const first = yield* open(dev)
+      folder.now = join(root, 'two')
+      const second = yield* open(dev)
+      assert.strictEqual(yield* open(dev), second)
+      yield* until(() => list().length === 2)
+      assert.deepStrictEqual(
+        list().map(({ id, root, state }) => [id, root, state._tag]),
+        [
+          [first, root, 'Running'],
+          [second, join(root, 'two'), 'Running'],
+        ],
+      )
     }),
   )
 
