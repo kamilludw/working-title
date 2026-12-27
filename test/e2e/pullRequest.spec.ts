@@ -151,6 +151,25 @@ test('create a pull request from the branch, as a draft', async ({ gitHub, heart
   await expect(hearthside.page.getByRole('alert')).toBeHidden()
 })
 
+test('what was typed for a new pull request goes along when its branch is renamed', async ({
+  gitHub: _,
+  hearthside,
+}) => {
+  await hearthside.panel('Pull request')
+  await panelOf(hearthside).getByLabel('Title').fill('Baskets')
+  await hearthside.panel('Changes')
+  const name = hearthside.page.getByRole('button', { name: 'Branch: ' })
+  await name.click()
+  const menu = hearthside.page.getByRole('dialog', { name: 'Branches' })
+  await menu.getByRole('button', { name: 'Rename basket' }).click()
+  await menu.getByLabel('Branch name').fill('big basket')
+  await menu.getByRole('button', { name: 'Rename' }).click()
+  await expect(name).toHaveText('big-basket')
+  await hearthside.panel('Pull request')
+  await expect(panelOf(hearthside).getByText('big-basket', { exact: true })).toBeVisible()
+  await expect(panelOf(hearthside).getByLabel('Title')).toHaveValue('Baskets')
+})
+
 test('a stray Enter after a step on the pull request does nothing', async ({ gitHub: _, hearthside }) => {
   const { page } = hearthside
   await hearthside.panel('Pull request')
