@@ -192,7 +192,10 @@ const CommentBox = ({
           event.preventDefault()
           onDone()
         }}
-        onBlur={onLeave}
+        onBlur={({ currentTarget }) => {
+          // Only the window lost it, to another app.
+          if (document.activeElement !== currentTarget) onLeave()
+        }}
       />
       <IconButton icon="trash" label="Delete comment" onClick={() => review.remove(comment.id)} />
     </div>

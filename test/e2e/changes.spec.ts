@@ -200,6 +200,23 @@ test('a file that was read is muted until its changes are others', async ({ hear
   await expect(seen).toHaveCount(0)
 })
 
+test('an empty comment stays while the user is in another app, and goes when they leave it', async ({ hearthside }) => {
+  const { page } = hearthside
+  prepare(hearthside)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'cart.ts').click()
+  await panel.locator('.cm-lineNumbers .cm-gutterElement', { hasText: /^30$/ }).click()
+  const comment = panel.getByRole('textbox', { name: 'Comment', exact: true })
+  await expect(comment).toBeFocused()
+  // What React gets when the window loses the focus: the field is still the active one.
+  await comment.dispatchEvent('focusout')
+  await page.waitForTimeout(200)
+  await expect(comment).toBeFocused()
+  await page.getByLabel('Message', { exact: true }).focus()
+  await expect(comment).toBeHidden()
+})
+
 test('comment on a file that is open twice', async ({ hearthside }) => {
   const { page } = hearthside
   prepare(hearthside)
