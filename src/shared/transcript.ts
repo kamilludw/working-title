@@ -139,8 +139,8 @@ const MAX_PINNED = { Proposal: 10_000, Plan: 2_000 }
 const MOST_OUTPUTS = 10
 const MAX_OUTPUT = 1_500
 /** After the notice above when that was too much. */
-const leftOut = (hasPlan: boolean, isBack: boolean) =>
-  `It gets your first message${isBack ? ' since' : ''}${hasPlan ? ', the plan' : ''} and the latest ones, not all in between.`
+const leftOut = ({ hasPlan, isCut }: ReturnType<typeof startOf>, isBack: boolean) =>
+  `It gets ${isCut ? 'the start of ' : ''}your first message${isBack ? ' since' : ''}${hasPlan ? ', the plan' : ''} and the latest ones, not all in between.`
 /** The lines that number the images. They get longer once it is known which ones go along. */
 const ROOM_FOR_IMAGE_LINES = 200
 /** The notices after which an agent only has a summary of what was before. */
@@ -237,9 +237,13 @@ const textOf = (items: ReadonlyArray<Item>, line: Line) => items.map(line).filte
 const firstOf = (items: ReadonlyArray<Item>, line: Line) =>
   textOf(items.slice(0, items.findIndex(({ content }) => content._tag === 'UserMessage') + 1), line)
 
+const startOfText = (text: string, most: number) =>
+  text.length <= most ? text : `${text.slice(0, most).toWellFormed()}\n[…]`
+
 /** How a conversation that is too long is told: its start, and how much room that leaves for its end. */
 const startOf = (items: ReadonlyArray<Item>, line: Line, limit = MAX_HANDED_OVER) => {
-  const first = firstOf(items, line).slice(0, MAX_FIRST).toWellFormed()
+  const whole = firstOf(items, line)
+  const first = startOfText(whole, MAX_FIRST)
   const firstAt = items.findIndex(({ content }) => content._tag === 'UserMessage')
   let start = first
   // The older one first: it makes the end shorter, which can cut off the other.
@@ -248,10 +252,9 @@ const startOf = (items: ReadonlyArray<Item>, line: Line, limit = MAX_HANDED_OVER
     .sort((one, other) => one.at - other.at)
   for (const { at, most } of pinned) {
     if (at <= firstAt || textOf(items.slice(at), line).length <= limit - start.length) continue
-    const text = textOf(items.slice(at, at + 1), line)
-    start += `\n\n${text.length <= most ? text : `${text.slice(0, most).toWellFormed()}\n[…]`}`
+    start += `\n\n${startOfText(textOf(items.slice(at, at + 1), line), most)}`
   }
-  return { start, room: limit - start.length, hasPlan: start !== first }
+  return { start, room: limit - start.length, hasPlan: start !== first, isCut: first !== whole }
 }
 
 /**
@@ -334,12 +337,12 @@ export const handOver = (items: ReadonlyArray<Item>, joined: Joined, attached: R
   const line = linesOf(earlier, joined.from, attached)
   const all = textOf(earlier, line)
   const isWhole = all.length <= MAX_HANDED_OVER
-  const { hasPlan, room, start } = startOf(earlier, line)
+  const beginning = startOf(earlier, line)
   const outputs = outputsOf(earlier, MAX_HANDED_OVER - all.length)
   const kept = isWhole
     ? textOf(earlier, (item) => (line(item) ?? '') + (outputs.get(item.id) ?? ''))
-    : `${start}\n\n[…]\n${all.slice(-room).toWellFormed()}`
+    : `${beginning.start}\n\n[…]\n${all.slice(-beginning.room).toWellFormed()}`
   const about = outputs.size > 0 ? `\n${ABOUT_OUTPUTS}` : ''
   const text = `<earlier_conversation>\n${openingFor(earlier, joined)}${about}\n\n${kept}\n</earlier_conversation>`
-  return { text, leftOut: isWhole ? null : leftOut(hasPlan, joined.since !== null) }
+  return { text, leftOut: isWhole ? null : leftOut(beginning, joined.since !== null) }
 }

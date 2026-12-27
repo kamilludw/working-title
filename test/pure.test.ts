@@ -702,9 +702,10 @@ describe('handing a thread over', () => {
     expect(text).toContain('User: question 39.')
     expect(handOverAll(items(user('a'), agent('ok'), user('b')))?.leftOut).toBeNull()
 
-    const huge = handOver(items(user(`begin ${'y'.repeat(100_000)}`), agent('the end'), user('b')))
-    expect(huge?.length).toBeLessThan(60_200)
-    expect(huge).toMatch(/User: begin y{9000,}\n\n\[…\]\ny+\n\nAgent: the end/)
+    const huge = handOverAll(items(user(`begin ${'y'.repeat(100_000)}`), agent('the end'), user('b')))
+    expect(huge?.text.length).toBeLessThan(60_200)
+    expect(huge?.text).toMatch(/User: begin y{9000,}\n\[…\]\n\n\[…\]\ny+\n\nAgent: the end/)
+    expect(huge?.leftOut).toBe('It gets the start of your first message and the latest ones, not all in between.')
   })
   it('keeps the newest plan and to-do list that would be cut, before the gap', () => {
     const proposal = (text: string): ItemContent => ({ _tag: 'Proposal', text })
@@ -743,6 +744,12 @@ describe('handing a thread over', () => {
     )
     expect(huge).toMatch(/proposed:\np{9900,10000}\n\[…\]\n\nAgent’s plan:\n- q{1900,2000}\n\[…\]\n\n\[…\]\n/)
     expect(huge?.length).toBeLessThan(60_200)
+
+    const cut = handOverAll(items(user('y'.repeat(30_000)), plan('do it'), ...replies, user('b')))
+    expect(cut?.text).toMatch(/User: y{9900,10000}\n\[…\]\n\nAgent’s plan:\n- do it/)
+    expect(cut?.leftOut).toBe(
+      'It gets the start of your first message, the plan and the latest ones, not all in between.',
+    )
   })
   it('hands over work without words, says how it went, and respects /clear', () => {
     const run: ItemContent = { _tag: 'Command', command: 'rm x', output: '' }
