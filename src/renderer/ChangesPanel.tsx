@@ -720,10 +720,10 @@ const Unsaved = ({ place }: { readonly place: Place }) => {
   const registry = useContext(RegistryContext)
   const folder = useAtomValue(folderAtom(place))
   const paths = useAtomValue(unsavedInAtom(folder))
-  const { save } = useBuffers(place)
+  const { saveAsUser } = useBuffers(place)
   const saveAll = async () => {
     const mayOpen = askToOpen(() => registry.get(openedAtom))
-    await Promise.all(paths.map(save))
+    await Promise.all(paths.map(saveAsUser))
     // Which text stays is asked in the file itself.
     const asking = paths.find((path) => registry.get(theirsAtom(within(folder, path))))
     if (asking !== undefined && mayOpen()) openFile(place, asking)
