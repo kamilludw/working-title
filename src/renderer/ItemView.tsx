@@ -148,7 +148,7 @@ const Pictures = (props: { readonly threadId: ThreadId; readonly ids: ReadonlyAr
 /** A formatter that is kept would keep its time zone too. */
 const timeOf = (at: number, today: string) => {
   const isToday = new Date(at).toDateString() === today
-  return new Date(at).toLocaleString(undefined, { ...(!isToday && { dateStyle: 'medium' }), timeStyle: 'short' })
+  return new Date(at).toLocaleString('en-GB', { ...(!isToday && { dateStyle: 'medium' }), timeStyle: 'short' })
 }
 
 /** Follows the date by itself: the memo of a row would leave it as it was. */

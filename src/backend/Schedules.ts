@@ -33,7 +33,7 @@ const Row = Schema.Struct({
 const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
 const encode = Schema.encodeEffect(Row)
 
-const day = (at: number) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+const day = (at: number) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 
 const isSame = (a: When, b: When) =>
   a._tag === 'Weekly'

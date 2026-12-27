@@ -14,9 +14,9 @@ const isLongEnough = (query: string) => wordsIn(query).some(isLong)
 const when = (at: number, now = new Date()) => {
   const date = new Date(at)
   if (date.toDateString() === now.toDateString())
-    return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    return date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
   const year = date.getFullYear() === now.getFullYear() ? undefined : 'numeric'
-  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year })
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year })
 }
 
 const Marked = ({ query, text }: { readonly query: string; readonly text: string }) => {

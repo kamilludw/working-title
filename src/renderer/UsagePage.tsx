@@ -13,7 +13,7 @@ const PROVIDERS: ReadonlyArray<Provider> = ['codex', 'claude', 'local']
 const COLOURS: Record<Provider, string> = { codex: 'bg-codex', claude: 'bg-claude', local: 'bg-local' }
 
 /** A formatter that is kept would keep its time zone too. */
-const dayName = (day: Date) => day.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+const dayName = (day: Date) => day.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 
 const Swatch = ({ provider }: { readonly provider: Provider }) => (
   <span aria-hidden className={`inline-block size-2 shrink-0 rounded-sm ${COLOURS[provider]}`} />

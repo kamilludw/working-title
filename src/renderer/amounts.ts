@@ -1,6 +1,6 @@
 import type { TokenUse } from '../shared/domain.ts'
 
-const compact = new Intl.NumberFormat(undefined, { notation: 'compact' })
+const compact = new Intl.NumberFormat('en-GB', { notation: 'compact' })
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
 export const tokens = (count: number) => compact.format(count)
@@ -10,7 +10,7 @@ export const worth = (cost: number) => (cost < 0.01 ? 'less than $0.01' : `about
 
 /** The day and the time, for what may be weeks away. A formatter that is kept would keep its time zone too. */
 export const dayMomentOf = (at: number) =>
-  new Date(at).toLocaleString(undefined, {
+  new Date(at).toLocaleString('en-GB', {
     weekday: 'short',
     day: 'numeric',
     month: 'short',

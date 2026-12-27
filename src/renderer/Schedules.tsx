@@ -20,7 +20,7 @@ const FIELD = 'rounded border border-line bg-panel px-2 py-1'
 const DAYS = [1, 2, 3, 4, 5, 6, 0] as const
 type Day = (typeof DAYS)[number]
 /** Any week will do. 1 November 2026 is a Sunday. */
-const dayName = (day: Day) => new Date(2026, 10, 1 + day).toLocaleDateString(undefined, { weekday: 'short' })
+const dayName = (day: Day) => new Date(2026, 10, 1 + day).toLocaleDateString('en-GB', { weekday: 'short' })
 
 type Draft = Omit<Schedule, 'id' | 'since'> & { readonly id: Schedule['id'] | null }
 

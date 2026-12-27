@@ -4,7 +4,7 @@ import { Clock, Effect, Schedule } from 'effect'
 const GAP = 45_000
 const AWAKE = 60_000
 
-const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const moment = (at: number) => new Date(at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 /** What the chat says then, with the message that the agent didn't get. */
 export const missedText = (what: string, at: number, message: string) =>
   `This ${what}, as it was due more than 12 hours ago, at ${moment(at)}.\n\n${message}`

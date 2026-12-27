@@ -14,7 +14,7 @@ export const momentOf = (at: number) => {
   const now = Date.now()
   const away = Math.abs(at - now)
   const wasEarlierDay = at < now && new Date(at).toDateString() !== new Date(now).toDateString()
-  return new Date(at).toLocaleString(undefined, {
+  return new Date(at).toLocaleString('en-GB', {
     ...((away >= DAY || wasEarlierDay) && { weekday: 'short' }),
     ...(away >= 6 * DAY && { day: 'numeric', month: 'short' }),
     hour: '2-digit',

@@ -61,7 +61,7 @@ const same = (doc: SharedDoc) => {
   return known
 }
 
-const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
+const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
 
 /** Offers the notes Claude took outside this app. */
 const ClaudeNotes = ({ onBrought, projectId }: { readonly onBrought: () => void; readonly projectId: ProjectId }) => {
