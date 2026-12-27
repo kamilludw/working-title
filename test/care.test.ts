@@ -1330,12 +1330,12 @@ describe('checks after a turn', () => {
         yield* threads.moveThread(moved.id, null)
         const lost = yield* checked('lost')
         const wentOn = yield* checked('went-on')
-        const owed = yield* checked('owed')
         yield* care.SetCheckCommand({ projectId, command: '' })
         yield* threads.sendTurn(wentOn.id, 'hello')
         yield* idle(wentOn.id)
         yield* Effect.promise(() => setTimeout(500))
         yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
+        const owed = yield* checked('owed')
         yield* first.quit
         yield* lost.remove
         yield* TestClock.adjust('13 hours')
@@ -1584,6 +1584,33 @@ describe('checks after a turn', () => {
           yield* finish
           yield* end(other)
           assert.deepStrictEqual(yield* lastly(id, 'check completed'), ['user', 'check completed'], how)
+        }
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'run the command as it is after the wait, or none once it is removed',
+    () =>
+      Effect.gen(function* () {
+        const { begin, care, folder, itemsOf, projectId, quit, settled, story, threads } = yield* beside
+        const [old, now] = ['old', 'now'].map((name) => join(folder, '..', name)) as [string, string]
+        const ends = [
+          { after: `touch ${now}`, status: 'completed', shown: `touch ${now}` },
+          { after: '', status: 'interrupted', shown: `touch ${old}` },
+        ]
+        for (const { after, shown, status } of ends) {
+          yield* care.SetCheckCommand({ projectId, command: `touch ${old}` })
+          const { id, other } = yield* begin()
+          yield* care.SetFixing({ threadId: id, on: true })
+          yield* care.SetCheckCommand({ projectId, command: after })
+          yield* threads.interrupt(other)
+          yield* settled
+          assert.deepStrictEqual(yield* story(id), ['user', `check ${status}`])
+          const last = (yield* itemsOf(id)).at(-1)?.content
+          assert.strictEqual(last?._tag === 'Check' && last.command, shown)
+          assert.deepStrictEqual([old, now].map(existsSync), [false, true])
         }
         yield* quit
       }),

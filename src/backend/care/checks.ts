@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Cause, Clock, Effect, FiberMap, Option, Queue, Scope, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { PUSH_IT } from '../../shared/asks.ts'
-import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
+import { type Item, ItemId, isActive, type ProjectId, type ThreadId } from '../../shared/domain.ts'
 import { failureAsText } from '../../shared/failure.ts'
 import { LATE } from '../../shared/limits.ts'
 import { WAITING, WAITING_FOR_CHAT } from '../../shared/transcript.ts'
@@ -127,7 +127,14 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   })
 
   /** Has the folder to itself for as long as the scope is open. */
-  const check = Effect.fnUntraced(function* (threadId: ThreadId, cwd: string, command: string, extra: Env) {
+  const check = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    projectId: ProjectId,
+    cwd: string,
+    atFirst: string,
+    extra: Env,
+  ) {
+    let command = atFirst
     const id = ItemId.make(randomUUID())
     let said = ''
     const put = (status: Item['status'], more = '') =>
@@ -137,6 +144,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         content: { _tag: 'Check', command, output: `${plain(said)}${more}` },
       })
     const run = Effect.gen(function* () {
+      // The user can have changed or removed it during the wait.
+      const wanted = store.commandOf(projectId)
+      if (wanted === null) return 'interrupted' as const
+      command = wanted
       yield* put('running')
       yield* SubscriptionRef.update(passed, (all) => new Map([...all].filter(([folder]) => folder !== cwd)))
       const seen = yield* seeFiles(cwd).pipe(
@@ -256,7 +267,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
           const env = yield* ports.envOf(projectId, cwd)
           const outcome = yield* threads.workIn(
             cwd,
-            check(threadId, cwd, command, env).pipe(Effect.provideService(Scope.Scope, turn)),
+            check(threadId, projectId, cwd, command, env).pipe(Effect.provideService(Scope.Scope, turn)),
           )
           yield* owe(threadId, null)
           return outcome
