@@ -3747,6 +3747,20 @@ describe('Accounts', () => {
     }),
   )
 
+  it.live('copies from the first chat for a chat from a copy that was sent nothing', () =>
+    Effect.gen(function* () {
+      const { app, did, dir, fork, id } = yield* copied('three')
+      const next = yield* fork(id, 'two')
+      yield* app.threads.sendTurn(next, 'instead')
+      yield* stateIs(app.threads, next, 'Running')
+      assert.deepStrictEqual(did(), [
+        `copy provider-1 two ${realpathSync(dir)}`,
+        'start copied',
+        `turn ${AS_NOW} news 0 instead`,
+      ])
+    }),
+  )
+
   it.live('hands a copied chat over where the agent’s conversation can’t be copied', () =>
     Effect.gen(function* () {
       const handedOver = /^(claude )?turn <earlier_conversation>\n.*User: one\n\nCodex: re: one\n.*<files>.*instead$/s

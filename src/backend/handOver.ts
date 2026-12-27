@@ -41,9 +41,12 @@ export const BACK_IN_PROJECT = 'Back in the project folder.'
  * leaves a notice after that message, or after one before it that failed.
  */
 export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cwd: string): ThreadRow['copyOf'] => {
-  const { providerThreadId, providerThreadOf } = row
+  const { copyOf, providerThreadId, providerThreadOf } = row
   const [message, ...after] = items.slice(at)
-  if (providerThreadId === null || providerThreadOf === null) return null
+  const own = providerThreadId && providerThreadOf && { providerThreadId, account: providerThreadOf, cwd }
+  // A copy that was sent nothing has none of its own yet.
+  const from = providerThreadOf === null ? copyOf : own
+  if (!from || from.cwd !== cwd) return null
   if (message?.content._tag !== 'UserMessage' || message.content.during) return null
   const before = items.slice(0, at)
   const got = before.findLastIndex(({ content, status }) => content._tag === 'UserMessage' && status === 'completed')
@@ -57,7 +60,7 @@ export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cw
   const next = after.findIndex(({ content }) => content._tag === 'UserMessage' && !content.during)
   const turn = next === -1 ? after : after.slice(0, next)
   const reply = turn.find(({ content }) => !['UserMessage', 'Notice', 'Check', 'FilesRestored'].includes(content._tag))
-  return { providerThreadId, account: providerThreadOf, cwd, message: message.id, reply: reply?.id ?? null }
+  return { ...from, message: message.id, reply: reply?.id ?? null }
 }
 
 /** For the first message in a copy of a chat, which has the files that the first chat went on with. */
