@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { extname, join, normalize, sep } from 'node:path'
 import {
@@ -51,6 +51,13 @@ const ORIGIN = 'app://ui'
 const RENDERER_DIR = join(import.meta.dirname, '../renderer')
 const PAGE = DEV_URL ?? `${ORIGIN}/index.html`
 const QUICK_PAGE = `${DEV_URL ?? ORIGIN}/quick.html`
+const IS_FAKE = !app.isPackaged && process.env.HEARTHSIDE_DRIVER === 'fake'
+// Before anything asks for that folder: the fake agent would answer in the user's own chats and run their schedules.
+if (IS_FAKE && !app.commandLine.hasSwitch('user-data-dir')) {
+  const folder = `${app.getPath('userData')}-fake`
+  mkdirSync(folder, { recursive: true })
+  app.setPath('userData', folder)
+}
 const LOG_FILE = logFileIn(app.getPath('userData'))
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
 const CSP =
@@ -86,10 +93,9 @@ const DESKTOP: Readonly<Record<DesktopRequest['action'], (path: string) => Promi
 }
 
 const startBackend = () => {
-  const fake = !app.isPackaged && process.env.HEARTHSIDE_DRIVER === 'fake'
   const child = utilityProcess.fork(
     join(import.meta.dirname, 'backend.js'),
-    [app.getPath('userData'), ...(fake ? ['fake'] : [])],
+    [app.getPath('userData'), ...(IS_FAKE ? ['fake'] : [])],
     {
       serviceName: 'Hearthside backend',
       stdio: 'inherit',

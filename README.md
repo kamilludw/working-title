@@ -47,7 +47,7 @@ for file in data.db data.db-wal data.db-shm; do [ ! -e $file ] || mv $file $dama
 mv $damaged/ready.db data.db
 ```
 
-Checks: `pnpm check`, then `pnpm test:e2e`. `HEARTHSIDE_DRIVER=fake pnpm dev` uses a fake agent. The app creates `~/.agents/` for shared context and never overwrites what is there.
+Checks: `pnpm check`, then `pnpm test:e2e`. `HEARTHSIDE_DRIVER=fake pnpm dev` uses a fake agent, with data of its own in `Hearthside-fake`. The app creates `~/.agents/` for shared context and never overwrites what is there.
 
 Each chat has a permission, below the message box:
 
