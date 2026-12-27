@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -119,6 +119,36 @@ test('a command shows the part of the window that it is about', async ({ hearths
   await command(hearthside, 'History of this file')
   await expect(panel(hearthside, 'Changes')).toBeVisible()
   await expect(terminal).toBeVisible()
+})
+
+test('a file that can’t be saved comes out from behind the terminal', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const editor = page.locator('.cm-content')
+  const asks = panel(hearthside, 'Files').getByRole('alert')
+  await resize(hearthside, 1400)
+  await hearthside.panel('Files')
+  await panel(hearthside, 'Files').getByRole('treeitem', { name: 'README.md' }).click()
+  await expect(editor).toBeFocused()
+  await page.keyboard.type('mine ')
+  hearthside.write('README.md', 'agent\n')
+  await expect(asks).toContainText('Changed on disk')
+  await page.keyboard.press('Meta+j')
+  await fillWithTerminal(hearthside)
+  await page.keyboard.press('Meta+s')
+  await expect(asks).toBeVisible()
+
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+  })
+  await fillWithTerminal(hearthside)
+  await command(hearthside, 'Close file')
+  await expect(asks).toBeVisible()
+
+  await asks.getByRole('button', { name: 'Keep mine' }).click()
+  await fillWithTerminal(hearthside)
+  await page.keyboard.press('Meta+s')
+  await expect.poll(() => readFileSync(join(hearthside.project, 'README.md'), 'utf8')).toContain('mine ')
+  await expect(editor).toBeHidden()
 })
 
 test('a discard that is taken back is seen', async ({ hearthside }) => {

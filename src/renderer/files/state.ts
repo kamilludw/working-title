@@ -11,7 +11,7 @@ import { messageOf } from '../call.ts'
 import type { Shown } from '../openFile.ts'
 import { keep, keptKeys } from '../storage.ts'
 import type { Trail } from '../trail.ts'
-import { saved } from '../ui.ts'
+import { saved, showPanelAtom } from '../ui.ts'
 import { whileVisible } from '../visible.ts'
 import { baseOf, type Draft, isUnsaved, restored } from './buffer.ts'
 import { allOpen, isIn, movedPath, NO_TABS, nameOf, type Side, show, type Tabs, within } from './tabs.ts'
@@ -258,6 +258,13 @@ export const writtenAtom = Atom.make<{
 export const bringUp = (registry: AtomRegistry.AtomRegistry, folder: string, path: string) => {
   registry.update(tabsAtom(folder), (tabs) => show(tabs, path))
   registry.update(writtenAtom, (written) => (written?.folder === folder ? null : written))
+}
+
+/** The same where the user waits for it: also from behind the file list, another panel or a terminal. */
+export const bringOut = (registry: AtomRegistry.AtomRegistry, folder: string, path: string) => {
+  bringUp(registry, folder, path)
+  registry.set(browsingAtom, false)
+  registry.set(showPanelAtom, 'files')
 }
 
 /** Where to go in a file, once that is shown. */

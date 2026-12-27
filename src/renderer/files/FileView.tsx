@@ -45,6 +45,7 @@ import { ActiveHalf, useHalfCommands } from './half.ts'
 import { headingsIn, isMarkdown } from './headings.ts'
 import { openReadOnly } from './readOnly.ts'
 import {
+  bringOut,
   bufferAtom,
   comparedAtom,
   folderAtom,
@@ -387,7 +388,9 @@ export const FileView = (props: {
   readonly buffers: Buffers
 }) => {
   const { buffers, path, place, side } = props
-  const file = `${useAtomValue(folderAtom(place))}/${path}`
+  const registry = useContext(RegistryContext)
+  const folder = useAtomValue(folderAtom(place))
+  const file = `${folder}/${path}`
   const own = useRef<EditorView>(null)
   // A new one each time: what an earlier one read may be older than what was saved since.
   const disk = useAtomValue(
@@ -416,7 +419,11 @@ export const FileView = (props: {
     if (goTo?.file === file) setOutside(null)
   }, [goTo, file])
   const actions = useActions(place, path, buffers, setOutside)
-  useHalfCommands([{ id: 'save-file', run: () => void actions.save() }])
+  const save = async () => {
+    // The file says what is in the way.
+    if (!(await actions.save())) bringOut(registry, folder, path)
+  }
+  useHalfCommands([{ id: 'save-file', run: () => void save() }])
   useEffect(() => {
     const half = inHalf(side, file)
     savers.set(half, actions.save)

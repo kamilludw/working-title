@@ -9,7 +9,7 @@ import type { Change } from '../../shared/edits.ts'
 import type { FileContent, FileNow } from '../../shared/rpc/files.ts'
 import { errorAtom, useCall } from '../call.ts'
 import { baseOf, bufferOf, type Disk, GONE, isUnsaved, keepMine, meet, renamed, saved, takeTheirs } from './buffer.ts'
-import { bufferAtom, comparedAtom, folderAtom, inHalf, tabsAtom, unsavedAtom } from './state.ts'
+import { bringOut, bufferAtom, comparedAtom, folderAtom, inHalf, tabsAtom, unsavedAtom } from './state.ts'
 import { allOpen, close, forget, isIn, move, movedPath, nameOf, type Side, show, sideOf } from './tabs.ts'
 
 /**
@@ -138,7 +138,7 @@ export const useBuffers = (place: Place) => {
         if (answer === 'cancel') return
         // Whatever is in the way is told there. What was typed meanwhile is in the way too.
         if (answer === 'save' && (!(await saveAsUser(path)) || registry.get(unsavedAtom(fileOf(path)))))
-          return registry.update(tabs(), (tabs) => show(tabs, path))
+          return bringOut(registry, registry.get(folderAtom(place)), path)
       }
       forgetFile(path)
     }
