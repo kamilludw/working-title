@@ -12,6 +12,7 @@ import {
 } from '@codemirror/search'
 import type { EditorState } from '@codemirror/state'
 import { type Command, type EditorView, type Panel, runScopeHandlers } from '@codemirror/view'
+import { replacementFor } from '../shared/replace.ts'
 import { buttonLook, drawIcon, type IconName, SEARCH_SWITCHES } from './Icon.tsx'
 
 const MOST = 1_000
@@ -93,9 +94,39 @@ const keeping =
     }
     return isDone
   }
+
+/** What a regular expression finds from `from`. CodeMirror would write `undefined` for a group that took no part. */
+function* changesIn(state: EditorState, query: SearchQuery, from = 0) {
+  const typed = query.replace.replace(/\\([nrt\\])/g, (_, letter: string) => ESCAPES[letter] ?? letter)
+  const cursor = query.getCursor(state, from)
+  for (let next = cursor.next(); !next.done; next = cursor.next()) {
+    const { value } = next
+    if (!('match' in value)) return
+    const [old, ...groups] = value.match as RegExpExecArray
+    const insert = replacementFor({ old, groups: groups.map((group) => group ?? '') }, typed, true)
+    yield { from: value.from, to: value.to, insert: state.toText(insert) }
+  }
+}
+const ESCAPES: Readonly<Record<string, string>> = { n: '\n', r: '\r', t: '\t' }
+const isPattern = ({ readOnly }: EditorState, { regexp, valid }: SearchQuery) => regexp && valid && !readOnly
+
 export const openFind = keeping(openSearchPanel)
-const replaceOne = keeping(replaceNext)
-const replaceEach = keeping(replaceAll)
+const replaceOne = keeping((view) => {
+  const { state } = view
+  const query = getSearchQuery(state)
+  const { from, to } = state.selection.main
+  const [change] = isPattern(state, query) ? changesIn(state, query, from).take(1) : []
+  if (change?.from !== from || change.to !== to) return replaceNext(view)
+  view.dispatch({ changes: change, selection: { anchor: from + change.insert.length }, userEvent: 'input.replace' })
+  findNext(view)
+  return true
+})
+const replaceEach = keeping((view) => {
+  const query = getSearchQuery(view.state)
+  if (!isPattern(view.state, query)) return replaceAll(view)
+  view.dispatch({ changes: [...changesIn(view.state, query)], userEvent: 'input.replace.all' })
+  return true
+})
 
 /** Like the bar that chats have, but Enter goes down: a file is read from the top. */
 const createPanel = (view: EditorView): Panel => {

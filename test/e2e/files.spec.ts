@@ -670,6 +670,39 @@ test('find and replace in the editor take a backslash as it was typed', async ({
   await expect.poll(() => read(hearthside, 'lines.ts')).toBe("text.split('\\n')\nparts\n.join('\\n')\n")
 })
 
+const openToReplace = async (hearthside: Hearthside, text: string) => {
+  const { page } = hearthside
+  hearthside.write('odd.txt', text)
+  await openWide(hearthside)
+  await item(hearthside, 'odd.txt').click()
+  await expect(editor(hearthside)).toBeFocused()
+  await page.keyboard.press('Meta+f')
+  const field = page.getByRole('textbox', { name: 'Find in file' })
+  const bar = panel(hearthside).getByRole('search').filter({ has: field })
+  await bar.getByRole('button', { name: 'Replace', exact: true }).click()
+  return { page, field, bar, status: bar.getByRole('status'), replacement: bar.getByLabel('Replace with') }
+}
+
+test('a group that took no part leaves nothing in the editor', async ({ hearthside }) => {
+  const { bar, field, page, replacement, status } = await openToReplace(hearthside, 'a b a b\n')
+  await bar.getByRole('button', { name: 'Regular expression' }).click()
+  await field.fill('(a)|(b)')
+  await field.press('Enter')
+  await expect(status).toHaveText('1 of 4')
+  await replacement.fill('[$1$2]')
+  await replacement.press('Enter')
+  await expect(editor(hearthside)).toHaveText('[a] b a b')
+  await expect(status).toHaveText('2 of 4')
+  await replacement.press('Enter')
+  await expect(editor(hearthside)).toHaveText('[a] [b] a b')
+  await field.fill('(?<!\\[)(?:(a)|(b))')
+  await bar.getByRole('button', { name: 'Replace all' }).click()
+  await expect(editor(hearthside)).toHaveText('[a] [b] [a] [b]')
+  await editor(hearthside).focus()
+  await page.keyboard.press('Meta+z')
+  await expect(editor(hearthside)).toHaveText('[a] [b] a b')
+})
+
 test('a file that opens late leaves the keyboard where the user went', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.write('stock.ts', 'export const quantity = 1\n')
