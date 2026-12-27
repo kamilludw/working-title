@@ -379,7 +379,8 @@ test('what is found late leaves you where you went meanwhile', async ({ hearthsi
   await expect(message).toBeFocused()
 
   await askAt(1, 'F12', 'definition', write('two'))
-  await expect(note).toHaveText(/^Found in .*far\.ts:1$/)
+  // The bar cuts off the end of what is long.
+  await expect(note).toHaveText(/^Found in far\.ts:1, \/./)
   await expect(panel.getByRole('region', { name: 'Definition' })).toBeHidden()
   await expect(message).toBeFocused()
 

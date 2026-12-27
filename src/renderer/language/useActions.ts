@@ -10,6 +10,7 @@ import { inCodeBlock } from '../../shared/failure.ts'
 import { askToOpen } from '../areas.ts'
 import { useCall } from '../call.ts'
 import { bufferAtom, folderAtom, formatOnSaveAtom, unsavedAtom } from '../files/state.ts'
+import { nameOf, parentOf } from '../files/tabs.ts'
 import { type Buffers, views } from '../files/useBuffers.ts'
 import { openFile } from '../openFile.ts'
 import { addToDraft } from '../review.ts'
@@ -90,7 +91,11 @@ export const useActions = (
       if (!answer) return
       const found = answer.value
       if (!found) return say('No definition found.')
-      if (!mayOpen()) return say(`Found in ${found.path}:${found.position.line + 1}`)
+      if (!mayOpen()) {
+        const folder = parentOf(found.path)
+        // The bar cuts off the end.
+        return say(`Found in ${nameOf(found.path)}:${found.position.line + 1}${folder && `, ${folder}`}`)
+      }
       say(null)
       if (found._tag === 'Outside') showOutside(found)
       else openFile(place, found.path, found.position.line + 1, found.position.character + 1)
