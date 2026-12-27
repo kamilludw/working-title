@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { Context, Effect, Layer, PubSub, RcMap, Stream } from 'effect'
@@ -50,6 +51,8 @@ export class Watch extends Context.Service<
           const outer = yield* Effect.promise(() => outerGitDir(folder))
           const shared = outer && (yield* Effect.promise(() => sharedGitDir(outer).catch(() => null)))
           const refs = shared && join(shared, 'refs')
+          // Where a newer kind of repo has them, all in one.
+          const tables = shared && existsSync(join(shared, 'reftable')) ? join(shared, 'reftable') : null
           const matters = ({ name, path }: Changed) => {
             if (name === null) return true
             if (path === folder) return !isNoise(name)
@@ -65,13 +68,16 @@ export class Watch extends Context.Service<
             Effect.runSync(PubSub.publish(changed, undefined))
           }
           yield* Effect.addFinalizer(() => Effect.sync(() => clearTimeout(timer)))
-          yield* watchFolders({ paths: [folder, outer, refs].filter((path) => path !== null), isDeep: true }, (one) => {
-            if (!matters(one)) return
-            const now = Date.now()
-            since ??= now
-            clearTimeout(timer)
-            timer = setTimeout(tell, Math.max(0, Math.min(QUIET, since + LONGEST - now)))
-          })
+          yield* watchFolders(
+            { paths: [folder, outer, refs, tables].filter((path) => path !== null), isDeep: true },
+            (one) => {
+              if (!matters(one)) return
+              const now = Date.now()
+              since ??= now
+              clearTimeout(timer)
+              timer = setTimeout(tell, Math.max(0, Math.min(QUIET, since + LONGEST - now)))
+            },
+          )
           return changed
         }),
         // Moving between panels and chats needn't start it again.

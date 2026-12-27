@@ -3,21 +3,23 @@ import { join } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Stopped } from '../../shared/rpc/git.ts'
-import { gitDirOf } from '../worktrees/head.ts'
+import { gitDirOf, hasTables } from '../worktrees/head.ts'
 import { tryGit } from './git.ts'
 
 /** Read from files, as asking git would cost a process each time the changes are read. `root` is the top folder. */
 export const gitDirAt = (root: string) =>
   Effect.tryPromise({ try: () => gitDirOf(root), catch: () => new Rejected({ message: 'Could not read .git.' }) })
 
+/** Those that git keeps as it keeps branches. */
+const MARKS = new Set(['AUTO_MERGE', 'CHERRY_PICK_HEAD', 'MERGE_AUTOSTASH', 'REBASE_HEAD', 'REVERT_HEAD'])
 /** What git notes down while it is at something. Null when it isn't there. */
-export const readNote = (gitDir: string, name: string) =>
-  Effect.promise(() =>
-    readFile(join(gitDir, name), 'utf8').then(
-      (text) => text.trim(),
-      () => null,
-    ),
-  )
+export const readNote = Effect.fnUntraced(function* (gitDir: string, name: string) {
+  const text = yield* Effect.promise(() => readFile(join(gitDir, name), 'utf8').catch(() => null))
+  if (text !== null) return text.trim()
+  if (!MARKS.has(name) || !(yield* Effect.promise(() => hasTables(gitDir)))) return null
+  const { stdout } = yield* tryGit([`--git-dir=${gitDir}`, 'rev-parse', '--verify', '--quiet', name], { cwd: gitDir })
+  return stdout.trim() || null
+})
 
 const short = (commit: string) => commit.slice(0, 7)
 /** A branch that is at this commit, not `except`. */

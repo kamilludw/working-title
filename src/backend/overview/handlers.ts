@@ -68,7 +68,7 @@ export const overviewHandlers = Effect.gen(function* () {
             function* (place: Place) {
               const { path } = yield* threads.findProject(place.projectId)
               const folder = yield* threads.folderOf(place)
-              const branch = branchIn(yield* Effect.promise(() => readHead(folder)))
+              const branch = branchIn(yield* readHead(folder))
               return branch === null ? [] : [{ projectId: place.projectId, cwd: path, branch }]
               // There is nothing to show for a chat or folder that is gone.
             },

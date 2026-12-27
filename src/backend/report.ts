@@ -105,9 +105,9 @@ export const reportHandlers = Effect.gen(function* () {
     return yield* Effect.forEach(
       talked,
       ({ id: threadId, projectId, title, worktree }) =>
-        Effect.promise(async () => {
+        Effect.gen(function* () {
           // The project's own folder has another branch by now, or later.
-          const head = worktree && (await readHead(worktree.path))
+          const head = worktree && (yield* readHead(worktree.path))
           const branch = lastBranch(head || null, worktree?.branch)
           const ticket = (branch === null ? null : ticketIn(branch)) ?? ticketIn(title)
           return { projectId, threadId, title, ticket }

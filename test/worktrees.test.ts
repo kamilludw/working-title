@@ -1080,11 +1080,11 @@ describe('worktrees', () => {
     }),
   )
 
-  it.live('reads what is checked out without git', () =>
+  it.live('reads what is checked out', () =>
     Effect.gen(function* () {
-      const { add, dir, git, shop, tools } = yield* setup
+      const { add, commit, dir, git, shop, tools } = yield* setup
       const path = yield* add('feature/x').pipe(Effect.provide(tools))
-      const heads = () => Effect.promise(() => Promise.all([path, shop, dir, join(dir, 'nope')].map(readHead)))
+      const heads = () => Effect.forEach([path, shop, dir, join(dir, 'nope')], readHead).pipe(Effect.provide(tools))
       assert.deepStrictEqual(yield* heads(), [
         { _tag: 'Branch', name: 'feature/x' },
         { _tag: 'Branch', name: 'main' },
@@ -1093,6 +1093,17 @@ describe('worktrees', () => {
       ])
       git(path, 'checkout', '-q', '--detach')
       assert.deepStrictEqual((yield* heads())[0], { _tag: 'Detached', commit: git(shop, 'rev-parse', 'main') })
+
+      // As newer versions of git make a repo.
+      const newer = join(dir, 'newer')
+      git(dir, 'init', '-q', '--ref-format=reftable', '-b', 'main', newer)
+      const read = readHead(newer).pipe(Effect.provide(tools))
+      assert.deepStrictEqual(yield* read, { _tag: 'Branch', name: 'main' })
+      commit(newer, { a: '' })
+      git(newer, 'checkout', '-qb', 'feature/x')
+      assert.deepStrictEqual(yield* read, { _tag: 'Branch', name: 'feature/x' })
+      git(newer, 'checkout', '-q', '--detach')
+      assert.deepStrictEqual(yield* read, { _tag: 'Detached', commit: git(newer, 'rev-parse', 'main') })
     }),
   )
 
@@ -1102,7 +1113,7 @@ describe('worktrees', () => {
       const path = yield* add('ORCH-1-prices').pipe(Effect.provide(tools))
       for (const folder of [path, shop]) commit(folder, { 'a.txt': `${folder}\n` })
       const stopped = (folder: string, ...args: ReadonlyArray<string>) => assert.throws(() => git(folder, ...args))
-      const read = (folder: string) => Effect.promise(() => readHead(folder))
+      const read = (folder: string) => readHead(folder).pipe(Effect.provide(tools))
       const onMain = { _tag: 'Detached' as const, commit: git(shop, 'rev-parse', 'main'), rebasing: 'ORCH-1-prices' }
       const listed = Repo.listWorktrees(shop, []).pipe(
         Effect.provide(tools),

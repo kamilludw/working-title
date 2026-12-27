@@ -50,28 +50,29 @@ export const mergeIn = (
   Stream.unwrap(
     Effect.gen(function* () {
       const gitDir = yield* gitDirAt(root)
-      const isThere = (note: string) => Effect.sync(() => existsSync(join(gitDir, note)))
       const hasMoved = yield* watchHead(root)
-      const writtenAt = Effect.sync(
-        () => statSync(join(gitDir, 'AUTO_MERGE'), { bigint: true, throwIfNoEntry: false })?.mtimeNs,
-      )
+      const isStashed = Effect.map(readNote(gitDir, 'MERGE_AUTOSTASH'), (stash) => stash !== null)
+      const writtenAt = Effect.gen(function* () {
+        const file = statSync(join(gitDir, 'AUTO_MERGE'), { bigint: true, throwIfNoEntry: false })
+        return file?.mtimeNs ?? (yield* readNote(gitDir, 'AUTO_MERGE'))
+      })
       // An unstash leaves its own there.
       const old = yield* writtenAt
       // Git notes the result down when all files are written, and then lets go of the index. Hooks run after that.
       const isWritten = Effect.gen(function* () {
         const at = yield* writtenAt
-        return at !== undefined && at !== old && !(yield* isThere('index.lock'))
+        return at !== null && at !== old && !existsSync(join(gitDir, 'index.lock'))
       })
       // With `merge.autoStash`, the last thing git does is to bring back the user's changes.
       const isSettled = Effect.gen(function* () {
-        return (yield* hasMoved) ? !(yield* isThere('MERGE_AUTOSTASH')) : yield* isWritten
+        return (yield* hasMoved) ? !(yield* isStashed) : yield* isWritten
       })
       const onStopped = Effect.fnUntraced(function* (isSettled: boolean) {
         const isDone = yield* hasMoved
-        const isStashed = yield* isThere('MERGE_AUTOSTASH')
+        const hasStash = yield* isStashed
         // Forgets what is done, or never got to its hooks, and puts what git set aside into the stash.
-        if (isDone || isStashed) yield* tryGit([COMMANDS[kind], '--quit'], { cwd: root })
-        const why = [...(isDone || isSettled ? [] : [halfway(name)]), ...(isStashed ? [inStash('autostash')] : [])]
+        if (isDone || hasStash) yield* tryGit([COMMANDS[kind], '--quit'], { cwd: root })
+        const why = [...(isDone || isSettled ? [] : [halfway(name)]), ...(hasStash ? [inStash('autostash')] : [])]
         if (why.length > 0) return yield* new Rejected({ message: why.join('\n') })
         if (isDone) return
         // As an abort does it, but git may not have noted down yet that there is one.
@@ -99,7 +100,8 @@ const rebaseOnto = (root: string, args: ReadonlyArray<string>, name: string) =>
       const onStopped = Effect.fnUntraced(function* (isSettled: boolean) {
         if (!isSettled) return yield* new Rejected({ message: halfway(name) })
         // Back on the branch, only git's notes are left to clear away.
-        const isDone = (yield* hasMoved) && (yield* readNote(gitDir, 'HEAD'))?.startsWith('ref: ')
+        const isDone =
+          (yield* hasMoved) && (yield* tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: root })).code === 0
         if (!isDone) return yield* Effect.interrupt
         yield* tryGit(['rebase', '--quit'], { cwd: root })
       })

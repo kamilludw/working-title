@@ -125,20 +125,21 @@ export const listWorktrees = Effect.fnUntraced(function* (cwd: string, projects:
     // Whether Claude still runs there only counts once the app has stopped its own.
     return lock === null || isHalfMade || claudeIn(lock) ? null : 'locked'
   }
-  const listed = yield* Effect.promise(() =>
-    Promise.all(
-      parsed.map(
-        async (it): Promise<ListedWorktree> => ({
+  const listed = yield* Effect.forEach(
+    parsed,
+    (it) =>
+      Effect.gen(function* () {
+        return {
           path: it.path,
           branch: it.branch,
-          rebasing: it.branch === null ? branchIn(await readHead(it.path)) : null,
+          rebasing: it.branch === null ? branchIn(yield* readHead(it.path)) : null,
           commit: it.commit,
-          usedAt: await usedAt(it.path),
+          usedAt: yield* Effect.promise(() => usedAt(it.path)),
           gone: !existsSync(it.path),
           fixed: fixedBy(it),
-        }),
-      ),
-    ),
+        } satisfies ListedWorktree
+      }),
+    { concurrency: 16 },
   )
   return listed.toSorted((a, b) => (b.usedAt ?? 0) - (a.usedAt ?? 0))
 })

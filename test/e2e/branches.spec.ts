@@ -494,7 +494,7 @@ test('a branch is not switched under an agent of another project in the same rep
   expect(branch(hearthside)).toBe('main')
   // Once it is idle, nobody is asked.
   hearthside.goOn()
-  await expect(hearthside.sidebar().getByLabel('Working')).toHaveCount(0)
+  await expect(hearthside.sidebar()).not.toContainText('Working')
   await pick()
   await expect.poll(() => branch(hearthside)).toBe('basket')
 })

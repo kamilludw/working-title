@@ -750,48 +750,51 @@ describe('updating a branch', () => {
 })
 
 describe('what stopped halfway', () => {
-  test('is seen in a cherry-pick, a revert and a stash, also in another worktree', (repo) =>
-    Effect.gen(function* () {
-      const { commit, folder, git, read, root, run, tryTo, write } = repo
-      const mine = commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
-      commit('Again', { 'a.txt': 'one\nagain\nthree\n' })
-      tryTo('revert', '--no-edit', mine)
-      const name = mine.slice(0, 7)
-      assert.deepInclude((yield* read).stopped, { kind: 'revert', current: 'feature', incoming: `Before ${name}` })
-      yield* run({ _tag: 'Abort' })
+  // As newer versions of git make a repo.
+  for (const format of ['files', 'reftable'])
+    test(`is seen in a cherry-pick, a revert and a stash, also in another worktree, with ${format}`, (repo) =>
+      Effect.gen(function* () {
+        const { commit, folder, git, read, root, run, tryTo, write } = repo
+        if (format === 'reftable') git('refs', 'migrate', '--ref-format=reftable')
+        const mine = commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
+        commit('Again', { 'a.txt': 'one\nagain\nthree\n' })
+        tryTo('revert', '--no-edit', mine)
+        const name = mine.slice(0, 7)
+        assert.deepInclude((yield* read).stopped, { kind: 'revert', current: 'feature', incoming: `Before ${name}` })
+        yield* run({ _tag: 'Abort' })
 
-      git('checkout', '-qb', 'third', 'main')
-      commit('Third', { 'a.txt': 'one\nthird\nthree\n' })
-      tryTo('cherry-pick', mine)
-      assert.deepInclude((yield* read).stopped, {
-        kind: 'cherryPick',
-        incoming: name,
-        commit: { name, subject: 'Mine' },
-      })
-      // Solved as it was: then there is nothing to commit.
-      write('a.txt', 'one\nthird\nthree\n')
-      yield* run({ _tag: 'Stage', paths: ['a.txt'] })
-      yield* run({ _tag: 'Continue' })
-      assert.strictEqual((yield* read).stopped, null)
+        git('checkout', '-qb', 'third', 'main')
+        commit('Third', { 'a.txt': 'one\nthird\nthree\n' })
+        tryTo('cherry-pick', mine)
+        assert.deepInclude((yield* read).stopped, {
+          kind: 'cherryPick',
+          incoming: name,
+          commit: { name, subject: 'Mine' },
+        })
+        // Solved as it was: then there is nothing to commit.
+        write('a.txt', 'one\nthird\nthree\n')
+        yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+        yield* run({ _tag: 'Continue' })
+        assert.strictEqual((yield* read).stopped, null)
 
-      write('a.txt', 'one\nput away\nthree\n')
-      git('stash', '-q')
-      commit('Fourth', { 'a.txt': 'one\nfourth\nthree\n' })
-      tryTo('stash', 'pop')
-      assert.deepInclude((yield* read).stopped, { kind: 'apply', current: 'third' })
-      assert.strictEqual(git('stash', 'list').split('\n').length, 1)
-      git('checkout', '-q', '-f', 'HEAD')
+        write('a.txt', 'one\nput away\nthree\n')
+        git('stash', '-q')
+        commit('Fourth', { 'a.txt': 'one\nfourth\nthree\n' })
+        tryTo('stash', 'pop')
+        assert.deepInclude((yield* read).stopped, { kind: 'apply', current: 'third' })
+        assert.strictEqual(git('stash', 'list').split('\n').length, 1)
+        git('checkout', '-q', '-f', 'HEAD')
 
-      git('worktree', 'add', '-q', join(folder, 'tree'), '-b', 'fourth', 'feature')
-      try {
-        execFileSync('git', ['merge', '-q', 'third'], { cwd: join(folder, 'tree'), stdio: 'ignore' })
-      } catch {}
-      const there = yield* readChanges(join(folder, 'tree'), null, 'uncommitted')
-      assert(there._tag === 'Repository')
-      assert.deepInclude(there.stopped, { kind: 'merge', current: 'fourth', incoming: 'third' })
-      assert.strictEqual((yield* readChanges(root, null, 'uncommitted'))._tag, 'Repository')
-      assert.strictEqual((yield* read).stopped, null)
-    }))
+        git('worktree', 'add', '-q', join(folder, 'tree'), '-b', 'fourth', 'feature')
+        try {
+          execFileSync('git', ['merge', '-q', 'third'], { cwd: join(folder, 'tree'), stdio: 'ignore' })
+        } catch {}
+        const there = yield* readChanges(join(folder, 'tree'), null, 'uncommitted')
+        assert(there._tag === 'Repository')
+        assert.deepInclude(there.stopped, { kind: 'merge', current: 'fourth', incoming: 'third' })
+        assert.strictEqual((yield* readChanges(root, null, 'uncommitted'))._tag, 'Repository')
+        assert.strictEqual((yield* read).stopped, null)
+      }))
 
   test('is seen and finished in a rebase in a submodule and in another worktree', ({ commit, folder, git, root }) =>
     Effect.gen(function* () {

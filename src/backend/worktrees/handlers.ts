@@ -218,10 +218,12 @@ export const worktreeHandlers = Effect.gen(function* () {
     whenDifferent,
     Stream.switchMap((folders) =>
       Stream.fromEffectSchedule(
-        Effect.promise(
-          async (): Promise<Readonly<Record<string, Head>>> =>
-            Object.fromEntries(await Promise.all(folders.map(async (path) => [path, await readHead(path)] as const))),
-        ),
+        Effect.map(
+          Effect.forEach(folders, (path) => Effect.map(readHead(path), (head) => [path, head] as const), {
+            concurrency: 16,
+          }),
+          (all): Readonly<Record<string, Head>> => Object.fromEntries(all),
+        ).pipe(run),
         Schedule.spaced('2 seconds'),
       ),
     ),

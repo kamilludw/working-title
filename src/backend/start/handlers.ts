@@ -72,7 +72,11 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
       Effect.map(([row]) => row?.branchPattern ?? null),
       Effect.orDie,
     )
-  const isRepo = (path: string) => Effect.promise(async () => (await readHead(path))._tag !== 'NoRepo')
+  const isRepo = (path: string) =>
+    readHead(path).pipe(
+      Effect.map(({ _tag }) => _tag !== 'NoRepo'),
+      Effect.provideService(Exec, exec),
+    )
   /** It has to end once started, also when the window goes: half a chat is worse than none. */
   const toTheEnd = <A>(effect: Effect.Effect<A, Rejected>) =>
     effect.pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join))

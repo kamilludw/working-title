@@ -786,8 +786,10 @@ test('nothing of the branch before after the folder switched', async ({ gitHub, 
 test('a repo whose HEAD file does not name the branch', async ({ gitHub, hearthside }) => {
   hearthside.git('refs', 'migrate', '--ref-format=reftable')
   gitHub.set({ pullRequests: [rawPullRequest()] })
-  // Until the app has read the file.
-  await expect(hearthside.page.getByRole('main').getByText('.invalid', { exact: true }).first()).toBeVisible()
+  hearthside.git('checkout', '-qb', 'offers')
+  await expect(hearthside.page.getByRole('button', { name: 'Works in: Project folder, offers' })).toBeVisible()
+  hearthside.git('checkout', '-q', '-')
+  await expect(hearthside.page.getByRole('button', { name: 'Works in: Project folder, offers' })).toBeHidden()
   await hearthside.panel('Pull request')
   const panel = panelOf(hearthside)
   await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
