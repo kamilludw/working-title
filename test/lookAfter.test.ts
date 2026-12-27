@@ -617,6 +617,53 @@ describe('a chat that looks after its pull request', () => {
   )
 
   it.effect(
+    'goes on looking after a full disk, and stops when it is switched off meanwhile',
+    () =>
+      Effect.gen(function* () {
+        const { folder, gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [rawPullRequest({})] })
+        const { care, newThread, quit, story, until } = yield* launch
+        const looks = Effect.sync(() => looksOf(gitHub))
+        const later = Effect.andThen(TestClock.adjust('20 seconds'), looks)
+        const id = yield* newThread
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* until(looks, (all) => all > 0)
+        const db = new DatabaseSync(join(folder, '..', 'data.db'))
+        const fill = () =>
+          db.exec(
+            "CREATE TRIGGER broken BEFORE INSERT ON care BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END",
+          )
+        fill()
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        // The log is read right before what fails.
+        const failures = Effect.sync(() => gitHub.calls().filter(({ args }) => args.includes('--log-failed')).length)
+        const before = yield* failures
+        yield* until(Effect.andThen(later, failures), (all) => all > before + 1)
+        assert.deepStrictEqual(yield* story(id), [])
+        db.exec('DROP TRIGGER broken')
+        yield* until(Effect.andThen(later, story(id)), (all) => all.length > 0)
+        assert.deepStrictEqual(yield* story(id), ['pullRequest'])
+
+        gitHub.set({ pullRequests: [broken('b')] })
+        fill()
+        const again = yield* failures
+        yield* until(Effect.andThen(later, failures), (all) => all > again)
+        // Until it waits.
+        yield* Effect.promise(() => setTimeout(1_000))
+        db.exec('DROP TRIGGER broken')
+        db.close()
+        yield* care.LookAfter({ threadId: id, pullRequest: null })
+        const asked = yield* looks
+        for (let i = 0; i < 20; i++) yield* later
+        yield* Effect.promise(() => setTimeout(500))
+        assert.strictEqual(yield* looks, asked)
+        assert.deepStrictEqual(yield* story(id), ['pullRequest'])
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.effect(
     'waits while it is busy or has messages that wait, and tells when all is well, and what GitHub lacks',
     () =>
       Effect.gen(function* () {

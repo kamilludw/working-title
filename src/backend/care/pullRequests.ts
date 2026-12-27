@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { Clock, Effect, FiberMap, Result } from 'effect'
+import { Cause, Clock, Effect, FiberMap, Result } from 'effect'
 import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
 import { type GitHubError, notInIt, type PullRequest } from '../../shared/pullRequest.ts'
 import { backOff, goodFor } from '../../shared/pullRequestPace.ts'
@@ -175,11 +175,23 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
       yield* Effect.sleep(goodFor(answer))
     }
   })
+  /** On a full disk nothing can be noted, and there may be room later. The switch is still on. */
+  const keepLooking = (id: ThreadId) =>
+    look(id).pipe(
+      Effect.as(true),
+      Effect.catchCauseIf(Cause.hasDies, (cause) =>
+        Effect.logError('a pull request could not be looked after', cause).pipe(
+          Effect.andThen(Effect.sleep(backOff(1, null))),
+          Effect.as(false),
+        ),
+      ),
+      Effect.repeat({ until: (isOver) => isOver }),
+    )
   const start = (id: ThreadId) =>
     FiberMap.run(
       watching,
       id,
-      look(id).pipe(
+      keepLooking(id).pipe(
         // The chat was deleted.
         Effect.catchTag('Rejected', () => Effect.void),
         Effect.catchCause((cause) => Effect.logError('a pull request is no longer looked after', cause)),
