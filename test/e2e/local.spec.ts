@@ -44,7 +44,7 @@ test('a model that came since is in the menu, but moves nothing under the pointe
   await model.click()
   await expect(known).toBeVisible()
   await page.keyboard.press('Escape')
-  await hearthside.send('later 2')
+  await hearthside.send('forward 2')
   await expect(hearthside.transcript()).toContainText('It is later.')
 
   writeFileSync(another, '')
@@ -100,7 +100,7 @@ test('the models of the chat are read again on coming back after a while', async
   const model = page.getByRole('button', { name: /^Model:/ })
   await model.click()
   await page.getByRole('menuitem', { name: 'qwen3.8:27b' }).click()
-  await hearthside.send('later 2')
+  await hearthside.send('forward 2')
   await expect(hearthside.transcript()).toContainText('It is later.')
   writeFileSync(another, '')
   await page.clock.setFixedTime(Date.now() + 6 * 60_000)
