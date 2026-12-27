@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -131,6 +132,38 @@ describe('checkpoints', () => {
       assert.strictEqual(read('src/deep'), 'now a file\n')
       assert.strictEqual(read('new/file.txt'), 'new\n')
       assert.isNull(read('gone.txt'))
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('take the emptied folders along that came since, and no others', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      mkdirSync(join(dir, 'empty before'))
+      mkdirSync(join(dir, 'src/app'))
+      yield* saveCheckpoint(dir, thread, first)
+      const made = ['new/a/deep/x', 'new/b/y', 'empty before/deep/x', 'with secret/x']
+      for (const path of made) write(path, 'new\n')
+      write('with secret/secret', 'mine\n')
+      yield* restore(dir, thread, first, undo)
+      assert.isFalse(existsSync(join(dir, 'new')))
+      assert.deepStrictEqual(readdirSync(join(dir, 'empty before')), [])
+      assert.deepStrictEqual(readdirSync(join(dir, 'with secret')), ['secret'])
+      yield* restore(dir, thread, undo, second)
+      for (const path of made) assert.strictEqual(read(path), 'new\n')
+
+      // The chat's own folder, made again since.
+      rmSync(join(dir, 'src/app'), { recursive: true })
+      write('src/app/deep/x', 'new\n')
+      yield* restore(join(dir, 'src/app'), thread, first, undo)
+      assert.deepStrictEqual(readdirSync(join(dir, 'src/app')), [])
+
+      // One from before it was noted when it was made.
+      const ref = git('for-each-ref', '--format=%(refname)', 'refs/hearthside').split('\n')[0] ?? ''
+      const about = JSON.stringify({ root: dir, leftOut: [], ignored: [] })
+      git('update-ref', ref, git('commit-tree', `${ref}^{tree}`, '-m', about).trim())
+      write('new/x', 'new\n')
+      yield* restore(dir, thread, first, undo)
+      assert.deepStrictEqual(readdirSync(join(dir, 'new')), [])
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 

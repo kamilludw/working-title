@@ -1,5 +1,5 @@
-import { access, constants, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { access, constants, realpath, rm, rmdir } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { Effect, Schema, Semaphore } from 'effect'
 import type { ItemId, PathChange, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -35,6 +35,8 @@ const About = Schema.fromJsonString(
     leftOut: Schema.Array(Schema.String),
     /** What git ignored, a whole folder with a slash at its end. Missing in older ones. */
     ignored: Schema.optionalKey(Schema.Array(Schema.String)),
+    /** When it was made. Missing in older ones. */
+    at: Schema.optionalKey(Schema.Number),
   }),
 )
 const readAbout = Schema.decodeUnknownEffect(About)
@@ -174,7 +176,7 @@ const commitAll = Effect.fnUntraced(function* (
     yield* git([...QUIET, ...args], { cwd: root, env, input: asInput(added), timeout: 20_000 })
   }
   const tree = (yield* git(['write-tree'], { cwd: root, env })).trim()
-  const input = JSON.stringify({ root, leftOut, ignored } satisfies typeof About.Type)
+  const input = JSON.stringify({ root, leftOut, ignored, at: Date.now() } satisfies typeof About.Type)
   const commit = (yield* git([...QUIET, 'commit-tree', tree, '-p', head, '-F', '-'], { cwd: root, env, input })).trim()
   return { commit, env, leftOut, over }
 })
@@ -209,8 +211,10 @@ export const findCheckpoint = Effect.fnUntraced(function* (cwd: string, thread: 
   const text = (yield* git(['log', '-1', '--no-show-signature', '--format=%B', commit], { cwd: root })).trimEnd()
   // Older ones only have the paths of what was left out. In a worktree they can be of the folder the chat came from.
   const about = yield* Effect.orElseSucceed(readAbout(text), () => null)
-  if (about === null) return (yield* isWorktree(root)) ? null : { root, commit, leftOut: paths(text), ignored: [] }
-  return about.root === root ? { root, commit, leftOut: about.leftOut, ignored: about.ignored ?? [] } : null
+  if (about === null)
+    return (yield* isWorktree(root)) ? null : { root, commit, leftOut: paths(text), ignored: [], at: null }
+  const { at = null, ignored = [], leftOut } = about
+  return about.root === root ? { root, commit, leftOut, ignored, at } : null
 })
 /** What was kept before the first of these messages that has something in this folder. */
 export const findFirst = Effect.fnUntraced(function* (root: string, thread: ThreadId, messages: ReadonlyArray<ItemId>) {
@@ -259,7 +263,11 @@ const find = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message
  * An index in which `git diff` finds what changed since a checkpoint. The user's doesn't do: a file that git didn't know
  * at the time would look new, and one that is new now would be missing.
  */
-export const indexSince = Effect.fnUntraced(function* ({ commit, leftOut, root }: Omit<Checkpoint, 'ignored'>) {
+export const indexSince = Effect.fnUntraced(function* ({
+  commit,
+  leftOut,
+  root,
+}: Pick<Checkpoint, 'commit' | 'leftOut' | 'root'>) {
   const env = yield* ownIndex(root)
   yield* git([...QUIET, 'read-tree', '--reset', commit], { cwd: root, env })
   const untracked = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }))
@@ -421,6 +429,22 @@ export const refuseOthers = (changes: ReadonlyArray<PathChange>, shown: Readonly
     : Effect.fail(new Rejected({ message: 'The files changed meanwhile. Look again.' }))
 }
 
+/** Deletes the folders that these deleted files leave empty, if they were made after `at`. Never `cwd`: a chat is there. */
+const removeEmptied = async (root: string, cwd: string, deleted: ReadonlyArray<string>, at: number) => {
+  const own = `${await realpath(cwd).catch(() => cwd)}/`
+  for (const path of deleted)
+    for (let folder = dirname(path); folder !== '.'; folder = dirname(folder)) {
+      const full = join(root, folder)
+      const isNew = ((await look(full))?.birthtimeMs ?? 0) > at
+      if (!isNew || own.startsWith(`${full}/`)) break
+      const isGone = await rmdir(full).then(
+        () => true,
+        () => false,
+      )
+      if (!isGone) break
+    }
+}
+
 /**
  * Puts the files back as they were before a message: also those that somebody else changed since, if they are among
  * `shown`. The branch, its commits and what is staged stay. How the files are now is kept as `undo`, to go back to.
@@ -435,7 +459,7 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
   onChanged: (changes: ReadonlyArray<PathChange>) => Effect.Effect<void, E, R> = () => Effect.void,
 ) {
   const then = yield* find(cwd, thread, message)
-  const { commit, root } = then
+  const { at, commit, root } = then
   return yield* Effect.gen(function* () {
     const { commit: now } = yield* snapshotFor(then)
     const changes = yield* planRestore(then, now)
@@ -443,13 +467,12 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
     yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
     const env = yield* ownIndex(root)
     yield* git([...QUIET, 'read-tree', commit], { cwd: root, env })
-    const deleted = Effect.forEach(
-      changes.filter(({ kind }) => kind === 'delete'),
-      ({ path }) =>
-        Effect.tryPromise({
-          try: () => rm(join(root, path), { force: true }),
-          catch: () => new Rejected({ message: `${path} could not be deleted.` }),
-        }),
+    const going = changes.flatMap(({ kind, path }) => (kind === 'delete' ? [path] : []))
+    const deleted = Effect.forEach(going, (path) =>
+      Effect.tryPromise({
+        try: () => rm(join(root, path), { force: true }),
+        catch: () => new Rejected({ message: `${path} could not be deleted.` }),
+      }),
     )
     const input = asInput(changes.flatMap(({ kind, path }) => (kind === 'delete' ? [] : [path])))
     // A sparse checkout would skip what is outside of it without a word.
@@ -457,6 +480,7 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
     const written = git([...QUIET, ...args], { cwd: root, env, input })
     // Deleted first, as a folder may have to make way for a file.
     const exit = yield* Effect.exit(Effect.andThen(deleted, written))
+    if (at !== null) yield* Effect.promise(() => removeEmptied(root, cwd, going, at))
     yield* onChanged(changes)
     yield* exit
     return changes
