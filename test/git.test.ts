@@ -408,6 +408,30 @@ describe('changes', () => {
       assert.strictEqual(git('status', '--short'), '')
     }))
 
+  test('wait only once more for an index that stays locked, to unstage what was not committed', ({
+    refusal,
+    root,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      write('a.txt', 'other\n')
+      writeFileSync(join(root, '.git/index.lock'), '')
+      const exec = yield* Exec
+      let resets = 0
+      const counting = Exec.of({
+        run: (command, args, options) => {
+          if (args.includes('reset')) resets++
+          return exec.run(command, args, options)
+        },
+      })
+      const why = yield* refusal({ _tag: 'Commit', message: 'Other', amend: null, all: ALL }).pipe(
+        Effect.provideService(Exec, counting),
+      )
+      assert.include(why, 'index.lock')
+      // As often as each git is asked again, which takes a second.
+      assert.strictEqual(resets, 11)
+    }))
+
   test('work outside a repo, before the first commit and on a loose commit', ({
     folder,
     git,

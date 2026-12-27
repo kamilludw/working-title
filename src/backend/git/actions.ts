@@ -1,4 +1,4 @@
-import { Effect, Schedule, Stream } from 'effect'
+import { Effect, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { Commit, type GitAction, type GitEvent, type Shown } from '../../shared/rpc/git.ts'
 import { Desktop } from '../Desktop.ts'
@@ -85,11 +85,8 @@ const commit = ({ all, amend, message }: Extract<GitAction, { _tag: 'Commit' }>,
     return yield* new Rejected({ message: 'The last commit has changed since. Amend the new one?' })
   })
   if (!all) return Stream.unwrap(Effect.as(ready, run))
-  // Nothing was staged before, and nothing should be when a hook refuses. A stopped git takes a moment to let go.
-  const unstage = git(['reset', '-q', '--', '.'], { cwd: root }).pipe(
-    Effect.retry({ times: 10, schedule: Schedule.spaced('200 millis') }),
-    Effect.ignore,
-  )
+  // Nothing was staged before, and nothing should be when a hook refuses.
+  const unstage = Effect.ignore(git(['reset', '-q', '--', '.'], { cwd: root }))
   return Stream.unwrap(
     Effect.map(ready.pipe(Effect.andThen(checkShown(root, all)), Effect.andThen(stagingAll(root))), (stage) =>
       Stream.concat(quiet(stage), run).pipe(Stream.onExit((exit) => (exit._tag === 'Failure' ? unstage : Effect.void))),
