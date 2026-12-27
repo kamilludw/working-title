@@ -560,15 +560,18 @@ const reachesProduction = (words: ReadonlyArray<string>) => {
   if (known.length > 0 && PRODUCTION.test(next === '--' ? afterNext : next) && isOwn(known)) return true
   const isDbt = words.some((word) => programOf(word) === 'dbt')
   const isMaven = words.some((word) => /^mvnw?$/.test(programOf(word)))
-  // To tools that do one thing it is a pattern.
-  const hasLetter = known.length > 0 && !ONE_WORD.has(programOf(last))
+  // To tools that do one thing it is a pattern, and `go list` takes nothing after it.
+  const hasLetter = known.length > 0 && !ONE_WORD.has(programOf(last)) && known.join(' ') !== 'go list'
   return words.some((word, index) => {
     const [, profile] = (isMaven && /^(?:-P|--activate-profiles=?)(.*)$/.exec(word)) || []
     // After `!` or `-` a profile is switched off.
     const profiles = profile === undefined ? [] : (profile || (words[index + 1] ?? '')).split(',')
     if (profiles.some((one) => !/^[!-]/.test(one) && namesProduction(one))) return true
-    const [, letter] = (hasLetter && /^-e=?(.*)$/.exec(word)) || []
-    if (letter !== undefined && PRODUCTION.test(letter || (words[index + 1] ?? ''))) return true
+    const [, letter] = (hasLetter && /^-e(.*)$/.exec(word)) || []
+    // Without a `=` it can be another option, such as `-enable-live-reload`.
+    if (letter && PRODUCTION.test(letter)) return true
+    const value = letter === '' ? (words[index + 1] ?? '') : letter?.startsWith('=') ? letter : ''
+    if (!value.startsWith('-') && namesProduction(value)) return true
     const [, name = '', given] = /^(?:-[PD]|--project-prop=|--?|(?=\w+=))([a-z]{2,})(?:=(.*))?$/.exec(word) ?? []
     const [, attached] = (isDbt && /^-[a-su-z]*t=?(.*)$/.exec(word)) || []
     const isChosen = attached !== undefined || (name !== '' && ENVIRONMENT.some((option) => option.startsWith(name)))
