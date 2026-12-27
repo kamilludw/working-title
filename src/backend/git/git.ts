@@ -1,9 +1,11 @@
+import { access } from 'node:fs/promises'
+import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { Context, Effect, Queue, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { Commit } from '../../shared/rpc/git.ts'
 import { Exec, type ExecOptions } from '../Exec.ts'
-import { isFromFork } from '../worktrees/head.ts'
+import { gitDirOf, isFromFork } from '../worktrees/head.ts'
 
 const ENV = {
   // A question on a terminal that isn't there would wait for ever.
@@ -97,6 +99,15 @@ interface LoudOptions {
   readonly input?: string
 }
 type Ran = ReturnType<typeof tryGit>
+/**
+ * Waits up to a second for another git, say an agent's, to let go of the index. Before a step begins, as it can't be
+ * asked again once it complains: a hook may have run by then.
+ */
+const indexFree = (cwd: string) =>
+  Effect.tryPromise(async () => access(join(await gitDirOf(cwd), 'index.lock'))).pipe(
+    Effect.repeat({ schedule: Schedule.spaced('100 millis'), times: 10 }),
+    Effect.ignore,
+  )
 const loudly = (
   args: ReadonlyArray<string>,
   options: LoudOptions,
@@ -106,7 +117,7 @@ const loudly = (
   Stream.callback<string, Rejected, Effect.Services<Ran>>((queue) =>
     Effect.gen(function* () {
       let said = ''
-      const run = tryGit(args, {
+      const git = tryGit(args, {
         ...options,
         // Unlike ours, the tools in hooks need to read more than ASCII.
         // Nobody could answer an editor, so messages stay as git proposes them.
@@ -119,7 +130,7 @@ const loudly = (
           Queue.offerUnsafe(queue, text)
         },
       })
-      const ran = yield* untilStopped(run)
+      const ran = yield* untilStopped(Effect.andThen(indexFree(options.cwd), git))
       if (ran !== null && ran.code !== 0)
         return yield* new Rejected({ message: said.trim() || `git ${args[0]} failed.` })
       Queue.endUnsafe(queue)

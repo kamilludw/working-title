@@ -394,6 +394,18 @@ describe('changes', () => {
       rmSync(lock)
       yield* Fiber.join(staging)
       assert.strictEqual(git('diff', '--cached', '--name-only'), 'a.txt')
+      const afterLock = Effect.fnUntraced(function* (step: ReturnType<typeof run>) {
+        writeFileSync(lock, '')
+        const waiting = yield* Effect.forkChild(step)
+        yield* Effect.sleep(300)
+        rmSync(lock)
+        yield* Fiber.join(waiting)
+      })
+      yield* afterLock(run({ _tag: 'Commit', message: 'Other', amend: null, all: null }))
+      assert.strictEqual(git('log', '-1', '--format=%s'), 'Other')
+      write('a.txt', 'third\n')
+      yield* afterLock(run({ _tag: 'Stash', name: '' }))
+      assert.strictEqual(git('status', '--short'), '')
     }))
 
   test('work outside a repo, before the first commit and on a loose commit', ({
