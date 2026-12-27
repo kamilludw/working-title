@@ -364,8 +364,13 @@ export const worktreeHandlers = Effect.gen(function* () {
           const { loss, merged } = yield* Repo.inspect(cwd, worktree, base, onGitHub)
           if (!same(loss, { files: losing.files, commits: losing.commits, repositories: losing.repositories }))
             return yield* new Rejected({ message: `${path} has changed meanwhile. Nothing was removed.` })
-          yield* Repo.removeWorktree(cwd, path, loss.files + loss.repositories > 0)
-          if (deleteBranch && merged && worktree.branch !== null) yield* Repo.deleteBranch(cwd, worktree.branch)
+          // Not even by a quit: git deletes `.git` early, and nothing can remove the rest of the folder then.
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              yield* Repo.removeWorktree(cwd, path, loss.files + loss.repositories > 0)
+              if (deleteBranch && merged && worktree.branch !== null) yield* Repo.deleteBranch(cwd, worktree.branch)
+            }),
+          )
         })
         // First the agents: they could still change something.
         yield* threads.vacate(path, remove.pipe(run), worktree.branch)

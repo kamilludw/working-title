@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Layer, Option, Schedule, Stream } from 'effect'
+import { Effect, Exit, Fiber, Layer, Option, Schedule, Scope, Stream } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
 import { Images } from '../src/backend/Images.ts'
 import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
@@ -59,7 +59,8 @@ const setup = Effect.gen(function* () {
   )
   return yield* Effect.gen(function* () {
     const threads = yield* Threads
-    const worktrees = yield* worktreeHandlers
+    const scope = yield* Scope.fork(yield* Effect.scope)
+    const worktrees = yield* worktreeHandlers.pipe(Scope.provide(scope))
     const start = yield* startHandlers(worktrees.CreateWorktree, worktrees.MoveThread)
     const all = threads.workspace.pipe(
       Stream.runHead,
@@ -98,7 +99,7 @@ const setup = Effect.gen(function* () {
     const pairs = Effect.map(Stream.runHead(start.WatchPairs()), Option.getOrThrow)
     return {
       ...{ dir, shop, plain, git, fakeGh, images: yield* Images, threads, worktrees, start },
-      ...{ all, until, answered, said, notices, pairs },
+      ...{ all, until, answered, said, notices, pairs, quit: Scope.close(scope, Exit.void) },
     }
   }).pipe(Effect.provideContext(context))
 })
@@ -707,6 +708,36 @@ describe('asking both', () => {
       assert.isTrue(yield* Effect.promise(() => isFromFork(folder)))
       assert.deepStrictEqual([join(folder, '.env'), join(dir, 'ran')].map(existsSync), [false, false])
       assert.isTrue((yield* notices(other)).some((text) => text.startsWith('Treated as from a fork')))
+    }).pipe(Effect.scoped),
+  )
+  it.live('removes a worktree and its merged branch to the end when the app quits meanwhile', () =>
+    Effect.gen(function* () {
+      const { dir, fakeGh, git, quit, shop, start, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      fakeGh('')
+      const id = yield* start.StartThread({
+        ...{ ...ASKING, projectId, accountId: CLAUDE, settings: UNSET, title: 'New chat', branch: 'x', text: null },
+      })
+      const path = (yield* until(id, ({ worktree }) => worktree !== null)).worktree?.path ?? ''
+      writeFileSync(join(path, 'a.txt'), '')
+      git(path, 'add', '.')
+      git(path, 'commit', '-qm', 'Work')
+      git(shop, 'merge', '-q', 'x')
+      const [begun, real] = [join(dir, 'begun'), execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim()]
+      // Has deleted `.git` when the quit comes.
+      const slow = `case "$*" in *"worktree remove"*) mv '${path}/.git' '${dir}/kept'; touch '${begun}'; sleep 1; mv '${dir}/kept' '${path}/.git';; esac`
+      writeFileSync(join(dir, 'bin/git'), `#!/bin/sh\n${slow}\nexec '${real}' "$@"\n`)
+      chmodSync(join(dir, 'bin/git'), 0o755)
+      const losing = { files: 0, commits: 0, repositories: 0 }
+      const removing = yield* Effect.forkChild(
+        worktrees.RemoveWorktree({ projectId, path, losing, deleteBranch: true }),
+      )
+      yield* eventually(() => existsSync(begun))
+      yield* quit
+      yield* Fiber.interrupt(removing)
+      assert.isFalse(existsSync(path))
+      assert.strictEqual(git(shop, 'worktree', 'list').split('\n').length, 1)
+      assert.strictEqual(git(shop, 'branch', '--list', 'x'), '')
     }).pipe(Effect.scoped),
   )
   it.live('does not set up a stranger’s branch that came while the worktree was made', () =>
