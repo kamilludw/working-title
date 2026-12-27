@@ -65,6 +65,15 @@ export const commitAt = (root: string, name: string) =>
     tryGit(['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`], { cwd: root }),
     ({ code, stdout }) => (code === 0 ? Commit.make(stdout.trim()) : null),
   )
+/**
+ * The full reference of a branch, named as in `Distance`. By its name alone, git takes a tag called the same. Null when
+ * there is no such branch.
+ */
+export const branchRef = Effect.fnUntraced(function* (root: string, name: string) {
+  for (const ref of [`refs/remotes/${name}`, `refs/heads/${name}`])
+    if ((yield* tryGit(['show-ref', '--verify', '--quiet', '--', ref], { cwd: root })).code === 0) return ref
+  return null
+})
 /** A git setting, empty when it isn't set. */
 export const setting = (root: string, name: string) =>
   Effect.map(tryGit(['config', '--get', name], { cwd: root }), ({ stdout }) => stdout.trim())

@@ -409,6 +409,22 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('starts at a chosen branch, not at a tag of the same name', () =>
+    Effect.gen(function* () {
+      const { commit, git, shop, tools } = yield* setup
+      git(shop, 'switch', '-qc', 'v2.3')
+      git(shop, 'push', '-q', 'origin', 'v2.3')
+      git(shop, 'tag', 'v2.3')
+      commit(shop, { 'b.txt': 'not pushed\n' })
+      yield* Effect.gen(function* () {
+        const { worktree } = yield* Repo.addWorktree(shop, 'child', Effect.void, { _tag: 'Branch', name: 'v2.3' })
+        assert.strictEqual(git(worktree.path, 'rev-parse', 'HEAD'), git(shop, 'rev-parse', 'HEAD'))
+        assert.strictEqual(worktree.base, 'v2.3')
+        assert.strictEqual(git(shop, 'config', '--get', 'branch.child.hearthside-parent'), 'v2.3')
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('stays with a chosen branch that had nothing of its own yet, such as a new release', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools } = yield* setup

@@ -14,7 +14,7 @@ import {
 } from '../../shared/rpc/git.ts'
 import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
 import { type Checkpoint, findEarlier, findFirst, findIndex, indexSince, indexWith, ownIndex } from './checkpoints.ts'
-import { commitAt, git, setting, tryGit } from './git.ts'
+import { branchRef, commitAt, git, setting, tryGit } from './git.ts'
 import { keepIndex, stampOf } from './keptIndex.ts'
 import { readStopped } from './stopped.ts'
 
@@ -109,8 +109,9 @@ const isParent = Effect.fnUntraced(function* (root: string, base: string) {
 
 /** What the branch is meant for: `wanted`, or else, or once that has all of it, the repo's main branch. Null when there is no such thing. */
 export const findBaseRef = Effect.fnUntraced(function* (root: string, wanted: string | null) {
-  const known = wanted !== null && (yield* commitAt(root, wanted)) !== null
-  const goesOn = known && (yield* isParent(root, wanted))
+  const start = wanted === null ? null : ((yield* branchRef(root, wanted)) ?? wanted)
+  const known = start !== null && (yield* commitAt(root, start)) !== null
+  const goesOn = known && (yield* isParent(root, nameOfRef(start)))
   const refs =
     known && !goesOn
       ? []
@@ -121,8 +122,8 @@ export const findBaseRef = Effect.fnUntraced(function* (root: string, wanted: st
   const [name, target] = found?.split(' ') ?? []
   const main = target || name
   // Git keeps the branch of a server that was merged and deleted there.
-  const isOver = goesOn && main !== undefined && (yield* addsNothing(root, wanted, main))
-  const ref = known && !isOver ? wanted : main
+  const isOver = goesOn && main !== undefined && (yield* addsNothing(root, start, main))
+  const ref = known && !isOver ? start : main
   return ref ? { ref, name: nameOfRef(ref) } : null
 })
 

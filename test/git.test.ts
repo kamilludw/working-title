@@ -439,6 +439,23 @@ describe('changes', () => {
       assert.strictEqual((yield* read('branch', '--all')).base?.from, 'main')
     }))
 
+  test('of a branch whose base has a tag of the same name are those since the base', ({ git, read, write }) =>
+    Effect.gen(function* () {
+      const commit = (name: string) => {
+        write(name, '')
+        git('add', '.')
+        git('commit', '-qm', name)
+      }
+      git('checkout', '-qb', 'v2.3')
+      commit('parent.txt')
+      git('checkout', '-qb', 'feature')
+      commit('own.txt')
+      git('tag', 'v2.3', 'main')
+      const changes = yield* read('branch', 'v2.3')
+      assert.deepStrictEqual(changes.base, { from: 'v2.3', ahead: 1, behind: 0 })
+      assert.deepStrictEqual(listed(changes), { SinceBase: ['added own.txt +0 -0'] })
+    }))
+
   test('stages those of many files that are still there', ({ git, run, write, refusal }) =>
     Effect.gen(function* () {
       write('a.txt', 'changed\n')

@@ -8,7 +8,7 @@ import { hasTicket, ticketIn } from '../../shared/ticket.ts'
 import { tidyBranch } from '../../shared/tidyBranch.ts'
 import { Exec } from '../Exec.ts'
 import { changedUnseen } from '../git/checkpoints.ts'
-import { commitAt, FETCH, git, Hookless, NO_HOOKS, setting, tryGit } from '../git/git.ts'
+import { branchRef, commitAt, FETCH, git, Hookless, NO_HOOKS, setting, tryGit } from '../git/git.ts'
 import { lostTo, NOTHING, nameSome } from '../git/overwritten.ts'
 import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
@@ -695,6 +695,7 @@ export const addWorktree = Effect.fnUntraced(function* (
   const isRemote = yield* exists(cwd, `${REMOTE}origin/${branch}`)
   const chosen = from?._tag === 'Branch' && !isLocal && !isRemote ? yield* readStart(cwd, from.name) : null
   const base = chosen?.base ?? (yield* baseOf(cwd, branch))
+  const baseRef = base === null ? null : ((yield* branchRef(cwd, base)) ?? base)
   const isFork =
     chosen?.isFork || (from?._tag === 'Commit' && from.isFork) || (isLocal && (yield* isStrangers(cwd, branch)))
 
@@ -714,14 +715,14 @@ export const addWorktree = Effect.fnUntraced(function* (
       ? null
       : isRemote
         ? { options: ['--track'], start: `origin/${branch}` }
-        : { options: ['--no-track'], start: from?._tag === 'Commit' ? from.commit : (base ?? 'HEAD') },
+        : { options: ['--no-track'], start: from?._tag === 'Commit' ? from.commit : (baseRef ?? 'HEAD') },
     hooksOff(isFork),
   ).pipe(Effect.onError(() => (isNoted ? forgetUnlessMade : Effect.void)))
   if (isFork) yield* Effect.promise(() => markAsFork(path))
   // What a pull request goes into, also for gh. It has to be there.
   if (chosen?.isThere) yield* git(['config', `branch.${branch}.gh-merge-base`, onServer(chosen.base)], { cwd })
   // One without anything of its own, such as a new release, would look merged from the start.
-  if (chosen?.isThere && known !== null && !(yield* addsNothing(cwd, chosen.base, known)))
+  if (chosen?.isThere && baseRef !== null && known !== null && !(yield* addsNothing(cwd, baseRef, known)))
     yield* git(['config', `branch.${branch}.${PARENT}`, onServer(chosen.base)], { cwd })
   const stale = problem === undefined ? [] : [`Could not fetch, so this starts from what was fetched last. ${problem}`]
   return { worktree: { path, base }, isFork, notices: [...stale, ...(yield* leftOut(isFork)), ...notices] }
