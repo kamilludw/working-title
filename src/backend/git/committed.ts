@@ -21,8 +21,9 @@ export const makeCommittedReader = (folder: string, path: string, commit: Commit
     const [, blob, size] = /^100\d+ blob (\w+) +(\d+)\t/.exec(stdout) ?? []
     if (blob === undefined || Number(size) > MAX_FILE_SIZE) return null
     if (last?.blob === blob) return last.text
-    const { code, stdout: raw } = yield* tryGit(['cat-file', 'blob', blob], { cwd: folder })
-    const content = code === 0 ? contentOf(path, Buffer.from(raw)) : null
+    // Byte for byte: read as UTF-8, other text would have � in it, which “Put back” would write.
+    const { code, stdout: raw } = yield* tryGit(['cat-file', 'blob', blob], { cwd: folder, encoding: 'latin1' })
+    const content = code === 0 ? contentOf(path, Buffer.from(raw, 'latin1')) : null
     last = { blob, text: content?._tag === 'Text' ? content.text : null }
     return last.text
   })
