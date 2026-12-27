@@ -3,6 +3,7 @@ import {
   countComments,
   countIn,
   editable,
+  linesOf,
   listWith,
   matching,
   needsFilter,
@@ -53,6 +54,15 @@ describe('how much changed', () => {
     expect(totalOf([group(unstaged, counted, ...created(300))])).toEqual({ files: 301, lines })
     expect(totalOf([group(unstaged, counted, ...created(301))])).toEqual({ files: 302, lines: null })
     expect(totalOf([{ ...group(unstaged, counted), unlisted: 5 }])).toEqual({ files: 6, lines: null })
+  })
+  it('nor in the heading of a list, also with a filter', () => {
+    const counted = file('a.ts', { lines })
+    expect(linesOf(group(unstaged, counted, ...created(300)))).toEqual(lines)
+    expect(linesOf(group(unstaged, counted, ...created(301)))).toBeNull()
+    const found = (count: number) =>
+      matching([group(unstaged, counted, file('a.txt', { status: 'untracked', lines: null }), ...created(count))], 'a.')
+    expect(found(299).map(linesOf)).toEqual([lines])
+    expect(found(300).map(linesOf)).toEqual([null])
   })
 })
 

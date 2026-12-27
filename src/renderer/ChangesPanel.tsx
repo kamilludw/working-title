@@ -39,6 +39,7 @@ import {
   editable,
   hasKey,
   type ListedGroup,
+  linesOf,
   listWith,
   matching,
   needsFilter,
@@ -496,8 +497,7 @@ const Summary = ({ place, group }: { readonly place: Place; readonly group: List
     { _tag: 'Stage', paths: total === undefined ? null : pathsOf(files) },
     { _tag: 'Unstage', paths: pathsOf(files) },
   ] as const
-  const added = files.reduce((sum, { lines }) => sum + (lines?.added ?? 0), 0)
-  const removed = files.reduce((sum, { lines }) => sum + (lines?.removed ?? 0), 0)
+  const lines = linesOf(group)
   const listed = files.length.toLocaleString('en')
   const which = total === undefined ? 'all' : listed
   return (
@@ -505,7 +505,7 @@ const Summary = ({ place, group }: { readonly place: Place; readonly group: List
       <span className="shrink-0 text-xs text-muted">
         {total === undefined ? count(files.length + unlisted, 'file') : `${listed} of ${count(total, 'file')}`}
       </span>
-      <Lines added={added} removed={removed} />
+      {lines && <Lines {...lines} />}
       {comparison._tag === 'Unstaged' && (
         <IconButton
           icon="plus"

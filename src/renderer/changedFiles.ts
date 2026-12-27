@@ -1,5 +1,5 @@
 import { seenFrom } from '../shared/paths.ts'
-import type { ChangedFile, ChangedGroup, Comparison } from '../shared/rpc/git.ts'
+import { type ChangedFile, type ChangedGroup, type Comparison, isCounted, totalOf } from '../shared/rpc/git.ts'
 import type { ChangesScope } from './changes.ts'
 import { isWritten, type ReviewComment } from './review.ts'
 import type { Step } from './steps.ts'
@@ -14,8 +14,10 @@ export const editable = (comparison: Comparison, { path, status, submodule }: Ch
   return isThere && !local.startsWith('../') ? local : null
 }
 
-/** With how many files it had before the filter, if there is one. */
-export type ListedGroup = ChangedGroup & { readonly total?: number }
+/** With how many files it had before the filter, if there is one, and whether the lines of all those were counted. */
+export type ListedGroup = ChangedGroup & { readonly total?: number; readonly counted?: boolean }
+/** How many lines the files of a list have. Null when not all were counted. */
+export const linesOf = (group: ListedGroup) => (group.counted === false ? null : totalOf([group]).lines)
 
 export const needsFilter = (groups: ReadonlyArray<ChangedGroup>) =>
   groups.reduce((sum, { files, unlisted }) => sum + files.length + unlisted, 0) > 15
@@ -28,6 +30,8 @@ export const matching = (groups: ReadonlyArray<ChangedGroup>, filter: string): R
     ...group,
     files: group.files.filter(({ from, path, status }) => status === 'conflicted' || isWanted(path) || isWanted(from)),
     total: group.files.length + group.unlisted,
+    // Of those it leaves, nobody could tell.
+    counted: isCounted([group]),
   }))
 }
 
