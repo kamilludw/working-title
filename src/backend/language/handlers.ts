@@ -685,8 +685,8 @@ export const languageHandlers = Effect.gen(function* () {
         .flatMap((location) => protocol.locationIn(document.root, location) ?? [])
       if (!first) return null
       if (!isAbsolute(first.path)) return { _tag: 'Inside', ...first }
-      const content = isCode(first.path) ? yield* tryTo(() => textAt('/', relative('/', first.path))) : null
-      if (!content) return yield* new Rejected({ message: `${first.path} can’t be shown.` })
+      const content = isCode(first.path) ? yield* tryTo(() => readContent('/', relative('/', first.path))) : null
+      if (!content || !('text' in content)) return yield* new Rejected({ message: `${first.path} can’t be shown.` })
       return { _tag: 'Outside', ...first, text: content.text }
     }),
 

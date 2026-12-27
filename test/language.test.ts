@@ -1509,7 +1509,7 @@ describe('language servers', () => {
     root = join(top, 'packages/api')
     installTypeScript()
     const text =
-      "import { tax } from '../../../tax.js'\nimport { Price } from '@m/core'\nimport keys from '../../../keys.json'\n"
+      "import { tax } from '../../../tax.js'\nimport { Price } from '@m/core'\nimport keys from '../../../keys.json'\nexport const it = document\n"
     write('src/index.ts', text)
     return live((handlers) =>
       Effect.gen(function* () {
@@ -1526,6 +1526,10 @@ describe('language servers', () => {
         })
         const price = yield* find(1, 10)
         assert.deepStrictEqual([price?._tag, price?.path], ['Outside', join(top, core)])
+        // Over 2 MB, so not to change.
+        const dom = yield* find(3, 20)
+        assert.match(dom?.path ?? '', /lib\.dom\.d\.ts$/)
+        assert.include(dom?._tag === 'Outside' ? dom.text : '', 'declare var document: Document')
         const refused = yield* Effect.flip(find(2, 35))
         assert.strictEqual(refused.message, `${join(top, 'keys.json')} can’t be shown.`)
         // Nothing else reads there, also not after a server has named it.
