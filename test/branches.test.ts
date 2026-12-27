@@ -268,6 +268,22 @@ describe('branches', () => {
       assert.isFalse(existsSync(ran))
     }))
 
+  test('stay as they are while a merge waits to be finished, which a stash would end', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, run, write } = repo
+      git('switch', '-qc', 'feature')
+      commit('Theirs', { 'a.txt': 'one\ntheirs\nthree\n' })
+      git('switch', '-q', 'main')
+      git('branch', 'other', 'feature')
+      commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
+      assert.throws(() => git('merge', '-q', 'feature'))
+      write('a.txt', 'one\nboth\nthree\n')
+      git('add', 'a.txt')
+      for (const stash of [false, true])
+        assert.match(yield* refusal(run(to('other', { stash }))), /Finish or abort what is going on/)
+      assert.strictEqual(git('rev-parse', 'MERGE_HEAD'), git('rev-parse', 'feature'))
+    }))
+
   test('are not switched when changes are in the way, unless those are stashed', ({
     commit,
     git,

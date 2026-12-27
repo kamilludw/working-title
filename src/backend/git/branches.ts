@@ -194,10 +194,15 @@ const forcePush = Effect.fnUntraced(function* (root: string, wanted: string, com
   )
 })
 
-/** The last commit, if it is still the one the user saw and nothing waits to be finished. */
-const settledAt = Effect.fnUntraced(function* (root: string, tip: Commit) {
+const refuseWhileStopped = Effect.fnUntraced(function* (root: string) {
   const status = yield* readStatus(root)
   if ((yield* readStopped(root, status)) !== null) return yield* fail('Finish or abort what is going on first.')
+  return status
+})
+
+/** The last commit, if it is still the one the user saw and nothing waits to be finished. */
+const settledAt = Effect.fnUntraced(function* (root: string, tip: Commit) {
+  const status = yield* refuseWhileStopped(root)
   if (status.commit !== tip) return yield* fail('The last commit has changed since. Nothing was done.')
   return status.branch
 })
@@ -250,6 +255,8 @@ const switchTo = Effect.fnUntraced(function* (
   stash: boolean,
   hookless = false,
 ) {
+  // Git refuses too, but not the stash before it, which ends a merge.
+  yield* refuseWhileStopped(root)
   const old = yield* commitAt(root, 'HEAD')
   const lost = to === null ? NOTHING : yield* lostTo(root, to)
   // A stash leaves those that git ignores, or deletes them itself.
