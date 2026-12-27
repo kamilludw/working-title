@@ -344,6 +344,38 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('says why the server refused, not what ssh warned of before', () =>
+    Effect.gen(function* () {
+      const { dir, git, shop, tools, write } = yield* setup
+      git(shop, 'remote', 'set-url', 'origin', 'git@example.com:acme/shop.git')
+      const denied = 'git@example.com: Permission denied (publickey).'
+      const cases = [
+        [denied, denied],
+        [
+          `** WARNING: connection is not using a post-quantum key exchange algorithm.\n** Be careful.\n${denied}`,
+          denied,
+        ],
+        [`Warning: Permanently added 'example.com' (ED25519) to the list of known hosts.\n${denied}`, denied],
+        [
+          `@@@@@@@@@@\n@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\n@@@@@@@@@@\nSomeone could be listening!\nHost key verification failed.`,
+          'Host key verification failed.',
+        ],
+        [
+          'remote: \nremote: ========\nremote: ERROR: Repository not found.\nremote: \nremote: ========',
+          'ERROR: Repository not found.',
+        ],
+      ] as const
+      yield* Effect.gen(function* () {
+        for (const [index, [said, reason]] of cases.entries()) {
+          write(dir, { 'bin/ssh': `#!/bin/sh\ncat >&2 <<'END'\n${said}\nEND\nexit 255\n` })
+          chmodSync(join(dir, 'bin/ssh'), 0o755)
+          const { notices } = yield* Repo.addWorktree(shop, `x${index}`, Effect.void)
+          assert.strictEqual(notices[0], `Could not fetch, so this starts from what was fetched last. ${reason}`)
+        }
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('starts at a chosen branch, and compares with that until it is merged', () =>
     Effect.gen(function* () {
       const { add, commit, dir, git, shop, tools } = yield* setup

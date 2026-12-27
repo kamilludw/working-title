@@ -405,6 +405,15 @@ export const branchFrom = Effect.fnUntraced(function* (cwd: string, input: strin
 const exists = (cwd: string, ref: string) =>
   tryGit(['show-ref', '--verify', '--quiet', ref], { cwd }).pipe(Effect.map(({ code }) => code === 0))
 
+/** The line of a failed fetch that says why. Ssh warns of other things first, and gives its reason last, before git's. */
+const reasonIn = (stderr: string) => {
+  const lines = stderr
+    .split('\n')
+    .map((line) => line.replace(/^remote:/, '').trim())
+    .filter((line) => /[a-z\d]/i.test(line) && !/^(\*\*|warning:)/i.test(line))
+  const end = lines.findIndex((line) => line.startsWith('fatal: Could not read from remote'))
+  return lines[Math.max(0, end - 1)] ?? ''
+}
 /** Null when the branch is up to date now, or not on the remote at all. Otherwise what went wrong. */
 const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
   tryGit([...FETCH, '--quiet', '--no-tags', '--', remote, `+${LOCAL}${branch}:${REMOTE}${remote}/${branch}`], {
@@ -412,7 +421,7 @@ const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
     timeout: FETCH_TIMEOUT,
   }).pipe(
     Effect.map(({ code, stderr }) =>
-      code === 0 || stderr.includes("couldn't find remote ref") ? null : (stderr.trim().split('\n', 1)[0] ?? ''),
+      code === 0 || stderr.includes("couldn't find remote ref") ? null : reasonIn(stderr),
     ),
     Effect.catch(({ message }) => Effect.succeed(message)),
   )
