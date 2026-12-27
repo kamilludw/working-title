@@ -107,8 +107,10 @@ export const unsavedAtom = Atom.family((file: string) =>
   }),
 )
 /** The open files of a folder with unsaved text, by relative path. */
-export const unsavedIn = (registry: AtomRegistry.AtomRegistry, folder: string) =>
-  allOpen(registry.get(tabsAtom(folder))).filter((path) => registry.get(unsavedAtom(within(folder, path))))
+export const unsavedInAtom = Atom.family((folder: string) =>
+  Atom.make((get) => allOpen(get(tabsAtom(folder))).filter((path) => get(unsavedAtom(within(folder, path))))),
+)
+export const unsavedIn = (registry: AtomRegistry.AtomRegistry, folder: string) => registry.get(unsavedInAtom(folder))
 /** What to ask the user about: another version that somebody else wrote. */
 export const theirsAtom = Atom.family((file: string) =>
   Atom.make((get) => {

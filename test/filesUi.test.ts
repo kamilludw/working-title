@@ -27,6 +27,7 @@ import {
   previewAtom,
   tabsAtom,
   unsavedIn,
+  unsavedInAtom,
   unsavedOnlyIn,
 } from '../src/renderer/files/state.ts'
 import {
@@ -64,6 +65,20 @@ describe('unsaved text', () => {
     assert.deepStrictEqual([...unsavedIn(registry, '/shop-a')].sort(), ['left.ts', 'src/right.ts'])
     registry.set(bufferAtom('/shop-a/left.ts'), null)
     assert.deepStrictEqual(unsavedIn(registry, '/shop-a'), ['src/right.ts'])
+  })
+
+  it('is told anew while files are typed in, saved and closed, in both halves', () => {
+    const registry = AtomRegistry.make()
+    registry.set(tabsAtom('/live'), showBeside(show(NO_TABS, 'left.ts'), 'right.ts'))
+    for (const path of ['/live/left.ts', '/live/right.ts']) registry.set(bufferAtom(path), start)
+    const told: Array<ReadonlyArray<string>> = []
+    registry.subscribe(unsavedInAtom('/live'), (paths) => told.push([...paths].sort()), { immediate: true })
+    const mine = typed(start, 'my ')
+    registry.set(bufferAtom('/live/left.ts'), mine)
+    registry.set(bufferAtom('/live/right.ts'), typed(start, 'my '))
+    registry.set(bufferAtom('/live/left.ts'), apply(mine, saved(mine, mine, v('2'))))
+    registry.set(bufferAtom('/live/right.ts'), null)
+    assert.deepStrictEqual(told, [[], ['left.ts'], ['left.ts', 'right.ts'], ['right.ts'], []])
   })
 
   it('follows the disk while untouched, with the cursor where it was', () => {

@@ -25,6 +25,7 @@ import {
   type Repository,
   type Shown,
 } from '../shared/rpc/git.ts'
+import { askToOpen } from './areas.ts'
 import { Boundary, NotShown } from './Boundary.tsx'
 import { BlockedBar, DivergedBar, UndoBar } from './BranchBars.tsx'
 import { BranchMenu } from './BranchMenu.tsx'
@@ -74,7 +75,9 @@ import { shownConflictAtom } from './conflicts.ts'
 import { DiffView, type Review } from './DiffView.tsx'
 import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { commitDraftAtom } from './drafts.ts'
-import { folderAtom, placeInAtom } from './files/state.ts'
+import { folderAtom, placeInAtom, theirsAtom, unsavedInAtom } from './files/state.ts'
+import { within } from './files/tabs.ts'
+import { useBuffers } from './files/useBuffers.ts'
 import { isFinishKey } from './finishKey.ts'
 import { CommitList, CommitView, Stashes } from './History.tsx'
 import { sizeOf } from './healthReport.ts'
@@ -87,7 +90,7 @@ import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
 import { useSecondOpinion } from './secondOpinion.ts'
 import { useSeen, useVersions } from './seenFiles.ts'
 import type { Step } from './steps.ts'
-import { panelAtom } from './ui.ts'
+import { openedAtom, panelAtom } from './ui.ts'
 import { isSame, useGit, useHandToChat, useRunning, useSlowAction } from './useGit.ts'
 import { usePartActions } from './usePartActions.ts'
 import { nameOf } from './worktrees.ts'
@@ -712,6 +715,40 @@ const Passed = ({ place }: { readonly place: Place }) => {
   )
 }
 
+/** What a commit or stash leaves out, as it is only in the editor. */
+const Unsaved = ({ place }: { readonly place: Place }) => {
+  const registry = useContext(RegistryContext)
+  const folder = useAtomValue(folderAtom(place))
+  const paths = useAtomValue(unsavedInAtom(folder))
+  const { save } = useBuffers(place)
+  const saveAll = async () => {
+    const mayOpen = askToOpen(() => registry.get(openedAtom))
+    await Promise.all(paths.map(save))
+    // Which text stays is asked in the file itself.
+    const asking = paths.find((path) => registry.get(theirsAtom(within(folder, path))))
+    if (asking !== undefined && mayOpen()) openFile(place, asking)
+  }
+  if (paths.length === 0) return null
+  return (
+    <div className="mb-2 flex items-center gap-2 text-xs text-warn">
+      <p title={paths.join('\n')}>
+        {count(paths.length, 'file')} {paths.length === 1 ? 'has' : 'have'} unsaved text
+      </p>
+      <button
+        type="button"
+        className="rounded border border-line px-2 py-0.5 text-text hover:bg-panel"
+        onClick={({ currentTarget }) => {
+          // The button goes when all is saved.
+          currentTarget.form?.querySelector('textarea')?.focus()
+          void saveAll()
+        }}
+      >
+        Save
+      </button>
+    </div>
+  )
+}
+
 const CommitBox = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
   const [message, setMessage] = useAtom(messageAtom(place))
   const [amend, setAmend] = useAtom(amendAtom(useAtomValue(placeInAtom(place))))
@@ -767,6 +804,7 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
     >
       {/* With only a part staged, or only the message changed, a commit would have other code. */}
       {groups.length < 2 && !rewords && <Passed place={place} />}
+      <Unsaved place={place} />
       <div className="flex items-start rounded-lg border border-line bg-panel has-focus-visible:outline-2 has-focus-visible:outline-accent">
         <textarea
           aria-label="Commit message"

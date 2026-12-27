@@ -362,6 +362,54 @@ test('commit all takes no more than what the list showed', async ({ hearthside }
   expect(hearthside.git('status', '--porcelain')).toBe('')
 })
 
+test('unsaved text is named above the commit message, and saved from there', async ({ hearthside }) => {
+  const { page } = hearthside
+  const files = page.getByRole('complementary', { name: 'Files' })
+  const type = async (path: string, text: string) => {
+    await files.getByRole('treeitem', { name: path, exact: true }).click()
+    await expect(files.getByRole('tab', { name: path })).toBeVisible()
+    await files.locator('.cm-content').click()
+    await page.keyboard.press('Meta+ArrowUp')
+    await page.keyboard.type(text)
+    await expect(files.getByRole('tab', { name: `${path}, not saved` })).toBeVisible()
+  }
+  hearthside.write('a.txt', 'one\n')
+  hearthside.write('b.txt', 'one\n')
+  await hearthside.panel('Files')
+  await files.getByRole('button', { name: 'Fill the window' }).click()
+  await type('a.txt', 'typed ')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  const box = panel.getByRole('form', { name: 'Commit' })
+  await expect(box.getByText('1 file has unsaved text')).toHaveAttribute('title', 'a.txt')
+  await box.getByRole('button', { name: 'Save' }).click()
+  await expect(box.getByText('unsaved text')).toBeHidden()
+  const message = panel.getByLabel('Commit message')
+  await expect(message).toBeFocused()
+  await file(page, 'a.txt').click()
+  await expect(panel.getByLabel('Diff of a.txt')).toContainText('typed one')
+  await message.fill('Typed')
+  await expect(async () => {
+    await message.press('Meta+Enter')
+    await expect(message).toHaveValue('', { timeout: 2_000 })
+  }).toPass({ timeout: 15_000 })
+  expect(hearthside.git('show', 'HEAD:a.txt')).toBe('typed one')
+
+  // Somebody else changed the same line, which only the file itself can ask about.
+  await hearthside.panel('Files')
+  await type('b.txt', 'mine ')
+  await type('a.txt', 'mine ')
+  await hearthside.panel('Changes')
+  await expect(box.getByText('2 files have unsaved text')).toBeVisible()
+  hearthside.write('b.txt', 'theirs\n')
+  await box.getByRole('button', { name: 'Save' }).click()
+  await expect(files.getByRole('alert')).toContainText('Changed on disk')
+  await expect(files.getByRole('tab', { name: 'b.txt, not saved' })).toHaveAttribute('aria-selected', 'true')
+  await expect(files.getByRole('tab', { name: 'a.txt', exact: true })).toBeVisible()
+  await hearthside.panel('Changes')
+  await expect(box.getByText('1 file has unsaved text')).toHaveAttribute('title', 'b.txt')
+})
+
 test('commit all goes on after git failed for a moment', async ({ hearthside }) => {
   const broken = await withBreakableGit(hearthside, '*batch-check*')
   const { page } = hearthside
