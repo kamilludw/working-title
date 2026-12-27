@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -53,6 +53,51 @@ describe('Watch', () => {
     const others = ['src/a.ts', '.git/index', '.git/HEAD', 'yarn.lock', 'objects/a', 'refs/hearthside/a']
     assert.deepStrictEqual([...refs, ...others].filter(isNoise), [])
   })
+
+  it.live('misses nothing from the start, also while many files change elsewhere', () =>
+    Effect.gen(function* () {
+      const elsewhere = yield* temporaryFolder
+      const busy = `const fs = require('fs')
+        for (let round = 0; ; round++) {
+          fs.mkdirSync(String(round))
+          for (let i = 0; i < 3000; i++) fs.writeFileSync(round + '/' + i, 'x')
+          fs.rmSync(String(round), { recursive: true })
+        }`
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Array.from({ length: 4 }, (_, at) => {
+            mkdirSync(join(elsewhere, String(at)))
+            return spawn(process.execPath, ['-e', busy], { cwd: join(elsewhere, String(at)), stdio: 'ignore' })
+          }),
+        ),
+        (all) =>
+          Effect.promise(() =>
+            Promise.all(all.map((one) => new Promise((resolve) => one.once('exit', resolve) && one.kill()))),
+          ),
+      )
+      yield* pause(500)
+      const missed = yield* Effect.forEach(
+        Array.from({ length: 24 }, (_, at) => at),
+        () =>
+          Effect.gen(function* () {
+            const folder = yield* temporaryFolder
+            const changes = yield* (yield* Watcher).changes(folder)
+            writeFileSync(join(folder, 'new.txt'), '')
+            return yield* changes.pipe(
+              Stream.filter((paths) => paths.includes('new.txt')),
+              Stream.runHead,
+              Effect.as(0),
+              Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.succeed(1) }),
+            )
+          }).pipe(Effect.scoped),
+        { concurrency: 6 },
+      )
+      assert.strictEqual(
+        missed.reduce((sum, one) => sum + one, 0),
+        0,
+      )
+    }).pipe(Effect.scoped, Effect.provide(Watcher.layer)),
+  )
 
   it.live('tells every subscriber once about a burst, and nothing about noise', () =>
     Effect.gen(function* () {
