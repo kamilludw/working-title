@@ -363,6 +363,20 @@ describe('saved text and changes on disk in several places', () => {
     }
   })
 
+  it('join no lines when ⌘Z takes out a line break right after a line that was removed', () => {
+    for (const [text, from, theirs, left] of [
+      ['a\nfoobar\nz\n', 5, 'a\nbar\nz\n', 'a\nbar\nz\n'],
+      ['if (x) {\n  a(); b()\n}\n', 15, 'if (x) {\n b()\n}\n', 'if (x) {\n b()\n}\n'],
+    ] as const) {
+      const start = bufferOf('a.txt', disk(text, '1'))
+      const typed = start.update({ changes: { from, insert: '\n' }, userEvent: 'input.type' }).state
+      const mine = apply(typed, saved(typed, typed, v('2')))
+      const now = apply(mine, meet(mine, disk(theirs, '3')))
+      assert.strictEqual(now.doc.toString(), theirs)
+      assert.strictEqual(run(undo, now).doc.toString(), left)
+    }
+  })
+
   it('join no lines, wherever at the end of a line something was typed and a new line came', () => {
     let seed = 5
     const below = (count: number) => {
