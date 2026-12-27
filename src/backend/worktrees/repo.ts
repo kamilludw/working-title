@@ -431,7 +431,7 @@ export const requireStart = Effect.fnUntraced(function* (cwd: string) {
   })
 })
 
-const FORK = 'hearthside-fork'
+export const FORK = 'hearthside-fork'
 /** Notes in the config of a branch made here that it started with a stranger's code. */
 export const noteFork = (cwd: string, branch: string) => git(['config', `branch.${branch}.${FORK}`, 'true'], { cwd })
 export const forgetFork = (cwd: string, branch: string) =>

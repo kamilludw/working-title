@@ -239,6 +239,35 @@ describe('branches', () => {
       assert.strictEqual(readFileSync(ran, 'utf8'), '')
     }))
 
+  test('of a fork stay so when they were fetched with git alone, are deleted and come back', ({
+    commit,
+    folder,
+    git,
+    goBack,
+    root,
+    run,
+    server,
+    step,
+  }) =>
+    Effect.gen(function* () {
+      const ran = join(folder, 'ran')
+      git('switch', '-qc', 'theirs')
+      mkdirSync(join(root, '.husky'))
+      writeFileSync(join(root, '.husky/post-checkout'), `#!/bin/sh\necho theirs >> '${ran}'\n`, { mode: 0o755 })
+      const theirs = commit('Theirs', {})
+      git('push', '-q', server, 'theirs:refs/pull/7/head')
+      git('switch', '-q', 'main')
+      git('branch', '-D', 'theirs')
+      git('fetch', '-q', 'origin', 'pull/7/head:pr-7')
+      git('config', 'core.hooksPath', '.husky')
+      assert.isTrue(yield* hasForksCode(root, 'pr-7'))
+      yield* goBack(yield* step({ _tag: 'DeleteBranch', name: 'pr-7', commit: theirs }))
+      assert.isTrue(yield* hasForksCode(root, 'pr-7'))
+      yield* run(to('pr-7'))
+      assert.strictEqual(git('branch', '--show-current'), 'pr-7')
+      assert.isFalse(existsSync(ran))
+    }))
+
   test('are not switched when changes are in the way, unless those are stashed', ({
     commit,
     git,

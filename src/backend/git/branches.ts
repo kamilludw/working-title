@@ -8,6 +8,7 @@ import { gitDirOf, isFromFork, sharedGitDir } from '../worktrees/head.ts'
 import {
   branchFrom,
   defaultBranch,
+  FORK,
   forgetFork,
   hasForksCode,
   isIn,
@@ -388,6 +389,8 @@ const deleteBranch = Effect.fnUntraced(function* (root: string, name: string, co
     return yield* fail(`${name} has changed since. Nothing was deleted.`)
   if (name === (yield* defaultName(root))) return yield* fail(`${name} is the main branch.`)
   const settings = yield* settingsOf(root, name)
+  // Git's log may be all that says so, and that goes with the branch.
+  if ((yield* hasForksCode(root, name)) && !settings.some(([key]) => key === FORK)) settings.push([FORK, 'true'])
   const pull = yield* removeBranch(root, name)
   return { _tag: 'Deleted', name, commit, settings, pull } satisfies WayBack
 })
