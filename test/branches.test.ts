@@ -286,7 +286,7 @@ describe('branches', () => {
 
   test('are made from here with a stash’s conflicts still open, but not switched to', (repo) =>
     Effect.gen(function* () {
-      const { commit, git, run, step, text, write } = repo
+      const { commit, git, run, step, text, tip, write } = repo
       git('branch', 'other')
       write('a.txt', 'one\nmine\nthree\n')
       git('stash', '-q')
@@ -295,7 +295,9 @@ describe('branches', () => {
       const [conflict, stashes] = [text('a.txt'), git('stash', 'list')]
       yield* step({ _tag: 'NewBranch', name: 'fix', start: { _tag: 'Here' }, stash: false })
       for (const stash of [false, true])
-        assert.match(yield* refusal(run(to('other', { stash }))), /Finish or abort what is going on/)
+        assert.strictEqual(yield* refusal(run(to('other', { stash }))), 'Solve and stage the conflicts first.')
+      const revert = { _tag: 'Revert', commit: tip() } as const
+      assert.strictEqual(yield* refusal(run(revert)), 'Solve and stage the conflicts first.')
       assert.strictEqual(git('branch', '--show-current'), 'fix')
       assert.strictEqual(git('status', '--short'), 'UU a.txt')
       assert.deepStrictEqual([text('a.txt'), git('stash', 'list')], [conflict, stashes])

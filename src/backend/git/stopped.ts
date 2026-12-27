@@ -122,3 +122,9 @@ export const readStopped = Effect.fnUntraced(function* (
   if (status.conflicted.length === 0) return null
   return { kind: 'apply', current: here, incoming: 'Applied changes', commit: null, step: null } satisfies Stopped
 })
+
+/** Why something else has to wait. Of a stash's conflicts there is nothing to finish or abort. */
+export const unfinished = ({ kind }: Stopped) =>
+  new Rejected({
+    message: kind === 'apply' ? 'Solve and stage the conflicts first.' : 'Finish or abort what is going on first.',
+  })

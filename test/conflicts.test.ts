@@ -768,7 +768,7 @@ describe('what stopped halfway', () => {
   for (const format of ['files', 'reftable'])
     test(`is seen in a cherry-pick, a revert and a stash, also in another worktree, with ${format}`, (repo) =>
       Effect.gen(function* () {
-        const { commit, folder, git, read, root, run, tryTo, write } = repo
+        const { commit, folder, git, read, refusal, root, run, tryTo, write } = repo
         if (format === 'reftable') git('refs', 'migrate', '--ref-format=reftable')
         const mine = commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
         commit('Again', { 'a.txt': 'one\nagain\nthree\n' })
@@ -797,6 +797,8 @@ describe('what stopped halfway', () => {
         tryTo('stash', 'pop')
         assert.deepInclude((yield* read).stopped, { kind: 'apply', current: 'third' })
         assert.strictEqual(git('stash', 'list').split('\n').length, 1)
+        const updated = yield* refusal({ _tag: 'Update', base: 'main', how: 'merge' })
+        assert.strictEqual(updated, 'Solve and stage the conflicts first.')
         git('checkout', '-q', '-f', 'HEAD')
 
         git('worktree', 'add', '-q', join(folder, 'tree'), '-b', 'fourth', 'feature')

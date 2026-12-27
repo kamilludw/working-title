@@ -20,7 +20,7 @@ import {
   wholeGit,
 } from './git.ts'
 import { refuseLoss, refuseLossOfAbort, refuseLossOfMerge, refuseLossOfRepeat } from './overwritten.ts'
-import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
+import { gitDirAt, readBefore, readNote, readStopped, unfinished } from './stopped.ts'
 
 const COMMANDS = { merge: 'merge', rebase: 'rebase', cherryPick: 'cherry-pick', revert: 'revert' } as const
 
@@ -160,8 +160,8 @@ const startOf = Effect.fnUntraced(function* (root: string, branch: string, ref: 
 /** The branch, when it can be updated. */
 const readyToUpdate = Effect.fnUntraced(function* (root: string) {
   const status = yield* readStatus(root)
-  if ((yield* readStopped(root, status)) !== null)
-    return yield* new Rejected({ message: 'Finish or abort what is going on first.' })
+  const stopped = yield* readStopped(root, status)
+  if (stopped !== null) return yield* unfinished(stopped)
   if (status.branch === null)
     return yield* new Rejected({ message: 'Check out a branch first: this is a loose commit.' })
   // A merge that stops, or a rebase, would mix them with the changes of others.

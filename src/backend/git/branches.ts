@@ -23,7 +23,7 @@ import { QUIET } from './checkpoints.ts'
 import { commitAt, git, Hookless, halfway, inStash, loudGit, setting, tryGit, watchHead, wholeGit } from './git.ts'
 import { findBranch, mergeIn, untilConflicts } from './operations.ts'
 import { emptyTree, lostTo, lostToStash, NOTHING, refuseLoss, refuseLossOfMerge } from './overwritten.ts'
-import { readStopped } from './stopped.ts'
+import { readStopped, unfinished } from './stopped.ts'
 
 type Events = Stream.Stream<BranchEvent, Rejected, Exec>
 
@@ -194,12 +194,11 @@ const forcePush = Effect.fnUntraced(function* (root: string, wanted: string, com
   )
 })
 
-const UNFINISHED = 'Finish or abort what is going on first.'
-
 /** The last commit, if it is still the one the user saw and nothing waits to be finished. */
 const settledAt = Effect.fnUntraced(function* (root: string, tip: Commit) {
   const status = yield* readStatus(root)
-  if ((yield* readStopped(root, status)) !== null) return yield* fail(UNFINISHED)
+  const stopped = yield* readStopped(root, status)
+  if (stopped !== null) return yield* unfinished(stopped)
   if (status.commit !== tip) return yield* fail('The last commit has changed since. Nothing was done.')
   return status.branch
 })
@@ -254,7 +253,7 @@ const switchTo = Effect.fnUntraced(function* (
 ) {
   // Git refuses too, but not the stash before it, which ends a merge. Conflicts without one stay where they are.
   const stopped = yield* readStopped(root, yield* readStatus(root))
-  if (stopped !== null && (to !== null || stopped.kind !== 'apply')) return yield* fail(UNFINISHED)
+  if (stopped !== null && (to !== null || stopped.kind !== 'apply')) return yield* unfinished(stopped)
   const old = yield* commitAt(root, 'HEAD')
   const lost = to === null ? NOTHING : yield* lostTo(root, to)
   // A stash leaves those that git ignores, or deletes them itself.
