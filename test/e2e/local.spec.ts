@@ -66,6 +66,34 @@ test('a model that came since is in the menu, but moves nothing under the pointe
   await expect(known).toBeFocused()
 })
 
+test('models in place of an error move nothing under the pointer', async ({ hearthside }) => {
+  const signedOut = join(hearthside.home, 'signed-out')
+  const slow = join(hearthside.home, 'slow-codex-models')
+  writeFileSync(signedOut, '')
+  await hearthside.restart()
+  const { page } = hearthside
+  const model = page.getByRole('button', { name: /^Model:/ })
+  const codex = page.getByRole('menu', { name: 'Model' }).getByRole('group', { name: /Codex/ })
+  await model.click()
+  await expect(codex).toContainText('Codex is not signed in')
+  await page.keyboard.press('Escape')
+
+  // The user signed in without leaving the window.
+  writeFileSync(slow, '')
+  rmSync(signedOut)
+  await model.click()
+  const opus = page.getByRole('menuitem', { name: 'Opus' })
+  await opus.hover()
+  await expect(codex).toContainText('Codex is not signed in')
+  const place = await opus.boundingBox()
+  rmSync(slow)
+  await page.waitForTimeout(500)
+  expect(await opus.boundingBox()).toEqual(place)
+
+  await page.mouse.move(0, 0)
+  await expect(codex.getByRole('menuitem').first()).toBeVisible()
+})
+
 test('the models of the chat are read again on coming back after a while', async ({ hearthside }) => {
   const { page } = hearthside
   const another = join(hearthside.home, 'another-local-model')

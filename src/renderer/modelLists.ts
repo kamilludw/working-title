@@ -25,10 +25,11 @@ export const usable = (accounts: ReadonlyArray<Account>, catalogs: Catalogs, cur
 export const modelLists = (accounts: ReadonlyArray<Account>, catalogs: Catalogs, current: AccountId | undefined) => {
   const listOf = (id: AccountId) => {
     const result = catalogs.get(id)
-    if (!result) return { models: [], note: null }
-    if (AsyncResult.isSuccess(result)) return { models: result.value.models, note: null }
+    if (!result) return { models: [], note: null, isLoading: false }
+    if (AsyncResult.isSuccess(result)) return { models: result.value.models, note: null, isLoading: false }
     const [error] = AsyncResult.isFailure(result) ? Cause.prettyErrors(result.cause) : []
-    return { models: [], note: AsyncResult.isInitial(result) ? 'Loading…' : (error?.message ?? 'Not available') }
+    const isLoading = AsyncResult.isInitial(result)
+    return { models: [], note: isLoading ? 'Loading…' : (error?.message ?? 'Not available'), isLoading }
   }
   return usable(accounts, catalogs, current)
     .toSorted((a, b) => a.provider.localeCompare(b.provider))

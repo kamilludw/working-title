@@ -102,6 +102,7 @@ export const ModelMenu = (props: {
     readonly name: string
     readonly models: ReadonlyArray<Model>
     readonly note: string | null
+    readonly isLoading: boolean
   }>
   readonly onOpen: () => void
   readonly onPick: (account: Account, model: Model) => void
@@ -120,7 +121,7 @@ export const ModelMenu = (props: {
   const [held, setHeld] = useState<typeof props.lists | null>(null)
   const lists =
     held?.map((list) =>
-      list.models.length > 0 ? list : (props.lists.find(({ account }) => account.id === list.account.id) ?? list),
+      list.isLoading ? (props.lists.find(({ account }) => account.id === list.account.id) ?? list) : list,
     ) ?? props.lists
   // The lists may arrive while the menu is already open, and the one with the model in use last.
   useEffect(() => {
