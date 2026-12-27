@@ -152,11 +152,11 @@ export const refuseTaken = Effect.fnUntraced(function* (root: string, stash: str
   if (merged === null) return
   const names = ['diff-tree', '-r', '--name-only', '--no-renames', '--diff-filter=D', '-z', staged, merged]
   // Those make way before.
-  const going = new Set((yield* git(names, { cwd: root })).split('\0'))
+  const going = new Set((yield* git(names, { cwd: root })).split('\0').map(fold))
   const taken = yield* Effect.promise(async () => {
     const found = new Set<string>()
     for (const path of listed.split('\0').filter(Boolean))
-      for await (const file of standingAt(root, path)) if (!going.has(file.path)) found.add(file.path)
+      for await (const file of standingAt(root, path)) if (!going.has(fold(file.path))) found.add(file.path)
     return [...found]
   })
   yield* refuse(taken)

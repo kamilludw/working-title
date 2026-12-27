@@ -346,6 +346,19 @@ describe('stashes', () => {
       }
     }))
 
+  test('come back with a new file named like a folder they delete, but for its capitals', (repo) =>
+    Effect.gen(function* () {
+      const { commit, root, run, write } = repo
+      commit('First', { 'Docs/a': 'one\n' })
+      rmSync(join(root, 'Docs'), { recursive: true })
+      write('docs', 'new\n')
+      yield* run({ _tag: 'Stash', name: '' })
+      const [stash] = yield* listStashes(root)
+      assert(stash)
+      yield* run({ _tag: 'Unstash', commit: stash.commit, drop: true })
+      assert.strictEqual(readFileSync(join(root, 'docs'), 'utf8'), 'new\n')
+    }))
+
   test('are only dropped if they are the one', ({ commit, git, root, write }) =>
     Effect.gen(function* () {
       commit('First', { 'a.ts': 'one\n' })
