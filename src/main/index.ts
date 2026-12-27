@@ -462,7 +462,7 @@ ipcMain.handle('confirm-delete', async (event, name: string, path: string, unsav
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',
     message: `Delete the project “${name}”?`,
-    detail: `This deletes all its chats and stops any that are working. The folder stays as it is:\n${path}${lost}`,
+    detail: `This deletes all its chats, schedules and templates for good, and stops any chats that are working. The folder stays as it is:\n${path}${lost}`,
     buttons: ['Delete', 'Cancel'],
     defaultId: 1,
     cancelId: 1,

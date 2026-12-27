@@ -471,9 +471,9 @@ test('deleting a project says what unsaved text is lost, and leaves none', async
   })
   await hearthside.sidebar().getByRole('button', { name: 'Delete shop', exact: true }).press('Enter')
   await expect(page.getByText('Add a project folder to start.')).toBeVisible()
-  expect(await app.evaluate(() => (globalThis as unknown as { asked: string }).asked)).toContain(
-    'Unsaved changes in 2 files are lost.',
-  )
+  const asked = await app.evaluate(() => (globalThis as unknown as { asked: string }).asked)
+  expect(asked).toContain('all its chats, schedules and templates for good')
+  expect(asked).toContain('Unsaved changes in 2 files are lost.')
   await expect.poll(kept).toBe(0)
   // Nothing that was still open writes them again.
   await page.waitForTimeout(500)
