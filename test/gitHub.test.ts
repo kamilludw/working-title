@@ -1101,7 +1101,7 @@ describe('without GitHub', () => {
 })
 
 describe('the inbox', () => {
-  it.live('lists each pull request once', () =>
+  it.live('lists each pull request once, and says when GitHub has more', () =>
     run(
       Effect.gen(function* () {
         const summary = (number: number, state: string | null) => ({
@@ -1111,13 +1111,12 @@ describe('the inbox', () => {
           author: { login: 'ana' },
           commits: { nodes: [{ commit: { statusCheckRollup: state && { state } } }] },
         })
-        gh.set({
-          inbox: {
-            toReview: [summary(1, 'FAILURE')],
-            mine: [summary(2, 'PENDING'), summary(3, null)],
-            assigned: [summary(1, 'FAILURE'), summary(4, 'SUCCESS')],
-          },
-        })
+        const lists = {
+          toReview: [summary(1, 'FAILURE')],
+          mine: [summary(2, 'PENDING'), summary(3, null)],
+          assigned: [summary(1, 'FAILURE'), summary(4, 'SUCCESS')],
+        }
+        gh.set({ inbox: lists })
         const inbox = yield* makeGitHub().inbox(folder)
         const short = (list: typeof inbox.mine) => list.map(({ checks, number }) => [number, checks])
         assert.deepStrictEqual(short(inbox.toReview), [[1, 'failing']])
@@ -1126,6 +1125,9 @@ describe('the inbox', () => {
           [3, null],
         ])
         assert.deepStrictEqual(short(inbox.assigned), [[4, 'passed']])
+        assert.isFalse(inbox.isCut)
+        gh.set({ inbox: lists, moreInInbox: { mine: 1 } })
+        assert.isTrue((yield* makeGitHub().inbox(folder)).isCut)
       }),
     ),
   )

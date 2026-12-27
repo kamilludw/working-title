@@ -226,5 +226,7 @@ export const PullRequestInbox = Schema.Struct({
   toReview: Schema.Array(PullRequestSummary),
   mine: Schema.Array(PullRequestSummary),
   assigned: Schema.Array(PullRequestSummary),
+  /** Whether GitHub has more of them than it gives at once. */
+  isCut: Schema.Boolean,
 })
 export type PullRequestInbox = typeof PullRequestInbox.Type

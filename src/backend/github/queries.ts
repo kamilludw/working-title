@@ -84,9 +84,9 @@ const SUMMARY = `nodes { ... on PullRequest {
 const WORK = 'issueCount nodes { ... on PullRequest { number title url headRefName } }'
 
 export const INBOX = `query($toReview: String!, $mine: String!, $assigned: String!) {
-  toReview: search(type: ISSUE, first: 50, query: $toReview) { ${SUMMARY} }
-  mine: search(type: ISSUE, first: 50, query: $mine) { ${SUMMARY} }
-  assigned: search(type: ISSUE, first: 50, query: $assigned) { ${SUMMARY} }
+  toReview: search(type: ISSUE, first: 50, query: $toReview) { issueCount ${SUMMARY} }
+  mine: search(type: ISSUE, first: 50, query: $mine) { issueCount ${SUMMARY} }
+  assigned: search(type: ISSUE, first: 50, query: $assigned) { issueCount ${SUMMARY} }
 }`
 
 export const WORKED_ON = `query($opened: String!, $merged: String!, $reviewed: String!) {
@@ -343,11 +343,17 @@ const RawSummary = Struct({
   reviewDecision: NullOr(Text),
   commits: nodes(Struct({ commit: Struct({ statusCheckRollup: NullOr(Struct({ state: Text })) }) })),
 })
-export const Inbox = Struct({ toReview: nodes(RawSummary), mine: nodes(RawSummary), assigned: nodes(RawSummary) })
-
-const RawWork = Struct({ number: Int, title: Text, url: Text, headRefName: Text })
 /** A search gives only so many of all that it counts. */
 const counted = <A>(one: Schema.Decoder<A>) => Struct({ issueCount: Int, ...nodes(one).fields })
+const hasMore = ({ issueCount, nodes }: { readonly issueCount: number; readonly nodes: ReadonlyArray<unknown> }) =>
+  issueCount > nodes.length
+export const Inbox = Struct({
+  toReview: counted(RawSummary),
+  mine: counted(RawSummary),
+  assigned: counted(RawSummary),
+})
+
+const RawWork = Struct({ number: Int, title: Text, url: Text, headRefName: Text })
 export const WorkedOn = Struct({
   viewer: Struct({ login: Text }),
   opened: counted(RawWork),
@@ -649,7 +655,12 @@ export const toInbox = (raw: typeof Inbox.Type): PullRequestInbox => {
       listed.add(one.number)
       return [toSummary(one)]
     })
-  return { toReview: summaries(raw.toReview), mine: summaries(raw.mine), assigned: summaries(raw.assigned) }
+  return {
+    toReview: summaries(raw.toReview),
+    mine: summaries(raw.mine),
+    assigned: summaries(raw.assigned),
+    isCut: [raw.toReview, raw.mine, raw.assigned].some(hasMore),
+  }
 }
 
 /**
@@ -674,6 +685,6 @@ export const toWorkedOn = (raw: typeof WorkedOn.Type, { from, to }: Span) => {
     const { headRefName, number, title, url } = first
     return [{ number, title, url, ticket: ticketIn(headRefName) ?? ticketIn(title), what: all.map(({ what }) => what) }]
   })
-  const isCut = [raw.opened, raw.merged, raw.reviewed].some(({ issueCount, nodes }) => issueCount > nodes.length)
+  const isCut = [raw.opened, raw.merged, raw.reviewed].some(hasMore)
   return { found, isCut }
 }

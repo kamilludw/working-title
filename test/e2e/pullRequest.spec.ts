@@ -719,6 +719,7 @@ test('find a pull request and look at it from another branch', async ({ gitHub, 
       mine: [{ ...summary(12, 'Add a basket', 'PENDING', 'ana'), reviewDecision: 'APPROVED' }],
       assigned: [],
     },
+    moreInInbox: { toReview: 1 },
     pullRequests: [
       rawPullRequest(),
       rawPullRequest({
@@ -734,7 +735,10 @@ test('find a pull request and look at it from another branch', async ({ gitHub, 
   await expect(dialog.getByRole('option')).toHaveCount(3)
   await expect(dialog.getByText('Waiting for your review')).toBeVisible()
   await expect(dialog.getByText('#12 · ana · checks run · approved')).toBeVisible()
-  await page.keyboard.type('vat')
+  await page.keyboard.type('#7')
+  await expect(dialog.getByRole('option')).toHaveCount(0)
+  await expect(dialog.getByRole('status')).toHaveText('Only the 50 updated last of each kind are listed.')
+  await dialog.getByRole('combobox').fill('vat')
   await expect(dialog.getByRole('option')).toHaveCount(1)
   await page.keyboard.press('Enter')
 

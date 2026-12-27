@@ -13,7 +13,7 @@ import { chosenPullRequestAtom, pullRequestInboxAtom } from './pullRequestAtoms.
 import { type Outcome, useReviewInNewChat } from './reviewInNewChat.ts'
 import { openedAtom, panelAtom } from './ui.ts'
 
-const GROUPS: ReadonlyArray<readonly [keyof Inbox, string]> = [
+const GROUPS: ReadonlyArray<readonly [Exclude<keyof Inbox, 'isCut'>, string]> = [
   ['toReview', 'Waiting for your review'],
   ['mine', 'Yours'],
   ['assigned', 'Assigned to you'],
@@ -30,6 +30,7 @@ export const REVIEWS = {
   required: null,
 } as const
 const ASKING = 'Asking GitHub…'
+const CUT = 'Only the 50 updated last of each kind are listed.'
 const OUTCOMES = { Opened: undefined, Made: 'Chat made', Failed: 'Failed' } as const
 
 const InboxPalette = (props: {
@@ -81,6 +82,7 @@ const InboxPalette = (props: {
           : { icon: 'review', label: 'Review in a new chat', run: () => void ask(number), stays: true },
     }
   }
+  const problem = AsyncResult.isFailure(result) && !result.waiting ? messageOf(result.cause) : null
   return (
     <Palette
       label="Pull requests"
@@ -94,7 +96,7 @@ const InboxPalette = (props: {
               ),
             )
       }
-      note={AsyncResult.isFailure(result) && !result.waiting ? messageOf(result.cause) : inbox === null ? ASKING : null}
+      note={problem ?? (inbox === null ? ASKING : inbox.isCut ? CUT : null)}
       onClose={props.onClose}
     />
   )

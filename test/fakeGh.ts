@@ -146,6 +146,8 @@ export interface GitHubState {
   /** How many more of those there are than GitHub gives at once. */
   readonly moreWorkedOn?: Partial<Record<'opened' | 'merged' | 'reviewed', number>>
   readonly inbox?: Record<'toReview' | 'mine' | 'assigned', ReadonlyArray<unknown>>
+  /** How many more of those there are than GitHub gives at once. */
+  readonly moreInInbox?: Partial<Record<'toReview' | 'mine' | 'assigned', number>>
   /** For `gh run view --log-failed`. Null while the run goes on. */
   readonly failedLog?: string | null
   readonly jobLog?: string
@@ -296,7 +298,10 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
     if (query.includes('toReview: search')) {
       const lists = Object.entries(state.inbox as NonNullable<GitHubState['inbox']>).map(([name, nodes]) => [
         name,
-        { nodes: nodes.map((node) => ({ reviewDecision: null, ...(node as object) })) },
+        {
+          issueCount: nodes.length + (state.moreInInbox?.[name] ?? 0),
+          nodes: nodes.map((node) => ({ reviewDecision: null, ...(node as object) })),
+        },
       ])
       return say({ data: Object.fromEntries(lists) })
     }
