@@ -96,10 +96,21 @@ const messageFrom = (
   pictures: Effect.Success<ReturnType<typeof picturesFrom>>,
   before: ReadonlyArray<string>,
   text: string,
+  after: ReadonlyArray<string> = [],
 ) => {
-  const texts = [...before, text].filter((text) => text.trim() !== '').map((text) => ({ type: 'text' as const, text }))
-  return { role: 'user', content: before.length + pictures.length === 0 ? text : [...pictures, ...texts] } as const
+  const texts = [...before, text, ...after]
+    .filter((text) => text.trim() !== '')
+    .map((text) => ({ type: 'text' as const, text }))
+  const isAlone = before.length + pictures.length + after.length === 0
+  return { role: 'user', content: isAlone ? text : [...pictures, ...texts] } as const
 }
+
+const isCommand = (text: string) => /^\s*\/[^\s/]+(\s|$)/.test(text)
+/**
+ * Claude 2.1.358 takes any message whose last text begins with a slash, or spaces and a slash, for a command, and
+ * holds it back until all that runs is done.
+ */
+const afterPath = (text: string) => (/^\s*\//.test(text) ? ['(This begins with a path, not a command.)'] : [])
 
 /** Opens one conversation, which has a Claude process of its own. */
 export const openSession = Effect.fnUntraced(function* (
@@ -360,12 +371,12 @@ export const openSession = Effect.fnUntraced(function* (
         const turn = conversation.steerable()
         const pictures = yield* picturesFrom(images)
         // The next turn may have begun with this very message. A command waits until all that runs is done.
-        if (turn === null || turn !== conversation.steerable() || text.startsWith('/') || stopWanted || asks.size > 0)
+        if (turn === null || turn !== conversation.steerable() || isCommand(text) || stopWanted || asks.size > 0)
           return yield* new ProviderError({ message: 'Claude can’t take a message now.' })
         conversation.steer(id)
         yield* Queue.offer(input, {
           type: 'user',
-          message: messageFrom(pictures, [], text),
+          message: messageFrom(pictures, [], text, afterPath(text)),
           parent_tool_use_id: null,
           uuid: id as string as UUID,
           // Moves what runs to the background, or stops the reply that is being written, and goes on in the same turn.

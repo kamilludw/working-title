@@ -1006,7 +1006,7 @@ describe('Claude edge cases', () => {
     () =>
       Effect.gen(function* () {
         const { say, sent, session, steer } = yield* atWork
-        yield* Effect.flip(steer('a', '/compact'))
+        for (const text of ['/compact', '/review 12', ' /compact']) yield* Effect.flip(steer('a', text))
         const request = { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'make' }, tool_use_id: 'p' }
         say({ type: 'control_request', request_id: 'r', request })
         yield* settle
@@ -1020,6 +1020,18 @@ describe('Claude edge cases', () => {
         yield* Effect.flip(steer('a'))
         assert.isFalse(sent.some(({ uuid }) => uuid === 'a'))
       }),
+  )
+
+  it.effect('gives the running turn a message that begins with a path, without a slash at the start of its end', () =>
+    Effect.gen(function* () {
+      const { sent, steer } = yield* atWork
+      for (const text of ['/Users/me/build.log says why', '\n/tmp/a']) {
+        yield* steer(text)
+        yield* settle
+        const content = [text, '(This begins with a path, not a command.)'].map((text) => ({ type: 'text', text }))
+        assert.deepInclude(sent.at(-1), { uuid: text, priority: 'now', message: { role: 'user', content } })
+      }
+    }),
   )
 
   it.effect('keeps what happened before apart from the message, which may be a /command', () =>
