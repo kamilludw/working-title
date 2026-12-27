@@ -1,16 +1,17 @@
 import { useAtom, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
+import { useState } from 'react'
 import { commandOf } from '../shared/commands.ts'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { inPalette, shownProjects } from './chats.ts'
 import { keysOf, titleOf, useOffered } from './commands.ts'
-import { best } from './fuzzy.ts'
 import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
+import { paletteOrder } from './paletteOrder.ts'
 import { saved } from './saved.ts'
 import { branchesOfChatsAtom, branchOf, nameOf, unusedWorktreesAtom } from './worktrees.ts'
 
@@ -28,22 +29,29 @@ export const CommandPalette = (props: {
   const unused = useAtomValue(unusedWorktreesAtom)
   const call = useCall()
   const [recent, setRecent] = useAtom(recentAtom)
-  const commands = useOffered()
+  const commands = useOffered().filter(({ id, keysOnly }) => !keysOnly && !commandOf(id).hidden)
+  const offered = commands.map(({ id }) => id)
+  /** Those offered at the last letter. */
+  const [known, setKnown] = useState(offered)
   const open = props.onOpen
   if (!AsyncResult.isSuccess(workspace)) return null
   const { projects, threads } = workspace.value
   const shown = shownProjects(projects, threads)
-  const wordsOf = new Map<string, string>(shown.map((project) => [project.id, inPalette(project).words]))
+  const wordsOf = new Map<string, string>([
+    ...shown.map((project) => [project.id, inPalette(project).words] as const),
+    ...unused.map(
+      ({ project, worktree }) =>
+        [worktree.path, `${branchOf(worktree)} ${project.name} ${nameOf(worktree.path)}`] as const,
+    ),
+  ])
   const all: ReadonlyArray<Choice> = [
-    ...commands
-      .filter(({ id, keysOnly }) => !keysOnly && !commandOf(id).hidden)
-      .map((command) => ({
-        id: command.id,
-        title: titleOf(command),
-        keys: keysOf(command.id),
-        run: command.run,
-        icon: <Icon name="chevron" />,
-      })),
+    ...commands.map((command) => ({
+      id: command.id,
+      title: titleOf(command),
+      keys: keysOf(command.id),
+      run: command.run,
+      icon: <Icon name="chevron" />,
+    })),
     ...threads.map((thread) => ({
       id: thread.id,
       title: thread.title,
@@ -67,6 +75,7 @@ export const CommandPalette = (props: {
   }))
   const first = recent.flatMap((id) => all.find((choice) => choice.id === id) ?? [])
   const choices = [...first, ...all.filter((choice) => !first.includes(choice))]
+  const late = new Set<string>(offered.filter((id) => !known.includes(id)))
   /** Not among the recent ones, as they come and go. */
   const places = unused.map(({ project, worktree }) => ({
     id: worktree.path,
@@ -84,18 +93,14 @@ export const CommandPalette = (props: {
     <Palette
       label="Commands and chats"
       placeholder="Type a command or a chat"
-      choicesFor={(query) => [
-        ...best(
-          choices,
+      choicesFor={(query) =>
+        paletteOrder(
+          { choices, late, places },
           query,
           ({ detail = '', id, title }) => wordsOf.get(id) ?? `${title} ${detail} ${branches.get(id) ?? ''}`,
-          50,
-        ),
-        // Last: git may take a while, and nothing should move under the mark.
-        ...(query.trim() === ''
-          ? []
-          : best(places, query, ({ detail, id, title }) => `${title} ${detail} ${nameOf(id)}`, 50)),
-      ]}
+        )
+      }
+      onQuery={() => setKnown(offered)}
       onClose={props.onClose}
     />
   )
