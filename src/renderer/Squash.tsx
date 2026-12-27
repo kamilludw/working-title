@@ -1,6 +1,6 @@
 import { useAtom, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
 import type { UnpushedCommit } from '../shared/rpc/branches.ts'
 import type { Repository } from '../shared/rpc/git.ts'
@@ -23,7 +23,7 @@ export const SquashButton = ({ place, repository }: { readonly place: Place; rea
   const [squashing, setSquashing] = useAtom(squashingAtom(place))
   const { busy } = useSlowAction(place)
   const isPossible = commits.length > 1 && squashing === null
-  const start = () => setSquashing(commits[1]?.commit ?? null)
+  const start = () => setSquashing(commits[1] ? { oldest: commits[1].commit, written: null } : null)
   useAppCommands(isPossible && !busy ? [{ id: 'git-Squash', run: start }] : [])
   if (!isPossible) return null
   return (
@@ -39,19 +39,19 @@ export const Squash = ({ place, repository }: { readonly place: Place; readonly 
   const [squashing, setSquashing] = useAtom(squashingAtom(place))
   const { busy, run } = useSlowAction(place)
   const undisturbed = useUndisturbed(place)
-  /** What the user made of it, which stays when they mark others. */
-  const [written, setWritten] = useState<string | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   useEffect(() => input.current?.focus(), [])
   // By the commit, as an agent can add others meanwhile. None when it was pushed.
-  const count = commits.findIndex(({ commit }) => commit === squashing) + 1
+  const count = commits.findIndex(({ commit }) => commit === squashing?.oldest) + 1
   const marked = commits.slice(0, count)
   const message =
-    written ??
+    squashing?.written ??
     marked
       .map((commit) => commit.message)
       .reverse()
       .join('\n\n')
+  const mark = (last: UnpushedCommit | undefined) =>
+    setSquashing(last && squashing ? { ...squashing, oldest: last.commit } : null)
   const oldest = marked.at(-1)?.commit
   const isBlocked = busy || count < 2 || message.trim() === ''
   const squash = async () => {
@@ -78,7 +78,7 @@ export const Squash = ({ place, repository }: { readonly place: Place; readonly 
                 checked={index < count}
                 disabled={busy}
                 // They have to be next to each other, up to the last one.
-                onChange={() => setSquashing(commits[Math.max(1, index < count ? index - 1 : index)]?.commit ?? null)}
+                onChange={() => mark(commits[Math.max(1, index < count ? index - 1 : index)])}
               />
               <span className={`min-w-0 flex-1 truncate ${index < count ? '' : 'text-muted'}`} title={subject}>
                 {subject || 'No message'}
@@ -95,7 +95,7 @@ export const Squash = ({ place, repository }: { readonly place: Place; readonly 
           disabled={busy}
           className="field-sizing-content max-h-60 min-h-16 w-full resize-none rounded-lg border border-line bg-panel px-3 py-1.5"
           value={message}
-          onChange={({ target }) => setWritten(target.value)}
+          onChange={({ target }) => setSquashing(squashing && { ...squashing, written: target.value })}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return
             if (event.key === 'Escape') setSquashing(null)

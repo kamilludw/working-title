@@ -62,8 +62,14 @@ const unpushedOf = Atom.family(({ place, position: { commit: tip } }: At) =>
 /** The last commits of the branch that can still be joined. */
 export const unpushedAtom = (place: Place, position: Position) => unpushedOf(at(place, position))
 
-/** The oldest of the last commits that are being joined. Null while that isn't being done. */
-export const squashingAtom = Atom.family((_: Place) => Atom.make<Commit | null>(null).pipe(Atom.keepAlive))
+/** The last commits that are being joined, from the `oldest`. Null while that isn't being done. */
+export const squashingAtom = Atom.family((_: Place) =>
+  Atom.make<{
+    readonly oldest: Commit
+    /** What the user made of the message, which stays when they mark others. */
+    readonly written: string | null
+  } | null>(null).pipe(Atom.keepAlive),
+)
 
 /** The last step that can be taken back, and what it was. */
 export type Undo = { readonly text: string } & (

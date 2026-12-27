@@ -1,4 +1,4 @@
-import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { useId, useRef, useState } from 'react'
 import type { Place } from '../shared/domain.ts'
@@ -20,7 +20,7 @@ export const CommitActions = (props: {
   const { branch, commit: tip } = repository
   const result = useAtomValue(laterAtom(place, repository, commit))
   const unpushed = useAtomValue(unpushedAtom(place, repository))
-  const setSquashing = useAtomSet(squashingAtom(place))
+  const [squashing, setSquashing] = useAtom(squashingAtom(place))
   const setShown = useAtomSet(shownCommitAtom(place))
   const { busy, run } = useSlowAction(place)
   const undisturbed = useUndisturbed(place)
@@ -102,7 +102,7 @@ export const CommitActions = (props: {
                 onPick={() => {
                   menu.current?.hidePopover()
                   setShown(null)
-                  setSquashing(commit)
+                  setSquashing({ oldest: commit, written: squashing?.written ?? null })
                 }}
               >
                 Squash the last {joined}…

@@ -130,7 +130,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Diverged | When your branch and its copy on the server both have new commits: merge or rebase, also on main | Get on after somebody pushed to the same branch, or you worked on two Macs | Not after an amend, squash or rebase of your own |
 | Force push | Offered when your branch and its own copy on the server have parted. Asks first, with the commits it would replace | Finish after an amend, squash or rebase | Only replaces what the app last saw there, and never the main branch |
 | Commits | From one in History: revert, cherry-pick, new branch, or reset the branch to it and keep the changes | Fix the order of things where you see it | Asks before taking pushed commits off |
-| Squash | Mark the last commits that aren't pushed, and make one of them with a message you can edit | A tidy branch before the review | Keeps the oldest one's author, and what you staged |
+| Squash | Mark the last commits that aren't pushed, and make one of them with a message you can edit | A tidy branch before the review | Keeps the oldest one's author, and what you staged. Your message stays while you look elsewhere, until you squash or cancel |
 | Undo | Takes back the last branch delete, discarded lines, force push, or step that moved the branch, such as an amend, update, merge or rebase | Try without fear | Only while the branch is still where that left it. A whole discarded file doesn't come back, unless it was new: then it is in the Trash |
 
 ## The app
