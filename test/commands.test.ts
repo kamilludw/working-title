@@ -194,6 +194,14 @@ describe('chats', () => {
     assert.isUndefined(nextNeeding([chat('a')], null))
   })
 
+  it('goes to one whose local model is gone before what is unread, but after a question', () => {
+    const state = { _tag: 'Running', retry: { _tag: 'Offline' } } as const
+    const threads = [chat('unread', { unread: 1 }), chat('lost', { provider: 'local', state })]
+    assert.strictEqual(nextNeeding(threads, null), 'lost')
+    assert.strictEqual(nextNeeding(threads, 'lost'), 'unread')
+    assert.strictEqual(nextNeeding([...threads, chat('asks', waiting(9))], null), 'asks')
+  })
+
   describe('that are finished', () => {
     const at = (path: string) => ({ worktree: { path, base: 'main' }, queue: [] })
     const home = chat('home', { worktree: null, queue: [] })
