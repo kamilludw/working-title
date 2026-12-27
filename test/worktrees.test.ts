@@ -1416,6 +1416,7 @@ describe('worktrees', () => {
         const { path } = first.worktree
         assert.deepStrictEqual(first, {
           worktree: { path: join(dir, 'shop-basket'), base: 'origin/main' },
+          code: 'refs/heads/basket',
           isNew: true,
           notices: [],
         })

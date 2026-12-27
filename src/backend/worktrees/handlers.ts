@@ -117,14 +117,15 @@ export const worktreeHandlers = Effect.gen(function* () {
       }),
     )
 
-  const setUp = Effect.fnUntraced(function* (projectId: ProjectId, cwd: string) {
+  /** `own`: the code that is known to be from the repo itself, though its branch follows `refs/pull` once its own is gone. */
+  const setUp = Effect.fnUntraced(function* (projectId: ProjectId, cwd: string, own: string | undefined) {
     const command = yield* store.setup(projectId)
     if (command === null) return null
     const env = yield* login
     const { run } = yield* Exec
     const chosen = yield* folderEnv(cwd)
     // Last, as copying takes a while, and somebody can switch there meanwhile.
-    if (yield* Repo.seemsStrange(cwd))
+    if ((yield* Repo.readCodeOf(cwd)) !== own && (yield* Repo.seemsStrange(cwd)))
       return 'A fork’s branch is checked out here now, so the setup command did not run.'
     // The user's own command line, so it needs their shell.
     const { code, stderr, stdout } = yield* run(env.SHELL ?? '/bin/zsh', ['-c', command], {
@@ -142,10 +143,13 @@ export const worktreeHandlers = Effect.gen(function* () {
     threadId: ThreadId,
     { id: projectId, path: cwd }: Project,
     branch: string,
-    add: (
-      onAdd: Effect.Effect<void>,
-    ) => Effect.Effect<
-      { readonly worktree: Worktree; readonly notices: ReadonlyArray<string>; readonly equip: boolean },
+    add: (onAdd: Effect.Effect<void>) => Effect.Effect<
+      {
+        readonly worktree: Worktree
+        readonly notices: ReadonlyArray<string>
+        readonly equip: boolean
+        readonly own?: string
+      },
       Rejected,
       Exec
     >,
@@ -174,7 +178,7 @@ export const worktreeHandlers = Effect.gen(function* () {
       ])
     const make = Effect.fnUntraced(function* (at: (path: string) => Effect.Effect<void>) {
       yield* step('Fetching')
-      const { equip, notices, worktree } = yield* (yield* turnIn(cwd)).withPermit(
+      const { equip, notices, own, worktree } = yield* (yield* turnIn(cwd)).withPermit(
         add(step('Checking out')).pipe(Effect.mapError((error) => (stopped ? checkoutStopped : error))),
       )
       yield* at(worktree.path)
@@ -189,7 +193,7 @@ export const worktreeHandlers = Effect.gen(function* () {
         Effect.catch(({ message }) => Effect.succeed(`Could not copy what .worktreeinclude lists. ${message}`)),
       )
       yield* step('Setting up', worktree.path)
-      const setup = yield* setUp(projectId, worktree.path).pipe(
+      const setup = yield* setUp(projectId, worktree.path, own).pipe(
         Effect.catch(({ message }) => Effect.succeed(`The setup command did not finish. ${message}`)),
       )
       return { worktree, notices: [...notices, copied, setup].filter((text) => text !== null), stopped }
@@ -313,8 +317,9 @@ export const worktreeHandlers = Effect.gen(function* () {
       const { id } = yield* threads.createThread(projectId)
       yield* threads.renameThread(id, `#${number} ${title}`)
       yield* prepare(id, project, source.head, (onAdd) =>
-        Effect.map(Repo.checkOutPullRequest(project.path, source, onAdd), ({ isNew, notices, worktree }) => ({
+        Effect.map(Repo.checkOutPullRequest(project.path, source, onAdd), ({ code, isNew, notices, worktree }) => ({
           worktree,
+          own: code,
           // A stranger's code must not run, or get at the user's secrets, before anybody has looked at it.
           equip: isNew && !isFork,
           notices: isNew && isFork ? [...notices, FROM_FORK] : notices,

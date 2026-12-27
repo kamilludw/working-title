@@ -23,6 +23,7 @@ import { worktreeHandlers } from '../src/backend/worktrees/handlers.ts'
 import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
 import { AccountId, PROVIDER_NAMES, type Thread, type ThreadId, UNSET } from '../src/shared/domain.ts'
 import { pretending } from './agents.ts'
+import { pageOf, rawPullRequest } from './fakeGh.ts'
 
 const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
 /** Only so that a wait for ever says where. One may take 37 starts of git, each of which can take a second on a busy Mac. */
@@ -755,6 +756,39 @@ describe('asking both', () => {
       assert.isFalse(existsSync(join(dir, 'ran')))
       assert.deepStrictEqual(yield* notices(id), [
         'A fork’s branch is checked out here now, so the setup command did not run.',
+      ])
+    }).pipe(Effect.scoped),
+  )
+  it.live('sets up a pull request of the repo whose branch is gone, unless a stranger’s came there', () =>
+    Effect.gen(function* () {
+      const { dir, fakeGh, git, notices, shop, threads, until, worktrees } = yield* setup
+      git(dir, 'init', '-q', '--bare', 'remote.git')
+      git(shop, 'remote', 'add', 'origin', join(dir, 'remote.git'))
+      git(shop, 'push', '-q', 'origin', 'main', 'main:refs/pull/9/head', 'main:refs/pull/10/head')
+      git(shop, 'branch', 'theirs')
+      git(shop, 'config', 'branch.theirs.merge', 'refs/pull/8/head')
+      const hook = join(shop, '.git/hooks/post-checkout')
+      writeFileSync(hook, '#!/bin/sh\n[ "$(git branch --show-current)" != pr-10-basket ] || git checkout -q theirs\n')
+      chmodSync(hook, 0o755)
+      const { id: projectId } = yield* threads.addProject(shop)
+      const ran = join(dir, 'ran')
+      yield* worktrees.SetSetup({ projectId, command: `touch '${ran}'` })
+      const review = Effect.fnUntraced(function* (number: number) {
+        const repository = {
+          ...{ defaultBranchRef: { name: 'main' }, pullRequestTemplates: [], viewerPermission: 'WRITE' },
+          ...{ mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true },
+          ...{ viewerDefaultMergeMethod: 'SQUASH', pullRequest: pageOf(rawPullRequest({ number, state: 'MERGED' })) },
+        }
+        fakeGh(JSON.stringify({ url: 'https://github.com/acme/shop', data: { repository } }))
+        const { id } = (yield* worktrees.ReviewPullRequest({ projectId, number })).thread
+        yield* until(id, ({ worktree }) => worktree !== null)
+        return [existsSync(ran), yield* notices(id)]
+      })
+      assert.deepStrictEqual(yield* review(9), [true, []])
+      rmSync(ran)
+      assert.deepStrictEqual(yield* review(10), [
+        false,
+        ['A fork’s branch is checked out here now, so the setup command did not run.'],
       ])
     }).pipe(Effect.scoped),
   )

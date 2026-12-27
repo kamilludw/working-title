@@ -855,6 +855,8 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
   if (isFork) yield* Effect.promise(() => markAsFork(path))
   return {
     worktree: { path, base: `${remote}/${base}` },
+    /** As `readCodeOf` has it. */
+    code: `${LOCAL}${branch}`,
     isNew: open === undefined,
     notices: [
       ...(stale === null ? [] : [`Could not fetch ${base}, so it may be older here. ${stale}`]),
