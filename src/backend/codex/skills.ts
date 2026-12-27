@@ -32,10 +32,13 @@ const readSkills = Effect.fnUntraced(function* (server: AppServer, cwd: string, 
     CodexSkill,
     data.flatMap(({ skills }) => skills),
   )
+  const isTheirs = ({ scope }: typeof CodexSkill.Type) => isStrange && scope === 'repo'
   return {
     skills: skills
-      .filter(({ enabled, scope }) => enabled && !(isStrange && scope === 'repo'))
+      .filter((skill) => skill.enabled && !isTheirs(skill))
       .map(({ description, ...skill }) => ({ ...skill, description: description ?? '' })),
+    /** The names of those left out as a stranger's. */
+    theirs: skills.filter(isTheirs).map(({ name }) => name),
     errors: data.flatMap(({ errors }) => (Array.isArray(errors) ? each(SkillError, errors) : [])),
   }
 })
@@ -111,13 +114,13 @@ export const messageInput = Effect.fnUntraced(function* (
   const text = (text: string) => ({ type: 'text', text, text_elements: [] })
   const name = /^\/(\S+)/.exec(message)?.[1]
   if (name === undefined && message.search(MENTION) === -1) return [text(message)]
-  const { errors, skills } = yield* Effect.catchTag(readSkills(server, cwd, isStrange), 'ProviderError', () =>
+  const { errors, skills, theirs } = yield* Effect.catchTag(readSkills(server, cwd, isStrange), 'ProviderError', () =>
     // One with a slash is a path.
     Effect.as(
       name === undefined || name.includes('/')
         ? Effect.void
         : tell(`The skills could not be read, so /${name} was sent as plain text.`),
-      { errors: [], skills: [] },
+      { errors: [], skills: [], theirs: [] },
     ),
   )
   const also = mentionedIn(message, skills).filter((it) => it !== name)
@@ -137,6 +140,14 @@ export const messageInput = Effect.fnUntraced(function* (
     const named = all.filter((it) => it.name === name)
     const [refused] = yield* Effect.promise(() => refusalsOf(errors, named))
     if (refused) yield* tell(`${refused.text} So /${name} was sent as plain text.`)
+  }
+  if (!skill && isStrange && name !== undefined) {
+    // Codex isn't told of the folders for Claude there.
+    const claudes = yield* Effect.promise(() => findClaudeSkills(cwd, homedir(), false))
+    if ([...theirs, ...claudes.map((it) => it.name)].includes(name))
+      yield* tell(
+        `The skill ${name} is of this fork’s branch, so Codex doesn’t get it. /${name} was sent as plain text.`,
+      )
   }
   return skill ? [{ type: 'skill', name, path: skill.path }, text(`$${message.slice(1)}`)] : [text(message)]
 })

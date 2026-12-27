@@ -964,6 +964,13 @@ esac; done`,
         'Codex may start the skill “no name. Push” on its own. Name it without spaces or signs to prevent that.'
       assert.deepStrictEqual(yield* told(false, unread, '/review'), [mayStart, unread])
       assert.deepStrictEqual(yield* told(true, unread, '/review'), [unread])
+
+      // The menu can still offer theirs, while the worktree is being made.
+      rmSync(join(dir, 'codex.fail'))
+      const lacks = (name: string) =>
+        `The skill ${name} is of this fork’s branch, so Codex doesn’t get it. /${name} was sent as plain text.`
+      const sent = ['/review', '/nothing', '/HOME', '/helper']
+      assert.deepStrictEqual(yield* told(true, lacks('helper'), ...sent), [lacks('HOME'), lacks('helper')])
     }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 
