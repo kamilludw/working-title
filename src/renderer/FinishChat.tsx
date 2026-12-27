@@ -27,13 +27,13 @@ export const useFinishChat = () => {
   const underway = useAtomValue(underwayAtom)
   const finish = async (id: ThreadId) => {
     const workspace = registry.get(workspaceAtom)
-    const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : []
-    const thread = threads.find((it) => it.id === id)
+    if (!AsyncResult.isSuccess(workspace)) return false
+    const thread = workspace.value.threads.find((it) => it.id === id)
     const how =
       thread &&
       finishing(
         thread,
-        threads,
+        workspace.value,
         AsyncResult.getOrElse(registry.get(followUpsAtom), () => null),
       )
     if (!thread || !how || registry.get(underwayAtom) !== null) return false
@@ -52,7 +52,7 @@ export const useFinishChat = () => {
               : null
           if (state) {
             // Those in the archive.
-            const chats = sharing(threads, id).map((chat) => chat.id)
+            const chats = sharing(workspace.value, id).map((chat) => chat.id)
             const problems = yield* removeWorktrees(client, registry, projectId, [{ worktree: listed, state, chats }], {
               finishing: title,
             })
@@ -77,7 +77,7 @@ export const FinishChat = ({ thread, className }: { readonly thread: Thread; rea
   const workspace = useAtomValue(workspaceAtom)
   const followUps = AsyncResult.getOrElse(useAtomValue(followUpsAtom), () => null)
   const { finish, isBusy } = useFinishChat()
-  const how = AsyncResult.isSuccess(workspace) ? finishing(thread, workspace.value.threads, followUps) : null
+  const how = AsyncResult.isSuccess(workspace) ? finishing(thread, workspace.value, followUps) : null
   const run = async () => {
     // To the overview, which has what is next.
     if ((await finish(thread.id)) && registry.get(openedAtom) === thread.id) registry.set(openedAtom, null)

@@ -600,11 +600,7 @@ export const Overview = (props: {
     const { activity, since, thread } = chat
     const { id, projectId, state } = thread
     const place = folderOf(thread)
-    const how = finishing(
-      thread,
-      chats.map((chat) => chat.thread),
-      followUps,
-    )
+    const how = finishing(thread, { projects: props.projects, threads: chats.map((chat) => chat.thread) }, followUps)
     const obstacle = name === 'Stopped' ? stoppedBy(thread) : null
     const approvals = state._tag === 'AwaitingApproval' ? (activity?.approvals ?? []) : []
     const asking = state._tag === 'Running' && askedAt(state) !== null ? (activity?.asking ?? []) : []

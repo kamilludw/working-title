@@ -49,38 +49,30 @@ export const isAsNew = (thread: Thread) =>
 export const canMarkUnread = ({ archived, state, unread }: Thread) =>
   !archived && unread === null && !isActive(state) && !isChecking(state)
 
+type Chats = Pick<Workspace, 'projects' | 'threads'>
+const folderOf = ({ projects }: Chats, { projectId, worktree }: Thread) =>
+  worktree?.path ?? projects.find(({ id }) => id === projectId)?.path
+
 /** The chats that work in a folder, of whichever project: two can be in one repo. */
-export const chatsIn = ({ projects, threads }: Pick<Workspace, 'projects' | 'threads'>, folder: string) =>
-  threads.filter(
-    ({ projectId, worktree }) => (worktree?.path ?? projects.find(({ id }) => id === projectId)?.path) === folder,
-  )
+export const chatsIn = (all: Chats, folder: string) => all.threads.filter((thread) => folderOf(all, thread) === folder)
 
 /** The other chats that work in the same folder. */
-export const sharing = (threads: ReadonlyArray<Thread>, id: ThreadId) => {
-  const own = threads.find((thread) => thread.id === id)
-  return threads.filter(
-    ({ id, projectId, worktree }) =>
-      own !== undefined &&
-      id !== own.id &&
-      worktree?.path === own.worktree?.path &&
-      (worktree !== null || projectId === own.projectId),
-  )
+export const sharing = (all: Chats, id: ThreadId) => {
+  const own = all.threads.find((thread) => thread.id === id)
+  const folder = own && folderOf(all, own)
+  return folder === undefined ? [] : chatsIn(all, folder).filter((thread) => thread.id !== id)
 }
 
 /** How a chat is put away for good: with its worktree, or without when it has none or another chat needs it too. */
 export type Finishing =
   { readonly _tag: 'Remove'; readonly path: string } | { readonly _tag: 'Archive'; readonly shared: boolean }
 /** Null while it isn't done yet, or not known to be. */
-export const finishing = (
-  thread: Thread,
-  threads: ReadonlyArray<Thread>,
-  followUps: ReadonlyArray<FollowUp> | null,
-): Finishing | null => {
+export const finishing = (thread: Thread, all: Chats, followUps: ReadonlyArray<FollowUp> | null): Finishing | null => {
   const { archived, id, queue, state, timer, worktree } = thread
   if (archived || isActive(state) || queue.length > 0 || isAhead(timer, Date.now())) return null
   if (!followUps || followUps.some(({ threadId }) => threadId === id)) return null
   if (worktree === null) return { _tag: 'Archive', shared: false }
-  const isShared = sharing(threads, id).some(({ archived }) => !archived)
+  const isShared = sharing(all, id).some(({ archived }) => !archived)
   return isShared ? { _tag: 'Archive', shared: true } : { _tag: 'Remove', path: worktree.path }
 }
 

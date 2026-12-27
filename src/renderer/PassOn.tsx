@@ -3,9 +3,10 @@ import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useContext, useState } from 'react'
 import { quoted } from '../shared/asks.ts'
-import type { Thread, ThreadId } from '../shared/domain.ts'
+import type { ThreadId } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
+import { sharing } from './chats.ts'
 import { best } from './fuzzy.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { Palette } from './Palette.tsx'
@@ -23,8 +24,7 @@ const Chats = (props: { readonly from: ThreadId; readonly text: string; readonly
   if (!AsyncResult.isSuccess(workspace)) return null
   const { projects, threads } = workspace.value
   const here = threads.find(({ id }) => id === props.from)
-  const isBeside = ({ projectId, worktree }: Thread) =>
-    projectId === here?.projectId && worktree?.path === here.worktree?.path
+  const beside = new Set(sharing(workspace.value, props.from))
   const pass = (id: ThreadId) => {
     const said = `From the chat “${here?.title}”:\n${quoted(props.text)}`
     registry.update(draftAtom(id), (draft) => addToDraft(draft, said))
@@ -35,7 +35,7 @@ const Chats = (props: { readonly from: ThreadId; readonly text: string; readonly
   const choices = threads
     .filter(({ archived, id }) => !archived && id !== props.from)
     // Those of the same folder first: it is mostly about that.
-    .toSorted((a, b) => Number(isBeside(b)) - Number(isBeside(a)))
+    .toSorted((a, b) => Number(beside.has(b)) - Number(beside.has(a)))
     .map(({ id, projectId, provider, title }) => ({
       id,
       title,

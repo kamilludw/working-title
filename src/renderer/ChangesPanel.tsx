@@ -995,8 +995,7 @@ const listed = (repository: Repository, scope: ChangesScope) =>
 const OthersHere = ({ place }: { readonly place: Place }) => {
   const workspace = useAtomValue(workspaceAtom)
   if (!AsyncResult.isSuccess(workspace) || place.threadId === null) return null
-  const { threads } = workspace.value
-  return sharing(threads, place.threadId).some((it) => !it.archived && !isUnused(it)) ? (
+  return sharing(workspace.value, place.threadId).some((it) => !it.archived && !isUnused(it)) ? (
     <Note>Other chats may have changed files here too</Note>
   ) : null
 }
