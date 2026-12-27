@@ -213,6 +213,7 @@ export const openSession = Effect.fnUntraced(function* (
   let turnId: string | null = null
   let stopWanted = false
   let hasGoal = false
+  /** Not once Codex made the conversation shorter: the introduction is gone with the messages. */
   let introduced = false
   /** Whether Codex has nothing of the conversation yet. */
   let isBlank = resume === null
@@ -524,11 +525,12 @@ export const openSession = Effect.fnUntraced(function* (
                 : Effect.succeed(null),
               Effect.sync(() => (message.subagent ? [] : halfBefore(message.method, message.params))),
               translate(message),
-              Effect.succeed(
-                message.method === 'item/completed' && !message.subagent && isCompaction(message.params)
-                  ? ({ _tag: 'StartedOver', readsMemory: false } as const)
-                  : null,
-              ),
+              Effect.sync(() => {
+                if (message.method !== 'item/completed' || message.subagent || !isCompaction(message.params))
+                  return null
+                introduced = false
+                return { _tag: 'StartedOver', readsMemory: false } as const
+              }),
               // A server that the turn began is left behind from now on.
               Effect.sync(() => (message.method === 'turn/completed' ? leftBehind() : null)),
               // Its step says first that it is done.

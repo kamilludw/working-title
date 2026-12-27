@@ -1145,6 +1145,35 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('introduces a session again once Codex made it shorter, but not for a subagent', () =>
+    Effect.gen(function* () {
+      const { crash, push, requests, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [], ['intro'])
+      yield* listen(session)
+      const shortened = (threadId: string) =>
+        Effect.andThen(
+          push({
+            method: 'item/completed',
+            params: { threadId, turnId: '1', item: { type: 'contextCompaction', id: 'c' } },
+          }),
+          settle,
+        )
+      yield* session.sendTurn('one', UNSET, [])
+      yield* shortened('child')
+      yield* session.sendTurn('two', UNSET, [])
+      yield* shortened('t')
+      yield* session.sendTurn('three', UNSET, [])
+      yield* session.sendTurn('four', UNSET, [])
+      yield* crash
+      assert.deepStrictEqual(
+        requests('turn/start').map(({ params }) =>
+          ((params?.input ?? []) as ReadonlyArray<Json>).map(({ text }) => text),
+        ),
+        [['intro', 'one'], ['two'], ['intro', 'three'], ['four']],
+      )
+    }),
+  )
+
   it.effect('says which skills Codex takes out of a message that only mentions $skill', () =>
     Effect.gen(function* () {
       const deploy = { name: 'deploy', description: '', path: '/skills/deploy/SKILL.md', enabled: true }
