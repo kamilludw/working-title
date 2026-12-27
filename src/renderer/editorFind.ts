@@ -69,13 +69,16 @@ const textButton = (label: string, run: () => void) => {
 }
 
 const changed = (query: SearchQuery, change: Partial<ConstructorParameters<typeof SearchQuery>[0]>) => {
-  const { caseSensitive, literal, regexp, replace, search, wholeWord } = query
-  return new SearchQuery({ caseSensitive, literal, regexp, replace, search, wholeWord, ...change })
+  const { caseSensitive, regexp, replace, search, wholeWord } = query
+  const next = { caseSensitive, regexp, replace, search, wholeWord, ...change }
+  // `\n` is a line break only in a regular expression and in what replaces it.
+  return new SearchQuery({ ...next, literal: !next.regexp })
 }
 
 /**
  * CodeMirror goes to the field with the selection as the new search, without what the user wants in its place, so that
- * `Replace all` would delete. And of a pattern, the selection is only one match.
+ * `Replace all` would delete. Of a pattern, the selection is only one match, and of several lines the field would show
+ * one without its breaks.
  */
 const keeping =
   (command: Command): Command =>
@@ -83,7 +86,7 @@ const keeping =
     const { regexp, replace, search } = getSearchQuery(view.state)
     const isDone = command(view)
     const now = getSearchQuery(view.state)
-    const kept = changed(now, { replace, search: regexp ? search : now.search })
+    const kept = changed(now, { replace, search: regexp || now.search.includes('\n') ? search : now.search })
     if (!kept.eq(now)) {
       view.dispatch({ effects: setSearchQuery.of(kept) })
       view.dom.querySelector<HTMLInputElement>('[main-field]')?.select()
@@ -180,4 +183,4 @@ const createPanel = (view: EditorView): Panel => {
 }
 
 /** Find and replace in an editor. */
-export const editorFind = search({ createPanel })
+export const editorFind = search({ createPanel, literal: true })

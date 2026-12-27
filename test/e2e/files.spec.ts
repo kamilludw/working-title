@@ -631,6 +631,45 @@ test('find and replace in the editor, with the switches of the search in files',
   await expect(editor(hearthside)).toBeFocused()
 })
 
+test('find and replace in the editor take a backslash as it was typed', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('lines.ts', "text.split('\\n')\nparts.join(', ')\n")
+  await openWide(hearthside)
+  await item(hearthside, 'lines.ts').click()
+  await expect(editor(hearthside)).toBeFocused()
+  await page.keyboard.press('Shift+End')
+  await page.keyboard.press('Meta+f')
+  const field = page.getByRole('textbox', { name: 'Find in file' })
+  const bar = panel(hearthside).getByRole('search').filter({ has: field })
+  const status = bar.getByRole('status')
+  await expect(field).toHaveValue("text.split('\\n')")
+  await expect(status).toHaveText('1 of 1')
+
+  await field.fill("', '")
+  await bar.getByRole('button', { name: 'Replace', exact: true }).click()
+  const replacement = bar.getByRole('textbox', { name: 'Replace with' })
+  await replacement.fill("'\\n'")
+  await bar.getByRole('button', { name: 'Replace all' }).click()
+  await editor(hearthside).press('Meta+s')
+  await expect.poll(() => read(hearthside, 'lines.ts')).toBe("text.split('\\n')\nparts.join('\\n')\n")
+
+  // The field has one line only, so it couldn't show several.
+  await editor(hearthside).press('Meta+ArrowUp')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Meta+f')
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue("', '")
+
+  // In a regular expression it means something, also in what comes in its place.
+  await bar.getByRole('button', { name: 'Regular expression' }).click()
+  await field.fill('parts\\.')
+  await replacement.fill('parts\\n.')
+  await bar.getByRole('button', { name: 'Replace all' }).click()
+  await editor(hearthside).press('Meta+s')
+  await expect.poll(() => read(hearthside, 'lines.ts')).toBe("text.split('\\n')\nparts\n.join('\\n')\n")
+})
+
 test('a file that opens late leaves the keyboard where the user went', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.write('stock.ts', 'export const quantity = 1\n')
