@@ -13,6 +13,7 @@ import {
   isTelling,
   newLinesIn,
   quickest,
+  refusalOf,
   rulesIn,
   shorten,
   splitTitle,
@@ -70,10 +71,21 @@ describe('what an agent gets to read', () => {
       'config/secrets.yaml',
       'prod.tfvars',
       'gcp/credentials.json',
+      'prod.env',
+      'docker/web.env',
+      '.env-prod',
+      'terraform.tfstate',
+      'terraform.tfstate.1700.backup',
+      'prod.auto.tfvars.json',
+      'key.p8',
     ]
     for (const path of [...quiet, ...secret]) assert.isFalse(isTelling(path), path)
-    for (const path of ['src/lock.ts', 'src/build.ts', 'src/environment.ts', 'src/keyboard.ts', 'distance.ts'])
+    const code = ['src/lock.ts', 'src/build.ts', 'src/environment.ts', 'src/keyboard.ts', 'distance.ts']
+    for (const path of [...code, 'src/app.env.ts', 'vite-env.d.ts', 'process.env.d.ts'])
       assert.isTrue(isTelling(path), path)
+    const edit = { wish: '', before: '', lines: '', after: '' }
+    assert.include(refusalOf({ ...edit, path: 'docker/web.env' }) ?? '', 'secrets')
+    assert.isNull(refusalOf({ ...edit, path: 'src/app.env.ts' }))
   })
   it('cuts long patches, long lines and too many of them', () => {
     const patch = (name: string, lines: number) => `diff --git a/${name} b/${name}\n${'+some line\n'.repeat(lines)}`
