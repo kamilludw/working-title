@@ -171,9 +171,16 @@ export const wholeGit = (
     Effect.gen(function* () {
       const { asked, givenUp, takeOver } = yield* Stopping
       yield* takeOver
+      let was = false
       const settled = isSettled.pipe(
         // Not being able to look is no reason to stop it halfway.
         Effect.orElseSucceed(() => false),
+        // Twice in a row: a git that has nothing left to do but tidy up ends by itself, and stopped then it can leave a lock.
+        Effect.map((is) => {
+          const isSure = is && was
+          was = is
+          return isSure
+        }),
         Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('100 millis') }),
       )
       const enough = Effect.andThen(asked, Effect.raceFirst(settled, Effect.as(givenUp, false)))
