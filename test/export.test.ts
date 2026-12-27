@@ -79,6 +79,30 @@ Thanks
     assert.include(text, '- Ran `cat a.ts`\n\n  ````text\n  one\n  ```\n  two\n  ````\n\n- Used')
     assert.include(text, '  ```diff\n  -1\n  +2\n  ```')
   })
+  it('ends a code block that was left open, or the rest of the chat would be in it', () => {
+    const after = (text: string) => {
+      const items = [item({ _tag: 'AgentMessage', text }, 'interrupted'), item({ _tag: 'UserMessage', text: 'Go on' })]
+      const [, reply] = toMarkdown({ title: 'x', items }, { full: false }).split(/## Agent\n\n|\n\n## You/)
+      return reply
+    }
+    assert.strictEqual(after('So:\n\n```ts\nconst a'), 'So:\n\n```ts\nconst a\n```')
+    assert.strictEqual(after('~~~~\n```\n~~~'), '~~~~\n```\n~~~\n~~~~')
+    assert.strictEqual(after('````md\n```ts\na\n```'), '````md\n```ts\na\n```\n````')
+    // As far in as it began: at the edge it would begin another.
+    assert.strictEqual(after('1. So:\n   ```ts\n   a'), '1. So:\n   ```ts\n   a\n   ```')
+    assert.strictEqual(after('- ```ts\n  a'), '- ```ts\n  a\n  ```')
+    for (const whole of [
+      '```ts\na\n```',
+      '- ```ts\n  a\n  ```',
+      '````md\n```ts\na\n```\n````',
+      '~~~\n```\n~~~',
+      '```a``` is code',
+      '```md\n1. So:\n    ```\n    a\n    ```\n    ```\n```',
+      '```ts\r\na\r\n``` ',
+      '```\n``` not yet\n```\nEnd',
+    ])
+      assert.strictEqual(after(whole), whole.trim())
+  })
   it('has output as the chat shows it, and a diff as it is', () => {
     const items = [
       item({ _tag: 'Command', command: 'make', output: '\u001b[31mred\u001b[0m\n10%\r 50%\r100%\n' }),

@@ -34,6 +34,24 @@ const code = (text: string) => {
   const ticks = ticksAround(short, 1)
   return short.includes('`') ? `${ticks} ${short} ${ticks}` : `${ticks}${short}${ticks}`
 }
+/** Ends a code block that the text leaves open, as one that was stopped does, or what comes after would be in it. */
+const closed = (text: string) => {
+  let open: { readonly ends: RegExp; readonly end: string } | null = null
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    if (open) {
+      if (open.ends.test(line)) open = null
+      continue
+    }
+    const [, before, marks] = /^( {0,3}(?:(?:[-*+]|\d{1,9}[.)]) +)*)(`{3,}(?!.*`)|~{3,})/.exec(line) ?? []
+    // As far in as it began: in a list, marks at the edge would begin another block.
+    if (before !== undefined && marks !== undefined)
+      open = {
+        ends: new RegExp(`^ {0,${before.length + 3}}${marks}${marks[0]}*\\s*$`),
+        end: `${before.replace(/\S/g, ' ')}${marks}`,
+      }
+  }
+  return open ? `${text}\n${open.end}` : text
+}
 const quote = (text: string) => text.trim().replace(/^/gm, '> ')
 export const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
 
@@ -55,12 +73,12 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
     case 'UserMessage': {
       if (content.by !== undefined) return did(errandLine(content.by, status), block(content.text))
       const images = content.images?.length ? `*${count(content.images.length, 'image')}*` : ''
-      return { by: 'You', text: [content.text.trim(), images].filter(Boolean).join('\n\n') }
+      return { by: 'You', text: [closed(content.text.trim()), images].filter(Boolean).join('\n\n') }
     }
     case 'AgentMessage':
-      return agent(content.text.trim())
+      return agent(closed(content.text.trim()))
     case 'Proposal':
-      return agent(content.text.trim() && `**Plan**\n\n${content.text.trim()}`)
+      return agent(content.text.trim() && `**Plan**\n\n${closed(content.text.trim())}`)
     case 'Reasoning':
       return agent(isFull && content.text.trim() !== '' ? quote(content.text) : '')
     case 'Plan':
@@ -95,7 +113,7 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
         `Subagent ${code(content.name)}${outcome}`,
         content.prompt && quote(content.prompt),
         output(content.steps.join('\n')),
-        content.result.trim(),
+        closed(content.result.trim()),
       )
     case 'FilesRestored':
       return {
