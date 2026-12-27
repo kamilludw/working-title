@@ -363,6 +363,35 @@ test('go on from the overview when the app was closed at the end of a limit', as
   await expect(queue(page)).toBeHidden()
 })
 
+test('a chat brought back after its time to go on waits for Send, also after a restart', async ({ hearthside }) => {
+  await hearthside.send('limit 3600')
+  await card(hearthside.page)
+    .getByRole('button', { name: /^Continue at/ })
+    .click()
+  await expect(queue(hearthside.page)).toBeVisible()
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  db.prepare("UPDATE threads SET archived = 1, queue = json_set(queue, '$[0].at', ?)").run(Date.now() - 600_000)
+  db.close()
+  await hearthside.launch()
+  await hearthside.sidebar().getByRole('button', { name: 'Archived (1)' }).click()
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /^Claude limit 3600/ })
+    .click()
+  await hearthside.sidebar().getByRole('button', { name: 'Bring back limit 3600' }).click()
+  const missed = () => queue(hearthside.page).getByTitle('Its time passed while the chat was in the archive')
+  await expect(missed()).toHaveText(/^Missed .*\d/)
+  await hearthside.restart()
+  await expect(missed()).toBeVisible()
+  // Longer than the app takes to look for what is due.
+  await hearthside.page.waitForTimeout(12_000)
+  await expect(missed()).toBeVisible()
+  await queue(hearthside.page).getByRole('button', { name: 'Send queued' }).click()
+  await expect(hearthside.transcript()).toContainText('echo: Go on where you stopped.', { ignoreCase: true })
+  await expect(queue(hearthside.page)).toBeHidden()
+})
+
 test('go on after a quit also when the project was moved meanwhile', async ({ hearthside }) => {
   await hearthside.send('ask')
   await expect(hearthside.transcript()).toContainText('Which database?')

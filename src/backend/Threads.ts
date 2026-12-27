@@ -2211,7 +2211,16 @@ export class Threads extends Context.Service<
         archive: Effect.fn('Threads.archive')(function* (id, on) {
           const thread = yield* open(id)
           const patch = { archived: on !== false, unread: null, unreadFrom: null }
-          if (on === false) return yield* update(thread, patch, choose)
+          if (on === false) {
+            const { archived, queue } = thread.row
+            if (!archived || undoable.has(id)) return yield* update(thread, patch, choose)
+            const now = yield* Clock.currentTimeMillis
+            // Bringing it back is no yes to an agent at work.
+            const kept = queue.map((next) =>
+              next.at !== undefined && next.at <= now ? { ...next, missed: true as const } : next,
+            )
+            return yield* update(thread, { ...patch, queue: kept }, choose)
+          }
           yield* setUndoable(id, on === 'leaving')
           yield* Effect.gen(function* () {
             yield* choose(thread, patch)

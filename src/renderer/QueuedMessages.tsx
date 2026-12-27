@@ -9,15 +9,15 @@ import { once } from './once.ts'
 /** After a sleep it first waits a minute, so this has to be true of that too. */
 const OVERDUE = 'Its time has passed. If it stays here, send it yourself'
 
-const Moment = ({ at }: { readonly at: number }) => {
+const Moment = ({ at, missed }: { readonly at: number; readonly missed: boolean }) => {
   const late = useAtomValue(nowAtom) - at
-  const isMissed = late > LATE
+  const isMissed = missed || late > LATE
   const plan = late > 120_000 ? OVERDUE : 'Goes by itself if the app runs then'
+  const why = missed
+    ? 'Its time passed while the chat was in the archive, so it waits for you'
+    : 'More than 12 hours late, so it waits for you'
   return (
-    <span
-      className="flex shrink-0 items-center gap-1 pr-1 text-muted"
-      title={isMissed ? 'More than 12 hours late, so it waits for you' : plan}
-    >
+    <span className="flex shrink-0 items-center gap-1 pr-1 text-muted" title={isMissed ? why : plan}>
       {isMissed ? 'Missed' : <Icon name="history" />} {momentOf(at)}
     </span>
   )
@@ -43,7 +43,7 @@ export const QueuedMessages = (props: {
         key={message.id}
         className="flex items-center gap-1 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line"
       >
-        {message.at !== undefined && <Moment at={message.at} />}
+        {message.at !== undefined && <Moment at={message.at} missed={message.missed === true} />}
         <span className="flex-1 truncate" title={message.text}>
           {message.text}
         </span>

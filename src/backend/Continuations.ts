@@ -29,12 +29,7 @@ export const Continuations = Layer.effectDiscard(
       for (const { archived, id, queue, state } of workspace.threads) {
         const [next] = queue
         if (next?.at === undefined || next.at > now || now - next.at > LATE) continue
-        if (archived) {
-          // It has missed its moment, unless the chat is only deleted, which can be undone.
-          if (!(yield* threads.isLeaving(id))) tried.add(next.id)
-          continue
-        }
-        if (!mayGo || isActive(state) || tried.has(next.id)) continue
+        if (archived || next.missed || !mayGo || isActive(state) || tried.has(next.id)) continue
         tried.add(next.id)
         yield* threads.sendQueued(id, next.by).pipe(
           Effect.catch(({ message }) => tellWhy(id, next.id, message)),

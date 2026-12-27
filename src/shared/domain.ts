@@ -268,6 +268,8 @@ export const QueuedMessage = Schema.Struct({
   ...Message.fields,
   /** Goes by itself at this moment, as `Date.now()`, unless something else was sent by then. Always the first one. */
   at: Schema.optionalKey(Schema.Number),
+  /** That moment passed while the chat was in the archive, so it waits for the user. */
+  missed: Schema.optionalKey(Schema.Literal(true)),
   /** The app added it, as the user has switched on that chats go on after a limit. */
   by: Schema.optionalKey(Schema.Literal('limit')),
 })

@@ -779,6 +779,43 @@ describe('going on after a limit', () => {
     }),
   )
 
+  it.effect('still waits for the user after a restart when its time passed in the archive', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      yield* TestClock.setTime(Date.now())
+      const [away, undone] = yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const ids = yield* Effect.all([start(dir, 'limit 3600'), start(dir, 'limit 3600')])
+        const [away, undone] = ids
+        for (const id of ids) {
+          yield* until(id, 'Failed')
+          yield* threads.continueAfterLimit(id)
+          yield* threads.archive(id, id === undone ? 'leaving' : true)
+        }
+        yield* TestClock.adjust('2 hours')
+        for (const id of ids) yield* threads.archive(id, false)
+        // Bringing back what isn't away changes nothing.
+        yield* threads.archive(undone, false)
+        const missed = yield* Effect.forEach(ids, (id) => threads.findThread(id))
+        assert.deepStrictEqual(
+          missed.map(({ queue }) => queue[0]?.missed),
+          [true, undefined],
+        )
+        return [away, undone] as const
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        yield* TestClock.adjust('10 seconds')
+        yield* until(undone, 'Idle')
+        assert.strictEqual((yield* threadOf(away))?.queue.length, 1)
+        yield* threads.sendQueued(away)
+        yield* until(away, 'Idle')
+        assert.strictEqual((yield* threadOf(away))?.queue.length, 0)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+
   it.effect('does not surprise anyone long after, and is dropped when something else is sent', () =>
     Effect.gen(function* () {
       const dir = yield* temporary
