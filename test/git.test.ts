@@ -718,6 +718,16 @@ describe('diffs', () => {
       const diff = yield* makeDiffReader(root, { comparison: UNSTAGED, path: 'part', from: null, submodule: true })
       assert(diff?._tag === 'Submodule')
       assert.include(diff.log, '> Moved on')
+      // Whatever the user prefers to see.
+      for (const [name, value] of [
+        ['color.ui', 'always'],
+        ['diff.external', '/usr/bin/true'],
+      ] as const) {
+        git('config', name, value)
+        const other = yield* makeDiffReader(root, { comparison: UNSTAGED, path: 'part', from: null, submodule: true })
+        assert.deepStrictEqual(other, diff, name)
+        git('config', '--unset', name)
+      }
     }))
 
   test('never leave the repo or show git’s own files', ({ folder, root }) =>

@@ -147,7 +147,17 @@ export const makeDiffReader = (root: string, of: DiffOf) => {
     if (of.submodule) {
       yield* fileIn(root, of.path)
       const log = yield* git(
-        ['-c', 'diff.autoRefreshIndex=false', 'diff', '--submodule=log', ...comparing(of.comparison), '--', of.path],
+        [
+          '-c',
+          'diff.autoRefreshIndex=false',
+          'diff',
+          '--no-ext-diff',
+          '--no-color',
+          '--submodule=log',
+          ...comparing(of.comparison),
+          '--',
+          of.path,
+        ],
         {
           cwd: root,
           env: { GIT_LITERAL_PATHSPECS: '1' },
