@@ -142,16 +142,19 @@ const answers = {
         .filter(({ word }) => word.includes(query))
         .map(({ range, word }) => ({ name: word, kind: 12, location: { uri, range } })),
     ),
-  // As TypeScript does, without saying that the `#` before the cursor is a part of it.
-  'textDocument/completion': ({ position, textDocument }) => ({
-    isIncomplete: false,
-    items: /#\w*$/.test(textOf(textDocument.uri).split('\n')[position.line].slice(0, position.character))
-      ? [{ label: '#secret', kind: 5 }]
-      : [
-          { label: 'priceOf', kind: 3, detail: '(cents: number) => string', sortText: '1' },
-          { label: 'priceList', kind: 6, sortText: '2', data: 1 },
-        ],
-  }),
+  // As TypeScript does, without saying that the `#` or `aria-` before the cursor is a part of it.
+  'textDocument/completion': ({ position, textDocument }) => {
+    const before = textOf(textDocument.uri).split('\n')[position.line].slice(0, position.character)
+    const [cut] = /(#|aria-)(?=\w*$)/.exec(before) ?? []
+    const known = [
+      { label: 'priceOf', kind: 3, detail: '(cents: number) => string', sortText: '1' },
+      { label: 'priceList', kind: 6, sortText: '2', data: 1 },
+    ]
+    return {
+      isIncomplete: false,
+      items: cut ? [{ label: { '#': '#secret', 'aria-': 'aria-label' }[cut], kind: 5 }] : known,
+    }
+  },
   'completionItem/resolve': (item) => ({
     ...item,
     documentation: { kind: 'markdown', value: 'About **' + item.label + '**' },

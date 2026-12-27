@@ -146,6 +146,13 @@ describe('the name at the cursor', () => {
     expect(await nameIn('a.ts', "a[|'b']")).toBeNull()
     expect(await nameIn('a.ts', "a['|']")).toBeNull()
   })
+  it('has the hyphens of an attribute or element', async () => {
+    expect(await nameIn('a.tsx', 'const a = <div aria-la|bel="b" />')).toBe('aria-label')
+    expect(await nameIn('a.jsx', 'const a = <my-element></|my-element>')).toBe('my-element')
+    expect(await nameIn('a.tsx', 'const a = <A kind="big-o|ne" />')).toBe('big-one')
+    expect(await nameIn('a.tsx', 'const a = <A>one-tw|o</A>')).toBe('two')
+    expect(await nameIn('a.ts', 'const a = b-|c')).toBe('c')
+  })
   it('is otherwise the word', async () => {
     expect(await nameIn('a.ts', 'const $sc|ope = 1')).toBe('$scope')
     expect(await nameIn('a.ts', '@Comp|onent class A {}')).toBe('Component')

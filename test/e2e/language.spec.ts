@@ -456,19 +456,19 @@ test('completions and the parameters of a call', async ({ hearthside }) => {
   await expect(signature).toBeHidden()
 })
 
-test('completes a private name after its #', async ({ hearthside }) => {
+test('completes the rest of a name with a # or a hyphen', async ({ hearthside }) => {
   const { bar, editor, goTo, open, page } = await setUp(hearthside)
   await open('price.ts')
   await expect(bar).toHaveText('TypeScript')
   await goTo(2, 0)
   await page.keyboard.press('Meta+ArrowDown')
-  const choice = page.locator('.cm-tooltip-autocomplete').getByRole('option', { name: '#secret' })
-  for (const typed of ['this.#', ' this.#s']) {
+  const choice = page.locator('.cm-tooltip-autocomplete').getByRole('option', { name: /#secret|aria-label/ })
+  for (const typed of ['this.#', ' this.#s', ' aria-l']) {
     await page.keyboard.type(typed)
     await choice.click()
     await expect(choice).toBeHidden()
   }
-  await expect(editor.locator('.cm-line').last()).toHaveText('this.#secret this.#secret')
+  await expect(editor.locator('.cm-line').last()).toHaveText('this.#secret this.#secret aria-label')
 })
 
 test('a new name everywhere, in saved and unsaved files', async ({ hearthside }) => {
@@ -495,7 +495,7 @@ test('a new name everywhere, in saved and unsaved files', async ({ hearthside })
 })
 
 test('a private name stays private', async ({ hearthside }) => {
-  const { editor, goTo, open, page } = await setUp(hearthside)
+  const { editor, goTo, open, page, panel } = await setUp(hearthside)
   hearthside.write('box.ts', 'class Box { #secret = 1 }\n')
   utimesSync(join(hearthside.project, 'box.ts'), 1, 1)
   await open('box.ts')
@@ -505,6 +505,8 @@ test('a private name stays private', async ({ hearthside }) => {
   await page.keyboard.type('code')
   await page.keyboard.press('Enter')
   await expect(editor.locator('.cm-line').first()).toHaveText('class Box { #code = 1 }')
+  await page.keyboard.press('Shift+F12')
+  await expect(panel.getByRole('region', { name: 'Found' }).getByRole('status')).toHaveText('#code: 1 line in 1 file')
 })
 
 test('takes a new name back everywhere, but not where something changed since', async ({ hearthside }) => {

@@ -8,8 +8,9 @@ export const nameAt = (state: EditorState, at: number): { readonly from: number;
   const isScript = /^(java|type)script$/.test(state.facet(language)?.name ?? '')
   for (const side of [1, -1] as const) {
     const { from, name, to } = tree.resolveInner(at, side)
-    if (/^PrivateProperty/.test(name)) return { from, to }
-    if (isScript && name === 'String' && from < at && at < to && to - from > 2) return { from: from + 1, to: to - 1 }
+    if (/^PrivateProperty|^JSXIdentifier$/.test(name)) return { from, to }
+    const isText = name === 'JSXAttributeValue' || (isScript && name === 'String')
+    if (isText && from < at && at < to && to - from > 2) return { from: from + 1, to: to - 1 }
   }
   return state.wordAt(at)
 }

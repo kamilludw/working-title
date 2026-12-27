@@ -172,7 +172,7 @@ export const useActions = (
       findReferences: withView(async (view, known) => {
         const { main } = view.state.selection
         const position = positionIn(view.state.doc, main.head)
-        const word = view.state.wordAt(main.head)
+        const word = nameAt(view.state, main.head)
         say('Looking…')
         const answer = current(await known.ask((client, open) => client('FindReferences', { ...open, position })))
         if (!answer) return

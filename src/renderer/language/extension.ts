@@ -14,12 +14,14 @@ import { isPackage } from '../../shared/paths.ts'
 import type { Completion, Severity, Signature } from '../../shared/rpc/language.ts'
 import { isRepeated } from '../files/twins.ts'
 import { offsetIn, openDocuments, positionIn } from './documents.ts'
+import { nameAt } from './name.ts'
 
 /** Draws Markdown in an element, until the returned function is called. */
 export type ShowProse = (element: HTMLElement, markdown: string) => () => void
 
 const WORD = /[\p{L}_$][\p{L}\p{N}_$]*/u
-const PRIVATE = /#[\p{L}\p{N}_$]*/u
+/** With what a word leaves out of `#count` or `aria-label`. */
+const LONGER = /(?:#|(?:[\p{L}\p{N}_$]+-)+)[\p{L}\p{N}_$]*/u
 const WHOLE_WORD = /^[\p{L}\p{N}_$]*$/u
 
 const proseBox = (show: ShowProse, markdown: string) => {
@@ -30,7 +32,7 @@ const proseBox = (show: ShowProse, markdown: string) => {
 
 const hover = (file: string, show: ShowProse) =>
   hoverTooltip(async (view, at) => {
-    const word = view.state.wordAt(at)
+    const word = nameAt(view.state, at)
     const known = openDocuments.get(file)
     if (!word || !known?.state()?.servers?.length) return null
     const answer = await known.ask((client, open) =>
@@ -86,8 +88,10 @@ const complete =
     )
     if (context.aborted || answer._tag === 'Failed' || !answer.doc.eq(doc)) return null
     const { complete, id, items } = answer.value
-    // The servers count the `#` as part of a name, but don't say that they replace it.
-    const name = (items.some(({ text }) => text.startsWith('#')) && context.matchBefore(PRIVATE)) || word
+    const longer = context.matchBefore(LONGER)
+    const left = longer?.text.slice(0, (word?.from ?? context.pos) - longer.from) ?? ''
+    // The servers count that as part of the name, but don't say that they replace it.
+    const name = items.some(({ text }) => left && text.startsWith(left)) ? longer : word
     const from = name?.from ?? context.pos
     const start = name?.text ?? ''
     return {
