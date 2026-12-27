@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -223,6 +223,23 @@ test('compare a file with another, the clipboard, the base branch and a commit',
   await item(hearthside, 'large.txt').click()
   await command(hearthside, 'Compare with the base branch')
   await expect(panel(hearthside).getByText('main has no text for this file.')).toBeVisible()
+})
+
+test('a comparison comes once the folder is there', async ({ hearthside }) => {
+  hearthside.write('a.ts', 'export const price = 1\n')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Add a price')
+  hearthside.write('a.ts', 'export const price = 2\n')
+  await openWide(hearthside)
+  await item(hearthside, 'a.ts').click()
+  await expect(panel(hearthside).locator('.cm-content')).toContainText('price = 2')
+  renameSync(hearthside.project, `${hearthside.project}-away`)
+  await command(hearthside, 'Compare with the base branch')
+  const gone = panel(hearthside).getByRole('status').filter({ hasText: 'folder is gone' })
+  await expect(gone).toBeVisible()
+  renameSync(`${hearthside.project}-away`, hearthside.project)
+  await expect(gone).toBeHidden({ timeout: 20_000 })
+  await expect(panel(hearthside).getByLabel('Diff of a.ts')).toContainText('price = 1')
 })
 
 const DIAGRAMS = {

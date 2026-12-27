@@ -3,6 +3,7 @@ import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useEffect, useMemo, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
+import { again } from '../again.ts'
 import { Backend } from '../backend.ts'
 import { messageOf } from '../call.ts'
 import { DiffView } from '../DiffView.tsx'
@@ -11,7 +12,7 @@ import { type Against, bufferAtom, folderAtom } from './state.ts'
 import { nameOf } from './tabs.ts'
 
 /** The other text and its name. The text is null when there is none. */
-const otherOf = (place: Place, folder: string, against: Against) => {
+export const otherOf = (place: Place, folder: string, against: Against) => {
   switch (against._tag) {
     case 'Clipboard':
       return Atom.make(AsyncResult.success({ name: 'Clipboard', text: against.text }))
@@ -19,7 +20,7 @@ const otherOf = (place: Place, folder: string, against: Against) => {
     case 'File': {
       const { _tag, path } = against
       const onDisk = Backend.runtime.atom(
-        Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFile', { place, path })))),
+        again(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFile', { place, path }))))),
       )
       return Atom.make((get) => {
         // With what isn't saved, if it is open.
@@ -31,7 +32,9 @@ const otherOf = (place: Place, folder: string, against: Against) => {
       })
     }
     default:
-      return Backend.runtime.atom(Backend.use((client) => client('ReadVersion', { place, of: against })))
+      return Backend.runtime.atom(
+        again(Stream.fromEffect(Backend.use((client) => client('ReadVersion', { place, of: against })))),
+      )
   }
 }
 
