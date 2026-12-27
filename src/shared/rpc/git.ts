@@ -253,5 +253,7 @@ export const GitRpc = RpcGroup.make(
     error: Rejected,
     stream: true,
   }),
+  /** Whether an agent works in the checkout of a place, be it from another project in the same repo. */
+  Rpc.make('IsWorkedIn', { payload: { place: Place }, success: Schema.Boolean, error: Rejected }),
   Rpc.make('RunGit', { payload: { place: Place, action: QuickAction }, error: Rejected }),
 )

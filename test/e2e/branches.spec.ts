@@ -443,8 +443,58 @@ test('changes are not stashed under an agent without asking', async ({ hearthsid
   await expect
     .poll(() => hearthside.app.evaluate(() => (globalThis as { messages?: ReadonlyArray<string> }).messages?.length))
     .toBe(2)
+  // Pressed twice before the backend can say whether somebody works there, it still asks once.
+  await hearthside.beforeAnswers(async () => {
+    await stash.click()
+    await stash.click()
+  })
+  const count = () =>
+    hearthside.app.evaluate(() => (globalThis as { messages?: ReadonlyArray<string> }).messages?.length)
+  await expect.poll(count).toBe(3)
+  await stash.click()
+  await expect.poll(count).toBe(4)
   expect(hearthside.git('stash', 'list')).toBe('')
   expect(branch(hearthside)).toBe('main')
+})
+
+test('a branch is not switched under an agent of another project in the same repo without asking', async ({
+  hearthside,
+}) => {
+  const { app, page } = hearthside
+  hearthside.git('branch', 'basket')
+  hearthside.write('packages/web/index.ts', '')
+  await app.evaluate(
+    ({ dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+    },
+    join(hearthside.project, 'packages', 'web'),
+  )
+  await hearthside.sidebar().getByRole('button', { name: 'Add project' }).click()
+  await expect(hearthside.sidebar().getByRole('button', { name: 'web', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
+  await hearthside.send('hold')
+  await expect(page.getByRole('button', { name: 'Stop' }).first()).toBeVisible()
+  await hearthside
+    .sidebar()
+    .getByRole('region', { name: 'shop' })
+    .getByRole('button', { name: /New chat$/ })
+    .first()
+    .click()
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeHidden()
+  await hearthside.panel('Changes')
+  const pick = async () => {
+    await changes(hearthside).getByRole('button', { name: 'Branch: ' }).click()
+    await page.getByRole('dialog', { name: 'Branches' }).getByRole('button', { name: 'basket' }).first().click()
+  }
+  await hearthside.answer(1)
+  await pick()
+  await hearthside.asked()
+  expect(branch(hearthside)).toBe('main')
+  // Once it is idle, nobody is asked.
+  hearthside.goOn()
+  await expect(hearthside.sidebar().getByLabel('Working')).toHaveCount(0)
+  await pick()
+  await expect.poll(() => branch(hearthside)).toBe('basket')
 })
 
 test('squash still means the marked commits after an agent adds one', async ({ hearthside }) => {

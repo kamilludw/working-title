@@ -1,5 +1,5 @@
 import { Effect, Latch, Option, Queue, Stream } from 'effect'
-import type { Item, Place, ThreadId } from '../../shared/domain.ts'
+import { type Item, isActive, type Place, type ThreadId } from '../../shared/domain.ts'
 import { isGoingOn } from '../../shared/limits.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { FileStyle, FileVersion } from '../../shared/rpc/files.ts'
@@ -156,6 +156,13 @@ export const gitHandlers = Effect.gen(function* () {
         const root = yield* rootOf(it.place)
         return yield* saveConflict(root, it.path, it.text, it.version, it.style).pipe(inTurn(root))
       }).pipe(Effect.provideContext(services)),
+    IsWorkedIn: ({ place }: { readonly place: Place }) =>
+      Effect.gen(function* () {
+        const [workspace] = yield* Stream.runCollect(Stream.take(threads.workspace, 1))
+        const active = workspace?.threads.filter(({ state }) => isActive(state)) ?? []
+        if (active.length === 0) return false
+        return (yield* threads.findBeside(yield* threads.folderOf(place), active)) !== null
+      }),
     RunGit: ({ place, action }: { readonly place: Place; readonly action: QuickAction }) =>
       Effect.gen(function* () {
         const root = yield* rootOf(place)

@@ -24,7 +24,7 @@ export type Against =
   | { readonly _tag: 'Clipboard'; readonly text: string }
   | VersionOf
 
-export const folderIn = ({ projects, threads }: Workspace, { projectId, threadId }: Place) =>
+const folderIn = ({ projects, threads }: Workspace, { projectId, threadId }: Place) =>
   threads.find(({ id }) => id === threadId)?.worktree?.path ?? projects.find(({ id }) => id === projectId)?.path
 
 /**

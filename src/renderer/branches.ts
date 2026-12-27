@@ -1,14 +1,14 @@
-import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { Effect } from 'effect'
+import { RegistryContext, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Effect, Exit } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { useEffect } from 'react'
-import { isActive, type Place } from '../shared/domain.ts'
+import { useContext, useEffect } from 'react'
+import type { Place } from '../shared/domain.ts'
 import type { BranchAction, BranchEvent } from '../shared/rpc/branches.ts'
 import type { Commit, Repository, WayBack } from '../shared/rpc/git.ts'
 import type { Discarded } from '../shared/rpc/parts.ts'
 import { tidyBranch } from '../shared/tidyBranch.ts'
-import { Backend, workspaceAtom } from './backend.ts'
-import { folderAtom, folderIn, type PlaceIn, placeInAtom } from './files/state.ts'
+import { Backend, send } from './backend.ts'
+import { folderAtom, type PlaceIn, placeInAtom } from './files/state.ts'
 import { editsAtom, NO_EDITS } from './pullRequestAtoms.ts'
 
 /** The branches of the repo, as they are when they are first needed. */
@@ -151,17 +151,24 @@ export const noteBranchEvent = (
   if (action._tag === 'RenameBranch') moveEdits(place, action.name, action.to, get)
 }
 
-/** Whether it may go on: not when an agent works in the same folder, unless the user agrees. */
+/** Whether it is being found out if a step may go on. */
+const askingAtom = Atom.family((_: Place) => Atom.make(false).pipe(Atom.keepAlive))
+/** Whether it may go on: not when an agent works in the same checkout, unless the user agrees. */
 export const useUndisturbed = (place: Place) => {
-  const result = useAtomValue(workspaceAtom)
+  const registry = useContext(RegistryContext)
   return async () => {
-    if (!AsyncResult.isSuccess(result)) return true
-    const workspace = result.value
-    const folder = folderIn(workspace, place)
-    const isWorking = workspace.threads.some(
-      ({ id, projectId, state }) => isActive(state) && folderIn(workspace, { projectId, threadId: id }) === folder,
-    )
-    return !isWorking || window.bridge.confirmGit({ _tag: 'Working' })
+    const asking = askingAtom(place)
+    // Pressed again before there was an answer: the first press goes on.
+    if (registry.get(asking)) return false
+    registry.set(asking, true)
+    try {
+      const isWorkedIn = await send(registry, (client) => client('IsWorkedIn', { place }))
+      // When nobody can say, the step itself tells what is wrong.
+      const isWorking = Exit.isSuccess(isWorkedIn) && isWorkedIn.value
+      return !isWorking || (await window.bridge.confirmGit({ _tag: 'Working' }))
+    } finally {
+      registry.set(asking, false)
+    }
   }
 }
 

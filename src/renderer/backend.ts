@@ -152,10 +152,10 @@ export const preferencesAtom = Backend.runtime
   .pipe(Atom.keepAlive)
 export const searchAtom = Atom.family((query: string) => Backend.query('SearchChats', { query }))
 
-export type Call = (client: Backend['Service']) => Effect.Effect<unknown, { readonly message: string }>
+export type Call<A = unknown> = (client: Backend['Service']) => Effect.Effect<A, { readonly message: string }>
 
 /** Runs any request. Not through an atom: that tells of all requests under way as one, so each would end as another did. */
-export const send = (registry: AtomRegistry.AtomRegistry, request: Call) =>
+export const send = <A>(registry: AtomRegistry.AtomRegistry, request: Call<A>) =>
   AtomRegistry.getResult(registry, Backend.runtime).pipe(
     Effect.flatMap((backend) => Effect.provide(Backend.use(request), backend)),
     (sent) => Effect.runPromiseExit(sent, { scheduler: registry.scheduler }),

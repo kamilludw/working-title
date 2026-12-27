@@ -20,14 +20,17 @@ import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Queue, Schedule, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
+import { Desktop } from '../src/backend/Desktop.ts'
 import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import { gitHandlers } from '../src/backend/git/handlers.ts'
 import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory, type Seen } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { scratchHandlers } from '../src/backend/scratch.ts'
 import { Threads, UndoPatience } from '../src/backend/Threads.ts'
+import { Watch } from '../src/backend/Watch.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
 import {
   AccountId,
@@ -430,6 +433,52 @@ describe('Threads', () => {
       )
       for (const change of [threads.renameProject(SCRATCH, 'Mine'), threads.deleteProject(SCRATCH)])
         assert.include((yield* Effect.flip(change)).message, 'part of the app')
+    }),
+  )
+
+  it.live('knows whether an agent works in a checkout, also in one of another project', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const shop = join(realpathSync(dir), 'shop')
+      const [web, own] = [join(shop, 'packages/web'), join(realpathSync(dir), 'shop-x')]
+      mkdirSync(web, { recursive: true })
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: shop })
+      git('init', '-qb', 'main')
+      git('-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'First')
+      git('worktree', 'add', '-q', '-b', 'x', own)
+      const { IsWorkedIn } = yield* gitHandlers.pipe(
+        Effect.provideService(Threads, threads),
+        Effect.provide([
+          Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env)))),
+          Layer.succeed(Desktop, {} as Desktop['Service']),
+          Layer.succeed(Watch, { changes: () => Stream.empty }),
+        ]),
+      )
+      const outer = yield* newThread(threads, shop)
+      const inner = yield* newThread(threads, web)
+      const { projectId } = yield* threads.findThread(outer)
+      const apart = yield* threads.createThread(projectId, { worktree: { path: own, base: null } })
+      yield* threads.configureThread(apart.id, CODEX, UNSET)
+      const worked = Effect.forEach([outer, inner, apart.id, null], (threadId) =>
+        Effect.flatMap(threadId === null ? Effect.succeed({ projectId }) : threads.findThread(threadId), (at) =>
+          IsWorkedIn({ place: { projectId: at.projectId, threadId } }),
+        ),
+      )
+      assert.deepStrictEqual(yield* worked, [false, false, false, false])
+      const cases: ReadonlyArray<readonly [ThreadId, Array<boolean>]> = [
+        [outer, [true, true, false, true]],
+        [inner, [true, true, false, true]],
+        [apart.id, [false, false, true, false]],
+      ]
+      for (const [id, expected] of cases) {
+        yield* threads.sendTurn(id, 'go')
+        yield* stateIs(threads, id, 'Running')
+        assert.deepStrictEqual(yield* worked, expected)
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      }
     }),
   )
 
