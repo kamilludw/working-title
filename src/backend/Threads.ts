@@ -1091,7 +1091,8 @@ export class Threads extends Context.Service<
           const asked = thread.transcript.items.findLast(Transcript.beginsTurn)
           yield* update(thread, { unreadFrom: asked?.id ?? null })
         }
-        const [next] = thread.row.queue
+        // One with a time waits for that, also when the agent woke before it.
+        const next = thread.row.queue.find(({ at }) => at === undefined)
         if (next && (steering.size > 0 || (failure === null && !stopped && !thread.held))) {
           // Never idle in between: nothing else may start a turn, and nobody has to be told that this one is done.
           yield* setState(id, { _tag: 'Starting' })
@@ -1262,7 +1263,12 @@ export class Threads extends Context.Service<
             return yield* Effect.uninterruptible(
               Effect.andThen(
                 addItem(thread, content),
-                Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== event.id) })),
+                // With this something else was sent, so what had a time goes too.
+                Effect.suspend(() =>
+                  update(thread, {
+                    queue: thread.row.queue.filter(({ at, id }) => id !== event.id && at === undefined),
+                  }),
+                ),
               ).pipe(Effect.andThen(tellHanded(thread)), Effect.andThen(Effect.suspend(() => refreshRunning(thread)))),
             )
           }

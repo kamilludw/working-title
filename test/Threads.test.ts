@@ -3235,6 +3235,73 @@ describe('going back', () => {
     120_000,
   )
 
+  it.live('sends your own message before “Continue at …” when the agent has woken by itself', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready, steering } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const limited = () => {
+        const obstacle = { _tag: 'Limit', limit: null, resetsAt: Date.now() + 3_600_000 } as const
+        return { _tag: 'TurnEnded', failure: { reason: 'Used up', obstacle } } as const
+      }
+      /** The agent wakes while the chat waits for its limit. */
+      const woken = Effect.gen(function* () {
+        const id = yield* newThread(threads, dir)
+        yield* threads.sendTurn(id, 'first')
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit(limited())
+        yield* stateIs(threads, id, 'Failed')
+        yield* threads.continueAfterLimit(id)
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* stateIs(threads, id, 'Running')
+        calls.length = 0
+        return id
+      })
+      const mine = { text: 'mine', images: [] }
+      const queueOf = (id: ThreadId) =>
+        Effect.map(threads.findThread(id), ({ queue }) =>
+          queue.map(({ at, text }) => (at === undefined ? text : 'timed')),
+        )
+      const end = { _tag: 'TurnEnded', failure: null } as const
+
+      const queued = yield* woken
+      yield* threads.queueMessage(queued, mine, 'afterTurn')
+      yield* emit(end)
+      yield* callIs(calls, 'turn mine')
+      assert.deepStrictEqual(calls, ['turn mine'])
+      assert.deepStrictEqual(yield* queueOf(queued), [])
+
+      const takenBack = yield* woken
+      yield* threads.queueMessage(takenBack, mine, 'afterTurn')
+      const [, last] = (yield* threads.findThread(takenBack)).queue
+      if (!last) return assert.fail('not queued')
+      yield* threads.unqueueMessage(takenBack, last.id)
+      yield* emit(end)
+      yield* stateIs(threads, takenBack, 'Idle')
+      assert.deepStrictEqual(calls, [])
+      assert.deepStrictEqual(yield* queueOf(takenBack), ['timed'])
+
+      const again = yield* woken
+      yield* threads.queueMessage(again, mine, 'afterTurn')
+      yield* emit(limited())
+      yield* stateIs(threads, again, 'Failed')
+      assert.deepStrictEqual(calls, [])
+      assert.deepStrictEqual(yield* queueOf(again), ['timed', 'mine'])
+
+      steering.works = true
+      const joined = yield* woken
+      yield* threads.queueMessage(joined, mine, 'now')
+      const now = (yield* threads.findThread(joined)).queue.find(({ at }) => at === undefined)
+      if (!now) return assert.fail('not queued')
+      yield* emit({ _tag: 'Steered', id: now.id })
+      yield* emit(end)
+      yield* stateIs(threads, joined, 'Idle')
+      assert.deepStrictEqual(calls, ['steer mine'])
+      assert.deepStrictEqual(yield* queueOf(joined), [])
+    }),
+  )
+
   it.live('sends nothing before the files are back, and keeps what was sent when they can’t be', () =>
     Effect.gen(function* () {
       const { calls, dir: home, emit, launch, ready, tools } = yield* setup
