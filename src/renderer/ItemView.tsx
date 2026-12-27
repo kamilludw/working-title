@@ -71,7 +71,12 @@ const Details = (props: {
       >
         <Icon name="chevron" className={`text-muted ${open ? 'rotate-90' : ''}`} />
         {props.summary}
-        {status && <span className={colour}>{status}</span>}
+        {/* The app's word, which the search in a chat must not find. So are the others with this mark. */}
+        {status && (
+          <span data-repeated className={colour}>
+            {status}
+          </span>
+        )}
       </summary>
       {open && <div className={`border-t border-line ${props.className}`}>{props.children}</div>}
     </details>
@@ -199,10 +204,20 @@ const CheckView = (props: {
           className="px-3 py-2"
           summary={
             <>
-              <span className="shrink-0 text-muted">Check</span>
+              <span data-repeated className="shrink-0 text-muted">
+                Check
+              </span>
               <Code repeated>{content.command}</Code>
-              {item.status === 'completed' && <span className="text-good">passed</span>}
-              {isWaiting(content.output) && <span className="shrink-0 text-muted">{content.output}</span>}
+              {item.status === 'completed' && (
+                <span data-repeated className="text-good">
+                  passed
+                </span>
+              )}
+              {isWaiting(content.output) && (
+                <span data-repeated className="shrink-0 text-muted">
+                  {content.output}
+                </span>
+              )}
             </>
           }
         >
@@ -243,7 +258,7 @@ const ItemView = ({
                 of={[item.id]}
                 revealed={revealed}
                 className="px-3 py-2"
-                summary={<span>{errandLine(content.by, status)}</span>}
+                summary={<span data-repeated>{errandLine(content.by, status)}</span>}
               >
                 <Output>{content.text}</Output>
               </Details>
@@ -309,7 +324,7 @@ const ItemView = ({
                 <InlineCode text={question} />
               </dt>
               <dd className={answer === null ? 'text-muted' : ''}>
-                <InlineCode text={answer ?? 'Skipped'} />
+                {answer === null ? <span data-repeated>Skipped</span> : <InlineCode text={answer} />}
               </dd>
             </div>
           ))}
@@ -325,8 +340,16 @@ const ItemView = ({
       return (
         <div className="flex flex-wrap items-center gap-1 text-muted">
           <p title={content.changes.map(({ path }) => path).join('\n')}>
-            Put {content.changes.length === 1 ? '1 file' : `${content.changes.length} files`}{' '}
-            {content.to === null ? 'back again' : `back as before “${content.to}”`}
+            <span data-repeated>
+              Put {content.changes.length === 1 ? '1 file' : `${content.changes.length} files`}{' '}
+              {content.to === null ? 'back again' : 'back as before “'}
+            </span>
+            {content.to !== null && (
+              <>
+                {content.to}
+                <span data-repeated>”</span>
+              </>
+            )}
           </p>
           <MessageActions threadId={threadId} itemId={item.id} message={null} working={working} />
         </div>
@@ -366,7 +389,9 @@ const ItemView = ({
           {...details}
           summary={
             <>
-              <span className="shrink-0 text-muted">Subagent</span>
+              <span data-repeated className="shrink-0 text-muted">
+                Subagent
+              </span>
               <span className={now ? 'max-w-1/2 shrink-0 truncate' : 'flex-1 truncate'}>{name}</span>
               {now && (
                 <code data-repeated className="flex-1 truncate font-mono text-muted">

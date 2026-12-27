@@ -643,7 +643,7 @@ const work = (id: (name: string) => ItemId) => {
     plan('running', 'pending'),
     item('list', command('ls', 'README.md\nsrc')),
     item('read', { _tag: 'Tool', name: 'Read src/price.ts', input: '{}', output: 'the hidden needle' }),
-    item('broken', command('make lint', 'No rule to make target'), 'failed'),
+    item('broken', command('make lint', 'No rule to make target, so it failed'), 'failed'),
     plan('completed', 'running'),
     item('edit', {
       _tag: 'FileChange',

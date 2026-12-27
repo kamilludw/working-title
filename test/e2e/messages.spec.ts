@@ -535,13 +535,18 @@ test('a to-do list opens when what you look for is in it', async ({ hearthside }
     await page.keyboard.press('Meta+f')
     await page.getByRole('textbox', { name: 'Find in chat' }).fill(words)
   }
+  const marks = () => page.evaluate(() => CSS.highlights.get('find')?.size)
+  // The app says it too, of the command.
+  await find('failed')
+  await expect(page.getByText('1 of 1', { exact: true })).toBeVisible()
+  await expect.poll(marks).toBe(1)
   await find('Run the tests')
   await expect(page.getByText('1 of 1', { exact: true })).toBeVisible()
   await expect(plan.getByRole('listitem').getByText('Run the tests')).toBeVisible()
   // The line above the list says it too.
   await find('Fix the price')
   await expect(page.getByText('1 of 1', { exact: true })).toBeVisible()
-  await expect.poll(() => page.evaluate(() => CSS.highlights.get('find')?.size)).toBe(1)
+  await expect.poll(marks).toBe(1)
 })
 
 test('find counts the words of a link, not its address, and marks each of them', async ({ hearthside }) => {
