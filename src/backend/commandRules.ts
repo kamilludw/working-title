@@ -149,6 +149,8 @@ const GRAVE_OPTION = /^--?(full-refresh|auto-approve)(=|$)/
 const GOES_BACK = /^(-[dt]|--?[\w-]+=)?(zero|first|prev|current-\d+|(0|\d{4}).*)$/
 /** The task that takes such a one, also for all tenants in Django. Doctrine and Phinx take the start of its name too. */
 const MIGRATE = /(migrate(_schemas)?|(^|:)m[igrat]*)$/
+const goesBack = (task: string, args: ReadonlyArray<string>) =>
+  MIGRATE.test(task) && args.some((arg) => GOES_BACK.test(arg))
 /** What can be nothing but a task, also after an option, where most words are its value. */
 const SURE_TASK = /^(run|build|seed|snapshot|migrate|load|import|sync|start|up)(?![a-z])/i
 /** An option that may take the next word as its value. */
@@ -454,7 +456,8 @@ const startsGrave = (words: ReadonlyArray<string>) => {
   if (RUNS_PROGRAM.test(words.join(' ')))
     return args.some((arg, index) => !arg.startsWith('-') && !isSelected(program, args, index) && isGrave(arg))
   const given = words[0] === 'npm' ? withoutWorkspaces(args) : args
-  return isScriptOrProgram(words) && !ABOUT_TESTS.test(started) && hasGrave(started, given)
+  if (!isScriptOrProgram(words) || ABOUT_TESTS.test(started)) return false
+  return goesBack(started, given) || hasGrave(started, given)
 }
 
 const ruleFrom = (words: ReadonlyArray<string>) =>
@@ -483,7 +486,7 @@ const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>)
   const [first = ''] = args
   // As with `cargo test`, the rest are names of tests.
   if (program === 'nextest' && first === 'run') return ruleFrom([...start, first])
-  if (MIGRATE.test(first) && args.some((arg) => GOES_BACK.test(arg))) return null
+  if (goesBack(first, args)) return null
   const tasks = args.filter((arg, index) => isTask(arg) && !isSelected(program, args, index))
   // After a task, `fresh_orders` is the name of a test or a model.
   if (tasks.some((task) => isGraveTask(task, isTask(first) && task !== first ? /[^a-zA-Z_]+/ : undefined))) return null
@@ -514,6 +517,7 @@ const ruleWithOwnTask = (start: ReadonlyArray<string>, args: ReadonlyArray<strin
   // `just run` may run whatever follows. To Gradle and Maven that is an option or one more task.
   const isWhole = !WRAPPERS.has(task) || (skips && rest.every((arg) => arg.startsWith('-')))
   const named = isWhole ? [task] : [task, ...rest.slice(0, 1)]
+  if (goesBack(named.at(-1) ?? '', rest)) return null
   return named.some((word) => runsAnything(word) || isGrave(word)) ? null : ruleFrom([...start, ...named])
 }
 
@@ -556,7 +560,11 @@ const reachesProduction = (words: ReadonlyArray<string>) => {
   if (words[0] === 'git') return false
   const known = ruleOf(words)?.split(' ') ?? []
   const last = known.at(-1) ?? ''
-  const [next = '', afterNext = ''] = words.slice(words.indexOf(last, known.length - 1) + 1)
+  const rest = words.slice(words.indexOf(last, known.length - 1) + 1)
+  // What goes to the script comes after npm's own options.
+  const given = words[0] === 'npm' ? withoutWorkspaces(rest) : rest
+  const own = words[0] === 'npm' ? given.findIndex((arg) => arg === '--' || !arg.startsWith('-')) : 0
+  const [next = '', afterNext = ''] = own === -1 ? [] : given.slice(own)
   if (known.length > 0 && PRODUCTION.test(next === '--' ? afterNext : next) && isOwn(known)) return true
   const isDbt = words.some((word) => programOf(word) === 'dbt')
   const isMaven = words.some((word) => /^mvnw?$/.test(programOf(word)))

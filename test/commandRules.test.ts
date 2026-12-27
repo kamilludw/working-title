@@ -1288,6 +1288,11 @@ describe('missingRules', () => {
       ['uv run manage.py migrate prod', 'uv run manage.py migrate'],
       ['go run ./cmd/db migrate prod', 'go run ./cmd/db migrate'],
       ['npm run migrate -- prod', 'npm run migrate'],
+      ['npm run migrate -w api -- prod', 'npm run migrate'],
+      ['npm run migrate --workspace=api -- prod', 'npm run migrate'],
+      ['npm run migrate --workspace api prod', 'npm run migrate'],
+      ['npm run migrate --workspaces -- prod', 'npm run migrate'],
+      ['npm run migrate --silent -- prod', 'npm run migrate'],
       ['npm start production', 'npm start'],
       ['pnpm migrate prod', 'pnpm migrate'],
       ['pnpm --filter api migrate prod', 'pnpm --filter api migrate'],
@@ -1431,6 +1436,16 @@ describe('missingRules', () => {
       ['go tool goose', 'postgres down-to 0'],
       ['bin/rails', 'db:migrate:redo'],
       ['uv run manage.py migrate_schemas', 'shop zero'],
+      ['just migrate', 'shop zero'],
+      ['just run migrate', 'zero'],
+      ['uv run just migrate', 'shop 0001'],
+      ['make migrate', 'zero'],
+      ['rake db:migrate', 'zero'],
+      ['npm run migrate', '-- shop zero'],
+      ['npm run migrate', '-w api -- zero'],
+      ['pnpm migrate', 'shop zero'],
+      ['pnpm --filter api migrate', 'zero'],
+      ['yarn migrate', '--to 0'],
       ['uv run manage.py migrate_schemas', '--schema=a shop 0001'],
       // Symfony takes the start of each part of a name.
       ['bin/console d:m:m', 'first'],
@@ -1447,6 +1462,16 @@ describe('missingRules', () => {
       expect(missing(`bin/console d:m:m ${args}`, 'bin/console d:m:m'), args).toEqual([])
     expect(missing('./manage.py migrate_schemas --shared', './manage.py migrate_schemas')).toEqual([])
     expect(missing('pnpm knex migrate:latest', 'pnpm knex')).toEqual([])
+    for (const [line, rule] of [
+      ['just migrate shop', 'just migrate'],
+      ['make migrate -j 4', 'make migrate'],
+      ['npm run migrate -- --name add_users', 'npm run migrate'],
+      ['npm run migrate:latest', 'npm run migrate:latest'],
+      ['npm run migrate -w prod', 'npm run migrate'],
+      ['npm run build -w api -- production', 'npm run build'],
+      ['npm run dev -- --port 3000', 'npm run dev'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
     expect(missing('go tool goose up', 'go tool goose')).toEqual(['go tool goose up'])
     expect(missing('go tool cover -func=c.out')).toEqual(['go tool cover'])
   })
