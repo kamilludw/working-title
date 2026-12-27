@@ -94,6 +94,8 @@ const isRunning = (pid: number) => {
  */
 const isHalfMade = async ({ lock, path }: { readonly lock: string | null; readonly path: string }) => {
   if (lock !== 'initializing') return false
+  // Git makes the folder first, so nobody is at work in one that isn't there.
+  if (!existsSync(path)) return true
   const dir = await gitDirOf(path).catch(() => null)
   return dir !== null && (await mtime(join(dir, 'locked'))) < Date.now() - uptime() * 1000
 }
@@ -248,18 +250,26 @@ const isMerged = Effect.fnUntraced(function* (
   return base.startsWith('origin/') && (yield* onGitHub({ branch, commit: work, base: base.slice('origin/'.length) }))
 })
 
-const hasSubmodules = (path: string) => existsSync(join(path, '.gitmodules'))
-/** Prints a line for a submodule with changes, or with commits or stashes that no server had, or that can’t be read. Git runs it in a shell. */
-const TELL_WORK =
-  'said=$(git status --porcelain --untracked-files=all && git rev-list --max-count=1 --all --not --remotes --tags) && test -z "$said" || echo work'
-/** Those with work that goes with the worktree, as their repos do. */
-const countSubmodules = Effect.fnUntraced(function* (path: string) {
-  if (!hasSubmodules(path)) return 0
-  const said = yield* git(['submodule', '--quiet', 'foreach', '--recursive', TELL_WORK], {
-    cwd: path,
-    timeout: STATUS_TIMEOUT,
-  })
-  return said.split('\n').filter((line) => line !== '').length
+/** The repos inside that git has noted down: submodules, and those that somebody committed without making them one. */
+const listLinks = Effect.fnUntraced(function* (path: string) {
+  const entries = (yield* git(['ls-files', '--stage', '-z'], { cwd: path })).split('\0')
+  const links = entries
+    .filter((entry) => entry.startsWith('160000 '))
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+  return [...new Set(links)].map((link) => join(path, link))
+})
+/** Those with changes, or with commits or stashes that no server had, or that can’t be read: they go with the worktree. */
+const countLinked = Effect.fnUntraced(function* (path: string): Effect.fn.Return<number, Rejected, Exec> {
+  let count = 0
+  for (const link of yield* listLinks(path)) {
+    if (!existsSync(join(link, '.git'))) continue
+    const options = { cwd: link, timeout: STATUS_TIMEOUT }
+    const status = yield* tryGit(['status', '--porcelain', '--untracked-files=all'], options)
+    const own = yield* tryGit(['rev-list', '--max-count=1', '--all', '--not', '--remotes', '--tags'], options)
+    if (status.code + own.code !== 0 || status.stdout + own.stdout !== '') count++
+    count += yield* Effect.orElseSucceed(countLinked(link), () => 0)
+  }
+  return count
 })
 
 /** How many commits up to `commit` no server has. Null when there is none to have them. */
@@ -316,7 +326,7 @@ export const inspect = Effect.fnUntraced(function* (
     branch !== null || empty
       ? 0
       : Number(yield* git(['rev-list', '--count', commit, '--not', '--branches', '--tags', '--remotes'], { cwd }))
-  const repositories = nested + (gone ? 0 : yield* countSubmodules(path))
+  const repositories = nested + (gone ? 0 : yield* countLinked(path))
   const loss = { files, commits, repositories }
   const none = { loss, ahead: null, behind: null, merged: false }
   if (empty) return { ...none, unpushed: 0, committedAt: null } satisfies WorktreeState
@@ -883,13 +893,14 @@ export const catchUp = Effect.fnUntraced(function* (
   if (why !== undefined) return yield* new Rejected({ message: why })
 }, withoutTheirHooks)
 
-/** What `inspect` found must be known to the user. With submodules git wants force, also when they are clean. */
+/** What `inspect` found must be known to the user. With repos inside git wants force, also when they are clean. */
 export const removeWorktree = Effect.fnUntraced(function* (cwd: string, path: string, force: boolean) {
   const found = (yield* readWorktrees(cwd)).find((other) => other.path === path)
   const claude = claudeIn(found?.lock ?? null)
   if (claude && isRunning(claude)) return yield* new Rejected({ message: 'Claude still runs there.' })
   if (claude || found?.isHalfMade) yield* git(['worktree', 'unlock', '--', path], { cwd })
-  yield* git(['worktree', 'remove', ...(force || hasSubmodules(path) ? ['--force'] : []), '--', path], {
+  const isForced = force || (existsSync(path) && (yield* listLinks(path)).length > 0)
+  yield* git(['worktree', 'remove', ...(isForced ? ['--force'] : []), '--', path], {
     cwd,
     timeout: FOLDER_TIMEOUT,
   })

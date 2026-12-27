@@ -865,6 +865,12 @@ describe('worktrees', () => {
         assert.isFalse(existsSync(left))
         assert.include((yield* Effect.flip(Repo.removeWorktree(shop, making, true))).message, 'initializing')
         assert.isTrue(existsSync(making))
+        // Nobody makes one whose folder is gone.
+        rmSync(making, { recursive: true })
+        const [, now] = yield* Repo.listWorktrees(shop, [])
+        assert.deepStrictEqual([now?.fixed, now?.gone], [null, true])
+        yield* Repo.removeWorktree(shop, making, false)
+        assert.strictEqual(yield* Repo.branchFrom(shop, 'making'), 'making')
       }).pipe(Effect.provide(tools))
     }),
   )
@@ -1058,6 +1064,11 @@ describe('worktrees', () => {
         git(path, 'init', '-q', 'my tool')
         commit(join(path, 'my tool'), { a: '' })
         assert.deepStrictEqual((yield* stateOf(path)).loss, { files: 0, commits: 0, repositories: 1 })
+        // As an agent does it, without making it a submodule.
+        git(path, 'add', '-A')
+        git(path, 'commit', '-qm', 'With the tool')
+        assert.deepStrictEqual((yield* stateOf(path)).loss, { files: 0, commits: 0, repositories: 1 })
+        yield* Repo.removeWorktree(shop, path, true)
 
         git(dir, 'config', '--global', 'protocol.file.allow', 'always')
         git(shop, 'submodule', 'add', '-q', join(dir, 'remote.git'), 'lib')
