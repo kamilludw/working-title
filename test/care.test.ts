@@ -1535,7 +1535,7 @@ describe('checks after a turn', () => {
 
   /** Another chat that works in the folder, in the middle of a file, and one whose check waits for it. */
   const beside = Effect.gen(function* () {
-    const { folder, git, launch } = yield* setup
+    const { choosing, folder, git, launch } = yield* setup
     const app = yield* launch
     const { care, idle, itemsOf, newThread, projectId, threads, until } = app
     const half = join(folder, 'half.txt')
@@ -1554,7 +1554,7 @@ describe('checks after a turn', () => {
       yield* isWaiting(id)
       return { id, other }
     })
-    return { ...app, begin, folder, git, idle, isWaiting, finish: Effect.sync(() => rmSync(half)) }
+    return { ...app, begin, choosing, folder, git, idle, isWaiting, finish: Effect.sync(() => rmSync(half)) }
   })
 
   it.live(
@@ -1621,7 +1621,8 @@ describe('checks after a turn', () => {
     'don’t run a stranger’s code that came during the wait',
     () =>
       Effect.gen(function* () {
-        const { begin, care, folder, git, lastly, projectId, quit, settled, story, threads, until } = yield* beside
+        const app = yield* beside
+        const { begin, care, choosing, folder, git, lastly, projectId, quit, settled, story, threads, until } = app
         const note = 'From a fork: the check doesn’t run by itself.'
         const ran = join(folder, '..', 'ran')
         const toFork = (name: string) => {
@@ -1661,6 +1662,8 @@ describe('checks after a turn', () => {
         yield* settled
         assert.deepStrictEqual(yield* story(last), ['user', 'check interrupted', note])
         assert.strictEqual(readFileSync(ran, 'utf8'), '\n\n')
+        // Nor may its files choose the environment.
+        assert.sameMembers(choosing, ['one', 'two'])
         yield* quit
       }),
     120_000,

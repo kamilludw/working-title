@@ -26,6 +26,7 @@ import * as Repo from './repo.ts'
 const SETUP_TIMEOUT = 900_000
 /** Of what a failed setup command said. */
 const MAX_OUTPUT = 2_000
+const THEIRS = 'A fork’s branch is checked out here now, so the setup command did not run.'
 
 const FROM_FORK =
   'Treated as from a fork: no ignored files were copied, and the setup command did not run. Language servers and the project’s own agent settings stay off here, and the app’s git buttons run no hooks.'
@@ -123,10 +124,13 @@ export const worktreeHandlers = Effect.gen(function* () {
     if (command === null) return null
     const env = yield* login
     const { run } = yield* Exec
+    // Somebody can switch there while files are copied, and while the shell starts.
+    const isTheirs = Effect.gen(function* () {
+      return (yield* Repo.readCodeOf(cwd)) !== own && (yield* Repo.seemsStrange(cwd))
+    })
+    if (yield* isTheirs) return THEIRS
     const chosen = yield* folderEnv(cwd)
-    // Last, as copying takes a while, and somebody can switch there meanwhile.
-    if ((yield* Repo.readCodeOf(cwd)) !== own && (yield* Repo.seemsStrange(cwd)))
-      return 'A fork’s branch is checked out here now, so the setup command did not run.'
+    if (yield* isTheirs) return THEIRS
     // The user's own command line, so it needs their shell.
     const { code, stderr, stdout } = yield* run(env.SHELL ?? '/bin/zsh', ['-c', command], {
       cwd,

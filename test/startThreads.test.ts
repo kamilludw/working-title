@@ -48,12 +48,21 @@ const setup = Effect.gen(function* () {
     writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$@" >> ${dir}/asked\ncat <<'END'\n${answer}\nEND\n`)
     chmodSync(join(bin, 'gh'), 0o755)
   }
+  /** The folders whose environment was asked for. */
+  const choosing: Array<string> = []
   const context = yield* Layer.build(
     Threads.layer.pipe(
       Layer.provideMerge(pretending(dir)),
       Layer.provideMerge(Exec.layer),
       Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(env))),
-      Layer.provideMerge(Layer.succeed(FolderEnv, (cwd) => Effect.succeed({ NODE_FOR: cwd }))),
+      Layer.provideMerge(
+        Layer.succeed(FolderEnv, (cwd) =>
+          Effect.sync(() => {
+            choosing.push(cwd)
+            return { NODE_FOR: cwd }
+          }),
+        ),
+      ),
       Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
       Layer.fresh,
     ),
@@ -99,7 +108,7 @@ const setup = Effect.gen(function* () {
       )
     const pairs = Effect.map(Stream.runHead(start.WatchPairs()), Option.getOrThrow)
     return {
-      ...{ dir, shop, plain, git, fakeGh, images: yield* Images, threads, worktrees, start },
+      ...{ choosing, dir, shop, plain, git, fakeGh, images: yield* Images, threads, worktrees, start },
       ...{ all, until, answered, said, notices, pairs, quit: Scope.close(scope, Exit.void) },
     }
   }).pipe(Effect.provideContext(context))
@@ -743,7 +752,7 @@ describe('asking both', () => {
   )
   it.live('does not set up a stranger’s branch that came while the worktree was made', () =>
     Effect.gen(function* () {
-      const { dir, notices, shop, start, threads, until, worktrees } = yield* setup
+      const { choosing, dir, notices, shop, start, threads, until, worktrees } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       const hook = join(shop, '.git/hooks/post-checkout')
       writeFileSync(hook, '#!/bin/sh\ngit config branch.x.merge refs/pull/7/head\n')
@@ -754,6 +763,7 @@ describe('asking both', () => {
       })
       yield* until(id, ({ worktree }) => worktree !== null)
       assert.isFalse(existsSync(join(dir, 'ran')))
+      assert.deepStrictEqual(choosing, [])
       assert.deepStrictEqual(yield* notices(id), [
         'A fork’s branch is checked out here now, so the setup command did not run.',
       ])

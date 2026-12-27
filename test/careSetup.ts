@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -33,6 +33,8 @@ export const setup = Effect.gen(function* () {
   git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
   git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
   const gitHub = new FakeGh(join(dir, 'bin'))
+  /** The branch in the folder each time its environment was asked for. */
+  const choosing: Array<string> = []
 
   const launch = Effect.gen(function* () {
     const scope = yield* Scope.make()
@@ -55,7 +57,14 @@ export const setup = Effect.gen(function* () {
               Effect.succeed({ ...process.env, PATH: gitHub.path, SHELL: '/bin/sh' } as unknown as Env),
             ),
           ),
-          Layer.provideMerge(Layer.succeed(FolderEnv, (cwd) => Effect.succeed({ PORT: '1', NODE_FOR: cwd }))),
+          Layer.provideMerge(
+            Layer.succeed(FolderEnv, (cwd) =>
+              Effect.sync(() => {
+                choosing.push(spawnSync('git', ['branch', '--show-current'], { cwd, encoding: 'utf8' }).stdout.trim())
+                return { PORT: '1', NODE_FOR: cwd }
+              }),
+            ),
+          ),
           Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
         ),
       ),
@@ -103,7 +112,7 @@ export const setup = Effect.gen(function* () {
       quit: Scope.close(scope, Exit.void),
     }
   })
-  return { folder, git, gitHub, launch }
+  return { choosing, folder, git, gitHub, launch }
 })
 
 /** A check that takes as long as the test needs, however busy the Mac is. Not for ever, when the tests were stopped. */

@@ -161,9 +161,11 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       )
       // The user's own command line, so it needs their shell.
       const env = yield* login
+      // The branch can have changed during any wait before this, also while the shell starts.
+      const isTheirs = seemsStrange(cwd).pipe(Effect.provideService(Exec, exec))
+      if (yield* isTheirs) return 'strange' as const
       const chosen = yield* folderEnv(cwd)
-      // Last, as the branch can have changed during any wait before this.
-      if (yield* seemsStrange(cwd).pipe(Effect.provideService(Exec, exec))) return 'strange' as const
+      if (yield* isTheirs) return 'strange' as const
       const { code } = yield* exec.run(env.SHELL ?? '/bin/zsh', ['-c', command], {
         cwd,
         env: { ...chosen, ...extra },
