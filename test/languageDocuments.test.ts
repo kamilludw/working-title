@@ -227,6 +227,31 @@ it('leaves the cursor where it is when a formatter changes a long file in a few 
   expect(state.doc.lineAt(state.selection.main.head).number).toBe(300)
 })
 
+it('leaves the cursor at its text when a formatter changes the indent', () => {
+  const text = Array.from({ length: 20 }, (_, at) => [
+    `const find${at} = (all) => {`,
+    `    for (const one of all) {`,
+    `        if (one.is${at}) {`,
+    `            return null`,
+    `        }`,
+    `        if (at % 2 === 0) {`,
+    `            keep${at}(one)`,
+    `        }`,
+    `    }`,
+    `    return null`,
+    `}`,
+  ])
+    .flat()
+    .join('\n')
+  const formatted = text.replace(/^ +/gm, (indent) => ' '.repeat(indent.length / 2))
+  const state = EditorState.create({ doc: text })
+  const changes = state.changes(finer(text, { from: 0, to: text.length, insert: formatted }))
+  const after = changes.apply(state.doc)
+  expect(after.toString()).toBe(formatted)
+  const lines = Array.from({ length: state.doc.lines }, (_, at) => at + 1)
+  expect(lines.filter((line) => after.lineAt(changes.mapPos(state.doc.line(line).to - 1)).number !== line)).toEqual([])
+})
+
 it('writes the problems of a file for an agent, without the hints', () => {
   const state = EditorState.create({ doc })
   const found = [

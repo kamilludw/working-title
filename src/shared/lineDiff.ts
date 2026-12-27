@@ -6,12 +6,18 @@ const MOST = 0xd800
 const SCAN_LINES = 2_000
 /**
  * What is different by whole lines, as numbers of lines from 0. Null when there are too many to compare. After
- * `timeout`, in milliseconds, what is found is coarser, not wrong.
+ * `timeout`, in milliseconds, what is found is coarser, not wrong. Lines with the same `keyOf` belong together, and are
+ * a change of their own when they differ.
  */
-export const diffLines = (before: ReadonlyArray<string>, after: ReadonlyArray<string>, timeout: number) => {
-  const known = new Set(before)
+export const diffLines = (
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+  timeout: number,
+  keyOf = (line: string) => line,
+) => {
+  const known = new Set(before.map(keyOf))
   const characters = new Map<string, string>()
-  for (const line of after)
+  for (const line of after.map(keyOf))
     if (known.has(line) && !characters.has(line)) characters.set(line, String.fromCharCode(characters.size))
   if (characters.size > MOST) return null
   /** The lines that both have. The others can't be the same as any, and many of them would take long to compare. */
@@ -19,7 +25,7 @@ export const diffLines = (before: ReadonlyArray<string>, after: ReadonlyArray<st
     const at: Array<number> = []
     let written = ''
     lines.forEach((line, number) => {
-      const character = characters.get(line)
+      const character = characters.get(keyOf(line))
       if (character === undefined) return
       at.push(number)
       written += character
@@ -31,6 +37,7 @@ export const diffLines = (before: ReadonlyArray<string>, after: ReadonlyArray<st
   let [doneA, doneB] = [0, 0]
   const sameFrom = (lineA: number, lineB: number) => {
     if (lineA > doneA || lineB > doneB) changes.push(new Change(doneA, lineA, doneB, lineB))
+    if (before[lineA] !== after[lineB]) changes.push(new Change(lineA, lineA + 1, lineB, lineB + 1))
     doneA = lineA + 1
     doneB = lineB + 1
   }
@@ -62,11 +69,14 @@ const startsOf = (lines: ReadonlyArray<string>) => {
  * For the views of a diff. By itself the library compares letter by letter, and gives up on a long text with a few
  * changes far from each other: then all of it counts as one. So lines first, and letters only where those differ.
  */
-export const byLine = (effort: { readonly scanLimit: number; readonly timeout: number }): DiffConfig => ({
+export const byLine = (
+  effort: { readonly scanLimit: number; readonly timeout: number },
+  keyOf?: (line: string) => string,
+): DiffConfig => ({
   override: (a, b) => {
     const end = performance.now() + effort.timeout
     const [before, after] = [linesOf(a), linesOf(b)]
-    const hunks = diffLines(before, after, effort.timeout)
+    const hunks = diffLines(before, after, effort.timeout, keyOf)
     if (hunks === null) return diff(a, b, effort)
     const [startsA, startsB] = [startsOf(before), startsOf(after)]
     return hunks.flatMap((hunk) => {

@@ -38,9 +38,12 @@ export const selectionAsText = (path: string, { doc, selection }: EditorState, i
   return `${at}\n${inCodeBlock(doc.sliceString(first.from, last.to))}`
 }
 
+/** A formatter can change every indent, and `}` is then like that of another depth. */
+const withoutIndent = (line: string) => line.replace(/^[ \t]+/, '')
+const EFFORT = byLine({ scanLimit: 500, timeout: 100 }, withoutIndent)
 /** Only what is different in a change, so that the cursor stays where it is when all of the text comes anew. */
 export const finer = (text: string, { from, insert, to }: Change): ReadonlyArray<Change> =>
-  diff(text.slice(from, to), insert, byLine({ scanLimit: 500, timeout: 100 })).map(({ fromA, fromB, toA, toB }) => ({
+  diff(text.slice(from, to), insert, EFFORT).map(({ fromA, fromB, toA, toB }) => ({
     from: from + fromA,
     to: from + toA,
     insert: insert.slice(fromB, toB),

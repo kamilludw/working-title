@@ -44,10 +44,12 @@ describe('a diff by lines', () => {
       seed = (seed * 48_271) % 2_147_483_647
       return seed % below
     }
-    const some = () => Array.from({ length: random(9) }, () => ['a', 'b', '', 'c c', '}', 'é😀'][random(6)]).join('\n')
+    const some = () =>
+      Array.from({ length: random(9) }, () => ['a', 'b', '', 'c c', '}', 'é😀', '  }', '  '][random(8)]).join('\n')
     for (let round = 0; round < 5_000; round++) {
       const [before, after] = [some(), some()]
-      const changes = diff(before, after, HOW).map(({ fromA, fromB, toA, toB }) => ({
+      const how = round % 2 === 0 ? HOW : byLine({ scanLimit: 1_000, timeout: 60_000 }, (line) => line.trimStart())
+      const changes = diff(before, after, how).map(({ fromA, fromB, toA, toB }) => ({
         from: fromA,
         to: toA,
         insert: after.slice(fromB, toB),
