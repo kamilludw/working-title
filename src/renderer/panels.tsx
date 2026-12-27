@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import type { FunctionComponent } from 'react'
 import type { Place } from '../shared/domain.ts'
 import { walkRows } from './arrows.ts'
@@ -9,7 +9,7 @@ import { FilesPanel } from './FilesPanel.tsx'
 import { IconButton, type IconName } from './Icon.tsx'
 import { PullRequestPanel } from './PullRequestPanel.tsx'
 import { useToggleTerminal } from './terminal/state.ts'
-import { type PanelId, panelAtom, terminalAtom, wideAtom } from './ui.ts'
+import { type PanelId, panelAtom, showPanelAtom, terminalAtom, terminalTallAtom, wideAtom } from './ui.ts'
 
 interface Panel {
   readonly name: string
@@ -25,11 +25,14 @@ const ALL = Object.entries(PANELS) as ReadonlyArray<[PanelId, Panel]>
 
 const usePanels = () => {
   const [panel, setPanel] = useAtom(panelAtom)
+  const showPanel = useAtomSet(showPanelAtom)
   const terminal = useAtomValue(terminalAtom)
+  const tall = useAtomValue(terminalTallAtom)
   const toggleTerminal = useToggleTerminal()
   return {
     panel,
-    toggle: (id: PanelId) => setPanel(panel === id ? null : id),
+    // Behind a terminal that fills the window nobody sees that it is open.
+    toggle: (id: PanelId) => (panel === id && !(terminal && tall) ? setPanel(null) : showPanel(id)),
     terminal,
     toggleTerminal: () => toggleTerminal(!terminal),
   }

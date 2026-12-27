@@ -6,7 +6,7 @@ import type { Written } from '../../shared/rpc/files.ts'
 import { askForFocus } from '../areas.ts'
 import { useCall } from '../call.ts'
 import { openFile } from '../openFile.ts'
-import { panelAtom, placeAtom, terminalTallAtom } from '../ui.ts'
+import { placeAtom, showPanelAtom } from '../ui.ts'
 import { candidates, fileIn, type Location, relativeTo, shorten } from './links.ts'
 import { browsingAtom, folderAtom, quickOpenAtom, writtenAtom } from './state.ts'
 
@@ -108,9 +108,7 @@ export const WrittenLink = (props: {
           Effect.sync(() => {
             registry.set(writtenAtom, { ...file, folder, of, mayFocus })
             registry.set(browsingAtom, false)
-            registry.set(panelAtom, 'files')
-            // It would hide the file.
-            registry.set(terminalTallAtom, false)
+            registry.set(showPanelAtom, 'files')
           }),
         ),
       ),

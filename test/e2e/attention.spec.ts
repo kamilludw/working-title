@@ -644,6 +644,26 @@ test('the shortcut for the next chat that waits lands on what it asks', async ({
   await expect(questions).toBeHidden()
   await page.keyboard.press('Meta+Shift+a')
   await expect(questions).toBeFocused()
+  const ways = [
+    () => trayMenu(hearthside, 'shop · ask that'),
+    async () => {
+      await page.keyboard.press('Meta+Shift+k')
+      await page.keyboard.type('ask that')
+      await expect(page.getByRole('dialog', { name: 'Search all chats' }).getByRole('option').first()).toBeVisible()
+      await page.keyboard.press('Enter')
+    },
+  ]
+  for (const way of ways) {
+    // Also when it is not the open chat.
+    for (const from of ['ask that', 'approve this']) {
+      await page.getByRole('button', { name: 'Fill the window' }).click()
+      await expect(questions).toBeHidden()
+      await row(hearthside, from).click()
+      if (from === 'ask that') await page.getByRole('button', { name: 'Fill the window' }).click()
+      await way()
+      await expect(questions).toBeVisible()
+    }
+  }
 })
 
 test('the menu bar says how many more chats there are, and leads to them', async ({ hearthside }) => {

@@ -1,4 +1,4 @@
-import { RegistryContext, useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Cause } from 'effect'
 import { AsyncResult, type Atom } from 'effect/reactivity'
 import { useContext, useEffect, useMemo, useState } from 'react'
@@ -12,7 +12,7 @@ import { useSymbols } from '../language/useSymbols.tsx'
 import { openFile, type Shown, setOpener } from '../openFile.ts'
 import { Palette } from '../Palette.tsx'
 import { goAlong, visit } from '../trail.ts'
-import { openedAtom, panelAtom, terminalTallAtom } from '../ui.ts'
+import { openedAtom, showPanelAtom } from '../ui.ts'
 import { makeFinder, parseLocation } from './find.ts'
 import { relativeTo } from './links.ts'
 import { replacingAtom } from './replacing.ts'
@@ -98,7 +98,6 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
   const registry = useContext(RegistryContext)
   const [quick, setQuick] = useAtom(quickOpenAtom)
   const [choosing, setChoosing] = useAtom(choosingAtom)
-  const setPanel = useAtomSet(panelAtom)
   const [{ go, jump }] = useState(() => {
     const showAt = (place: Place, path: string, line?: number, at?: number | Shown) => {
       const folder = registry.get(folderAtom(place))
@@ -115,9 +114,7 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
       }
       const isColumn = typeof at === 'number'
       registry.set(goToAtom, { file, line, column: isColumn ? at : undefined, shown: isColumn ? undefined : at })
-      registry.set(panelAtom, 'files')
-      // It would hide the file.
-      registry.set(terminalTallAtom, false)
+      registry.set(showPanelAtom, 'files')
     }
     /** Where the user is in the files of a folder. Null without an open one. */
     const spotIn = (folder: string) => {
@@ -164,7 +161,7 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
     if (replacing) registry.update(searchFolderAtom(folder), (searched) => (searched.ignored ? WHOLE : searched))
     registry.set(browsingAtom, true)
     registry.set(searchWantedAtom, true)
-    setPanel('files')
+    registry.set(showPanelAtom, 'files')
   }
   useAppCommands([
     { id: 'open-file', run: () => setQuick('') },

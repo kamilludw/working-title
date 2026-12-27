@@ -122,10 +122,17 @@ export const App = () => {
     setSettings(null)
     reveal(undefined)
     setAnswering(null)
+    // Asked for again, so its terminal hides it.
+    if (registry.get(openedAtom) === stop) registry.set(terminalTallAtom, false)
     setOpened(stop)
   }
+  /** For who comes for what is in the chat, which its terminal may hide. */
+  const showChat = (id: ThreadId) => {
+    show(id)
+    registry.set(terminalTallAtom, false)
+  }
   const openThread = (id: ThreadId | undefined) => id !== undefined && show(id)
-  useEffect(() => window.bridge.onOpenThread(openThread), [])
+  useEffect(() => window.bridge.onOpenThread(showChat), [])
   /** The one beside the opened thread, when they are compared. */
   const rival = openedThread && compared === openedThread.id ? twin : null
   useLooking(
@@ -192,7 +199,7 @@ export const App = () => {
   const createThread = async (projectId: ProjectId | null) => {
     const empty = emptyChatIn(projectId ?? SCRATCH)
     if (empty) {
-      show(empty.id)
+      showChat(empty.id)
       // It may be open already.
       setTimeout(focusMessage)
       return
@@ -284,10 +291,9 @@ export const App = () => {
       run: () => {
         const isWaiting = (id: ThreadId) => chats.some((chat) => chat.id === id && askedAt(chat.state) !== null)
         const next = nextNeeding(chats, opened) ?? [openedThread?.id].find((id) => id && isWaiting(id))
-        openThread(next)
-        if (!next || !isWaiting(next)) return
-        registry.set(terminalTallAtom, false)
-        setAnswering(next)
+        if (!next) return
+        showChat(next)
+        if (isWaiting(next)) setAnswering(next)
       },
     },
     {
@@ -491,7 +497,7 @@ export const App = () => {
           onOpen={(threadId, itemId, query) => {
             setTarget(itemId && { threadId, itemId, query })
             setCompared(null)
-            openThread(threadId)
+            showChat(threadId)
           }}
           onClose={() => setSearching(false)}
         />

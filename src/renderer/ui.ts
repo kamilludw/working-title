@@ -23,7 +23,19 @@ const tallForAtom = saved<ThreadId | ProjectId | null>('terminal-tall', null)
 /** Whether the terminal hides everything above it. Only in what was open then: who picks another chat wants to see it. */
 export const terminalTallAtom = Atom.writable(
   (get) => get(tallForAtom) !== null && get(tallForAtom) === get(openedAtom),
-  (context, tall: boolean) => context.set(tallForAtom, tall ? context.get(openedAtom) : null),
+  (context, tall: boolean) => {
+    const opened = context.get(openedAtom)
+    // Another chat keeps its own.
+    if (tall || context.get(tallForAtom) === opened) context.set(tallForAtom, tall ? opened : null)
+  },
+)
+/** Opens a panel where the user sees it. */
+export const showPanelAtom = Atom.writable(
+  () => null,
+  (context, panel: PanelId) => {
+    context.set(panelAtom, panel)
+    context.set(terminalTallAtom, false)
+  },
 )
 /** Shows the thread where a panel hides it: one that fills the window or, on a narrow one, any. */
 export const revealAtom = Atom.writable(

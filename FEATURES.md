@@ -235,7 +235,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 
 | Feature | What it is | Purpose | Rationale |
 |---|---|---|---|
-| Terminals per chat | Your login shell in the chat's folder, in tabs named after what runs in them. ⌘J shows and hides them, ⌘⇧J opens another | Run things next to the agent | Same environment as your own terminal |
+| Terminals per chat | Your login shell in the chat's folder, in tabs named after what runs in them. ⌘J shows and hides them, ⌘⇧J opens another. They can fill the window, until you ask for something that they hide | Run things next to the agent | Same environment as your own terminal. A chat you only come back to still has them that big |
 | Mac keys in the shell | ⌘← and ⌘→ go to the ends of the line, ⌥← and ⌥→ by words, ⌘⌫ deletes back to the start | Edit a command as you do any text | Full-screen programs such as vim get the plain keys |
 | They keep going | Programs and their output stay while hidden, in other chats, with the window closed and after a reload | Start a server and forget it | Quitting the app, or deleting the chat, stops them all. The last 2 MB of output are kept |
 | Floods don't matter | A program that prints faster than the window can show has to wait a little | `yes` or a huge log can't freeze the app | A hidden window never holds a build up |

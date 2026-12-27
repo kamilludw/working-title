@@ -11,7 +11,7 @@ import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
 import { chosenPullRequestAtom, pullRequestInboxAtom } from './pullRequestAtoms.ts'
 import { type Outcome, useReviewInNewChat } from './reviewInNewChat.ts'
-import { openedAtom, panelAtom } from './ui.ts'
+import { openedAtom, showPanelAtom } from './ui.ts'
 
 const GROUPS: ReadonlyArray<readonly [Exclude<keyof Inbox, 'isCut'>, string]> = [
   ['toReview', 'Waiting for your review'],
@@ -111,7 +111,7 @@ export const PullRequestInbox = (props: {
 }) => {
   const [open, setOpen] = useState(false)
   const setChosen = useAtomSet(chosenPullRequestAtom(props.place))
-  const setPanel = useAtomSet(panelAtom)
+  const showPanel = useAtomSet(showPanelAtom)
   const setOpened = useAtomSet(openedAtom)
   const review = useReviewInNewChat(props.place.projectId)
   useAppCommands([{ id: 'pull-requests', run: () => setOpen(true) }])
@@ -123,7 +123,7 @@ export const PullRequestInbox = (props: {
       onChoose={(number) => {
         if (props.elsewhere !== null) setOpened(props.place.projectId)
         setChosen(number)
-        setPanel('pullRequest')
+        showPanel('pullRequest')
         props.onChoose()
       }}
       onReview={async (number) => {

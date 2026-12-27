@@ -467,6 +467,46 @@ test('closing a tab shows the next one, and problems show when the terminal fill
   await expect(page.getByRole('alert')).toContainText('folder is gone')
 })
 
+test('what you ask for comes out from behind a terminal that fills the window', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  const changes = page.getByRole('complementary', { name: 'Changes' })
+  const fill = async () => {
+    await page.getByRole('region', { name: 'Terminal' }).getByRole('button', { name: 'Fill the window' }).click()
+    await expect(message).toBeHidden()
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+  }
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await fill()
+  // This chat is still empty, so it is the new one.
+  await page.keyboard.press('Meta+n')
+  await expect(message).toBeFocused()
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+
+  await fill()
+  await hearthside.sidebar().getByRole('button', { name: /hello/ }).first().click()
+  await expect(message).toBeVisible()
+  await fill()
+  await page.keyboard.press('Meta+Shift+g')
+  await expect(changes).toBeVisible()
+  // It is open, but nobody sees it.
+  await fill()
+  await expect(changes).toBeHidden()
+  await page.keyboard.press('Meta+Shift+g')
+  await expect(changes).toBeVisible()
+  await page.keyboard.press('Meta+Shift+g')
+  await expect(changes).toBeHidden()
+  await fill()
+  await page.keyboard.press('Meta+Shift+f')
+  const search = page.getByRole('textbox', { name: 'Search in files' })
+  await expect(search).toBeFocused()
+  await page.keyboard.type('needle')
+  await expect(search).toHaveValue('needle')
+  await expect(screen(hearthside)).not.toContainText('needle')
+})
+
 test('hiding the terminal leaves the focus in the code', async ({ hearthside }) => {
   const { app, page } = hearthside
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1700, 900))
