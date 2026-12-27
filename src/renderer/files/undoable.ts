@@ -43,11 +43,12 @@ export const besideUndoable = (state: EditorState, changes: ReadonlyArray<Change
   /**
    * Whether what was typed up to `at` or beyond begins with a line break. From within or the end of a line, it always
    * does. From the start of one, only if it also stops at the end of one: else it is whole lines, or stands before what
-   * was there. For lines that go it has to go on beyond `at`: what stops there is the line break after them.
+   * was there. If it stops at `at`, it is whole lines too, and for lines that go it is the line break after them.
    */
   const isAfterBreak = (at: number, isRemoval: boolean) => {
-    const part = parts.find(({ from, to }) => from < at && (isRemoval ? at < to : at <= to))
+    const part = parts.find(({ from, to }) => from < at && at <= to)
     if (part === undefined) return false
+    if (at === part.to) return !isRemoval && !isStart(part.from)
     return !isStart(part.from) || (isEnd(part.to) && doc.sliceString(part.from, part.from + 1) === '\n')
   }
   return changes.map((change) => {

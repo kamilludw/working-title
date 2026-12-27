@@ -377,6 +377,18 @@ describe('saved text and changes on disk in several places', () => {
     }
   })
 
+  it('leave no blank line when ⌘Z takes out what was typed at the end of the file, and lines came after it', () => {
+    for (const insert of ['\n', '\nmine\n']) {
+      const start = bufferOf('a.txt', disk('a\nb\n', '1'))
+      const typed = start.update({ changes: { from: 4, insert }, userEvent: 'input.type' }).state
+      const mine = apply(typed, saved(typed, typed, v('2')))
+      const theirs = `a\nb\n${insert}new\n`
+      const now = apply(mine, meet(mine, disk(theirs, '3')))
+      assert.strictEqual(now.doc.toString(), theirs)
+      assert.strictEqual(run(undo, now).doc.toString(), 'a\nb\nnew\n', JSON.stringify(insert))
+    }
+  })
+
   it('join no lines, wherever at the end of a line something was typed and a new line came', () => {
     let seed = 5
     const below = (count: number) => {
