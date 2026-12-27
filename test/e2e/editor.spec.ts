@@ -179,11 +179,29 @@ test('replace in files, on disk and in unsaved text, with one undo', async ({ he
   expect(read('note.ts')).toBe('price(g, h)\n')
   // What wasn't saved still isn't.
   expect(read('list.ts')).toBe('price(e, f)\n')
+  // Nor does the next one take what was left out of this one.
+  await expect(panel.getByRole('status').last()).toHaveText('2 in 2 files')
+  await expect(cart.getByRole('checkbox', { checked: true })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Replace', exact: true }).last()).toBeDisabled()
+  await panel.getByLabel('Replace with').press('Meta+Enter')
 
   await outcome.getByRole('button', { name: 'Undo' }).click()
   await expect(outcome).toContainText('Put back 3 in 2 files')
   expect(read('cart.ts')).toBe('price(a, b)\nprice(c, d)\n')
   await expect(panel.getByRole('status').last()).toHaveText('5 in 3 files')
+
+  // Also after a look elsewhere, or for something else.
+  await expect(panel.getByRole('button', { name: 'Replace 3' })).toBeEnabled()
+  await hearthside.panel('Changes')
+  await hearthside.panel('Files')
+  await expect(panel.getByRole('button', { name: 'Replace 3' })).toBeEnabled()
+  const query = panel.getByRole('textbox', { name: 'Search in files' })
+  await query.fill('price')
+  await expect(panel.getByRole('button', { name: 'Replace 5' })).toBeEnabled()
+  await query.fill('price\\((\\w), (\\w)\\)')
+  await expect(panel.getByRole('button', { name: 'Replace 3' })).toBeEnabled()
+  await cart.getByLabel('Replace in line 2').check()
+  await panel.getByLabel('Replace in note.ts').check()
 
   // Somebody else is faster than the button.
   await panel.getByRole('button', { name: 'Replace 5' }).click()
@@ -199,6 +217,33 @@ test('replace in files, on disk and in unsaved text, with one undo', async ({ he
   await panel.getByRole('textbox', { name: 'Search in files' }).fill('')
   await open('list.ts')
   await expect(editor).toHaveText('// price(x, y)price(e, f)')
+})
+
+test('replace in files leaves out what was left out when the text around it changes', async ({ hearthside }) => {
+  hearthside.write('a.ts', 'cat(cat)\ncat\ncat\n')
+  const { page, panel, read } = await setUp(hearthside)
+  await page.keyboard.press('Meta+Shift+h')
+  await page.keyboard.type('cat')
+  await panel.getByLabel('Replace with').fill('horse')
+  const boxes = panel.getByRole('region', { name: 'a.ts' }).getByLabel(/^Replace in line/)
+  await expect(boxes).toHaveCount(4)
+  await boxes.nth(1).uncheck()
+  await boxes.nth(3).uncheck()
+  await panel.getByRole('button', { name: 'Replace 2' }).click()
+  const outcome = panel.getByRole('region', { name: 'Replaced' })
+  await expect(outcome).toContainText('Replaced 2 in 1 file')
+  expect(read('a.ts')).toBe('horse(cat)\nhorse\ncat\n')
+  await expect(boxes).toHaveCount(2)
+  await expect(boxes.nth(0)).not.toBeChecked()
+  await expect(boxes.nth(1)).not.toBeChecked()
+
+  await outcome.getByRole('button', { name: 'Undo' }).click()
+  await expect(boxes).toHaveCount(4)
+  await expect(panel.getByRole('button', { name: 'Replace 2' })).toBeEnabled()
+  await expect(boxes.nth(0)).toBeChecked()
+  await expect(boxes.nth(1)).not.toBeChecked()
+  await expect(boxes.nth(2)).toBeChecked()
+  await expect(boxes.nth(3)).not.toBeChecked()
 })
 
 test('run tests from the editor, and send a failure to the chat', async ({ hearthside }) => {

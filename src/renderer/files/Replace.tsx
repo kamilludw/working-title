@@ -8,7 +8,7 @@ import { messageOf } from '../call.ts'
 import { isFinishKey } from '../finishKey.ts'
 import { Icon, IconButton } from '../Icon.tsx'
 import { openFile, type Shown } from '../openFile.ts'
-import { outcomeAtom, type PlannedFile, planAtom, replacementAtom, stepFor, useReplace } from './replacing.ts'
+import { keysOf, leftOutAtom, outcomeAtom, planAtom, replacementAtom, stepFor, useReplace } from './replacing.ts'
 import { folderAtom, optionsAtom } from './state.ts'
 import { nameOf, parentOf } from './tabs.ts'
 import type { Buffers } from './useBuffers.ts'
@@ -23,17 +23,6 @@ const shownIn = ({ after, before, old }: Replaceable): Shown => ({
   text: before + old + after,
   ranges: [[before.length, before.length + old.length]],
 })
-
-/** By what is around each match, so that it stays the same when an unsaved text changes elsewhere. */
-const keysOf = ({ matches, path }: PlannedFile) => {
-  const seen = new Map<string, number>()
-  return matches.map(({ after, before, old }) => {
-    const key = [path, before, old, after].join('\0')
-    const nth = seen.get(key) ?? 0
-    seen.set(key, nth + 1)
-    return `${key}\0${nth}`
-  })
-}
 
 const MatchRow = (props: {
   readonly match: Replaceable
@@ -90,18 +79,13 @@ export const Replace = ({ buffers, place }: { readonly place: Place; readonly bu
   const replace = useReplace(place, buffers)
   const [busy, setBusy] = useState(false)
   const plan = AsyncResult.isSuccess(result) ? result.value : null
-  /** Of one search only: the next one may find others. */
-  const [choice, setChoice] = useState<{ readonly of: unknown; readonly out: ReadonlySet<string> }>({
-    of: null,
-    out: new Set(),
-  })
-  const leftOut = choice.of === plan?.found ? choice.out : new Set<string>()
+  const [leftOut, setLeftOut] = useAtom(leftOutAtom(useAtomValue(folderAtom(place))))
   const include = (keys: ReadonlyArray<string>, included: boolean) => {
     const out = new Set(leftOut)
     for (const key of keys)
       if (included) out.delete(key)
       else out.add(key)
-    setChoice({ of: plan?.found, out })
+    setLeftOut(out)
   }
 
   const skipped = plan?.skipped ?? []

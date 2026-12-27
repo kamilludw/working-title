@@ -1,7 +1,7 @@
 import type { Text } from '@codemirror/state'
 import { RegistryContext } from '@effect/atom-react'
 import { Effect } from 'effect'
-import { AsyncResult, Atom } from 'effect/reactivity'
+import { AsyncResult, Atom, AtomRegistry } from 'effect/reactivity'
 import { useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { applyChanges, type Change } from '../../shared/edits.ts'
@@ -52,7 +52,7 @@ const inEditorAtom = Atom.family((file: string) =>
   }),
 )
 const NOT_YET = AsyncResult.success({ doc: null, matches: [] }, { waiting: true })
-/** Everything that can be replaced. `found` is another object after each search, also when nothing is different. */
+/** Everything that can be replaced. */
 export const planAtom = Atom.family((place: Place) =>
   Atom.make((get) => {
     const folder = get(folderAtom(place))
@@ -78,9 +78,34 @@ export const planAtom = Atom.family((place: Place) =>
         .map(({ matches, path, version }): PlannedFile => ({ path, source: { _tag: 'Disk', version }, matches }))
       const capped = found.capped || inEditors.some(({ matches }) => matches.length === MAX_MATCHES)
       const skipped = found.skipped.filter(({ path }) => !unsaved.includes(path))
-      return { found, capped, skipped, files: [...inEditors, ...onDisk] }
+      return { capped, skipped, files: [...inEditors, ...onDisk] }
     })
   }),
+)
+
+/** What is looked for, and where. */
+const askedAtom = Atom.family((folder: string) =>
+  Atom.make((get) => JSON.stringify([get(queryAtom), get(optionsAtom), get(searchFolderAtom(folder)).path])),
+)
+/** By what is around each match, so that it stays the same when an unsaved text changes elsewhere. */
+export const keysOf = ({ matches, path }: Pick<PlannedFile, 'matches' | 'path'>) => {
+  const seen = new Map<string, number>()
+  return matches.map(({ after, before, old }) => {
+    const key = [path, before, old, after].join('\0')
+    const nth = seen.get(key) ?? 0
+    seen.set(key, nth + 1)
+    return `${key}\0${nth}`
+  })
+}
+const NONE: ReadonlySet<string> = new Set()
+const unticked = Atom.family((_folder: string) => Atom.make({ asked: '', keys: NONE }).pipe(Atom.keepAlive))
+/** The matches that the user leaves out, by their keys. For something else that is looked for, none are. */
+export const leftOutAtom = Atom.family((folder: string) =>
+  Atom.writable(
+    (get) => (get(unticked(folder)).asked === get(askedAtom(folder)) ? get(unticked(folder)).keys : NONE),
+    (context, keys: ReadonlySet<string>) =>
+      context.set(unticked(folder), { asked: context.get(askedAtom(folder)), keys }),
+  ),
 )
 
 /** A file to change, first to last, and how it was before that. */
@@ -89,6 +114,8 @@ export interface Step {
   readonly source: Source
   readonly changes: ReadonlyArray<Change>
   readonly olds: ReadonlyArray<string>
+  /** Where the matches begin that were left out. */
+  readonly leftOut?: ReadonlyArray<number>
 }
 export interface Outcome {
   readonly did: 'replaced' | 'undid'
@@ -97,6 +124,8 @@ export interface Outcome {
   readonly refused: ReplaceResult['refused']
   /** What takes it back. */
   readonly undo: ReadonlyArray<Step>
+  /** What was looked for. The places in `undo` say nothing about another search. */
+  readonly asked: string
 }
 /** What the last replacement in a folder did, until the user has seen enough of it. */
 export const outcomeAtom = Atom.family((_folder: string) => Atom.make<Outcome | null>(null).pipe(Atom.keepAlive))
@@ -112,6 +141,7 @@ export const stepFor = (
     path,
     source,
     olds: chosen.map(({ old }) => old),
+    leftOut: matches.flatMap(({ from }, index) => (isLeftOut(index) ? [from] : [])),
     changes: chosen.map((match) => ({
       from: match.from,
       to: match.from + match.old.length,
@@ -121,12 +151,34 @@ export const stepFor = (
 }
 
 /** What takes back a step that was taken. `source` is what the file is now. */
-export const backFrom = ({ changes, olds, path }: Omit<Step, 'source'>, source: Source): Step => ({
+export const backFrom = ({ changes, leftOut = [], olds, path }: Omit<Step, 'source'>, source: Source): Step => ({
   path,
   source,
   changes: inverseOf(changes, olds),
   olds: changes.map(({ insert }) => insert),
+  leftOut: leftOut.map((at) =>
+    changes.reduce((moved, { from, insert, to }) => (from < at ? moved + insert.length - (to - from) : moved), at),
+  ),
 })
+
+const isSame = (a: Source, b: Source) =>
+  a._tag === 'Disk' ? b._tag === 'Disk' && a.version === b.version : b._tag === 'Editor' && a.doc === b.doc
+/** The keys of what is left out after `steps` were taken, by place: a replacement may be in the text around it. */
+export const keysAfter = (
+  keys: ReadonlySet<string>,
+  steps: ReadonlyArray<Step>,
+  files: ReadonlyArray<PlannedFile>,
+): ReadonlySet<string> => {
+  const now = new Set(keys)
+  for (const { leftOut = [], path, source } of steps) {
+    const file = files.find((file) => file.path === path && isSame(file.source, source))
+    if (!file || leftOut.length === 0) continue
+    for (const key of keys) if (key.startsWith(`${path}\0`)) now.delete(key)
+    for (const [index, key] of keysOf(file).entries())
+      if (leftOut.includes(file.matches[index]?.from ?? -1)) now.add(key)
+  }
+  return now
+}
 
 /** Replaces, and undoes that, on disk and in the editors with unsaved text alike. */
 export const useReplace = (place: Place, buffers: Buffers) => {
@@ -134,6 +186,8 @@ export const useReplace = (place: Place, buffers: Buffers) => {
   const call = useCall()
   return async (steps: ReadonlyArray<Step>, did: Outcome['did']) => {
     const folder = registry.get(folderAtom(place))
+    const before = registry.get(outcomeAtom(folder))
+    const asked = did === 'undid' && before ? before.asked : registry.get(askedAtom(folder))
     const fileOf = (path: string) => `${folder}/${path}`
     const docOf = (path: string) => registry.get(bufferAtom(fileOf(path)))?.doc
     const refused: Array<ReplaceResult['refused'][number]> = []
@@ -191,7 +245,12 @@ export const useReplace = (place: Place, buffers: Buffers) => {
       if (doc) finish(step, { _tag: 'Editor', doc })
       if (wasSaved) void buffers.save(path)
     }
-    registry.set(outcomeAtom(folder), { did, count, files: undo.length, refused, undo })
+    registry.set(outcomeAtom(folder), { did, count, files: undo.length, refused, undo, asked })
     registry.refresh(onDiskAtom(place))
+    if (!undo.some(({ leftOut = [] }) => leftOut.length > 0)) return
+    const next = AtomRegistry.getResult(registry, planAtom(place), { suspendOnWaiting: true })
+    const plan = await Effect.runPromise(Effect.orElseSucceed(next, () => null))
+    if (!plan || registry.get(askedAtom(folder)) !== asked) return
+    registry.update(leftOutAtom(folder), (keys) => keysAfter(keys, undo, plan.files))
   }
 }
