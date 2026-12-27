@@ -3406,6 +3406,130 @@ describe('going back', () => {
     }),
   )
 
+  it.live('keeps to what the agent does when it wakes while files are put back', () =>
+    Effect.gen(function* () {
+      const { calls, dir: home, emit, launch, ready, taking, tools } = yield* setup
+      const dir = join(home, 'repo')
+      mkdirSync(dir)
+      yield* Deferred.succeed(ready, undefined)
+      const file = join(dir, 'a.txt')
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+      git('init', '-q')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
+      const { threads } = yield* launch
+      const end = { _tag: 'TurnEnded', failure: null } as const
+      const wake = (id: ThreadId) =>
+        Effect.andThen(emit({ _tag: 'TurnStarted' }), Effect.andThen(stateIs(threads, id, 'Running'), Effect.void))
+      const send = (id: ThreadId) => threads.queueMessage(id, { text: 'meanwhile', images: [] }, 'afterTurn')
+      /** Does that while the files of a new chat are put back. */
+      const during = Effect.fnUntraced(function* (meanwhile: (id: ThreadId) => Effect.Effect<unknown, unknown>) {
+        const id = yield* newThread(threads, dir)
+        yield* threads.sendTurn(id, 'one')
+        yield* stateIs(threads, id, 'Running')
+        writeFileSync(file, 'one')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit(end)
+        yield* stateIs(threads, id, 'Idle')
+        const [message] = (yield* snapshot(threads, id)).items
+        if (!message) return assert.fail('no message')
+        const { changes } = yield* threads.previewRestore(id, message.id)
+        const held = yield* Deferred.make<void>()
+        tools.held = held
+        const asking = yield* Effect.forkChild(threads.restoreFiles(id, message.id, changes))
+        yield* stateIs(threads, id, 'Starting')
+        calls.length = 0
+        yield* meanwhile(id)
+        tools.held = null
+        yield* Deferred.succeed(held, undefined)
+        yield* Fiber.join(asking)
+        assert.isFalse(existsSync(file))
+        return id
+      })
+      const now = (id: ThreadId) =>
+        Effect.map(threads.findThread(id), ({ queue, state }) => [state._tag, ...queue.map(({ text }) => text)])
+      const sent = /^turn .*meanwhile$/s
+
+      const woke = yield* during(wake)
+      assert.deepStrictEqual(yield* now(woke), ['Running'])
+      yield* emit(end)
+      yield* stateIs(threads, woke, 'Idle')
+
+      const waits = yield* during((id) => Effect.andThen(send(id), wake(id)))
+      assert.deepStrictEqual(yield* now(waits), ['Running', 'meanwhile'])
+      assert.deepStrictEqual(calls, [])
+      yield* emit(end)
+      yield* stateIs(threads, waits, 'Starting')
+      yield* stateIs(threads, waits, 'Running')
+      assert.lengthOf(calls, 1)
+      assert.match(calls[0] ?? '', sent)
+      yield* emit(end)
+      yield* stateIs(threads, waits, 'Idle')
+
+      const over = yield* during((id) =>
+        Effect.gen(function* () {
+          yield* send(id)
+          yield* wake(id)
+          yield* emit(end)
+          yield* stateIs(threads, id, 'Idle')
+        }),
+      )
+      yield* stateIs(threads, over, 'Running')
+      assert.deepStrictEqual(yield* now(over), ['Running'])
+      assert.lengthOf(calls, 1)
+      assert.match(calls[0] ?? '', sent)
+      yield* emit(end)
+      yield* stateIs(threads, over, 'Idle')
+
+      // Put away while the agent still gets ready for it, it is a turn like any other.
+      const slow = yield* Deferred.make<void, ProviderError>()
+      const early = yield* during((id) =>
+        Effect.gen(function* () {
+          yield* send(id)
+          taking.slow = slow
+        }),
+      )
+      yield* Effect.suspend(() => (calls.length > 0 ? Effect.void : Effect.fail('not yet'))).pipe(
+        Effect.retry(Schedule.spaced('5 millis')),
+        soon,
+      )
+      yield* threads.archive(early, true)
+      assert.deepStrictEqual(yield* now(early), ['Failed'])
+
+      // After Stop it waits for the user, before the agent woke or after.
+      const stopped = yield* during((id) =>
+        Effect.gen(function* () {
+          yield* send(id)
+          yield* threads.interrupt(id)
+          yield* wake(id)
+        }),
+      )
+      yield* emit(end)
+      yield* stateIs(threads, stopped, 'Idle')
+      assert.deepStrictEqual(yield* now(stopped), ['Idle', 'meanwhile'])
+      const stoppedLater = yield* during((id) =>
+        Effect.gen(function* () {
+          yield* send(id)
+          yield* wake(id)
+          yield* threads.interrupt(id)
+          yield* emit(end)
+          yield* stateIs(threads, id, 'Idle')
+        }),
+      )
+      assert.deepStrictEqual(yield* now(stoppedLater), ['Idle', 'meanwhile'])
+
+      const away = yield* during((id) =>
+        Effect.gen(function* () {
+          yield* send(id)
+          yield* wake(id)
+          yield* threads.archive(id, true)
+        }),
+      )
+      assert.deepStrictEqual(yield* now(away), ['Failed', 'meanwhile'])
+      assert.isTrue((yield* threads.findThread(away)).archived)
+      assert.notMatch(calls.join(), /turn/)
+    }),
+  )
+
   it.live('forgets the copies for undo of deleted chats once their folder is back', () =>
     Effect.gen(function* () {
       const { dir: home, launch } = yield* setup

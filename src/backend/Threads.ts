@@ -2052,8 +2052,11 @@ export class Threads extends Context.Service<
           if (!(yield* claim(id, { _tag: 'Starting', restoring: true })))
             return yield* new Rejected({ message: 'This chat is still working.' })
           // Its check has ended with this, so nothing else would settle it.
-          const putBack = Effect.andThen(setState(id, before), settle(id))
-          thread.stopped = false
+          const putBack = Effect.suspend(() =>
+            // What it left running may have woken the agent, and then the state is that turn's.
+            isRestoring(stateOf(id)) ? Effect.andThen(setState(id, before), settle(id)) : Effect.void,
+          )
+          thread.stopRequested = thread.stopped = false
           const waiting = new Set(thread.row.queue.map(({ id }) => id))
           const undo = ItemId.make(randomUUID())
           const to =
@@ -2067,7 +2070,17 @@ export class Threads extends Context.Service<
             ).pipe(Effect.provideService(Exec, exec))
             // Sent meanwhile, to a thread that only seemed to work.
             const sent = thread.row.queue.find((queued) => !waiting.has(queued.id))
-            yield* sent && !thread.stopped && live.get(id) === thread ? beginQueued(thread, sent) : putBack
+            // The start of a woken turn forgets `stopped`. For a message that is to go at once, only the turn was stopped.
+            const isStopped = thread.stopped || (thread.stopRequested && thread.steering.size === 0)
+            if (!sent || isStopped || live.get(id) !== thread) return yield* putBack
+            // A woken turn that is over already leaves it to the user if it failed or was stopped.
+            if (isRestoring(stateOf(id)) || (!halted.has(id) && (yield* claim(id)))) {
+              // From here on it is a turn, which putting the chat away has to end.
+              yield* setState(id, { _tag: 'Starting' })
+              return yield* orGiveUp(thread, beginQueued(thread, sent))
+            }
+            // It goes after the woken turn, unless others wait before it.
+            if (thread.row.queue.find(({ at }) => at === undefined) === sent) thread.held = false
           }).pipe(Effect.onError(() => putBack))
           // Also when the window that asked for it is gone.
         }, Effect.uninterruptible),
