@@ -5966,7 +5966,7 @@ describe('Messages', () => {
       execFileSync('git', ['init', '-q'], { cwd: repo })
       const who = ['-c', 'user.name=t', '-c', 'user.email=t@e']
       execFileSync('git', [...who, 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: repo })
-      const wait = `touch '${begun}'; until test -e '${go}'; do sleep 0.02; done; cat`
+      const wait = `touch '${begun}'; until test -e '${go}' || test ! -e '${dir}'; do sleep 0.02; done; cat`
       execFileSync('git', ['config', 'filter.wait.clean', wait], { cwd: repo })
       writeFileSync(join(repo, '.gitattributes'), 'a.txt filter=wait')
       writeFileSync(join(repo, 'a.txt'), 'a')

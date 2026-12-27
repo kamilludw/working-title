@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { Context, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import * as Announcements from '../src/backend/Announcements.ts'
@@ -106,5 +106,5 @@ export const setup = Effect.gen(function* () {
   return { folder, git, gitHub, launch }
 })
 
-/** A check that takes as long as the test needs, however busy the Mac is. */
-export const waitFor = (file: string) => `until [ -e '${file}' ]; do sleep 0.1; done`
+/** A check that takes as long as the test needs, however busy the Mac is. Not for ever, when the tests were stopped. */
+export const waitFor = (file: string) => `until [ -e '${file}' ] || [ ! -e '${dirname(file)}' ]; do sleep 0.1; done`
