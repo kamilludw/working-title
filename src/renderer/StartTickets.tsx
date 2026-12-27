@@ -20,7 +20,8 @@ import type { TicketPlace } from '../shared/rpc/worktrees.ts'
 import { BRANCH_PATTERN, branchFor, type Ticket, ticketFrom, ticketIn } from '../shared/ticket.ts'
 import { PermissionSelect } from './AgentPicker.tsx'
 import { type Call, catalogsAtom } from './backend.ts'
-import { useCall } from './call.ts'
+import { errorAtom, useCall } from './call.ts'
+import { withKeys } from './commands.ts'
 import { isFinishKey } from './finishKey.ts'
 import { ModelMenu } from './ModelMenu.tsx'
 import { modelLists } from './modelLists.ts'
@@ -131,6 +132,7 @@ export const StartTickets = (props: {
   const { accounts, projects, threads } = props
   const { close, dialog } = useModal(props.onClose)
   const call = useCall()
+  const setError = useAtomSet(errorAtom)
   const setDraft = useAtomSet(draftsAtom)
   const suggestAddress = useAtomSet(suggestAddressAtom)
   const [lines, setLines] = useAtom(linesAtom)
@@ -214,7 +216,7 @@ export const StartTickets = (props: {
     suggestAddress({ projectId: project.id, lines: tickets.map(({ line }) => line) })
     const made: Array<ThreadId> = []
     const failed: Array<{ readonly line: string; readonly why: string }> = []
-    await call((client) =>
+    const isDone = await call((client) =>
       Effect.gen(function* () {
         const clipboard = namesIn(template ?? '').includes('clipboard')
           ? yield* Effect.promise(() => window.bridge.readClipboard())
@@ -267,6 +269,11 @@ export const StartTickets = (props: {
     setLines([...failed, ...left].map(({ line }) => line).join('\n'))
     if (failed.length + left.length === 0) setChoices(NO_CHOICES)
     setProblems(failed.map(({ line, why }) => (tickets.length === 1 ? why : `${line}: ${why}`)))
+    // Closed meanwhile, the window can't say it. When all of it failed, `call` has.
+    if (isDone && failed.length > 0 && !dialog.ref.current) {
+      const all = failed.map(({ line, why }) => `${line}: ${why}`)
+      setError([`Not started, but kept under ${withKeys('Start from a ticket', 'tickets')}:`, ...all].join('\n'))
+    }
     const [first] = made
     // Closed meanwhile, the user has moved on.
     if (failed.length + left.length > 0 || !close()) return

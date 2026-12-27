@@ -447,6 +447,8 @@ test('an issue that GitHub doesn’t give stays in the window, and the others st
   await expect(dialog(hearthside).getByRole('alert')).toHaveText(
     `${issue}: Couldn’t read the issue: GitHub can’t be reached.`,
   )
+  // Said once, where the user is.
+  await expect(page.getByRole('alert')).toHaveCount(1)
   await expect(tickets).toHaveValue(issue)
   await expect(hearthside.sidebar().getByText('tidy docs')).toHaveCount(1)
   await expect(hearthside.sidebar().getByText('#12')).toHaveCount(0)
@@ -455,6 +457,35 @@ test('an issue that GitHub doesn’t give stays in the window, and the others st
   await page.keyboard.press('ControlOrMeta+Enter')
   await expect(dialog(hearthside)).toBeHidden()
   await expect(page.getByRole('heading', { level: 1, name: '#12 Fix the price' })).toBeVisible()
+})
+
+test('says which tickets didn’t start when their window was closed meanwhile', async ({ hearthside }) => {
+  const bin = join(hearthside.home, 'bin')
+  mkdirSync(bin)
+  const go = join(hearthside.home, 'go')
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/sh\nwhile [ ! -e '${go}' ]; do sleep 0.05; done\necho 'error connecting to api.github.com' >&2\nexit 1\n`,
+  )
+  chmodSync(join(bin, 'gh'), 0o755)
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: `${bin}:${process.env.PATH}` })
+  const { page } = hearthside
+  await expect(box(hearthside)).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  const issue = 'https://github.com/acme/shop/issues/12'
+  await dialog(hearthside).getByLabel('Tickets').fill(`${issue}\ntidy docs`)
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(dialog(hearthside).getByRole('button', { name: 'Starting…' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog(hearthside)).toBeHidden()
+  writeFileSync(go, '')
+  await expect(hearthside.sidebar().getByText('tidy docs')).toHaveCount(1)
+  await expect(page.getByRole('alert')).toHaveText(
+    `Not started, but kept under Start from a ticket ⌘⇧N:\n${issue}: Couldn’t read the issue: GitHub can’t be reached.`,
+  )
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  await expect(dialog(hearthside).getByLabel('Tickets')).toHaveValue(issue)
 })
 
 test('compare says why an agent can’t start, and ends when one is deleted', async ({ hearthside }) => {
