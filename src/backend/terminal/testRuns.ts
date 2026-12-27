@@ -4,7 +4,7 @@ import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { TestName, TestRun } from '../../shared/rpc/terminal.ts'
 import { Exec } from '../Exec.ts'
-import { toRead } from '../files/paths.ts'
+import { isInside, toRead } from '../files/paths.ts'
 import type { Env } from '../LoginEnv.ts'
 import { topOf } from '../worktrees/head.ts'
 
@@ -193,9 +193,16 @@ const scriptLine: LineOf = async (root, { path, tests }, project) => {
   }
 }
 
+/** Whether a file of settings has some for pytest. */
+const isForPytest = async (path: string) => /^\[(tool[.:])?pytest\b/m.test((await textOf(path)) ?? '')
+
 const pythonLine: LineOf = async (root, { path, tests }, project) => {
   const folders = foldersUp(path)
-  const home = await firstWith(root, folders, ['pyproject.toml', 'pytest.ini', 'tox.ini', 'setup.cfg'])
+  const settings = ['pyproject.toml', 'pytest.ini', 'tox.ini', 'setup.cfg']
+  // Above the project they may be for other tools only. Its tests can count on its own folder then.
+  const home = await firstWith(root, folders, settings, (file) =>
+    isInside(join(root, project), file) ? exists(file) : isForPytest(file),
+  )
   const cwd = join(root, home?.folder ?? project)
   const names = tests._tag === 'One' ? tests.names.map((name) => name.join('')) : []
   const target = [join(root, path), ...names].join('::')

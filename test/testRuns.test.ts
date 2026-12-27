@@ -354,6 +354,12 @@ describe('what runs a test', () => {
         'pytest',
         '~/scripts/test_b.py',
       ])
+      // At the top, settings that say nothing of pytest don't move it.
+      const startOfB = Effect.map(inFolder('scripts', file('test_b.py')), ([cwd]) => cwd)
+      write('pyproject.toml', '[tool.ruff]\nline-length = 100\n')
+      assert.strictEqual(yield* startOfB, '~/scripts')
+      write('pyproject.toml', '[tool.pytest.ini_options]\n')
+      assert.strictEqual(yield* startOfB, '~')
 
       assert.include(yield* refusal(file('gone.test.ts')), 'not there any more')
       assert(Exit.isFailure(yield* Effect.exit(testLine(root, file('../a.test.js')))))
