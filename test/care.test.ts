@@ -9,7 +9,7 @@ import { afterFailure, isForPullRequest, wasFixing } from '../src/backend/care/f
 import { MESSAGES, messageAbout, nextStep, sentTo, toldByUser } from '../src/backend/care/looking.ts'
 import { type RawPullRequest, toPullRequest } from '../src/backend/github/queries.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
-import { askToAddress, askToFix, PUSH_IT } from '../src/shared/asks.ts'
+import { askToAddress, askToFix, PUSH_IT, quoted } from '../src/shared/asks.ts'
 import {
   type Errand,
   type Item,
@@ -68,6 +68,14 @@ describe('a check that failed', () => {
     assert.isFalse(isForPullRequest([...rounds, said(), failed('b')]))
     assert.isFalse(isForPullRequest([...rounds, said(), failed('b'), said('check'), failed('c')]))
     assert.isFalse(isForPullRequest([]))
+  })
+  it('belongs to it too when the user asked for that with Fix or Address', () => {
+    const asked = (text: string) => item({ _tag: 'UserMessage', text })
+    const fix = asked(`Fix the check.\n\n${PUSH_IT}`)
+    assert.isTrue(isForPullRequest([fix, failed('a')]))
+    assert.isTrue(isForPullRequest([fix, failed('a'), said('check'), clickedGoOn(), failed('b')]))
+    assert.isFalse(isForPullRequest([fix, said(), failed('a')]))
+    assert.isFalse(isForPullRequest([asked(`Look:\n${quoted(PUSH_IT)}`), failed('a')]))
   })
   it('still belongs to it after a limit, however the agent went on', () => {
     for (const goOn of [said('limit'), clickedGoOn()]) {

@@ -1,3 +1,4 @@
+import { PUSH_IT, placesOf } from '../../shared/asks.ts'
 import type { Item, ItemContent } from '../../shared/domain.ts'
 import { isGoingOn } from '../../shared/limits.ts'
 import { checkIn } from '../../shared/transcript.ts'
@@ -54,8 +55,9 @@ export const wasFixing = (items: ReadonlyArray<Item>) => {
   return last !== undefined && isSent(last)
 }
 
-/** Whether it all began with news of a pull request. Going on is about what was asked before, also by a click. */
+/** Whether it all began with news of a pull request, sent by the app or by the user with Fix or Address. Going on is about what was asked before, also by a click. */
 export const isForPullRequest = (items: ReadonlyArray<Item>) => {
   const request = items.map(messageIn).findLast((message) => message && message.by !== 'check' && !isGoingOn(message))
-  return request?.by === 'pullRequest'
+  if (!request) return false
+  return request.by === 'pullRequest' || (request.by === undefined && placesOf(request.text, PUSH_IT).length > 0)
 }
