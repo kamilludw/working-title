@@ -29,6 +29,24 @@ sqlite3 data.db "UPDATE schedules SET since = $(date +%s)000;
   UPDATE care SET pullRequest = json_set(pullRequest, '$.since', NULL) WHERE pullRequest IS NOT NULL"
 ```
 
+If the app no longer starts because `data.db` is damaged, the end of its log (Show log in Finder) says “database disk image is malformed” or “file is not a database”. Keep the build you have, quit the app and paste these steps. They put back the newest daily copy, `data.db.day-<date>`; a `data.db.<number>` is only for an older build. What came after that copy is then only in the damaged file, which moves to a new folder, `damaged-<date>`. Nothing runs a second time here either, as above; a follow-up whose time has passed is dropped, even if it was never sent. Without a daily copy, or if it can't be made ready, `data.db` stays as it is:
+
+```sh
+cd ~/Library/Application\ Support/Hearthside &&
+for copy in data.db.day-????-??-??; do :; done &&
+[ -e $copy ] &&
+damaged=damaged-$(date +%Y%m%d-%H%M%S) &&
+mkdir $damaged &&
+cp $copy $damaged/ready.db &&
+sqlite3 $damaged/ready.db "DELETE FROM follow_ups WHERE at <= $(date +%s)000;
+  UPDATE schedules SET since = $(date +%s)000;
+  UPDATE threads SET queue = (SELECT json_group_array(json_remove(value, '$.at')) FROM json_each(queue));
+  UPDATE care SET owedSince = NULL;
+  UPDATE care SET pullRequest = json_set(pullRequest, '$.since', NULL) WHERE pullRequest IS NOT NULL" &&
+for file in data.db data.db-wal data.db-shm; do [ ! -e $file ] || mv $file $damaged; done &&
+mv $damaged/ready.db data.db
+```
+
 Checks: `pnpm check`, then `pnpm test:e2e`. `HEARTHSIDE_DRIVER=fake pnpm dev` uses a fake agent. The app creates `~/.agents/` for shared context and never overwrites what is there.
 
 Each chat has a permission, below the message box:
