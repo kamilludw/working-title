@@ -36,7 +36,7 @@ export const listFolder = Effect.fnUntraced(function* (root: string, path: strin
   })
   // `./`: a name that starts with a colon would be a pattern.
   // `safe.bareRepository`: a folder can look like a repository itself, whose config runs programs.
-  const { code, stdout } = yield* tryGit(['-c', 'safe.bareRepository=explicit', 'check-ignore', '-z', '--stdin'], {
+  const { stdout } = yield* tryGit(['-c', 'safe.bareRepository=explicit', 'check-ignore', '-z', '--stdin'], {
     cwd: folder,
     input: found.map(({ name }) => `./${name}`).join('\0'),
   }).pipe(
@@ -45,13 +45,15 @@ export const listFolder = Effect.fnUntraced(function* (root: string, path: strin
   )
   const ignored = new Set(stdout.split('\0'))
   // On a Mac, git writes an accent as one with its letter, however the disk does. What is open is known by its path, so
-  // the tree says it as git does, or as the disk where there is no repository.
-  const nameOf = (name: string) => (code === 128 ? name : name.normalize())
+  // the tree says it as `listFiles` does: as git where `root` is in a repository, otherwise as the disk.
+  const asGit =
+    found.some(({ name }) => name !== name.normalize()) &&
+    (yield* tryGit(['rev-parse', '--is-inside-work-tree'], { cwd: root })).stdout.trim() === 'true'
   return found
     .sort((a, b) => Number(b.isFolder) - Number(a.isFolder) || byName.compare(a.name, b.name))
     .map(
       ({ isFolder, name }): FolderEntry => ({
-        name: nameOf(name),
+        name: asGit ? name.normalize() : name,
         kind: isFolder ? 'folder' : 'file',
         ignored: ignored.has(`./${name}`),
       }),

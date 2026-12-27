@@ -385,6 +385,15 @@ describe('listing', () => {
     }).pipe(Effect.provide(tools)),
   )
 
+  it.effect('has it so too in a repository inside a folder without one', () =>
+    Effect.gen(function* () {
+      write('repo/cafe\u0301.md', '')
+      execFileSync('git', ['init', '-q'], { cwd: join(root, 'repo') })
+      const inTree = (yield* listFolder(root, 'repo')).map(({ name }) => `repo/${name}`)
+      assert.deepStrictEqual(inTree, yield* listFiles(root))
+    }).pipe(Effect.provide(tools)),
+  )
+
   it.effect('takes a folder that goes while git starts for gone', () =>
     Effect.gen(function* () {
       write('dist/a.js', '')
