@@ -1544,7 +1544,9 @@ describe('Codex edge cases', () => {
       const item = { type: 'commandExecution', id: 'dev', command: 'dev', status: 'failed' }
       yield* push({ method: 'item/completed', params: { threadId: 't', turnId: '1', item } })
       yield* settle
-      assert.deepStrictEqual(summary(events.slice(-1)), ['Command interrupted'])
+      assert.deepStrictEqual(summary(events.slice(-2, -1)), ['Command interrupted'])
+      // Without waiting for the next look.
+      assert.deepStrictEqual(told().at(-1), ['unnamed'])
     }),
   )
 

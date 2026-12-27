@@ -531,8 +531,10 @@ export const openSession = Effect.fnUntraced(function* (
                 introduced = false
                 return { _tag: 'StartedOver', readsMemory: false } as const
               }),
-              // A server that the turn began is left behind from now on.
-              Effect.sync(() => (message.method === 'turn/completed' ? leftBehind() : null)),
+              // A server that the turn began is left behind from now on, and a command that ended no longer runs.
+              Effect.sync(() =>
+                message.method === 'turn/completed' || message.method === 'item/completed' ? leftBehind() : null,
+              ),
               // Its step says first that it is done.
               message.method === 'turn/completed' && message.subagent ? due : Effect.succeed(null),
             ]),
