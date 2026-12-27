@@ -507,6 +507,23 @@ describe('updating a branch', () => {
         assert.strictEqual(text('.env'), 'mine\n')
       }))
 
+  test('by rebase is not aborted halfway over a file that git doesn’t ignore, even with the same in it', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, read, refusal, root, run, text, theirs, write } = repo
+      commit('Mine', { 'a.txt': 'mine\n' })
+      theirs({ 'a.txt': 'theirs\n', 'other.txt': null })
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      write('other.txt', 'o\n')
+      write('picture.bin', 'mine\0')
+      git('add', 'picture.bin')
+      assert.include(yield* refusal({ _tag: 'Abort' }), 'This would overwrite other.txt.')
+      assert.deepStrictEqual([text('picture.bin'), git('stash', 'list')], ['mine\0', ''])
+      rmSync(join(root, 'other.txt'))
+      yield* run({ _tag: 'Abort' })
+      assert.isNull((yield* read).stopped)
+      assert.strictEqual(text('other.txt'), 'o\n')
+    }))
+
   test('is neither merged, stashed nor aborted over changes that git is told not to look at', (repo) =>
     Effect.gen(function* () {
       const { commit, git, read, refusal, run, text, theirs, write } = repo

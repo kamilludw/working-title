@@ -89,7 +89,8 @@ const findLost = Effect.fnUntraced(function* (
     root,
     files.filter(({ isReplaced }) => !isReplaced),
   )
-  const others = files.filter(({ path }) => !same.has(path))
+  // A reset refuses one that it doesn't ignore whatever is in it.
+  const others = files.filter(({ path }) => !same.has(path) || !isIgnored.has(path))
   const all = [...new Set(others.map(({ path }) => path))]
   const replaced = new Set(others.flatMap(({ isReplaced, path }) => (isReplaced ? [path] : [])))
   const names = all.filter((path) => replaced.has(path) || isIgnored.has(path))
