@@ -165,7 +165,8 @@ test('⌘K shows what can be done only since it is open', async ({ hearthside })
   await expect(page.getByRole('button', { name: 'Push', exact: true })).toBeDisabled()
   const palette = page.getByRole('dialog', { name: 'Commands' })
   await page.keyboard.press('Meta+k')
-  await page.keyboard.type('pu')
+  // Push would be the first for this.
+  await page.keyboard.type('pus')
   const options = palette.getByRole('option')
   const push = palette.getByRole('option', { name: 'Push', exact: true })
   await expect(options.first()).toHaveAttribute('aria-selected', 'true')
@@ -177,7 +178,7 @@ test('⌘K shows what can be done only since it is open', async ({ hearthside })
   // Below what is there, or Enter would do something else than what was marked, until the next letter.
   await expect(options.first()).toHaveText(marked, { useInnerText: true })
   await expect(options.first()).toHaveAttribute('aria-selected', 'true')
-  await page.keyboard.type('s')
+  await page.keyboard.type('h')
   await expect(options.first()).toHaveText('Push', { useInnerText: true })
 })
 
