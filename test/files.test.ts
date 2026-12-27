@@ -369,6 +369,22 @@ describe('listing', () => {
     }).pipe(Effect.provide(tools)),
   )
 
+  it.effect('has a name with an accent as quick open has it, whichever way the disk writes it', () =>
+    Effect.gen(function* () {
+      write('Cafe\u0301/cafe\u0301.md', '')
+      const inTree = Effect.gen(function* () {
+        const [folder] = yield* listFolder(root, '')
+        const [file] = yield* listFolder(root, folder?.name ?? '')
+        return [`${folder?.name}/${file?.name}`]
+      })
+      assert.deepStrictEqual(yield* inTree, yield* listFiles(root))
+      git('init', '-q')
+      assert.deepStrictEqual(yield* inTree, yield* listFiles(root))
+      commit()
+      assert.deepStrictEqual(yield* inTree, yield* listFiles(root))
+    }).pipe(Effect.provide(tools)),
+  )
+
   it.effect('takes a folder that goes while git starts for gone', () =>
     Effect.gen(function* () {
       write('dist/a.js', '')
