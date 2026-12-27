@@ -196,7 +196,7 @@ describe('a chat that looks after its pull request', () => {
     'has what mends it pushed also when a limit came in between',
     () =>
       Effect.gen(function* () {
-        const { folder, gitHub, launch } = yield* setup
+        const { gitHub, launch } = yield* setup
         gitHub.set({ pullRequests: [rawPullRequest({})] })
         const { care, itemsOf, lastly, newThread, projectId, quit, threads, until } = yield* launch
         const lines = 'wc -l < fixes.txt'
@@ -206,9 +206,8 @@ describe('a chat that looks after its pull request', () => {
           const id = yield* newThread
           yield* care.SetFixing({ threadId: id, on: true })
           yield* care.LookAfter({ threadId: id, pullRequest: 12 })
-          yield* threads.sendTurn(id, 'limit 3600', [], 'pullRequest')
+          yield* threads.sendTurn(id, `limit 3600 ${by ?? 'user'}.txt`, [], 'pullRequest')
           yield* until(threads.findThread(id), ({ state }) => state._tag === 'Failed')
-          writeFileSync(join(folder, 'a.txt'), `half ${by}`)
           yield* threads.continueAfterLimit(id, by)
           yield* threads.sendQueued(id, by)
           yield* lastly(id, 'Stopped fixing')
