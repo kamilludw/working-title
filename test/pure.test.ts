@@ -164,6 +164,21 @@ describe('what a copy of a chat can go on from', () => {
     const items = itemsOf(['completed'], ['failed', true], ['failed'], ['completed'], ['completed'])
     expect(['0', '1', '2', '3', '4'].map((id) => isCopied(items, id))).toEqual([false, false, false, false, true])
   })
+  it('begins with the first item whose id names the turn of the agent', () => {
+    const [message] = itemsOf(['completed'])
+    if (!message) return expect.fail()
+    const itemOf = (id: string, content: Item['content']): Item => ({
+      id: ItemId.make(id),
+      status: 'completed',
+      content,
+    })
+    const answers = itemOf('uuid', { _tag: 'Answers', answers: [] })
+    const subagent = itemOf('child', { _tag: 'Subagent', name: '', prompt: '', steps: [], result: '' })
+    const reply = itemOf('turn/m', { _tag: 'AgentMessage', text: 'done' })
+    const replyIn = (...after: ReadonlyArray<Item>) => cutAt(row, [message, ...after], 0, '/')?.reply
+    expect(replyIn(answers, subagent, reply)).toBe('turn/m')
+    expect(replyIn(answers, subagent)).toBeNull()
+  })
 })
 
 describe('messages that never reached the agent', () => {

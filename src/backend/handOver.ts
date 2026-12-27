@@ -34,6 +34,16 @@ export const takeUp = (row: ThreadRow, items: ReadonlyArray<Item>): Partial<Thre
 export const WORKS_IN = 'Now works in '
 export const BACK_IN_PROJECT = 'Back in the project folder.'
 
+/** Their ids don't name a turn of the agent: the app makes them, and a subagent has that of its own conversation. */
+const NOT_OF_A_TURN: ReadonlyArray<Item['content']['_tag']> = [
+  'UserMessage',
+  'Notice',
+  'Check',
+  'FilesRestored',
+  'Answers',
+  'Subagent',
+]
+
 /**
  * Where a copy of a thread up to the item `at` can go on from. Null when the agent's conversation doesn't have what was
  * before that item, doesn't have it as a turn's first message, or was in another folder then. An agent that took over
@@ -59,7 +69,7 @@ export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cw
   if (isOther || after.some(isCleared)) return null
   const next = after.findIndex(({ content }) => content._tag === 'UserMessage' && !content.during)
   const turn = next === -1 ? after : after.slice(0, next)
-  const reply = turn.find(({ content }) => !['UserMessage', 'Notice', 'Check', 'FilesRestored'].includes(content._tag))
+  const reply = turn.find(({ content }) => !NOT_OF_A_TURN.includes(content._tag))
   return { ...from, message: message.id, reply: reply?.id ?? null }
 }
 
