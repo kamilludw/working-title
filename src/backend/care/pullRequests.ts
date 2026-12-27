@@ -165,7 +165,9 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
       // The user may have written meanwhile.
       if (!(yield* isFree(id))) continue
       if (answer._tag === 'Found') {
-        yield* awaiting.seen(id, answer.pullRequest)
+        // The agent hears nothing of its checks until the user goes on.
+        if (yield* waitsForUser(id)) yield* awaiting.letGo(id)
+        else yield* awaiting.seen(id, answer.pullRequest)
         const goesOn = yield* act(id, cwd, answer.pullRequest, care).pipe(
           // It was busy after all, and gets it the next time.
           Effect.catch(() => Effect.succeed(true)),

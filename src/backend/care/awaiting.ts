@@ -35,7 +35,7 @@ export const makeAwaiting = Effect.fnUntraced(function* (store: CareStore) {
       commits.set(id, headSha)
       yield* FiberMap.run(checked, id, threads.underway(Effect.sleep(LONGEST)))
     }),
-    /** It is no longer looked after. */
+    /** It is no longer looked after, or waits for the user. */
     letGo: (id: ThreadId) => Effect.andThen(FiberMap.remove(pushed, id), letGoChecks(id)),
   }
 })

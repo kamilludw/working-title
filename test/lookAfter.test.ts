@@ -559,6 +559,18 @@ describe('a chat that looks after its pull request', () => {
         yield* idle(id)
         yield* TestClock.adjust('6 minutes')
         yield* inTime(isUnderway)
+        // Nor after a Stop, until the user goes on.
+        yield* threads.sendTurn(id, 'wait')
+        yield* until(threads.findThread(id), ({ state }) => state._tag === 'Running')
+        yield* threads.interrupt(id)
+        yield* idle(id)
+        const haltedAt = yield* Clock.currentTimeMillis
+        yield* inTime(Effect.map(isUnderway, (is) => !is))
+        assert.isBelow((yield* Clock.currentTimeMillis) - haltedAt, 3_600_000)
+        yield* threads.sendTurn(id, 'hello')
+        yield* idle(id)
+        yield* TestClock.adjust('6 minutes')
+        yield* inTime(isUnderway)
         // Nor while its queue waits for the user.
         yield* threads.sendTurn(id, 'wait')
         yield* until(threads.findThread(id), ({ state }) => state._tag === 'Running')
