@@ -2,8 +2,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { assert, describe, it } from '@effect/vitest'
-import { AtomRegistry } from 'effect/reactivity'
-import { editsAtom } from '../src/renderer/pullRequestAtoms.ts'
+import { type Atom, AtomRegistry } from 'effect/reactivity'
+import { noteBranchEvent } from '../src/renderer/branches.ts'
+import { editsAtom, NO_EDITS } from '../src/renderer/pullRequestAtoms.ts'
 import { ago, allGoodFor, duration, isOfOther, textOfHtml } from '../src/renderer/pullRequests.ts'
 import { placeOf } from '../src/renderer/ui.ts'
 import { askToAddress, askToFix, askToReview } from '../src/shared/asks.ts'
@@ -198,6 +199,25 @@ describe('what was typed for a new pull request', () => {
     await sleep(10)
     runInNewContext('gc')()
     assert.deepStrictEqual(registry.get(edits()), { title: 'Sell more' })
+  })
+  it('goes along when the branch is renamed, but replaces nothing there', () => {
+    const place = placeOf('p' as ProjectId, null)
+    const registry = AtomRegistry.make()
+    const textOf = (branch: string) => registry.get(editsAtom({ place, branch }))
+    const rename = (name: string, to: string, event: Parameters<typeof noteBranchEvent>[1]) =>
+      noteBranchEvent({ place, here: { place, folder: '/shop' }, action: { _tag: 'RenameBranch', name, to } }, event, {
+        registry,
+        set: registry.set.bind(registry),
+      } as unknown as Atom.FnContext)
+    const done = { _tag: 'Done', way: null } as const
+    registry.set(editsAtom({ place, branch: 'fix' }), { title: 'Mend it' })
+    rename('fix', 'fix-login', { _tag: 'Blocked', paths: [], ignored: false })
+    assert.deepStrictEqual([textOf('fix'), textOf('fix-login')], [{ title: 'Mend it' }, NO_EDITS])
+    rename('fix', ' origin/fix login', done)
+    assert.deepStrictEqual([textOf('fix'), textOf('fix-login')], [NO_EDITS, { title: 'Mend it' }])
+    registry.set(editsAtom({ place, branch: 'other' }), { title: 'Other' })
+    rename('fix-login', 'other', done)
+    assert.deepStrictEqual([textOf('fix-login'), textOf('other')], [{ title: 'Mend it' }, { title: 'Other' }])
   })
 })
 

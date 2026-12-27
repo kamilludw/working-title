@@ -5,6 +5,7 @@ import { Effect, Exit } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { branchIn, type ListedWorktree, type TicketPlace, type WorktreeState } from '../../shared/rpc/worktrees.ts'
 import { hasTicket, ticketIn } from '../../shared/ticket.ts'
+import { tidyBranch } from '../../shared/tidyBranch.ts'
 import { Exec } from '../Exec.ts'
 import { changedUnseen } from '../git/checkpoints.ts'
 import { commitAt, FETCH, git, Hookless, NO_HOOKS, setting, tryGit } from '../git/git.ts'
@@ -388,10 +389,7 @@ const freeFolder = (parent: string, main: string, branch: string, taken: Readonl
 
 /** The branch the user means, or why it can't get a worktree. */
 export const branchFrom = Effect.fnUntraced(function* (cwd: string, input: string) {
-  const branch = input
-    .trim()
-    .replace(/\s+/g, '-')
-    .replace(/^origin\//, '')
+  const branch = tidyBranch(input)
   if (branch === '') return yield* new Rejected({ message: 'A branch needs a name.' })
   const { code } = yield* tryGit(['check-ref-format', `${LOCAL}${branch}`], { cwd })
   if (code !== 0 || branch.startsWith('-')) return yield* new Rejected({ message: `${branch} can’t be a branch name.` })

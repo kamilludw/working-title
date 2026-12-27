@@ -6,8 +6,10 @@ import { isActive, type Place } from '../shared/domain.ts'
 import type { BranchAction, BranchEvent } from '../shared/rpc/branches.ts'
 import type { Commit, Repository, WayBack } from '../shared/rpc/git.ts'
 import type { Discarded } from '../shared/rpc/parts.ts'
+import { tidyBranch } from '../shared/tidyBranch.ts'
 import { Backend, workspaceAtom } from './backend.ts'
 import { folderAtom, folderIn, type PlaceIn, placeInAtom } from './files/state.ts'
+import { editsAtom, NO_EDITS } from './pullRequestAtoms.ts'
 
 /** The branches of the repo, as they are when they are first needed. */
 export const branchesAtom = Atom.family((place: Place) =>
@@ -121,6 +123,16 @@ const didOf = (action: BranchAction, way: WayBack) => {
   }
 }
 
+/** What was typed for a new pull request goes along with a renamed branch, unless there is something for that name. */
+const moveEdits = (place: Place, name: string, to: string, get: Atom.FnContext) => {
+  const from = editsAtom({ place, branch: name })
+  const into = editsAtom({ place, branch: tidyBranch(to) })
+  const edits = get.registry.get(from)
+  if (Object.keys(edits).length === 0 || Object.keys(get.registry.get(into)).length > 0) return
+  get.set(into, edits)
+  get.set(from, NO_EDITS)
+}
+
 /** Remembers for the panel what came of a step with a branch, which began at `here`. */
 export const noteBranchEvent = (
   { action, here, place }: { readonly place: Place; readonly here: PlaceIn; readonly action: BranchAction },
@@ -136,6 +148,7 @@ export const noteBranchEvent = (
   if (event.way !== null) get.set(undoAtom(here), { text: didOf(action, event.way), way: event.way })
   else if (action._tag === 'GoBack') get.set(undoAtom(here), null)
   if (action._tag === 'Squash') get.set(squashingAtom(place), null)
+  if (action._tag === 'RenameBranch') moveEdits(place, action.name, action.to, get)
 }
 
 /** Whether it may go on: not when an agent works in the same folder, unless the user agrees. */
