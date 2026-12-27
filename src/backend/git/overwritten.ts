@@ -119,13 +119,17 @@ const refuse = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
 /** Refuses when git would replace files of the user's without a word on the way to `to`. */
 export const refuseLoss = (root: string, to: string) => Effect.flatMap(lostTo(root, to), ({ paths }) => refuse(paths))
 
+/** What comes out of a merge, conflicts too. Without an answer git won't do the merge either. */
+const mergedTree = Effect.fnUntraced(function* (root: string, ours: string, theirs: string, base: string | null) {
+  const from = base === null ? [] : [`--merge-base=${base}`]
+  const { code, stdout } = yield* tryGit(['merge-tree', '--write-tree', '-z', ...from, ours, theirs], { cwd: root })
+  return code > 1 ? null : (stdout.split('\0')[0] ?? '')
+})
+
 /** The same for a merge, or for a pick or revert, whose `base` is what it is a change from. */
 export const refuseLossOfMerge = Effect.fnUntraced(function* (root: string, theirs: string, base: string | null) {
-  const from = base === null ? [] : [`--merge-base=${base}`]
-  const { code, stdout } = yield* tryGit(['merge-tree', '--write-tree', '-z', ...from, 'HEAD', theirs], { cwd: root })
-  // Conflicts are in there too. Without an answer git won't do the merge either.
-  if (code > 1) return
-  const [tree = ''] = stdout.split('\0')
+  const tree = yield* mergedTree(root, 'HEAD', theirs, base)
+  if (tree === null) return
   yield* refuseLoss(root, tree)
   // Git refuses these as well, by their `stat`, but puts all files back as they were in the last commit.
   const unseen = yield* changedUnseen(root, undefined, 'stat')
@@ -140,7 +144,13 @@ export const refuseTaken = Effect.fnUntraced(function* (root: string, stash: str
   const added = yield* commitAt(root, `${stash}^3`)
   if (added === null) return
   const listed = yield* git(['ls-tree', '-rz', '--name-only', '--full-tree', added], { cwd: root })
-  const names = ['diff-tree', '-r', '--name-only', '--no-renames', '--diff-filter=D', '-z', `${stash}^1`, stash]
+  // Git merges a stash with what is staged, and can't while there are conflicts.
+  const { code, stdout } = yield* tryGit(['write-tree'], { cwd: root })
+  if (code !== 0) return
+  const staged = stdout.trim()
+  const merged = yield* mergedTree(root, staged, stash, `${stash}^1`)
+  if (merged === null) return
+  const names = ['diff-tree', '-r', '--name-only', '--no-renames', '--diff-filter=D', '-z', staged, merged]
   // Those make way before.
   const going = new Set((yield* git(names, { cwd: root })).split('\0'))
   const taken = yield* Effect.promise(async () => {

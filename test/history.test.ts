@@ -321,6 +321,31 @@ describe('stashes', () => {
       for (const path of ['folder', 'file/a']) assert.strictEqual(readFileSync(join(root, path), 'utf8'), 'new\n')
     }))
 
+  test('change nothing when what their new files replace would stay', ({ commit, git, refusal, root, run, write }) =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<readonly [taken: string, added: string, since: () => void]> = [
+        ['d/a', 'd', () => commit('Changed since', { 'd/a': 'changed\n' })],
+        ['d', 'd/x', () => commit('Gone since')],
+        ['d', 'd/x', () => git('rm', '-q', '--cached', 'd')],
+      ]
+      for (const [taken, added, since] of cases) {
+        rmSync(join(root, 'd'), { recursive: true, force: true })
+        commit('First', { [taken]: 'one\n', z: 'one\n' })
+        git('rm', '-qr', 'd')
+        write(added, 'new\n')
+        write('z', 'two\n')
+        yield* run({ _tag: 'Stash', name: '' })
+        const [stash] = yield* listStashes(root)
+        assert(stash)
+        if (taken === 'd') rmSync(join(root, 'd'))
+        since()
+        write(taken, 'changed\n')
+        const before = git('status', '--short')
+        assert.include(yield* refusal({ _tag: 'Unstash', commit: stash.commit, drop: true }), `overwrite ${taken}.`)
+        assert.strictEqual(git('status', '--short'), before)
+      }
+    }))
+
   test('are only dropped if they are the one', ({ commit, git, root, write }) =>
     Effect.gen(function* () {
       commit('First', { 'a.ts': 'one\n' })
