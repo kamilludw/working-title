@@ -308,6 +308,15 @@ describe('what runs a test', () => {
       write('py/.venv/bin/pytest')
       assert.deepStrictEqual(yield* line(file('py/test_a.py')), ['~/py', '~/py/.venv/bin/pytest', '~/py/test_a.py'])
 
+      // The lockfile of a package counts for more than an environment further up.
+      write('.venv/bin/pytest')
+      write('services/api/poetry.lock')
+      write('services/api/pyproject.toml')
+      write('services/api/test_c.py')
+      const inApi = yield* line(file('services/api/test_c.py'))
+      assert.deepStrictEqual(inApi, ['~/services/api', 'poetry', 'run', 'pytest', '~/services/api/test_c.py'])
+      rmSync(join(root, '.venv'), { recursive: true })
+
       write('go/go.mod')
       write('go/shop/a_test.go')
       assert.deepStrictEqual(yield* line(one('go/shop/a_test.go', 'TestAdd')), [

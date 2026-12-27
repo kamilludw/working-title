@@ -206,11 +206,11 @@ const pythonLine: LineOf = async (root, { path, tests }, project) => {
   const cwd = join(root, home?.folder ?? project)
   const names = tests._tag === 'One' ? tests.names.map((name) => name.join('')) : []
   const target = [join(root, path), ...names].join('::')
-  const own = await firstWith(root, folders, ['.venv/bin/pytest', 'venv/bin/pytest'])
-  if (own) return { file: join(root, own.folder, own.name), args: [target], cwd }
-  const lock = await firstWith(root, folders, ['uv.lock', 'poetry.lock'])
-  if (lock) return { file: lock.name === 'uv.lock' ? 'uv' : 'poetry', args: ['run', 'pytest', target], cwd }
-  return { file: 'pytest', args: [target], cwd }
+  // In one search: the lockfile of a package counts for more than an environment further up.
+  const own = await firstWith(root, folders, ['.venv/bin/pytest', 'venv/bin/pytest', 'uv.lock', 'poetry.lock'])
+  if (own === null) return { file: 'pytest', args: [target], cwd }
+  if (own.name.endsWith('.lock')) return { file: own.name.slice(0, -5), args: ['run', 'pytest', target], cwd }
+  return { file: join(root, own.folder, own.name), args: [target], cwd }
 }
 
 /** Tags that Go sets by itself, or that nobody builds with. Set by hand, one of a system would take in its files. */
