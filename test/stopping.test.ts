@@ -356,7 +356,7 @@ describe('a Stop', () => {
       isClean(repo)
     }))
 
-  test('of a stash lets all of it get there, and all of it come back', ({ filesOf, git, root, stopped, write }) =>
+  test('of a stash lets all of it get there, and all of it come back', ({ filesOf, git, root, stopped, text, write }) =>
     Effect.gen(function* () {
       for (const name of NAMES) write(name, 'mine\n')
       const isStashed = there(join(root, '.git/refs/stash'))
@@ -364,7 +364,10 @@ describe('a Stop', () => {
       assert.strictEqual(put.message, '')
       assert.strictEqual(filesOf(), 'main')
       const commit = Commit.make(git('rev-parse', 'stash@{0}'))
-      const back = yield* stopped({ _tag: 'Unstash', commit, drop: true }, Effect.sleep(500))
+      const isComing = Effect.sync(() => NAMES.some((name) => text(name) === 'mine')).pipe(
+        Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }),
+      )
+      const back = yield* stopped({ _tag: 'Unstash', commit, drop: true }, isComing)
       assert.strictEqual(back.message, '')
       assert.strictEqual(filesOf(), 'mine')
       assert.strictEqual(git('stash', 'list'), '')
