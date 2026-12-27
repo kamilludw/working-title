@@ -14,7 +14,7 @@ import {
 } from '../../shared/rpc/git.ts'
 import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
 import { type Checkpoint, findEarlier, findFirst, findIndex, indexSince, indexWith, ownIndex } from './checkpoints.ts'
-import { branchRef, commitAt, git, NO_HOOKS, setting, tryGit } from './git.ts'
+import { branchRef, commitAt, git, setting, tryGit } from './git.ts'
 import { keepIndex, stampOf } from './keptIndex.ts'
 import { readStopped } from './stopped.ts'
 
@@ -296,7 +296,7 @@ const readOnce = Effect.fnUntraced(function* (
   // One for all of it, so that a file which is staged meanwhile isn't in both lists.
   const env = yield* ownIndex(root, index)
   // A turn is compared in an index made from this one, which would never hear which files are unchanged after all.
-  if (typeof scope === 'object') yield* tryGit([...NO_HOOKS, 'update-index', '-q', '--refresh'], { cwd: root, env })
+  if (typeof scope === 'object') yield* tryGit(['update-index', '-q', '--refresh'], { cwd: root, env })
   const [status, compared] = yield* Effect.all([readStatus(root, env), findBase(root, base)], {
     concurrency: 'unbounded',
   })

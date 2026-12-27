@@ -42,8 +42,11 @@ export const Hookless = Context.Reference<boolean>('hearthside/backend/Hookless'
 /** Runs git and returns whatever it says and how it ended. In a worktree with a stranger's code, without its hooks. */
 export const tryGit = Effect.fnUntraced(function* (args: ReadonlyArray<string>, options: ExecOptions) {
   const exec = yield* Exec
-  // Not only for commits: staging a file runs one too.
-  const isHookless = (yield* Hookless) || (yield* Effect.promise(() => isFromFork(options.cwd)))
+  // Not only for commits: staging a file runs one too, and so does looking at what changed, in an index of our own.
+  const isHookless =
+    options.env?.GIT_INDEX_FILE !== undefined ||
+    (yield* Hookless) ||
+    (yield* Effect.promise(() => isFromFork(options.cwd)))
   const hooks = isHookless ? NO_HOOKS : []
   return yield* exec.run('git', ['--no-pager', ...PLAIN, ...hooks, ...args], {
     ...options,

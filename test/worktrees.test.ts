@@ -21,6 +21,7 @@ import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
 import { inspectBranch, runBranchAction } from '../src/backend/git/branches.ts'
 import { readChanges } from '../src/backend/git/changes.ts'
+import { recase } from '../src/backend/git/recase.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { isFromFork, markAsFork, readHead } from '../src/backend/worktrees/head.ts'
 import { copyIncluded, reaches } from '../src/backend/worktrees/include.ts'
@@ -1254,6 +1255,34 @@ describe('worktrees', () => {
         git(path, 'reset', '-q', '--hard', 'main~1')
         assert.deepStrictEqual((yield* Repo.checkOutPullRequest(shop, source, comes)).notices, [])
         assert.deepStrictEqual([git(path, 'rev-parse', 'HEAD'), log()], [git(shop, 'rev-parse', 'main'), ''])
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('runs no hook of a fork in the project folder when its changes are looked at, or a file gets capitals', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools, write } = yield* setup
+      const ran = join(dir, 'ran')
+      git(shop, 'switch', '-qc', 'pr-8-fix')
+      git(shop, 'config', 'branch.pr-8-fix.merge', 'refs/pull/8/head')
+      write(shop, { '.hooks/post-index-change': `#!/bin/sh\necho ran >> '${ran}'\n` })
+      chmodSync(join(shop, '.hooks/post-index-change'), 0o755)
+      commit(shop, { 'b.txt': '' })
+      git(shop, 'config', 'core.hooksPath', '.hooks')
+      const touch = (year: number) => utimesSync(join(shop, 'a.txt'), new Date(year, 0), new Date(year, 0))
+      touch(2020)
+      git(shop, 'update-index', '--refresh')
+      assert.isTrue(existsSync(ran))
+      rmSync(ran)
+      yield* Effect.gen(function* () {
+        for (const [index, scope] of (['uncommitted', 'branch'] as const).entries()) {
+          touch(2021 + index)
+          yield* readChanges(shop, null, scope)
+          assert.isFalse(existsSync(ran), scope)
+        }
+        yield* recase(join(shop, 'b.txt'), join(shop, 'B.txt'))
+        assert.include(git(shop, 'ls-files'), 'B.txt')
+        assert.isFalse(existsSync(ran), 'recase')
       }).pipe(Effect.provide(tools))
     }),
   )

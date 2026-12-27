@@ -1,6 +1,6 @@
 import { basename, dirname } from 'node:path'
 import { Effect } from 'effect'
-import { git, tryGit } from './git.ts'
+import { git, NO_HOOKS, tryGit } from './git.ts'
 
 /**
  * Tells git that the file or folder at `from` is now at `to`, which differs only in capitals. On a disk that ignores
@@ -26,5 +26,6 @@ export const recase = Effect.fn('git.recase')(function* (from: string, to: strin
   const there = entries.map(
     ({ about, path }) => `${about}\t${prefix}${basename(to).normalize()}${path.slice(old.length)}\0`,
   )
-  yield* git(['update-index', '-z', '--index-info'], { ...options, input: [...gone, ...there].join('') })
+  // The branch can be a stranger's.
+  yield* git([...NO_HOOKS, 'update-index', '-z', '--index-info'], { ...options, input: [...gone, ...there].join('') })
 })
