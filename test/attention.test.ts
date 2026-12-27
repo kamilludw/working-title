@@ -434,6 +434,32 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live('is a known plan limit not again each time the agent wakes by itself', () =>
+    Effect.gen(function* () {
+      const { news, newThread, threads, until } = yield* (yield* setup).launch
+      const told = () =>
+        news().flatMap((it) => (it._tag === 'Notify' && it.body.startsWith('Plan') ? [it.threadId] : []))
+      const [waker, other] = [yield* newThread, yield* newThread]
+      const noon = '2100-01-01T12:00:00'
+      yield* threads.sendTurn(waker, `wake a.txt limit ${noon}`)
+      yield* until(() => news().length === 1)
+      yield* threads.sendTurn(other, `limit ${noon}`)
+      yield* until(() => told().length === 1)
+      for (const _ of [1, 2]) {
+        yield* threads.stopTask(waker, 'build')
+        yield* threads.workspace.pipe(
+          Stream.takeUntil((all) => all.threads.find(({ id }) => id === waker)?.state._tag === 'Failed'),
+          Stream.runDrain,
+        )
+        yield* Effect.sleep('100 millis')
+      }
+      assert.deepStrictEqual(told(), [other])
+      yield* threads.sendTurn(waker, `limit ${noon}`)
+      yield* until(() => told().length === 2)
+      assert.deepStrictEqual(told(), [other, waker])
+    }),
+  )
+
   it.live('is a plan limit again once a turn went well, also for what the app sends by itself', () =>
     Effect.gen(function* () {
       const { news, newThread, threads, until } = yield* (yield* setup).launch

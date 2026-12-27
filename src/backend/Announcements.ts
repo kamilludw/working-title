@@ -133,11 +133,12 @@ const limitIn = (thread: Thread, items: Transcript['items']) => {
 
 /**
  * Whether running into a known limit is news after the last message: the user wrote it, or it was to go on after that
- * limit. A follow-up the user set counts as theirs.
+ * limit. A follow-up the user set counts as theirs. An agent that woke by itself, at `wokenAt`, goes on without one.
  */
-const isTry = (items: Transcript['items']) => {
-  const last = items.findLast(({ content }) => content._tag === 'UserMessage')?.content
-  return last?._tag === 'UserMessage' && (last.by === undefined || last.by === 'limit')
+const isTry = (items: Transcript['items'], wokenAt: number | null) => {
+  const last = items.findLast(({ content }) => content._tag === 'UserMessage')
+  if (last?.content._tag !== 'UserMessage' || (wokenAt !== null && (last.at ?? 0) < wokenAt)) return false
+  return last.content.by === undefined || last.content.by === 'limit'
 }
 
 export const notification = (
@@ -246,7 +247,10 @@ export const layer = (main: MainPort) =>
         const limit = limitIn(thread, snapshot.items)
         const known = limits.get(thread.account)
         // Another chat has said so, unless somebody tried again in this one.
-        if (limit && known?.key === limit.key && !(known.tried.has(thread.id) && isTry(snapshot.items))) return
+        if (limit && known?.key === limit.key) {
+          const wokenAt = (yield* threads.peek(thread.id))?.wokenAt ?? null
+          if (!known.tried.has(thread.id) || !isTry(snapshot.items, wokenAt)) return
+        }
         main.postMessage(notification(thread, projectOf(all, thread), snapshot, sound))
         if (limit) limits.set(thread.account, { key: limit.key, tried: new Set() })
       })
