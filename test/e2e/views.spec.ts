@@ -355,7 +355,7 @@ test('a page or a panel that can’t be drawn leaves the others', async ({ heart
   await hearthside.send('hello')
   await expect(hearthside.transcript()).toContainText('hello')
   await hearthside.sidebar().getByRole('button', { name: 'Overview' }).click()
-  // Only a transcript's items have a content, and only changed files have lines.
+  // Only a transcript's items have a content, and only groups of changed files may leave some unlisted.
   await page.evaluate(() => {
     const { findLast, reduce } = Array.prototype
     const breakOn = (key: string, usual: (...args: Array<unknown>) => unknown) =>
@@ -365,7 +365,7 @@ test('a page or a panel that can’t be drawn leaves the others', async ({ heart
       }
     Object.assign(Array.prototype, {
       findLast: breakOn('content', findLast as never),
-      reduce: breakOn('lines', reduce as never),
+      reduce: breakOn('unlisted', reduce as never),
     })
   })
   const chat = hearthside.sidebar().getByText('hello').first()
@@ -390,13 +390,13 @@ test('another file or commit is shown after one that can’t be', async ({ heart
   }
   commit('good.csv', 'city\nOslo\n')
   commit('bad.csv', 'city\nbroken\n')
-  // Only a table's rows have cells, and only a commit's files have lines.
+  // Only a table's rows have cells, and only a commit's group has files.
   await page.evaluate(() => {
     const { reduce } = Array.prototype
     Object.assign(Array.prototype, {
-      reduce(this: Array<{ 0?: unknown; path?: string; lines?: unknown }>, ...args: Array<unknown>) {
+      reduce(this: Array<{ 0?: unknown; files?: Array<{ path: string }> }>, ...args: Array<unknown>) {
         const [first] = this
-        if (first?.[0] === 'broken' || (first?.path === 'bad.csv' && first.lines)) throw new Error('It broke')
+        if (first?.[0] === 'broken' || first?.files?.[0]?.path === 'bad.csv') throw new Error('It broke')
         return reduce.apply(this, args as never)
       },
     })
