@@ -497,10 +497,11 @@ const loose = (cwd: string, moves: ReadonlyArray<string>) =>
       )
 /**
  * Whether git made or moved a branch to what it fetched by itself, as `git fetch origin pull/7/head:pr-7` and
- * `git branch pr-7 FETCH_HEAD` write it. A branch of a remote is one's own. Only an address can be anybody's.
+ * `git branch pr-7 FETCH_HEAD` write it, or `git reset FETCH_HEAD`. A branch of a remote is one's own. Only an address
+ * can be anybody's.
  */
 const isFetchedBranch = (move: string) => {
-  if (/^\w+ branch: Created from FETCH_HEAD$/.test(move)) return true
+  if (/^\w+ (?:branch: (?:Created from|Reset to)|reset: moving to) FETCH_HEAD$/.test(move)) return true
   const [, what] = /^\w+ fetch (.*)$/.exec(move) ?? []
   if (what === undefined) return false
   const [from = ''] = what.split(' ').filter((arg) => !/^(?:-|\d+$)/.test(arg))
@@ -508,9 +509,48 @@ const isFetchedBranch = (move: string) => {
 }
 
 /**
+ * Git's log of what was checked out in a folder, and the commits in it that go back to one that was fetched by itself
+ * and checked out without a branch, as far as no server's branch has them.
+ */
+const fetchedIn = Effect.fnUntraced(function* (cwd: string) {
+  const moves = yield* movesOf(cwd, 'HEAD')
+  const isFetch = (move: string) => /^\w+ (?:checkout: moving from \S+|reset: moving) to FETCH_HEAD\b/.test(move)
+  const theirs = new Set(yield* loose(cwd, moves.filter(isFetch)))
+  if (theirs.size === 0) return { moves, theirs }
+  const since = moves.slice(0, moves.findLastIndex(isFetch) + 1)
+  const unpushed = new Set(yield* loose(cwd, since))
+  // What an amend or a rebase makes of a stranger's commit has another number, and is still theirs.
+  let isTheirs = false
+  for (const move of since.reverse()) {
+    const commit = commitOf(move)
+    if (/^\w+ [^:]*\(start\): /.test(move)) {
+      // A rebase first goes to what it puts the commits on, which can be one's own.
+      isTheirs ||= theirs.has(commit)
+      continue
+    }
+    const isElsewhere = /^\w+ (?:checkout|reset|undo|[^:]*\(abort\)): /.test(move)
+    isTheirs = theirs.has(commit) || (isTheirs && !isElsewhere && unpushed.has(commit))
+    if (isTheirs) theirs.add(commit)
+  }
+  return { moves, theirs }
+})
+
+/** The commits of `fetchedIn` that a branch was made of, or set to, while they were checked out without one. */
+const takenFrom = Effect.fnUntraced(function* (cwd: string, branchMoves: ReadonlyArray<string>) {
+  const starts = branchMoves.filter((move) => /^\w+ branch: (?:Created from|Reset to) HEAD$/.test(move)).map(commitOf)
+  if (starts.length === 0) return []
+  const { moves, theirs } = yield* fetchedIn(cwd)
+  // With a branch, git notes its name there: a branch of one's own can have a commit that a stranger's builds on.
+  return starts.filter(
+    (commit) => theirs.has(commit) && moves.some((move) => move.includes(` checkout: moving from ${commit} to `)),
+  )
+})
+
+/**
  * Whether a branch came from a stranger. Git's configuration says so when `noteFork` was there, when it follows a pull request, as
  * `checkOutPullRequest` notes it, or the address of a repo that isn't one of the remotes, as `gh pr checkout` does when
- * you may push there. Git's log says so when it was fetched by itself, and no server's branch has that.
+ * you may push there. Git's log says so when it was fetched by itself, or made of a commit that was, and no server's
+ * branch has that.
  */
 const isStrangers = Effect.fnUntraced(function* (cwd: string, branch: string) {
   const config = yield* readRemotes(cwd)
@@ -526,7 +566,7 @@ const isStrangers = Effect.fnUntraced(function* (cwd: string, branch: string) {
   })
   if (isElsewhere) return true
   const moves = yield* movesOf(cwd, `${LOCAL}${branch}`)
-  const theirs = new Set(yield* loose(cwd, moves.filter(isFetchedBranch)))
+  const theirs = new Set([...(yield* loose(cwd, moves.filter(isFetchedBranch))), ...(yield* takenFrom(cwd, moves))])
   if (theirs.size === 0) return false
   // Since it was last at a commit that a server's branch has, it holds nothing from before that.
   const unpushed = new Set(yield* loose(cwd, moves))
@@ -660,30 +700,11 @@ export const readCodeOf = Effect.fnUntraced(function* (folder: string) {
 
 /**
  * Whether the commit that is checked out without a branch goes back to one that was fetched by itself, as with
- * `git checkout FETCH_HEAD`, and that no server's branch has. Git's log of the folder tells.
+ * `git checkout FETCH_HEAD`, and that no server's branch has.
  */
 const isFetched = Effect.fnUntraced(function* (cwd: string) {
-  const moves = yield* movesOf(cwd, 'HEAD')
-  const isFetch = (move: string) => /^\w+ (?:checkout: moving from \S+|reset: moving) to FETCH_HEAD\b/.test(move)
-  const fetched = moves.filter(isFetch)
-  if (fetched.length === 0) return false
-  const theirs = new Set(yield* loose(cwd, fetched))
+  const { moves, theirs } = yield* fetchedIn(cwd)
   if (theirs.size === 0) return false
-  const since = moves.slice(0, moves.findLastIndex(isFetch) + 1)
-  const unpushed = new Set(yield* loose(cwd, since))
-  // What an amend or a rebase makes of a stranger's commit has another number, and is still theirs.
-  let isTheirs = false
-  for (const move of since.reverse()) {
-    const commit = commitOf(move)
-    if (/^\w+ [^:]*\(start\): /.test(move)) {
-      // A rebase first goes to what it puts the commits on, which can be one's own.
-      isTheirs ||= theirs.has(commit)
-      continue
-    }
-    const isElsewhere = /^\w+ (?:checkout|reset|undo|[^:]*\(abort\)): /.test(move)
-    isTheirs = theirs.has(commit) || (isTheirs && !isElsewhere && unpushed.has(commit))
-    if (isTheirs) theirs.add(commit)
-  }
   const last = moves.findIndex((move) => /^\w+ checkout: /.test(move))
   // Also what was here before an amend or a rebase.
   const here = last < 0 ? moves : moves.slice(0, last + 1)

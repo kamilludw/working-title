@@ -209,6 +209,72 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('tells a branch that was made of a fork’s commit, or set to it, with git alone', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      const theirs = join(dir, 'colleague')
+      git(theirs, 'switch', '-qc', 'patch')
+      commit(theirs, { 'a.txt': 'theirs\n' })
+      git(theirs, 'push', '-q', 'origin', 'HEAD:refs/pull/7/head', 'main:release')
+      yield* Effect.gen(function* () {
+        const isStrange = Repo.isStrange(shop)
+        // Commits of one's own, made without a branch.
+        git(shop, 'checkout', '-q', '--detach')
+        commit(shop, { 'b.txt': 'mine\n' })
+        git(shop, 'switch', '-qc', 'own')
+        assert.isFalse(yield* isStrange)
+        for (const name of ['old', 'reused', 'reset']) git(shop, 'branch', name, 'main')
+
+        git(shop, 'fetch', '-q', 'origin', 'refs/pull/7/head')
+        git(shop, 'checkout', '-q', 'FETCH_HEAD')
+        git(shop, 'switch', '-qc', 'after')
+        assert.isTrue(yield* isStrange)
+        commit(shop, { 'b.txt': 'on top\n' })
+        assert.isTrue(yield* isStrange)
+        git(shop, 'commit', '-q', '--amend', '-m', 'Other words')
+        git(shop, 'branch', '-m', 'renamed')
+        assert.isTrue(yield* isStrange)
+
+        git(shop, 'checkout', '-q', 'FETCH_HEAD')
+        commit(shop, { 'b.txt': 'on top too\n' })
+        git(shop, 'switch', '-qc', 'after-commit')
+        assert.isTrue(yield* isStrange)
+        git(shop, 'checkout', '-q', 'FETCH_HEAD')
+        git(shop, 'commit', '-q', '--amend', '-m', 'Again')
+        git(shop, 'switch', '-qc', 'after-amend')
+        assert.isTrue(yield* isStrange)
+        git(shop, 'checkout', '-q', 'FETCH_HEAD')
+        git(shop, 'switch', '-qC', 'reused')
+        assert.isTrue(yield* isStrange)
+
+        git(shop, 'switch', '-qC', 'old', 'FETCH_HEAD')
+        assert.isTrue(yield* isStrange)
+        git(shop, 'switch', '-q', 'reset')
+        git(shop, 'reset', '-q', '--hard', 'FETCH_HEAD')
+        assert.isTrue(yield* isStrange)
+        // Used for one's own work again.
+        git(shop, 'reset', '-q', '--hard', 'main')
+        commit(shop, { 'b.txt': 'mine again\n' })
+        assert.isFalse(yield* isStrange)
+        // A branch that the remote has.
+        git(shop, 'fetch', '-q', 'origin', 'release')
+        git(shop, 'reset', '-q', '--hard', 'FETCH_HEAD')
+        commit(shop, { 'b.txt': 'on a release\n' })
+        assert.isFalse(yield* isStrange)
+        git(shop, 'switch', '-q', 'own')
+        assert.isFalse(yield* isStrange)
+
+        git(join(dir, 'remote.git'), 'update-ref', 'refs/heads/main', 'refs/pull/7/head')
+        git(shop, 'fetch', '-q', 'origin')
+        for (const name of ['renamed', 'after-commit', 'reused', 'old']) {
+          git(shop, 'switch', '-q', name)
+          assert.isFalse(yield* isStrange, name)
+        }
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('tells a branch that git itself made of a pull request, until a server’s branch has it', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools } = yield* setup
