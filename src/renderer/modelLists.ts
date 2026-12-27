@@ -1,8 +1,17 @@
-import { Cause } from 'effect'
+import { Cause, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type Account, type AccountId, accountLabel, type Catalog } from '../shared/domain.ts'
 
 type Catalogs = ReadonlyMap<AccountId, AsyncResult.AsyncResult<Catalog, unknown>>
+
+/** A list that can't be read anew stays. It keeps its age, so that it is asked for again. */
+export const lastKnown = <A, E>(result: AsyncResult.AsyncResult<A, E>): AsyncResult.AsyncResult<A, E> =>
+  AsyncResult.isFailure(result) && Option.isSome(result.previousSuccess)
+    ? AsyncResult.success(result.previousSuccess.value.value, {
+        timestamp: result.previousSuccess.value.timestamp,
+        waiting: result.waiting,
+      })
+    : result
 
 /** Without the local models where there are none, as most people never have any. `current` is always there. */
 export const usable = (accounts: ReadonlyArray<Account>, catalogs: Catalogs, current: AccountId | undefined) =>

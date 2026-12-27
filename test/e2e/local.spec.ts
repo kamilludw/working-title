@@ -34,3 +34,52 @@ test('say nothing about local models until there are any', async ({ hearthside }
   await model.click()
   await expect(page.getByRole('menuitem', { name: 'qwen3.8:27b' })).toBeVisible()
 })
+
+test('a model that came since is in the menu, but moves nothing under the pointer', async ({ hearthside }) => {
+  const { page } = hearthside
+  const another = join(hearthside.home, 'another-local-model')
+  const model = page.getByRole('button', { name: /^Model:/ })
+  const known = page.getByRole('menuitem', { name: 'qwen3.8:27b' })
+  const added = page.getByRole('menuitem', { name: 'gpt-oss:20b' })
+  await model.click()
+  await expect(known).toBeVisible()
+  await page.keyboard.press('Escape')
+  await hearthside.send('later 2')
+  await expect(hearthside.transcript()).toContainText('It is later.')
+
+  writeFileSync(another, '')
+  writeFileSync(join(hearthside.home, 'slow-local-models'), '')
+  await model.click()
+  await expect(known).toBeVisible()
+  const opus = page.getByRole('menuitem', { name: 'Opus' })
+  await expect(opus).toBeFocused()
+  await known.hover()
+  await expect(known).toBeFocused()
+  const place = await known.boundingBox()
+  rmSync(join(hearthside.home, 'slow-local-models'))
+  await page.waitForTimeout(500)
+  await expect(added).toHaveCount(0)
+  expect(await known.boundingBox()).toEqual(place)
+
+  await page.mouse.move(0, 0)
+  await expect(added).toBeVisible()
+  await expect(known).toBeFocused()
+})
+
+test('the models of the chat are read again on coming back after a while', async ({ hearthside }) => {
+  const { page } = hearthside
+  const another = join(hearthside.home, 'another-local-model')
+  const model = page.getByRole('button', { name: /^Model:/ })
+  await model.click()
+  await page.getByRole('menuitem', { name: 'qwen3.8:27b' }).click()
+  await hearthside.send('later 2')
+  await expect(hearthside.transcript()).toContainText('It is later.')
+  writeFileSync(another, '')
+  await page.clock.setFixedTime(Date.now() + 6 * 60_000)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  // The menu takes what was read less than a minute ago, so this one was read before it opened.
+  await page.waitForTimeout(500)
+  rmSync(another)
+  await model.click()
+  await expect(page.getByRole('menuitem', { name: 'gpt-oss:20b' })).toBeVisible()
+})

@@ -1,7 +1,7 @@
-import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect, Result } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   type Account,
   AccountId,
@@ -19,7 +19,7 @@ import type { Template } from '../shared/rpc/start.ts'
 import type { TicketPlace } from '../shared/rpc/worktrees.ts'
 import { BRANCH_PATTERN, branchFor, type Ticket, ticketFrom, ticketIn } from '../shared/ticket.ts'
 import { PermissionSelect } from './AgentPicker.tsx'
-import { type Call, catalogsAtom } from './backend.ts'
+import { type Call, catalogsAtom, refreshModels } from './backend.ts'
 import { errorAtom, useCall } from './call.ts'
 import { withKeys } from './commands.ts'
 import { isFinishKey } from './finishKey.ts'
@@ -158,6 +158,7 @@ export const StartTickets = (props: {
   const project = projects.find(({ id }) => id === choices.projectId) ?? props.project
   const inGit = useAtomValue(headAtom(project.path))?._tag !== 'NoRepo'
   const pattern = AsyncResult.getOrElse(useAtomValue(branchPatternAtom(project.id)), () => null) ?? BRANCH_PATTERN
+  const registry = useContext(RegistryContext)
   const catalogs = useAtomValue(catalogsAtom(project.id))
   const templates = useAtomValue(templatesAtom).filter((it) => it.projectId === null || it.projectId === project.id)
   const template = templates.find(({ id }) => id === templateId)?.text ?? null
@@ -378,6 +379,7 @@ export const StartTickets = (props: {
               label={now?.model?.name ?? settings.model ?? accountLabel(account, accounts)}
               disabled={busy}
               lists={modelLists(accounts, catalogs, account.id)}
+              onOpen={() => refreshModels(registry, project.id, catalogs)}
               onPick={(next, model) => {
                 const base = next.id === account.id ? (now?.shown ?? settings) : UNSET
                 choose({ agent: { account: next, settings: withModel(base, model) } })

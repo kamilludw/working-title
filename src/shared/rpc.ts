@@ -78,7 +78,7 @@ export const BackendRpc = RpcGroup.make(
   Rpc.make('SetPermission', { payload: { threadId: ThreadId, permission: Permission }, error: Rejected }),
   Rpc.make('ReadProjectContext', { payload: { projectId: ProjectId }, success: ProjectContext, error: Rejected }),
   Rpc.make('ListModels', {
-    payload: { projectId: ProjectId, accountId: AccountId },
+    payload: { projectId: ProjectId, accountId: AccountId, maxAge: Schema.Number },
     success: Catalog,
     error: Rejected,
   }),

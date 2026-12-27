@@ -2453,6 +2453,25 @@ describe('Threads', () => {
     }),
   )
 
+  it.effect('lists models again for whoever needs a newer list than the one it has', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch } = yield* setup
+      const { threads } = yield* launch
+      const { id } = yield* threads.addProject(dir)
+      const list = (maxAge?: number) => threads.listModels(id, CODEX, maxAge)
+      yield* list()
+      yield* TestClock.adjust('50 seconds')
+      yield* list(60_000)
+      yield* TestClock.adjust('1 minute')
+      yield* list()
+      assert.lengthOf(calls, 1)
+      // Two at once share it.
+      yield* Effect.all([list(60_000), list(60_000)], { concurrency: 2 })
+      yield* list(60_000)
+      assert.lengthOf(calls, 2)
+    }),
+  )
+
   it.live('renames projects and threads for good', () =>
     Effect.gen(function* () {
       const { dir, launch, ready } = yield* setup

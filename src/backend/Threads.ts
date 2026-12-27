@@ -443,7 +443,8 @@ export class Threads extends Context.Service<
     readonly folderOf: (place: Place) => Effect.Effect<string, Rejected>
     /** The first of some threads whose folder is in the same checkout as `folder`. */
     readonly findBeside: (folder: string, among: ReadonlyArray<Thread>) => Effect.Effect<Thread | null>
-    readonly listModels: (projectId: ProjectId, account: AccountId) => Effect.Effect<Catalog, Rejected>
+    /** At most as old as `maxAge`, in milliseconds, or else an hour. */
+    readonly listModels: (projectId: ProjectId, account: AccountId, maxAge?: number) => Effect.Effect<Catalog, Rejected>
     readonly listSkills: (projectId: ProjectId, account: AccountId) => Effect.Effect<ReadonlyArray<Skill>, Rejected>
     /** For every thread, from its next turn on. */
     readonly setGrant: (grant: Grant, on: boolean) => Effect.Effect<void>
@@ -711,12 +712,13 @@ export class Threads extends Context.Service<
       const models = yield* Cache.makeWith(
         Effect.fnUntraced(function* ({ account: id, cwd }: { readonly account: AccountId; readonly cwd: string }) {
           const account = yield* accounts.find(id)
-          return yield* drivers[account.provider].models(cwd, yield* accounts.home(account))
+          const catalog = yield* drivers[account.provider].models(cwd, yield* accounts.home(account))
+          return { at: yield* Clock.currentTimeMillis, catalog }
         }),
         {
           capacity: 100,
           // Not failures or none: the user may fix those, say by signing in or getting a local model.
-          timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value.models.length > 0 ? '1 hour' : 0),
+          timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value.catalog.models.length > 0 ? '1 hour' : 0),
         },
       )
 
@@ -2507,10 +2509,14 @@ export class Threads extends Context.Service<
           yield* markUnread(id)
         }),
 
-        listModels: Effect.fn('Threads.listModels')(function* (projectId, account) {
+        listModels: Effect.fn('Threads.listModels')(function* (projectId, account, maxAge = Infinity) {
           const cwd = yield* projectFolder(projectId)
           yield* waitUntilFree(account)
-          return yield* Cache.get(models, { account, cwd }).pipe(
+          const key = { account, cwd }
+          const now = yield* Clock.currentTimeMillis
+          yield* Cache.invalidateWhen(models, key, ({ at }) => now - at > maxAge)
+          return yield* Cache.get(models, key).pipe(
+            Effect.map(({ catalog }) => catalog),
             Effect.mapError((error) => new Rejected({ message: error.message })),
           )
         }),

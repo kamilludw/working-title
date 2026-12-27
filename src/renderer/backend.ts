@@ -1,13 +1,14 @@
 import { BrowserWorker } from '@effect/platform-browser'
-import { Effect, Layer, Stream } from 'effect'
+import { Effect, Layer, Option, Stream } from 'effect'
 import { AsyncResult, Atom, AtomRegistry, AtomRpc } from 'effect/reactivity'
 import { RpcClient } from 'effect/rpc'
 import type { Bridge } from '../preload/index.ts'
-import type { AccountId, ImageId, ProjectId, ThreadId } from '../shared/domain.ts'
+import type { AccountId, Catalog, ImageId, ProjectId, ThreadId } from '../shared/domain.ts'
 import type { SharedDoc } from '../shared/rpc/context.ts'
 import { BackendRpc } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 import { leavingAtom } from './leavingChats.ts'
+import { lastKnown } from './modelLists.ts'
 
 declare global {
   interface Window {
@@ -59,8 +60,16 @@ export const transcriptAtom = Atom.family((threadId: ThreadId) =>
   ),
 )
 
+const MINUTE = 60_000
+/** Each new list can take a new process, so only a refresh asks for one that is hardly a minute old. */
 export const modelsAtom = Atom.family((of: { readonly projectId: ProjectId; readonly accountId: AccountId }) =>
-  Backend.query('ListModels', of),
+  Backend.runtime.atom((get) => {
+    const isRefresh = Option.exists(
+      get.self<AsyncResult.AsyncResult<Catalog, unknown>>(),
+      (before) => !AsyncResult.isInitial(before),
+    )
+    return Backend.use((client) => client('ListModels', { ...of, maxAge: isRefresh ? MINUTE : 5 * MINUTE }))
+  }),
 )
 /** Kept, so that the menu opens at once the next time. */
 export const skillsAtom = Atom.family((of: { readonly projectId: ProjectId; readonly accountId: AccountId }) =>
@@ -70,14 +79,22 @@ export const skillsAtom = Atom.family((of: { readonly projectId: ProjectId; read
 export const imageAtom = Atom.family((of: { readonly threadId: ThreadId; readonly id: ImageId }) =>
   Backend.query('ReadImage', of).pipe(Atom.setIdleTTL('1 minute')),
 )
-/** The models of every account in a project. */
+/** The models of every account in a project, as last known. */
 export const catalogsAtom = Atom.family((projectId: ProjectId) =>
   Atom.make((get) => {
     const workspace = get(workspaceAtom)
     const accounts = AsyncResult.isSuccess(workspace) ? workspace.value.accounts : []
-    return new Map(accounts.map(({ id }) => [id, get(modelsAtom({ projectId, accountId: id }))]))
+    return new Map(accounts.map(({ id }) => [id, lastKnown(get(modelsAtom({ projectId, accountId: id })))]))
   }),
 )
+/** The user is about to choose. One that is being asked already isn't asked twice. */
+export const refreshModels = (
+  registry: AtomRegistry.AtomRegistry,
+  projectId: ProjectId,
+  catalogs: ReadonlyMap<AccountId, AsyncResult.AsyncResult<Catalog, unknown>>,
+) => {
+  for (const [accountId, { waiting }] of catalogs) if (!waiting) registry.refresh(modelsAtom({ projectId, accountId }))
+}
 
 export const statusAtom = Atom.family((accountId: AccountId) => Backend.query('AccountStatus', { accountId }))
 /** Kept, so that opening and closing Settings doesn't ask the agents again. */

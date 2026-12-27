@@ -1,8 +1,9 @@
+import { Cause, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { describe, expect, it } from 'vitest'
 import { partsOf } from '../src/backend/claude/contextParts.ts'
 import { estimateParts } from '../src/renderer/contextParts.ts'
-import { modelLists } from '../src/renderer/modelLists.ts'
+import { lastKnown, modelLists } from '../src/renderer/modelLists.ts'
 import { type Account, AccountId, type Item, type ItemContent, ItemId } from '../src/shared/domain.ts'
 import { clearedBy, GOES_ON, handOver, SUMMARISED, TAKES_OVER, TOOK_OVER } from '../src/shared/transcript.ts'
 
@@ -195,6 +196,15 @@ describe('the models to choose from', () => {
     expect(shown(catalog([]))).toEqual(['claude'])
     expect(shown(AsyncResult.initial())).toEqual(['claude'])
     expect(shown(AsyncResult.fail('No local models found.'))).toEqual(['claude'])
+  })
+
+  it('stay when they can’t be read again, as old as they are', () => {
+    const before = AsyncResult.success('list', { timestamp: 1 })
+    const failed = AsyncResult.failureWithPrevious(Cause.fail('offline'), { previous: Option.some(before) })
+    expect(lastKnown(failed)).toEqual(before)
+    expect(lastKnown(AsyncResult.waiting(failed))).toEqual(AsyncResult.waiting(before))
+    const none = AsyncResult.fail('offline')
+    expect(lastKnown(none)).toBe(none)
   })
 
   it('say what is wrong with the local ones to a chat that uses them', () => {

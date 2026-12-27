@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useId, useRef } from 'react'
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useId, useRef, useState } from 'react'
 import type { Account, AccountId, Model, Provider } from '../shared/domain.ts'
 import { type Family, families } from './families.ts'
 import { Icon } from './Icon.tsx'
@@ -103,6 +103,7 @@ export const ModelMenu = (props: {
     readonly models: ReadonlyArray<Model>
     readonly note: string | null
   }>
+  readonly onOpen: () => void
   readonly onPick: (account: Account, model: Model) => void
 }) => {
   const id = useId()
@@ -115,6 +116,12 @@ export const ModelMenu = (props: {
     standIn.current = current ? null : find('[data-family]')
     ;(current ?? standIn.current)?.focus()
   }
+  // A new model would move the others away from under the pointer, just before the click.
+  const [held, setHeld] = useState<typeof props.lists | null>(null)
+  const lists =
+    held?.map((list) =>
+      list.models.length > 0 ? list : (props.lists.find(({ account }) => account.id === list.account.id) ?? list),
+    ) ?? props.lists
   // The lists may arrive while the menu is already open, and the one with the model in use last.
   useEffect(() => {
     if (!menu.current?.matches(':popover-open')) return
@@ -146,9 +153,16 @@ export const ModelMenu = (props: {
         aria-label="Model"
         className="menu dropdown"
         onKeyDown={onKeyDown}
-        onToggle={({ newState }) => newState === 'open' && focusCurrent()}
+        onToggle={({ newState }) => {
+          setHeld(null)
+          if (newState !== 'open') return
+          focusCurrent()
+          props.onOpen()
+        }}
+        onPointerEnter={() => setHeld(props.lists)}
+        onPointerLeave={() => setHeld(null)}
       >
-        {props.lists.map(({ account, models, name, note }) => (
+        {lists.map(({ account, models, name, note }) => (
           // biome-ignore lint/a11y/useSemanticElements: a fieldset is for forms.
           <div key={account.id} role="group" aria-label={name} className="not-first:mt-2">
             <div className="flex items-center gap-2 px-2 py-1 text-muted">

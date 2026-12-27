@@ -150,7 +150,7 @@ const handlers = BackendRpc.toLayer(
           Effect.provideService(LoginEnv, login),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         ),
-      ListModels: ({ projectId, accountId }) => threads.listModels(projectId, accountId),
+      ListModels: ({ projectId, accountId, maxAge }) => threads.listModels(projectId, accountId, maxAge),
       ListSkills: ({ projectId, accountId }) => threads.listSkills(projectId, accountId),
       SetGrant: ({ grant, on }) => threads.setGrant(grant, on),
       SendTurn: ({ threadId, message, when }) =>

@@ -3,6 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { useContext, useEffect } from 'react'
 import {
   type Account,
+  type AccountId,
   type Catalog,
   type Model,
   type Permission,
@@ -12,7 +13,7 @@ import {
   type Thread,
   UNSET,
 } from '../shared/domain.ts'
-import { catalogsAtom, modelsAtom } from './backend.ts'
+import { catalogsAtom, modelsAtom, refreshModels } from './backend.ts'
 import { ContextBar } from './ContextBar.tsx'
 import { ModelMenu } from './ModelMenu.tsx'
 import { modelLists } from './modelLists.ts'
@@ -85,9 +86,12 @@ export const AgentPicker = ({
 
   // The user may have gone to sign in, install the agent or get a local model.
   const registry = useContext(RegistryContext)
+  // Only of the account in use, as each can take a new process. The menu asks for all.
+  const isOld = (id: AccountId, result: AsyncResult.AsyncResult<Catalog, unknown>) =>
+    id === thread.account && AsyncResult.isSuccess(result) && Date.now() - result.timestamp > 5 * 60_000
   const retry = () => {
     for (const [accountId, result] of results)
-      if (!result.waiting && (AsyncResult.isFailure(result) || isEmpty(result)))
+      if (!result.waiting && (AsyncResult.isFailure(result) || isEmpty(result) || isOld(accountId, result)))
         registry.refresh(modelsAtom({ projectId, accountId }))
   }
   useEffect(() => {
@@ -122,6 +126,7 @@ export const AgentPicker = ({
         {...(now?.gone.model && { mark: NOT_OFFERED })}
         disabled={disabled}
         lists={modelLists(accounts, results, thread.account)}
+        onOpen={() => refreshModels(registry, projectId, results)}
         onPick={pick}
       />
       {efforts.length > 0 && (
