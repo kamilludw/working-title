@@ -134,6 +134,10 @@ export const StartTickets = (props: {
     kept.current = allowed === 'full' ? { ...choices, allowed: null } : choices
     setChoices(kept.current)
   }, [])
+  // They also go when the start of an earlier opening has made their chats.
+  useLayoutEffect(() => {
+    if (lines === '') kept.current = null
+  }, [lines])
   const dropKept = () => {
     const old = kept.current
     kept.current = null

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -479,7 +479,27 @@ test('close the window for tickets while the chats are being made', async ({ hea
   await expect(hearthside.sidebar().getByText('#12 Fix the price')).toHaveCount(1)
   await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
   await page.keyboard.press('ControlOrMeta+Shift+N')
-  await expect(dialog(hearthside).getByLabel('Tickets')).toHaveValue('')
+  const tickets = dialog(hearthside).getByLabel('Tickets')
+  const planFirst = dialog(hearthside).getByLabel('Plan first')
+  await expect(tickets).toHaveValue('')
+
+  // Once they are made, what is chosen again is for the next ones.
+  rmSync(go)
+  await planFirst.click()
+  await tickets.fill('https://github.com/acme/shop/issues/13')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(dialog(hearthside).getByRole('button', { name: 'Starting…' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog(hearthside)).toBeHidden()
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  await expect(planFirst).toBeChecked()
+  writeFileSync(go, '')
+  await expect(tickets).toHaveValue('')
+  await expect(planFirst).not.toBeChecked()
+  await planFirst.click()
+  await tickets.pressSequentially('tidy docs')
+  await expect(tickets).toHaveValue('tidy docs')
+  await expect(planFirst).toBeChecked()
 })
 
 test('an issue that GitHub doesn’t give stays in the window, and the others start', async ({ hearthside }) => {
