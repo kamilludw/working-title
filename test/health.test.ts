@@ -15,7 +15,8 @@ import { NodeServices } from '@effect/platform-node'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Cause, Effect, Logger, Schema } from 'effect'
 import { ProviderError } from '../src/backend/Driver.ts'
-import { readInstalled, readSizes, tilde } from '../src/backend/health.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import { readGitHub, readInstalled, readSizes, tilde } from '../src/backend/health.ts'
 import { CLAUDE, CODEX, compareVersions } from '../src/backend/locate.ts'
 import { describeError, makeLogger } from '../src/backend/log.ts'
 import { reportOf } from '../src/renderer/healthReport.ts'
@@ -209,6 +210,25 @@ describe('health', () => {
     assert.strictEqual((await readSizes(join(dir, 'nope'))).images, 0)
   })
 
+  it.effect('says of the GitHub login only what is wrong with the account in use', () => {
+    // `gh auth status` fails for any account, and gives the same advice when it is offline.
+    const status = { code: 1, stderr: '  - To re-authenticate, run: gh auth login -h github.com' }
+    const readWith = (code: number, stderr = '') =>
+      Effect.provideService(
+        readGitHub,
+        Exec,
+        Exec.of({
+          run: (_, [command]) => Effect.succeed({ stdout: '', ...(command === 'auth' ? status : { code, stderr }) }),
+        }),
+      )
+    return Effect.gen(function* () {
+      assert.strictEqual(yield* readWith(0), 'signedIn')
+      const offline = 'Get "https://api.github.com/user": dial tcp 140.82.121.6:443: connect: connection refused'
+      assert.strictEqual(yield* readWith(1, offline), 'unknown')
+      assert.strictEqual(yield* readWith(1, 'gh: Bad credentials (HTTP 401)'), 'signedOut')
+      assert.strictEqual(yield* readWith(4, 'To get started with GitHub CLI, please run:  gh auth login'), 'signedOut')
+    })
+  })
   it.live('tells an agent that is too old from one that is broken or missing', () =>
     Effect.gen(function* () {
       const cli = { ...CLAUDE, bundled: async () => [] }

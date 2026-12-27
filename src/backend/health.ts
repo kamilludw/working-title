@@ -75,8 +75,11 @@ export const readInstalled = Effect.fn('readInstalled')(function* (cli: Cli, env
   return { _tag: 'Missing', install } satisfies Installed
 })
 
-/** What `gh` prints about the login stays here: only how it ended is told. */
-const readGitHub = tryGh(['auth', 'status'], { cwd: homedir(), timeout: 10_000 }).pipe(
+/**
+ * What `gh` prints about the login stays here: only how it ended is told. Not by `gh auth status`: that fails for an
+ * account that isn't in use too, and when offline it says to sign in again.
+ */
+export const readGitHub = tryGh(['api', 'user', '--silent'], { cwd: homedir(), timeout: 10_000 }).pipe(
   Effect.map((output): Health['gitHub'] => {
     if (output.code === 0) return 'signedIn'
     return problemOf(output).reason === 'signedOut' ? 'signedOut' : 'unknown'
