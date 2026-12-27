@@ -404,6 +404,7 @@ const quoted = (word: string) => `"${word.replaceAll('"', '""')}"`
 const isDiskFull = (error: unknown): boolean =>
   error instanceof Error &&
   (error.message.includes('database or disk is full') ||
+    (error as NodeJS.ErrnoException).code === 'ENOSPC' ||
     isDiskFull(error instanceof SqlError.SqlError ? error.reason.cause : error.cause))
 
 /** Whether it was for want of room that nothing could start. */
@@ -412,12 +413,11 @@ export const hadNoRoom = (error: unknown, folder: string) => isDiskFull(error) |
 /** What to tell the user when something ended in `cause`, which may be that the database takes nothing. */
 export const whyFailed = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause)
+  if (isDiskFull(error)) return 'The disk is full. Free some space, then try again.'
   if (!(error instanceof SqlError.SqlError)) return Cause.prettyErrors(cause)[0]?.message ?? 'Unknown error'
   const { cause: origin } = error.reason
   const message = origin instanceof Error ? origin.message : error.message
-  return isDiskFull(error)
-    ? 'The disk is full. Free some space, then try again.'
-    : `This could not be saved. ${message}`
+  return `This could not be saved. ${message}`
 }
 
 /** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */

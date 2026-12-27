@@ -4,13 +4,13 @@ import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SqliteClient } from '@effect/sql-sqlite-node'
-import { Effect } from 'effect'
+import { Cause, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { afterEach, assert, beforeEach, describe, it, vi } from 'vitest'
 import { versionOf } from '../src/backend/files/content.ts'
 import { rejected, saveText } from '../src/backend/files/files.ts'
 import { replaceIn } from '../src/backend/files/replace.ts'
-import { hadNoRoom } from '../src/backend/Store.ts'
+import { hadNoRoom, whyFailed } from '../src/backend/Store.ts'
 
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof fs>()
@@ -82,6 +82,13 @@ describe('a full disk', () => {
       throw isFull()
     })
     assert.isTrue(hadNoRoom(other, dir))
+  })
+
+  it('is told as such, wherever it was noticed', () => {
+    const told = 'The disk is full. Free some space, then try again.'
+    assert.strictEqual(whyFailed(Cause.die(isFull())), told)
+    assert.strictEqual(whyFailed(Cause.fail(new Error('Not copied.', { cause: isFull() }))), told)
+    assert.strictEqual(whyFailed(Cause.die(new Error('no luck'))), 'no luck')
   })
 
   it('ends a replacement in many files', async () => {
