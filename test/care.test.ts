@@ -800,7 +800,13 @@ describe('checks after a turn', () => {
         yield* lastly(id, 'check running')
         const message = (yield* itemsOf(id)).find(({ content }) => content._tag === 'UserMessage')
         assert(message)
-        yield* threads.restoreFiles(id, message.id)
+        // Their list was another one: nothing is put back, and the check goes on.
+        const { message: why } = yield* Effect.flip(threads.restoreFiles(id, message.id, []))
+        assert.strictEqual(why, 'The files changed meanwhile. Look again.')
+        yield* Effect.promise(() => setTimeout(300))
+        yield* lastly(id, 'check running')
+        const { changes } = yield* threads.previewRestore(id, message.id)
+        yield* threads.restoreFiles(id, message.id, changes)
         yield* until(threads.findThread(id), ({ state }) => state._tag === 'Idle' && !state.checking)
         yield* until(Effect.sync(told), (all) => all.length > 0)
         yield* settled
@@ -1618,7 +1624,7 @@ describe('checks after a turn', () => {
         const { id, other } = yield* begin()
         const message = (yield* itemsOf(id)).find(({ content }) => content._tag === 'UserMessage')
         assert(message)
-        assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id))).message, 'Wait until')
+        assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id, []))).message, 'Wait until')
         yield* Effect.promise(() => setTimeout(300))
         assert.deepStrictEqual(yield* story(id), ['user', 'check running'])
         yield* finish

@@ -16,8 +16,11 @@ export type RestorePreview = typeof RestorePreview.Type
 export const UndoRpc = RpcGroup.make(
   /** What `RestoreFiles` would do. */
   Rpc.make('PreviewRestore', { payload, success: RestorePreview, error: Rejected }),
-  /** Puts the files back as they were before the message, and tells the agent with the next one. */
-  Rpc.make('RestoreFiles', { payload, error: Rejected }),
+  /**
+   * Puts the files back as they were before the message, and tells the agent with the next one. Refused when that would
+   * change others than `changes`, which the user saw.
+   */
+  Rpc.make('RestoreFiles', { payload: { ...payload, changes: RestorePreview.fields.changes }, error: Rejected }),
   /** A new thread with what came before the message. */
   Rpc.make('ForkThread', { payload, success: Thread, error: Rejected }),
 )

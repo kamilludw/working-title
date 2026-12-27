@@ -116,7 +116,7 @@ const handlers = BackendRpc.toLayer(
       SaveFollowUp: (followUp) => followUps.save(followUp),
       DeleteFollowUp: ({ threadId }) => followUps.remove(threadId),
       PreviewRestore: ({ threadId, itemId }) => threads.previewRestore(threadId, itemId),
-      RestoreFiles: ({ threadId, itemId }) => threads.restoreFiles(threadId, itemId),
+      RestoreFiles: ({ threadId, itemId, changes }) => threads.restoreFiles(threadId, itemId, changes),
       ForkThread: ({ threadId, itemId }) => threads.forkThread(threadId, itemId),
       ...(yield* gitHandlers),
       ...(yield* historyHandlers),

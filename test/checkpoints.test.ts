@@ -41,10 +41,22 @@ const [first, second, undo] = ['item-1', 'weird id/..~^:', 'undo-1'].map((id) =>
   ItemId,
 ]
 
+/** After a look at what it would change. */
+const putBack = Effect.fnUntraced(function* (
+  cwd: string,
+  thread: ThreadId,
+  message: ItemId,
+  undo: ItemId,
+  onChanged?: (changes: ReadonlyArray<PathChange>) => Effect.Effect<void>,
+) {
+  const { changes } = yield* previewRestore(cwd, thread, message)
+  return yield* restoreCheckpoint(cwd, thread, message, undo, changes, onChanged)
+})
+
 /** Tells what it said it would change. */
 const restore = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message: ItemId, undo: ItemId) {
   let told: ReadonlyArray<PathChange> = []
-  yield* restoreCheckpoint(cwd, thread, message, undo, (changes) =>
+  yield* putBack(cwd, thread, message, undo, (changes) =>
     Effect.sync(() => {
       told = changes
     }),
@@ -338,10 +350,10 @@ describe('checkpoints', () => {
         preview.filter(({ path }) => !/case/i.test(path)).map(({ kind, path }) => `${kind} ${path}`),
         ['update .env', 'update kept.txt', 'delete out/new'],
       )
-      assert.deepStrictEqual(yield* restoreCheckpoint(dir, thread, first, undo), preview)
+      assert.deepStrictEqual(yield* putBack(dir, thread, first, undo), preview)
       assert.deepStrictEqual([read('.env'), read('out/built'), read('Case.txt')], ['old', 'built', 'case'])
       assert.strictEqual(read('data.db')?.length, big.length)
-      yield* restoreCheckpoint(dir, thread, undo, second)
+      yield* putBack(dir, thread, undo, second)
       assert.deepStrictEqual([read('.env'), read('out/new'), read('kept.txt')], ['keys', 'new', 'two\n'])
       assert.strictEqual(git('ls-files', 'case.txt', 'Case.txt'), '')
     }).pipe(Effect.provide(layer), Effect.scoped),
@@ -415,13 +427,38 @@ describe('checkpoints', () => {
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
+  it.effect('change nothing when others changed than was shown', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      yield* saveCheckpoint(dir, thread, first)
+      write('kept.txt', 'agent\n')
+      const shown = yield* changesBack(dir, thread, first)
+      const refused = Effect.gen(function* () {
+        const { message } = yield* Effect.flip(restoreCheckpoint(dir, thread, first, undo, shown))
+        assert.strictEqual(message, 'The files changed meanwhile. Look again.')
+        assert.strictEqual(read('kept.txt'), 'agent\n')
+        assert.lengthOf(git('for-each-ref', 'refs/hearthside').trim().split('\n'), 1)
+      })
+      write('gone.txt', 'mine\n')
+      yield* refused
+      assert.strictEqual(read('gone.txt'), 'mine\n')
+      write('gone.txt', 'old\n')
+      write('new.txt', 'mine\n')
+      yield* refused
+      assert.strictEqual(read('new.txt'), 'mine\n')
+      rmSync(join(dir, 'new.txt'))
+      assert.deepStrictEqual(yield* restoreCheckpoint(dir, thread, first, undo, shown), shown)
+      assert.strictEqual(read('kept.txt'), 'one\n')
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
   it.effect('put a folder back that a link to another one took the place of', () =>
     Effect.gen(function* () {
       const { dir, read } = yield* repo
       yield* saveCheckpoint(dir, thread, first)
       renameSync(join(dir, 'src'), join(dir, 'lib'))
       symlinkSync('lib', join(dir, 'src'))
-      yield* restoreCheckpoint(dir, thread, first, undo)
+      yield* putBack(dir, thread, first, undo)
       assert.isFalse(lstatSync(join(dir, 'src')).isSymbolicLink())
       assert.deepStrictEqual([read('src/deep/a.txt'), read('lib/deep/a.txt')], ['a\n', null])
     }).pipe(Effect.provide(layer), Effect.scoped),
@@ -437,12 +474,12 @@ describe('checkpoints', () => {
       const tell = (changes: ReadonlyArray<PathChange>) =>
         Effect.sync(() => void told.push(...changes.map(({ path }) => path)))
       chmodSync(join(dir, 'fixed'), 0o555)
-      const error = yield* Effect.flip(restoreCheckpoint(dir, thread, first, undo, tell))
+      const error = yield* Effect.flip(putBack(dir, thread, first, undo, tell))
       chmodSync(join(dir, 'fixed'), 0o755)
       assert.include(error.message, 'fixed/new.txt')
       assert.deepStrictEqual(told, ['a new.txt', 'fixed/new.txt'])
       assert.isNull(read('a new.txt'))
-      yield* restoreCheckpoint(dir, thread, undo, second)
+      yield* putBack(dir, thread, undo, second)
       assert.strictEqual(read('a new.txt'), 'new\n')
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
@@ -455,7 +492,7 @@ describe('checkpoints', () => {
       git('worktree', 'add', '-q', '.claude/worktrees/w')
       write('kept.txt', 'two\n')
       write('z.txt', 'new\n')
-      const changes = yield* restoreCheckpoint(dir, thread, first, undo)
+      const changes = yield* putBack(dir, thread, first, undo)
       assert.deepStrictEqual(
         changes.map(({ path }) => path),
         ['kept.txt', 'z.txt'],
@@ -475,9 +512,7 @@ describe('checkpoints', () => {
       write('other/new.txt', 'one\n')
       yield* saveCheckpoint(dir, thread, first)
       rmSync(join(dir, 'other'), { recursive: true })
-      assert.deepStrictEqual(yield* restoreCheckpoint(dir, thread, first, undo), [
-        { path: 'other/new.txt', kind: 'add' },
-      ])
+      assert.deepStrictEqual(yield* putBack(dir, thread, first, undo), [{ path: 'other/new.txt', kind: 'add' }])
       assert.strictEqual(read('other/new.txt'), 'one\n')
       assert.isNull(read('other/tracked.txt'))
     }).pipe(Effect.provide(layer), Effect.scoped),

@@ -86,6 +86,7 @@ import {
   findRoot,
   forgetCheckpoints,
   previewRestore,
+  refuseOthers,
   restoreCheckpoint,
   saveCheckpoint,
 } from './git/checkpoints.ts'
@@ -398,7 +399,12 @@ export class Threads extends Context.Service<
     readonly deleteThread: (id: ThreadId) => Effect.Effect<void, Rejected>
     /** What going back to before a message would do to the files. */
     readonly previewRestore: (id: ThreadId, message: ItemId) => Effect.Effect<RestorePreview, Rejected>
-    readonly restoreFiles: (id: ThreadId, message: ItemId) => Effect.Effect<void, Rejected>
+    /** `shown`: the changes that the user saw. It is refused when there are others by now. */
+    readonly restoreFiles: (
+      id: ThreadId,
+      message: ItemId,
+      shown: RestorePreview['changes'],
+    ) => Effect.Effect<void, Rejected>
     /** A new thread with what came before a message. */
     readonly forkThread: (id: ThreadId, message: ItemId) => Effect.Effect<Thread, Rejected>
     /** A new thread that goes on with an agent's conversation from elsewhere. */
@@ -2011,7 +2017,7 @@ export class Threads extends Context.Service<
           return yield* previewRestore(cwd, id, message).pipe(Effect.provideService(Exec, exec))
         }),
 
-        restoreFiles: Effect.fn('Threads.restoreFiles')(function* (id, message) {
+        restoreFiles: Effect.fn('Threads.restoreFiles')(function* (id, message, shown) {
           const thread = yield* open(id)
           const item = thread.transcript.items.find((item) => item.id === message)
           if (item?.content._tag !== 'UserMessage' && item?.content._tag !== 'FilesRestored') return yield* gone
@@ -2031,8 +2037,11 @@ export class Threads extends Context.Service<
           if (
             isChecking(before) ||
             thread.transcript.items.some(({ content, status }) => content._tag === 'Check' && status === 'running')
-          )
-            yield* lookBeside
+          ) {
+            const cwd = yield* lookBeside
+            const { changes } = yield* previewRestore(cwd, id, message).pipe(Effect.provideService(Exec, exec))
+            yield* refuseOthers(changes, shown)
+          }
           // Before anything else that takes time, or what is sent meanwhile would go to an agent that still sees the old files.
           if (!(yield* claim(id, { _tag: 'Starting', restoring: true })))
             return yield* new Rejected({ message: 'This chat is still working.' })
@@ -2047,7 +2056,7 @@ export class Threads extends Context.Service<
               : null
           yield* Effect.gen(function* () {
             const cwd = yield* lookBeside
-            yield* restoreCheckpoint(cwd, id, message, undo, (changes) =>
+            yield* restoreCheckpoint(cwd, id, message, undo, shown, (changes) =>
               putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } }),
             ).pipe(Effect.provideService(Exec, exec))
             // Sent meanwhile, to a thread that only seemed to work.

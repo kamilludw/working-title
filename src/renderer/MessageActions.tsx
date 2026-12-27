@@ -44,10 +44,13 @@ export const MessageActions = (props: {
     )
     setLooking(false)
   }
-  const restore = async () => {
+  const restore = async ({ changes }: RestorePreview) => {
     setRestoring(true)
-    if (await call((client) => client('RestoreFiles', at))) setFound(null)
+    const isDone = await call((client) => client('RestoreFiles', { ...at, changes }))
     setRestoring(false)
+    if (isDone) setFound(null)
+    // The files may be others by now than the list says.
+    else await preview()
   }
   const fork = () =>
     call((client) =>
@@ -132,9 +135,9 @@ export const MessageActions = (props: {
             {found.changes.length > 0 && (
               <button
                 type="button"
-                disabled={working || restoring}
+                disabled={working || restoring || looking}
                 className="rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-50"
-                onClick={() => void restore()}
+                onClick={() => void restore(found)}
               >
                 Put back {found.changes.length === 1 ? '1 file' : `${found.changes.length} files`}
               </button>

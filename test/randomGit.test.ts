@@ -17,7 +17,7 @@ import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
 import { runBranchAction } from '../src/backend/git/branches.ts'
-import { restoreCheckpoint, saveCheckpoint } from '../src/backend/git/checkpoints.ts'
+import { previewRestore, restoreCheckpoint, saveCheckpoint } from '../src/backend/git/checkpoints.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { ItemId, ThreadId } from '../src/shared/domain.ts'
 import type { BranchAction, BranchEvent } from '../src/shared/rpc/branches.ts'
@@ -212,7 +212,8 @@ const play = Effect.fnUntraced(function* (seed: number, steps: Array<string>) {
         const to = back?.undo ?? pick(messages)?.id
         if (to === undefined) return []
         const kept = messages.find(({ id }) => id === to)?.ignored ?? []
-        yield* restoreCheckpoint(root, thread, to, undo)
+        const { changes } = yield* previewRestore(root, thread, to)
+        yield* restoreCheckpoint(root, thread, to, undo, changes)
         const now = files()
         for (const path of kept)
           if (before.files.has(path)) assert.strictEqual(now.get(path), before.files.get(path), `${path} was ignored`)

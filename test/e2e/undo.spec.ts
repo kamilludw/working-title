@@ -36,6 +36,24 @@ test('put files back, undo that, and start a new thread from an earlier message'
   await expect(hearthside.transcript()).not.toContainText('write a.txt second')
 })
 
+test('puts back only what the list showed, and shows the new one', async ({ hearthside }) => {
+  const { page } = hearthside
+  const [a, b] = ['a.txt', 'b.txt'].map((name) => join(hearthside.project, name)) as [string, string]
+  await hearthside.send('write a.txt first')
+  await expect(hearthside.transcript()).toContainText('Wrote it.')
+  await page.getByRole('button', { name: 'Put the files back to how they were here' }).click()
+  const question = page.getByRole('region', { name: 'Put files back' })
+  await expect(question.getByRole('listitem')).toHaveText(['a.txtgoes'])
+  writeFileSync(b, 'mine')
+  await question.getByRole('button', { name: 'Put back 1 file' }).click()
+  await expect(page.getByText('The files changed meanwhile. Look again.')).toBeVisible()
+  await expect(question.getByRole('listitem')).toHaveText(['a.txtgoes', 'b.txtgoes'])
+  expect([a, b].map((path) => existsSync(path))).toEqual([true, true])
+  await question.getByRole('button', { name: 'Put back 2 files' }).click()
+  await expect.poll(() => [a, b].map((path) => existsSync(path))).toEqual([false, false])
+  await expect(page.getByText('The files changed meanwhile. Look again.')).toHaveCount(0)
+})
+
 test('the undo arrow says that it looks', async ({ hearthside }) => {
   const held = await withHeldGit(hearthside, '*--no-renames*')
   const { page } = hearthside

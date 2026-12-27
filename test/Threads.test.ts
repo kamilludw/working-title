@@ -67,6 +67,10 @@ const MODEL = {
   ultracode: false,
 }
 
+/** Puts files back after a look at which. */
+const putBack = (threads: Threads['Service'], id: ThreadId, message: ItemId) =>
+  Effect.flatMap(threads.previewRestore(id, message), ({ changes }) => threads.restoreFiles(id, message, changes))
+
 /** A driver the test controls step by step. */
 const setup = Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
@@ -3007,14 +3011,14 @@ describe('an agent that goes to a worktree by itself', () => {
         // It was kept as the project's folder was.
         write(dir, 'mine')
         assert.include((yield* Effect.flip(threads.previewRestore(id, moves))).message, other)
-        assert.include((yield* Effect.flip(threads.restoreFiles(id, moves))).message, other)
+        assert.include((yield* Effect.flip(threads.restoreFiles(id, moves, []))).message, other)
         assert.deepStrictEqual([read(dir), read(tree)], ['mine', 'in the worktree'])
 
         const inTree = yield* turn(
           'more',
           Effect.sync(() => write(tree, 'more')),
         )
-        yield* threads.restoreFiles(id, inTree)
+        yield* putBack(threads, id, inTree)
         assert.deepStrictEqual([read(dir), read(tree)], ['mine', 'in the worktree'])
         assert.deepStrictEqual(
           calls.filter((call) => call.startsWith('start')),
@@ -3040,9 +3044,9 @@ describe('an agent that goes to a worktree by itself', () => {
         const [, outside, ...rest] = yield* texts
         assert.include(outside, `The agent now works in ${realpathSync(home)}`)
         assert.deepStrictEqual(rest, ['Back in the project folder.'])
-        assert.include((yield* Effect.flip(threads.restoreFiles(id, inTree))).message, other)
+        assert.include((yield* Effect.flip(threads.restoreFiles(id, inTree, []))).message, other)
         // Here the first message is right again.
-        yield* threads.restoreFiles(id, moves)
+        yield* putBack(threads, id, moves)
         assert.deepStrictEqual([read(dir), read(tree)], ['first', 'in the worktree'])
 
         // Another agent's conversation stays behind.
@@ -3139,7 +3143,7 @@ describe('going back', () => {
         assert.deepStrictEqual((yield* threads.previewRestore(id, message.id)).changes, [
           { path: 'a.txt', kind: 'update' },
         ])
-        yield* threads.restoreFiles(id, message.id)
+        yield* putBack(threads, id, message.id)
         assert.strictEqual(readFileSync(file, 'utf8'), 'one')
         const restored = (yield* snapshot(threads, id)).items.at(-1)
         assert.strictEqual(restored?.content._tag, 'FilesRestored')
@@ -3147,13 +3151,13 @@ describe('going back', () => {
         assert.match(JSON.stringify(calls.findLast((call) => call.startsWith('turn'))), /files_restored.*“two”.*a\.txt/)
         yield* turn('four', () => {})
         assert.notInclude(JSON.stringify(calls.findLast((call) => call.startsWith('turn'))), 'files_restored')
-        if (restored) yield* threads.restoreFiles(id, restored.id)
+        if (restored) yield* putBack(threads, id, restored.id)
         assert.strictEqual(readFileSync(file, 'utf8'), 'two')
 
         // By its own words, not by those that the app puts before them for the agent.
         yield* turn(`${SET_BY_AGENT}five`, () => {}, 'followUp')
         const followUp = (yield* snapshot(threads, id)).items.findLast(({ content }) => content._tag === 'UserMessage')
-        if (followUp) yield* threads.restoreFiles(id, followUp.id)
+        if (followUp) yield* putBack(threads, id, followUp.id)
         assert.deepInclude((yield* snapshot(threads, id)).items.at(-1)?.content, { _tag: 'FilesRestored', to: 'five' })
 
         const worktree = { path: dir, base: null }
@@ -3186,7 +3190,7 @@ describe('going back', () => {
 
         // The window that asked is gone: it is finished all the same.
         const count = (yield* snapshot(threads, id)).items.length
-        const asking = yield* Effect.forkChild(threads.restoreFiles(id, message.id))
+        const asking = yield* Effect.forkChild(putBack(threads, id, message.id))
         yield* stateIs(threads, id, 'Starting')
         assert.isTrue(isRestoring((yield* threads.findThread(id)).state))
         yield* Fiber.interrupt(asking)
@@ -3194,7 +3198,7 @@ describe('going back', () => {
         assert.lengthOf((yield* snapshot(threads, id)).items, count + 1)
 
         // What is sent meanwhile goes when the files are there.
-        const again = yield* Effect.forkChild(threads.restoreFiles(id, message.id))
+        const again = yield* Effect.forkChild(putBack(threads, id, message.id))
         yield* stateIs(threads, id, 'Starting')
         yield* threads.queueMessage(id, { text: 'meanwhile', images: [] }, 'now')
         yield* Fiber.join(again)
@@ -3205,7 +3209,7 @@ describe('going back', () => {
         yield* stateIs(threads, id, 'Idle')
 
         yield* threads.sendTurn(id, 'busy')
-        assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id))).message, 'still working')
+        assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id, []))).message, 'still working')
         // Also from another project in the same repo, as that goes back too.
         mkdirSync(join(dir, 'apps'))
         const inside = yield* newThread(threads, join(dir, 'apps'))
@@ -3222,7 +3226,7 @@ describe('going back', () => {
           )
         yield* threads.interrupt(inside)
         yield* stateIs(threads, inside, 'Idle')
-        assert.include((yield* Effect.flip(threads.restoreFiles(inside, notice.id))).message, 'Wait until')
+        assert.include((yield* Effect.flip(threads.restoreFiles(inside, notice.id, []))).message, 'Wait until')
         yield* threads.deleteThread(id)
         yield* Effect.suspend(() =>
           git('for-each-ref', 'refs/hearthside') === '' ? Effect.void : Effect.fail('kept'),
@@ -3252,9 +3256,10 @@ describe('going back', () => {
       if (!message) return assert.fail('no message')
       /** Puts the files back with a git that waits until `text` was sent. */
       const restoreDuring = Effect.fnUntraced(function* (text: string) {
+        const { changes } = yield* threads.previewRestore(id, message.id)
         const held = yield* Deferred.make<void>()
         tools.held = held
-        const asking = yield* Effect.forkChild(Effect.exit(threads.restoreFiles(id, message.id)))
+        const asking = yield* Effect.forkChild(Effect.exit(threads.restoreFiles(id, message.id, changes)))
         yield* stateIs(threads, id, 'Starting')
         assert.include((yield* Effect.flip(threads.sendTurn(id, text))).message, 'still working')
         yield* threads.queueMessage(id, { text, images: [] }, 'now')
@@ -3308,9 +3313,10 @@ describe('going back', () => {
       const [message] = (yield* snapshot(threads, id)).items
       if (!message) return assert.fail('no message')
 
+      const { changes } = yield* threads.previewRestore(id, message.id)
       const held = yield* Deferred.make<void>()
       tools.held = held
-      const asking = yield* Effect.forkChild(Effect.exit(threads.restoreFiles(id, message.id)))
+      const asking = yield* Effect.forkChild(Effect.exit(threads.restoreFiles(id, message.id, changes)))
       yield* stateIs(threads, id, 'Starting')
       yield* threads.queueMessage(id, { text: 'waits', images: [] }, 'now')
       yield* threads.archive(id, true)

@@ -413,15 +413,24 @@ export const previewRestore = Effect.fn('previewRestore')(function* (cwd: string
   return { changes: yield* planRestore(then, commit), stays: leftOut.filter((path) => !wasThere(path)) }
 })
 
+/** Refuses to put back other files than the user saw. */
+export const refuseOthers = (changes: ReadonlyArray<PathChange>, shown: ReadonlyArray<PathChange>) => {
+  const namesOf = (all: ReadonlyArray<PathChange>) => all.map(({ kind, path }) => `${kind} ${path}`).join('\0')
+  return namesOf(changes) === namesOf(shown)
+    ? Effect.void
+    : Effect.fail(new Rejected({ message: 'The files changed meanwhile. Look again.' }))
+}
+
 /**
- * Puts the files back as they were before a message: also those that somebody else changed since. The branch, its
- * commits and what is staged stay. How the files are now is kept as `undo`, to go back to.
+ * Puts the files back as they were before a message: also those that somebody else changed since, if they are among
+ * `shown`. The branch, its commits and what is staged stay. How the files are now is kept as `undo`, to go back to.
  */
 export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = never, R = never>(
   cwd: string,
   thread: ThreadId,
   message: ItemId,
   undo: ItemId,
+  shown: ReadonlyArray<PathChange>,
   /** Also runs when it failed halfway, as that can be undone too. */
   onChanged: (changes: ReadonlyArray<PathChange>) => Effect.Effect<void, E, R> = () => Effect.void,
 ) {
@@ -429,8 +438,9 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
   const { commit, root } = then
   return yield* Effect.gen(function* () {
     const { commit: now } = yield* snapshotFor(then)
-    yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
     const changes = yield* planRestore(then, now)
+    yield* refuseOthers(changes, shown)
+    yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
     const env = yield* ownIndex(root)
     yield* git([...QUIET, 'read-tree', commit], { cwd: root, env })
     const deleted = Effect.forEach(
