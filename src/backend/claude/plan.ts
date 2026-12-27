@@ -27,7 +27,7 @@ export const isPlanTool = (name: string) => TOOLS.includes(name)
 export const makePlan = () => {
   const steps = new Map<string, { readonly text: string; readonly status: typeof Status.Type }>()
 
-  /** False when it isn't understood, or about a task from before this process, which has only its id here. */
+  /** False when it isn't understood. */
   const read = (tool: string, input: unknown, result: unknown): boolean => {
     switch (tool) {
       case 'TodoWrite': {
@@ -45,8 +45,10 @@ export const makePlan = () => {
       }
       case 'TaskUpdate': {
         const update = parse(TaskUpdate, input)
-        const step = update && steps.get(update.taskId)
-        if (!step || !parse(TaskUpdated, result)) return false
+        if (!update || !parse(TaskUpdated, result)) return false
+        const step = steps.get(update.taskId)
+        // From before this process, which knows no more than its id.
+        if (!step) return true
         const { status = step.status, subject: text = step.text, taskId } = update
         if (status === 'deleted') steps.delete(taskId)
         else steps.set(taskId, { text, status })

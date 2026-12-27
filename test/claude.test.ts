@@ -585,9 +585,13 @@ describe('Claude’s plan', () => {
       '1-deleted/plan: ',
     )
   })
+  it('says nothing of a task from before the app went on with the chat, unless its change failed', () => {
+    expect(items(feed(running, ...update('9', 'completed')))).toEqual([])
+    const missing = { success: false, taskId: '9', updatedFields: [], error: 'Task not found' }
+    const [refused] = items(feed(running, ...call('t', 'TaskUpdate', { taskId: '9', status: 'completed' }, missing)))
+    expect(refused).toMatchObject({ content: { _tag: 'Tool', name: 'TaskUpdate' } })
+  })
   it('shows calls it can’t follow as tools', () => {
-    const [unknown] = items(feed(running, ...update('9', 'completed')))
-    expect(unknown).toMatchObject({ status: 'completed', content: { _tag: 'Tool', name: 'TaskUpdate' } })
     const [failed] = items(feed(running, toolUse('t', 'TodoWrite', {}), toolResult('t', 'bad', { is_error: true })))
     expect(failed).toMatchObject({ status: 'failed', content: { _tag: 'Tool', output: 'bad' } })
   })
