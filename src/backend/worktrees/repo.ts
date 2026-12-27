@@ -807,8 +807,9 @@ const fetchPull = Effect.fnUntraced(function* (
   const [commit, safely] = [yield* readPull, hooksOff(isFork)]
   // Whatever stops this before a checkout is moved, the next time it has to be known as what that was at.
   if (previous !== '') yield* git([...safely, 'update-ref', pull, previous], { cwd })
-  const moves = isFork ? [] : yield* movesOf(cwd, `${REMOTE}${remote}/${head}`)
-  return { pull, commit, had: [previous, ...moves.map(commitOf)], safely } satisfies Latest
+  const tips = isFork ? [] : (yield* movesOf(cwd, `${REMOTE}${remote}/${head}`)).map(commitOf)
+  // GitHub moves `pull` a while after a push, and no more once closed: what the branch has may then be newer.
+  return { pull, commit, had: [previous, ...(tips[0] === commit ? tips : [])], safely } satisfies Latest
 })
 
 /**

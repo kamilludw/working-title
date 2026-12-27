@@ -1380,6 +1380,33 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('never goes back to what GitHub’s copy of a pull request still has after a push', () =>
+    Effect.gen(function* () {
+      const { commit, git, shop, tools } = yield* setup
+      const source = { number: 7, remote: 'origin', base: 'main', head: 'basket', isFork: false }
+      git(shop, 'checkout', '-qb', 'basket')
+      commit(shop, { 'b.txt': '1\n' })
+      git(shop, 'push', '-qu', 'origin', 'HEAD:refs/heads/basket', 'HEAD:refs/pull/7/head')
+      const staysPut = Effect.gen(function* () {
+        const pushed = git(shop, 'rev-parse', 'HEAD')
+        yield* Effect.ignore(Repo.catchUp(shop, 'basket', source))
+        assert.strictEqual(git(shop, 'rev-parse', 'HEAD'), pushed)
+        const { notices } = yield* Repo.checkOutPullRequest(shop, source, Effect.void)
+        assert.strictEqual(git(shop, 'rev-parse', 'HEAD'), pushed)
+        assert.lengthOf(notices, 1)
+      }).pipe(Effect.provide(tools))
+
+      commit(shop, { 'c.txt': 'more\n' })
+      git(shop, 'push', '-q', 'origin', 'basket')
+      yield* staysPut
+      // Rewritten here, so that the old one isn't below it.
+      git(shop, 'reset', '-q', '--hard', 'origin/main')
+      commit(shop, { 'b.txt': 'rebased\n' })
+      git(shop, 'push', '-qf', 'origin', 'basket')
+      yield* staysPut
+    }),
+  )
+
   it.live('leaves a commit alone that an agent makes while the folder is looked at', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools } = yield* setup
