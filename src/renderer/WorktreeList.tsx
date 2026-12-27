@@ -2,13 +2,14 @@ import { RegistryContext, useAtomRefresh, useAtomSet, useAtomValue } from '@effe
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext, useLayoutEffect, useRef, useState } from 'react'
-import { isActive, type Project, type ProjectId, type Thread } from '../shared/domain.ts'
+import { isActive, type Project, type ProjectId } from '../shared/domain.ts'
 import { count } from '../shared/markdown.ts'
 import type { ListedWorktree, Loss, WorktreeState } from '../shared/rpc/worktrees.ts'
 import { BRANCH_PATTERN } from '../shared/ticket.ts'
 import { age } from './ages.ts'
-import { Backend, type Call } from './backend.ts'
+import { Backend, type Call, workspaceAtom } from './backend.ts'
 import { errorAtom, useCall } from './call.ts'
+import { chatsIn } from './chats.ts'
 import { unsavedIn } from './files/state.ts'
 import { sizeOf } from './healthReport.ts'
 import { Icon, IconButton } from './Icon.tsx'
@@ -73,14 +74,9 @@ const Facts = ({ gone, state }: { readonly gone: boolean; readonly state: Worktr
 }
 
 /** The worktrees of a project's repo, whoever made them. */
-export const WorktreeList = ({
-  project,
-  threads,
-}: {
-  readonly project: Project
-  readonly threads: ReadonlyArray<Thread>
-}) => {
+export const WorktreeList = ({ project }: { readonly project: Project }) => {
   const projectId = project.id
+  const workspace = useAtomValue(workspaceAtom)
   const result = useAtomValue(worktreesAtom(projectId))
   const refresh = useAtomRefresh(worktreesAtom(projectId))
   const inspected = useAtomValue(statesAtom(projectId))
@@ -101,15 +97,15 @@ export const WorktreeList = ({
   )
 
   if (AsyncResult.isFailure(result)) return <span className="text-bad">Could not list them.</span>
-  if (!AsyncResult.isSuccess(result)) return <span className="text-muted">Loading…</span>
+  if (!AsyncResult.isSuccess(result) || !AsyncResult.isSuccess(workspace))
+    return <span className="text-muted">Loading…</span>
   const worktrees = result.value
   const states = AsyncResult.isSuccess(inspected) ? inspected.value : new Map<string, WorktreeState | null>()
   const looking = AsyncResult.isInitial(inspected) || inspected.waiting
-  const chatsIn = (path: string) => threads.filter(({ worktree }) => (worktree?.path ?? project.path) === path)
   /** Why it can't go now, or null. */
   const busyWith = (path: string) => {
     if (makings?.some((making) => making.path === path)) return 'Still being made'
-    return chatsIn(path).some(({ state }) => isActive(state)) ? 'A chat is working here' : null
+    return chatsIn(workspace.value, path).some(({ state }) => isActive(state)) ? 'A chat is working here' : null
   }
   /** Why it can't go without a second thought, or null. */
   const keptFor = ({ fixed, path }: ListedWorktree) => {
@@ -125,7 +121,7 @@ export const WorktreeList = ({
   const remove = (which: ReadonlyArray<ListedWorktree>, known: ReadonlyMap<string, WorktreeState | null>): Call => {
     const wanted = which.flatMap((worktree) => {
       const state = known.get(worktree.path)
-      return state ? [{ worktree, state, chats: chatsIn(worktree.path).map(({ id }) => id) }] : []
+      return state ? [{ worktree, state, chats: chatsIn(workspace.value, worktree.path).map(({ id }) => id) }] : []
     })
     return Effect.fnUntraced(function* (client) {
       const paths = wanted.map(({ worktree }) => worktree.path)
@@ -226,7 +222,7 @@ export const WorktreeList = ({
         {shown.map((worktree) => {
           const { fixed, gone, path } = worktree
           const [name, branch, state, kept] = [nameOf(path), branchOf(worktree), states.get(path), keptFor(worktree)]
-          const chats = chatsIn(path).length
+          const chats = chatsIn(workspace.value, path).length
           return (
             <li key={path} data-row className={`flex items-center gap-x-3 ${ticked ? '' : 'flex-wrap'}`}>
               {/* biome-ignore lint/a11y/noLabelWithoutControl: it labels the checkbox when there is one. */}

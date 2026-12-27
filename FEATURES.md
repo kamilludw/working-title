@@ -138,7 +138,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Feature | What it is | Purpose | Rationale |
 |---|---|---|---|
 | Project page | A project's folder and agents, then in groups what agents know, what they may do, its chats and git | See what an agent will get, and set up the project in one place | Answers “why did it do that?” |
-| Worktrees of a project | On the project page: changes, commits ahead and behind, merged or not, chats and size, with new chat, open and remove | Keep a hundred folders in hand | All that git knows, whoever made them |
+| Worktrees of a project | On the project page: changes, commits ahead and behind, merged or not, chats and size, with new chat, open and remove | Keep a hundred folders in hand | All that git knows, whoever made them. Chats of another project in the same repo count too |
 | Work that is only here | On the project page: “Only here (4)” shows the worktrees with changes, or with commits that no server has, the oldest first | Find forgotten work before it is lost | Worktrees only: branches without one are in the branch menu. Merged work doesn't count, nor do commits where there is no server |
 | Clean up worktrees | Ticks those that are clean and merged, also when squashed, and removes them after asking | Get the disk back | Says what would be lost, also unsaved text, terminals and follow-ups. Branches stay, unless they are merged and you tick them |
 | Menu bar | Closing the window leaves agents working; the icon's menu lists the chats that need you or work. A dot on it means a chat needs you | Out of the way, not off | Long tasks outlive the window. Quit is what stops them |

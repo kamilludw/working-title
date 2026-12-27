@@ -8,6 +8,7 @@ import {
   SCRATCH,
   type Thread,
   type ThreadId,
+  type Workspace,
 } from '../shared/domain.ts'
 import type { FollowUp } from '../shared/followUp.ts'
 import { isAhead } from '../shared/limits.ts'
@@ -47,6 +48,12 @@ export const isAsNew = (thread: Thread) =>
 /** Whether the user can make it unread, to come back to it. One that works or asks something shows that. */
 export const canMarkUnread = ({ archived, state, unread }: Thread) =>
   !archived && unread === null && !isActive(state) && !isChecking(state)
+
+/** The chats that work in a folder, of whichever project: two can be in one repo. */
+export const chatsIn = ({ projects, threads }: Pick<Workspace, 'projects' | 'threads'>, folder: string) =>
+  threads.filter(
+    ({ projectId, worktree }) => (worktree?.path ?? projects.find(({ id }) => id === projectId)?.path) === folder,
+  )
 
 /** The other chats that work in the same folder. */
 export const sharing = (threads: ReadonlyArray<Thread>, id: ThreadId) => {

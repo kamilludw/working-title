@@ -248,7 +248,7 @@ export const ProjectView = (props: {
                 name="Worktrees"
                 about="Copies of the project for chats that work on something at the same time, each on a branch of its own."
               >
-                <WorktreeList project={project} threads={threads} />
+                <WorktreeList project={project} />
               </Row>
               <Row
                 name="Branches"

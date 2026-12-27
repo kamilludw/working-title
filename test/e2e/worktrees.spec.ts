@@ -633,6 +633,41 @@ test('say what else goes with a worktree that is removed', async ({ hearthside }
   await expect(page.getByRole('alert')).toBeHidden()
 })
 
+test('count the chats of another project in the same repo', async ({ hearthside }) => {
+  const { app, page, project } = hearthside
+  hearthside.write('packages/web/index.ts', 'export {}\n')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Web')
+  hearthside.git('worktree', 'add', '-q', '-b', 'fix', '../shop-fix')
+  await app.evaluate(
+    ({ dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+    },
+    join(project, 'packages/web'),
+  )
+  await page.getByRole('button', { name: 'Add project' }).click()
+  await expect(page.getByRole('navigation').getByRole('button', { name: 'web', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
+  await hearthside.panel('Changes')
+  await page.getByRole('button', { name: 'Branch: ' }).click()
+  await page.getByRole('dialog', { name: 'Branches' }).getByRole('button', { name: 'fix' }).first().click()
+  await expect(where(hearthside)).toHaveText('fix')
+  await hearthside.send('hold')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+
+  await openProject(hearthside)
+  const row = page.getByRole('main').getByRole('listitem').filter({ hasText: /^fix/ })
+  await expect(row).toContainText('1 chat')
+  const remove = page.getByRole('button', { name: 'Remove shop-fix' })
+  await expect(remove).toBeDisabled()
+  hearthside.goOn()
+  await expect(remove).toBeEnabled()
+  await answer(hearthside, 0, false)
+  await remove.click()
+  await expect.poll(() => existsSync(sibling(hearthside, 'shop-fix'))).toBe(false)
+  expect((await asked(hearthside)).detail).toContain('1 chat works there')
+})
+
 test('find the work that is only on this Mac', async ({ hearthside }) => {
   const { home, page } = hearthside
   hearthside.git('init', '-q', '--bare', join(home, 'remote.git'))
