@@ -717,7 +717,8 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     const restraint = named.length > 0 && `Use these skills only when the user names them: ${named.join(', ')}.`
     const instructions = [shared.instructions, restraint, nested, skipped].filter(Boolean).join('\n\n')
     const context = { ...shared, instructions }
-    const notices = unnamed.map(
+    // It isn't told of any skill where the code is a stranger's.
+    const notices = (isStrange ? [] : unnamed).map(
       (name) => `Codex may start the skill “${name}” on its own. Name it without spaces or signs to prevent that.`,
     )
     return { context, notices: [...wrong, ...notices], mcp: translateServers(context.mcpServers, yield* login) }

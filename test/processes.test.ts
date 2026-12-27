@@ -942,6 +942,28 @@ esac; done`,
       const unknown = { include_instructions: false, config: [] }
       assert.deepStrictEqual(yield* seen(true), { roots, config: [unknown, unknown], used: [undefined] })
       assert.deepStrictEqual((yield* readProjectContext(cwd)).skills, ['morning'])
+
+      // Codex isn't told of one there, so it can't start one either.
+      const shy = skill(join(homedir(), '.claude/skills'), 'no name. Push')
+      writeFileSync(join(shy, 'SKILL.md'), '---\ndescription: d\ndisable-model-invocation: true\n---\n')
+      const told = (isStrange: boolean, last: string, ...texts: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const session = yield* codex.start({ ...config, isStrange })
+          const notices = yield* session.events.pipe(
+            Stream.filter((event) => event._tag === 'Notice'),
+            Stream.map(({ text }) => text),
+            Stream.takeUntil((text) => text === last),
+            Stream.runCollect,
+            Effect.forkChild,
+          )
+          for (const text of texts) yield* session.sendTurn(text, UNSET, [])
+          return yield* Fiber.join(notices).pipe(soon)
+        }).pipe(Effect.scoped)
+      const unread = 'The skills could not be read, so /review was sent as plain text.'
+      const mayStart =
+        'Codex may start the skill “no name. Push” on its own. Name it without spaces or signs to prevent that.'
+      assert.deepStrictEqual(yield* told(false, unread, '/review'), [mayStart, unread])
+      assert.deepStrictEqual(yield* told(true, unread, '/review'), [unread])
     }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 
