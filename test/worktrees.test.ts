@@ -478,6 +478,11 @@ describe('worktrees', () => {
         for (const name of ['.env.example', 'secret/other', 'node_modules', 'notes.txt'])
           assert.isFalse(existsSync(join(path, name)), name)
         yield* copyIncluded(dir, path)
+        // From a project below the top, all of the same repo.
+        const other = yield* add('y')
+        yield* copyIncluded(join(shop, 'apps/web'), other)
+        for (const name of ['.env', 'apps/web/.env.local', 'secret/key.json'])
+          assert.isTrue(existsSync(join(other, name)), name)
       }).pipe(Effect.provide(tools))
     }),
   )

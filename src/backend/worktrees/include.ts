@@ -3,6 +3,7 @@ import { cp, mkdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, join, matchesGlob, sep } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
+import { findRoot } from '../git/changes.ts'
 import { git } from '../git/git.ts'
 
 const LIST = '.worktreeinclude'
@@ -25,12 +26,14 @@ const meets = ([name, ...names]: ReadonlyArray<string>, [folder, ...folders]: Re
 }
 
 /**
- * Copies the files that git ignores and `.worktreeinclude` lists, with the syntax of `.gitignore`. Overwrites nothing.
- * Answers with the virtualenvs that it left out: their programs have the path of the old folder in them, whose code
- * they would run.
+ * Copies the files that git ignores and the repo's `.worktreeinclude` lists, with the syntax of `.gitignore`. Overwrites
+ * nothing. Answers with the virtualenvs that it left out: their programs have the path of the old folder in them, whose
+ * code they would run.
  */
-export const copyIncluded = Effect.fnUntraced(function* (from: string, to: string) {
-  if (!existsSync(join(from, LIST))) return []
+export const copyIncluded = Effect.fnUntraced(function* (folder: string, to: string) {
+  // A project may be a folder further down, but a worktree is always of the whole repo.
+  const from = (yield* findRoot(folder))?.root
+  if (from === undefined || !existsSync(join(from, LIST))) return []
   const text = yield* Effect.promise(() => readFile(join(from, LIST), 'utf8'))
   const patterns = text.split('\n').flatMap((line) => (/^\s*(#|!|$)/.test(line) ? [] : [line.trim()]))
   const ignored = split(
