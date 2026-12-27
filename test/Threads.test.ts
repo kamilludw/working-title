@@ -5252,6 +5252,10 @@ describe('Messages', () => {
     )
 
   const turnIs = (calls: ReadonlyArray<string>, text: string) => lastIs(calls, `turn ${text}`)
+  const untilTurn = (calls: ReadonlyArray<string>, turn: RegExp) =>
+    Effect.suspend(() => (turn.test(turnsIn(calls).at(-1) ?? '') ? Effect.void : Effect.fail(turnsIn(calls)))).pipe(
+      Effect.retry(Schedule.spaced('5 millis')),
+    )
 
   it.live('sends what was queued in order, each after the turn before it, without being idle in between', () =>
     Effect.gen(function* () {
@@ -5493,6 +5497,54 @@ describe('Messages', () => {
           ['later', undefined],
         ],
       )
+    }),
+  )
+
+  it.live('stops a turn that the agent began itself for a message, if there is something it was never told', () =>
+    Effect.gen(function* () {
+      const { calls, dir: home, emit, launch, ready, steering } = yield* setup
+      // Apart from the database.
+      const dir = join(home, 'repo')
+      mkdirSync(dir)
+      yield* Deferred.succeed(ready, undefined)
+      steering.works = true
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+      git('init', '-q')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const wake = Effect.suspend(() => Effect.andThen(emit({ _tag: 'TurnStarted' }), stateIs(threads, id, 'Running')))
+      const end = Effect.suspend(() => Effect.andThen(emit(ended), stateIs(threads, id, 'Idle')))
+      yield* threads.sendTurn(id, 'one')
+      yield* wake
+      writeFileSync(join(dir, 'a.txt'), 'one')
+      yield* end
+      const [one] = (yield* snapshot(threads, id)).items
+      yield* putBack(threads, id, one?.id ?? assert.fail())
+      yield* wake
+      yield* threads.queueMessage(id, say('two'), 'now')
+      yield* lastIs(calls, 'interrupt')
+      yield* emit(ended)
+      yield* soon(untilTurn(calls, /<files_restored>.* two$/s))
+      yield* wake
+      yield* end
+
+      // Stopped before the agent had it.
+      yield* threads.sendTurn(id, 'use Postgres')
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.interrupt(id)
+      yield* end
+      yield* wake
+      yield* threads.queueMessage(id, say('three'), 'now')
+      yield* lastIs(calls, 'interrupt')
+      yield* emit(ended)
+      yield* soon(untilTurn(calls, /<not_received>.*use Postgres.* three$/s))
+      yield* wake
+      yield* end
+
+      yield* wake
+      yield* threads.queueMessage(id, say('four'), 'now')
+      yield* lastIs(calls, 'steer four')
     }),
   )
 

@@ -91,7 +91,16 @@ import {
   saveCheckpoint,
 } from './git/checkpoints.ts'
 import { nameSome } from './git/overwritten.ts'
-import { BACK_IN_PROJECT, cutAt, FILES_AS_NOW, lastKnown, missedBefore, takeUp, WORKS_IN } from './handOver.ts'
+import {
+  BACK_IN_PROJECT,
+  cutAt,
+  FILES_AS_NOW,
+  hasMissed,
+  lastKnown,
+  missedBefore,
+  takeUp,
+  WORKS_IN,
+} from './handOver.ts'
 import { Images } from './Images.ts'
 import { legible } from './legible.ts'
 import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
@@ -1953,6 +1962,8 @@ export class Threads extends Context.Service<
           stateOf(id)._tag === 'Running' &&
           !thread.stopped &&
           !thread.row.planning &&
+          // Only a message that begins a turn can tell of that.
+          !hasMissed(thread.transcript.items) &&
           // Nor past one that waits.
           queue.slice(0, at).every(({ id }) => thread.handed.has(id))
         const queued = { id: QueuedId.make(randomUUID()), ...seenIn(thread.transcript.items), ...message }

@@ -84,6 +84,12 @@ const withinLimit = (lines: ReadonlyArray<string>) => {
   return cut === 0 ? all : [`[… Older ones left out: ${cut}. The user sees them.]`, ...all.slice(cut)]
 }
 
+/** Whether the next message has something to tell with it. One that is still on its way tells what was before itself. */
+export const hasMissed = (items: ReadonlyArray<Item>) => {
+  const last = items.findLast(({ content }) => content._tag === 'UserMessage' || content._tag === 'FilesRestored')
+  return last?.content._tag === 'FilesRestored' || last?.status === 'failed' || last?.status === 'interrupted'
+}
+
 /**
  * What an agent has yet to hear before a message: what was sent since the last one it got, and what the user undid. A
  * new conversation got none, whatever an earlier one did.
