@@ -1591,6 +1591,55 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'don’t run a stranger’s code that came during the wait',
+    () =>
+      Effect.gen(function* () {
+        const { begin, care, folder, git, lastly, projectId, quit, settled, story, threads, until } = yield* beside
+        const note = 'From a fork: the check doesn’t run by itself.'
+        const ran = join(folder, '..', 'ran')
+        const toFork = (name: string) => {
+          git('checkout', '-qb', name)
+          git('config', `branch.${name}.merge`, 'refs/pull/7/head')
+        }
+        yield* care.SetCheckCommand({ projectId, command: `touch ${ran}; exit 1` })
+        for (const on of [false, true]) {
+          const { id, other } = yield* begin()
+          yield* care.SetFixing({ threadId: id, on })
+          toFork(`pr-7-${on}`)
+          yield* threads.interrupt(other)
+          yield* settled
+          assert.deepStrictEqual(yield* story(id), ['user', 'check interrupted', note])
+          assert.isFalse(existsSync(ran))
+          git('checkout', '-q', 'basket')
+        }
+
+        // Nor during the wait for one of the two places.
+        const go = join(folder, '..', 'go')
+        yield* care.SetCheckCommand({ projectId, command: `${waitFor(go)}; echo >> ${ran}` })
+        for (const name of ['one', 'two']) {
+          const path = join(folder, '..', name)
+          git('worktree', 'add', '-qb', name, path)
+          const chat = yield* threads.createThread(projectId, { worktree: { path, base: 'basket' } })
+          yield* threads.sendTurn(chat.id, 'write a.txt')
+          yield* lastly(chat.id, 'check running')
+        }
+        const last = (yield* threads.createThread(projectId)).id
+        yield* threads.sendTurn(last, 'write last.txt')
+        yield* until(threads.watch(last).pipe(Stream.runHead, Effect.map(Option.getOrThrow)), (first) => {
+          const content = first._tag === 'Snapshot' ? first.items.at(-1)?.content : undefined
+          return content?._tag === 'Check' && content.output === WAITING
+        })
+        toFork('pr-7-last')
+        writeFileSync(go, '')
+        yield* settled
+        assert.deepStrictEqual(yield* story(last), ['user', 'check interrupted', note])
+        assert.strictEqual(readFileSync(ran, 'utf8'), '\n\n')
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'no longer wait for another chat once their own goes on or somebody stops them',
     () =>
       Effect.gen(function* () {

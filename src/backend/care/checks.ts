@@ -14,7 +14,7 @@ import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { type Finished, Threads, type Work } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
 import { Ports } from '../worktrees/Ports.ts'
-import { isStrange } from '../worktrees/repo.ts'
+import { isStrange, seemsStrange } from '../worktrees/repo.ts'
 import type { CareStore } from './CareStore.ts'
 import { afterFailure, isForPullRequest, wasFixing } from './fixing.ts'
 
@@ -115,6 +115,17 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     return true
   }, Effect.uninterruptible)
 
+  /** Once per chat. */
+  const tellStrange = Effect.fnUntraced(function* (id: ThreadId) {
+    const isSaid = ({ content }: Item) => content._tag === 'Notice' && content.text === STRANGE
+    if ((yield* itemsOf(id)).some(isSaid)) return
+    yield* threads.putItem(id, {
+      id: ItemId.make(randomUUID()),
+      status: 'completed',
+      content: { _tag: 'Notice', text: STRANGE },
+    })
+  })
+
   /** Has the folder to itself for as long as the scope is open. */
   const check = Effect.fnUntraced(function* (threadId: ThreadId, cwd: string, command: string, extra: Env) {
     const id = ItemId.make(randomUUID())
@@ -139,9 +150,12 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       )
       // The user's own command line, so it needs their shell.
       const env = yield* login
+      const chosen = yield* folderEnv(cwd)
+      // Last, as the branch can have changed during any wait before this.
+      if (yield* seemsStrange(cwd).pipe(Effect.provideService(Exec, exec))) return 'strange' as const
       const { code } = yield* exec.run(env.SHELL ?? '/bin/zsh', ['-c', command], {
         cwd,
-        env: { ...(yield* folderEnv(cwd)), ...extra },
+        env: { ...chosen, ...extra },
         timeout: (MINUTES + 1) * 60_000,
         onOutput: (text) => {
           said = `${said}${text}`.slice(-MAX_OUTPUT)
@@ -192,6 +206,11 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       Effect.onInterrupt(() => Effect.ignore(put('interrupted'))),
     )
     if (Option.isSome(result)) {
+      if (result.value === 'strange') {
+        yield* put('interrupted')
+        yield* tellStrange(threadId)
+        return 'interrupted'
+      }
       yield* put(result.value)
       return result.value
     }
@@ -243,13 +262,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
           return outcome
         }
         yield* owe(threadId, null)
-        const isSaid = ({ content }: Item) => content._tag === 'Notice' && content.text === STRANGE
-        if (!(yield* itemsOf(threadId)).some(isSaid))
-          yield* threads.putItem(threadId, {
-            id: ItemId.make(randomUUID()),
-            status: 'completed',
-            content: { _tag: 'Notice', text: STRANGE },
-          })
+        yield* tellStrange(threadId)
         return null
       }
       yield* owe(threadId, null)
