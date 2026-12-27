@@ -14,7 +14,7 @@ import {
 } from '../../shared/rpc/git.ts'
 import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
 import { type Checkpoint, findEarlier, findFirst, findIndex, indexSince, indexWith, ownIndex } from './checkpoints.ts'
-import { branchRef, commitAt, git, setting, tryGit } from './git.ts'
+import { branchRef, commitAt, git, NO_HOOKS, setting, tryGit } from './git.ts'
 import { keepIndex, stampOf } from './keptIndex.ts'
 import { readStopped } from './stopped.ts'
 
@@ -223,10 +223,10 @@ interface Turn {
   readonly thread: ThreadId
   readonly messages: Asked
 }
-const readSince = Effect.fnUntraced(function* (kept: Checkpoint, conflicted: ReadonlyArray<string>) {
+const readSince = Effect.fnUntraced(function* (kept: Checkpoint, conflicted: ReadonlyArray<string>, index: string) {
   const { commit, root } = kept
   const comparison = { _tag: 'SinceMessage', commit: Commit.make(commit) } as const
-  const changed = yield* readGroup(root, comparison, yield* indexSince(kept))
+  const changed = yield* readGroup(root, comparison, yield* indexSince(kept, index))
   // That index knows of no conflicts, and one can leave a file as it was.
   const conflicts = conflicted.map((path): ChangedFile => {
     const file = changed.find((file) => file.path === path) ?? { from: null, submodule: false, lines: null }
@@ -241,12 +241,13 @@ const readTurn = Effect.fnUntraced(function* (
   root: string,
   { messages: [newest = [], ...older], thread }: Turn,
   conflicted: ReadonlyArray<string>,
+  index: string,
 ) {
   const kept = yield* findFirst(root, thread, newest)
   if (!kept) return null
-  const turn = yield* readSince(kept, conflicted)
+  const turn = yield* readSince(kept, conflicted, index)
   const earlier = turn.files.length === 0 ? yield* findEarlier(root, thread, kept, older.flat()) : null
-  return earlier ? yield* readSince(earlier, conflicted) : turn
+  return earlier ? yield* readSince(earlier, conflicted, index) : turn
 })
 
 type Status = ReturnType<typeof parseStatus>
@@ -294,6 +295,8 @@ const readOnce = Effect.fnUntraced(function* (
   const stamp = yield* Effect.promise(() => stampOf(index))
   // One for all of it, so that a file which is staged meanwhile isn't in both lists.
   const env = yield* ownIndex(root, index)
+  // A turn is compared in an index made from this one, which would never hear which files are unchanged after all.
+  if (typeof scope === 'object') yield* tryGit([...NO_HOOKS, 'update-index', '-q', '--refresh'], { cwd: root, env })
   const [status, compared] = yield* Effect.all([readStatus(root, env), findBase(root, base)], {
     concurrency: 'unbounded',
   })
@@ -340,7 +343,7 @@ const readOnce = Effect.fnUntraced(function* (
       : scope === 'branch' && compared
         ? [{ _tag: 'SinceBase', commit: compared.commit }]
         : []
-  const turn = typeof scope === 'object' ? yield* readTurn(root, scope, conflicted) : null
+  const turn = typeof scope === 'object' ? yield* readTurn(root, scope, conflicted, env.GIT_INDEX_FILE) : null
   const groups: ReadonlyArray<ChangedGroup> = turn
     ? [turn]
     : yield* Effect.forEach(comparisons, group, { concurrency: 'unbounded' })

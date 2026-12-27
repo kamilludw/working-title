@@ -102,6 +102,17 @@ const short = ({ from, lines, path, status }: ChangedFile) =>
   `${status} ${from === null ? '' : `${from} → `}${path}${lines ? ` +${lines.added} -${lines.removed}` : ''}`
 const listed = ({ groups }: Repository) =>
   Object.fromEntries(groups.map(({ comparison, files }) => [comparison._tag, files.map(short)]))
+/** What git would have to read again, and the time by which it doubts a file. */
+const copyOf = (root: string) =>
+  Effect.gen(function* () {
+    const env = yield* ownIndex(root)
+    const stale = execFileSync('git', ['diff-files', '--name-only'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, ...env },
+    })
+    return { stale: stale.trim(), at: statSync(env.GIT_INDEX_FILE).mtimeMs }
+  }).pipe(Effect.scoped)
 
 describe('git', () => {
   it.live('is asked again when a file was written while it read it, but not for ever', () =>
@@ -317,16 +328,7 @@ describe('changes', () => {
   test('compare a file that was only written again once, and miss nothing for that', ({ git, read, root, write }) =>
     Effect.gen(function* () {
       const files = Effect.map(read(), listed)
-      /** What git would have to read again, and the time by which it doubts a file. */
-      const copy = Effect.gen(function* () {
-        const env = yield* ownIndex(root)
-        const stale = execFileSync('git', ['diff-files', '--name-only'], {
-          cwd: root,
-          encoding: 'utf8',
-          env: { ...process.env, ...env },
-        })
-        return { stale: stale.trim(), at: statSync(env.GIT_INDEX_FILE).mtimeMs }
-      }).pipe(Effect.scoped)
+      const copy = copyOf(root)
       const rewrite = (path: string) => {
         const earlier = new Date(Date.now() - 60_000)
         utimesSync(join(root, path), earlier, earlier)
@@ -362,6 +364,23 @@ describe('changes', () => {
         Staged: ['modified a.txt +1 -1', 'deleted gone.txt +0 -1'],
         Unstaged: ['untracked gone.txt +1 -0'],
       })
+    }))
+
+  test('compare such a file only once for the last turn too', ({ root, write }) =>
+    Effect.gen(function* () {
+      const [thread, message] = [ThreadId.make('t'), ItemId.make('1')]
+      yield* saveCheckpoint(root, thread, message)
+      const files = Effect.map(readChanges(root, null, { thread, messages: [[message]] }), (changes) => {
+        assert(changes._tag === 'Repository' && changes.turnKept)
+        return listed(changes)
+      })
+      const earlier = new Date(Date.now() - 60_000)
+      utimesSync(join(root, 'a.txt'), earlier, earlier)
+      assert.strictEqual((yield* copyOf(root)).stale, 'a.txt')
+      assert.deepStrictEqual(yield* files, {})
+      assert.strictEqual((yield* copyOf(root)).stale, '')
+      write('a.txt', 'ONE\ntwo\n')
+      assert.deepStrictEqual(yield* files, { SinceMessage: ['modified a.txt +1 -1'] })
     }))
 
   test('are not read by a list of new files that git kept for another time', ({ git, read, root, write }) =>

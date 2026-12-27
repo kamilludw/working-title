@@ -261,14 +261,13 @@ const find = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message
 
 /**
  * An index in which `git diff` finds what changed since a checkpoint. The user's doesn't do: a file that git didn't know
- * at the time would look new, and one that is new now would be missing.
+ * at the time would look new, and one that is new now would be missing. `theirs` is the user's or a copy, if known.
  */
-export const indexSince = Effect.fnUntraced(function* ({
-  commit,
-  leftOut,
-  root,
-}: Pick<Checkpoint, 'commit' | 'leftOut' | 'root'>) {
-  const env = yield* ownIndex(root)
+export const indexSince = Effect.fnUntraced(function* (
+  { commit, leftOut, root }: Pick<Checkpoint, 'commit' | 'leftOut' | 'root'>,
+  theirs?: string,
+) {
+  const env = yield* ownIndex(root, theirs)
   yield* git([...QUIET, 'read-tree', '--reset', commit], { cwd: root, env })
   const untracked = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }))
   const repos = [...leftOut, ...untracked].filter(isRepo).map((path) => `:(top,exclude,literal)${path}`)
