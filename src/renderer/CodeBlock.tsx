@@ -37,7 +37,7 @@ export const CodeBlock = (props: {
   return (
     <div className="flex items-start rounded-lg border border-line bg-panel">
       {language === 'diff' ? (
-        <Diff kind="update" diff={code} />
+        <Diff kind="part" diff={code} />
       ) : (
         <pre className={WRAPPED.has(language) ? 'whitespace-pre-wrap' : undefined}>
           <code>

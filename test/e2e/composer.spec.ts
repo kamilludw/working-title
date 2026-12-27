@@ -766,6 +766,14 @@ test('files copied in Finder, and pictures that can’t be added, become paths t
   await expect(hearthside.page.getByRole('list', { name: 'Images' })).toBeHidden()
 })
 
+test('colour a diff in a reply that doesn’t say where it is', async ({ hearthside }) => {
+  await hearthside.send('a diff\n\n```diff\n const a = 1\n-const b = 2\n+const b = 3\n```')
+  const code = hearthside.transcript().locator('[data-item]').last().locator('pre')
+  await expect(code.getByText('-const b = 2')).toHaveClass(/text-bad/)
+  await expect(code.getByText('+const b = 3')).toHaveClass(/text-good/)
+  await expect(code.getByText('const a = 1')).not.toHaveClass(/text-/)
+})
+
 test('read what the agent did', async ({ hearthside }) => {
   const { page } = hearthside
   const log = hearthside.transcript()
