@@ -1,3 +1,5 @@
+import { PATH } from './spacedPaths.ts'
+
 /** Before the code that `markFormulas` made, as an agent can also show how a formula is written. */
 export const FORMULA = '\uE000'
 
@@ -5,7 +7,12 @@ export const FORMULA = '\uE000'
 const PREFIX = /^[ \t]*(?:(?:>|[-*+]|\d+[.)])[ \t]+)*/
 const CODE = /^(?:`{3,}(?=[^`]*$)|~{3,})/
 /** Code and the addresses of links come first, as nothing in them is a formula. */
-const IN_LINE = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\]\((?:<[^>]*>|(?:\\.|[^\\\s)])*)|(?<!\\)\\\([^`]+?\\\)/g
+const IN_LINE = new RegExp(
+  [/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/, PATH, /\]\((?:<[^>]*>|(?:\\.|[^\\\s)])*)/, /(?<!\\)\\\([^`]+?\\\)/]
+    .map(({ source }) => source)
+    .join('|'),
+  'g',
+)
 
 /** What comes after the first closing mark in a line. */
 const afterEnd = (text: string, mark: string) => (mark === '$$' ? /\$\$(.*)$/ : /(?<!\\)\\\](.*)$/).exec(text)?.[1]

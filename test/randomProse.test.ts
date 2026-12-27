@@ -106,3 +106,9 @@ it('shows what looks like the address of a link that isn’t there', () => {
 it('looks for no paths with spaces in a formula', () => {
   expect(draw('So \\(\\mathbb{E}[X](t, a.b)\\) is small.')).not.toContain('&lt;')
 })
+
+it('takes no escaped parentheses in an address with spaces for a formula', () => {
+  const html = draw('[a](/w/My work \\(2\\)/a.ts) and \\(x\\)')
+  expect(html).toContain('title="/w/My work (2)/a.ts"')
+  expect(html).toContain('<code>\\(x\\)</code>')
+})

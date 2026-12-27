@@ -7,7 +7,7 @@ export const CODE = /(?<!`)(?<ticks>`+)(?!`)(?:.|\n(?![ \t]*\n))*?(?<!`)\k<ticks
  * From the root, the home folder, or with an ending that isn't only a number, as in `(see section 2.1)`. What is in
  * parentheses belongs to it. Not right after a name or a bracket, as in `handlers[name](event, this.state)`: that is code.
  */
-const PATH =
+export const PATH =
   /\]\((?<!(?:[^\W_]_*|[)\]]|\?\.)\[[^[\]\n]*\]\()(?<path>(?:file:\/\/)?(?:~?\/|(?=[^()<>\n]*\.\d*[a-zA-Z]\w*(?:[:#][\w:,-]*)?\)))\S(?:[^()<>\n]|\([^()<>\n]*\))*)\)/
 const PARTS = new RegExp([BLOCK, CODE, PATH].map(({ source }) => source).join('|'), 'gm')
 /** `(/a "the title")`, a link as it should be. */
