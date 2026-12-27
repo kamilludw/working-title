@@ -116,6 +116,22 @@ test('a command shows the part of the window that it is about', async ({ hearths
   await expect(terminal).toBeVisible()
 })
 
+test('a discard that is taken back is seen', async ({ hearthside }) => {
+  const { page } = hearthside
+  await resize(hearthside, 1400)
+  hearthside.write('README.md', 'mine\n')
+  await hearthside.panel('Changes')
+  const changes = panel(hearthside, 'Changes')
+  await changes.getByRole('button', { name: 'README.md', expanded: false }).click()
+  await changes.getByRole('button', { name: 'Discard this change' }).click()
+  await expect(changes.getByRole('region', { name: 'Undo' })).toBeVisible()
+  await page.keyboard.press('Meta+j')
+  await fillWithTerminal(hearthside)
+  await command(hearthside, 'Undo: ')
+  await expect(changes).toBeVisible()
+  await expect(changes.getByLabel('Diff of README.md')).toContainText('mine')
+})
+
 test('Settings leaves the terminal as big as it is', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.send('hello')

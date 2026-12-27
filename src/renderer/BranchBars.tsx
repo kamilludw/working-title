@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import type { Place } from '../shared/domain.ts'
 import type { Replaced } from '../shared/rpc/branches.ts'
@@ -9,6 +9,7 @@ import { useAppCommands } from './commands.ts'
 import { placeInAtom } from './files/state.ts'
 import { IconButton } from './Icon.tsx'
 import { UpdateFrom } from './StoppedBar.tsx'
+import { terminalTallAtom } from './ui.ts'
 import { useSlowAction } from './useGit.ts'
 
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs text-text hover:bg-panel disabled:opacity-40'
@@ -53,8 +54,11 @@ export const UndoBar = ({ place, repository }: { readonly place: Place; readonly
   const { busy, run } = useSlowAction(place)
   const undisturbed = useUndisturbed(place)
   const call = useCall()
+  const setTall = useAtomSet(terminalTallAtom)
   const takeBack = async () => {
     if (undo === null) return
+    // What comes back is seen in the panel.
+    setTall(false)
     if ('way' in undo) {
       const { way } = undo
       if (way._tag === 'Deleted' || way._tag === 'Pushed' || (await undisturbed())) run({ _tag: 'GoBack', way })
