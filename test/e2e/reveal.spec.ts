@@ -4,6 +4,13 @@ import { expect, type Hearthside, test } from './harness.ts'
 
 const resize = ({ app }: Hearthside, width: number) =>
   app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 760), width)
+const fillWithTerminal = async (hearthside: Hearthside) => {
+  await hearthside.page
+    .getByRole('region', { name: 'Terminal' })
+    .getByRole('button', { name: 'Fill the window' })
+    .click()
+  await expect(box(hearthside)).toBeHidden()
+}
 const box = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
 const panel = ({ page }: Hearthside, name: string) => page.getByRole('complementary', { name })
 
@@ -107,6 +114,22 @@ test('a command shows the part of the window that it is about', async ({ hearths
   await command(hearthside, 'History of this file')
   await expect(panel(hearthside, 'Changes')).toBeVisible()
   await expect(terminal).toBeVisible()
+})
+
+test('Settings leaves the terminal as big as it is', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await page.keyboard.press('Meta+j')
+  await fillWithTerminal(hearthside)
+  await page.keyboard.press('Meta+,')
+  await expect(page.getByRole('region', { name: 'Terminal' })).toBeHidden()
+  await page.keyboard.press('Meta+1')
+  await expect(page.getByRole('region', { name: 'Terminal' })).toBeVisible()
+  await expect(box(hearthside)).toBeHidden()
+  // It hides what is asked for now.
+  await page.keyboard.press('Meta+1')
+  await expect(box(hearthside)).toBeVisible()
 })
 
 test('what goes to a chat is shown there, also while it is compared', async ({ hearthside }) => {

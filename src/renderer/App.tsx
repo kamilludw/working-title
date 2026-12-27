@@ -121,11 +121,11 @@ export const App = () => {
   const show = (stop: Stop) => {
     // Whatever would cover it. A dialog goes by itself, unless this is open already.
     closeDialog()
+    // Asked for again, so its terminal hides it. From Settings, one only comes back to it.
+    if (registry.get(openedAtom) === stop && registry.get(settingsAtom) === null) registry.set(terminalTallAtom, false)
     setSettings(null)
     reveal(undefined)
     setAnswering(null)
-    // Asked for again, so its terminal hides it.
-    if (registry.get(openedAtom) === stop) registry.set(terminalTallAtom, false)
     setOpened(stop)
   }
   /** For who comes for what is in the chat, which its terminal may hide. */
