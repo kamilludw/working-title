@@ -102,3 +102,7 @@ it('shows what looks like the address of a link that isn’t there', () => {
   )
   expect(draw(comment)).not.toContain('hidden')
 })
+
+it('looks for no paths with spaces in a formula', () => {
+  expect(draw('So \\(\\mathbb{E}[X](t, a.b)\\) is small.')).not.toContain('&lt;')
+})

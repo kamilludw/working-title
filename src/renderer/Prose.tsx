@@ -123,7 +123,8 @@ export const Prose = (props: {
   // Other plugins may need the whole text, and that one doesn't grow.
   const blocks = props.plugins
     ? [props.text]
-    : blocksOf(props.keepsLines ? markFormulas(markSpacedPaths(widenFences(props.text))) : props.text)
+    : // Formulas first: they are code then, and no path is looked for in one.
+      blocksOf(props.keepsLines ? markSpacedPaths(markFormulas(widenFences(props.text))) : props.text)
   return (
     <div className="prose">
       {blocks.map((block, at) => (
