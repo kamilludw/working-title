@@ -186,8 +186,8 @@ export const refuseLossOfAbort = Effect.fnUntraced(function* (root: string, to: 
 })
 
 /** The same for repeating these commits: each writes what it had, if only for a while. */
-export const refuseLossOfRepeat = Effect.fnUntraced(function* (root: string, commits: string) {
-  const args = ['log', '--no-merges', '--format=', '--diff-filter=d', ...RAW, commits, '--']
+export const refuseLossOfRepeat = Effect.fnUntraced(function* (root: string, commits: ReadonlyArray<string>) {
+  const args = ['log', '--no-merges', '--format=', '--diff-filter=d', ...RAW, ...commits, '--']
   const passing = readRaw(yield* git(args, { cwd: root })).map(({ path }) => ({ path, id: null }))
   // Nothing else is staged before an update, and Continue commits what is.
   yield* refuse((yield* findLost(root, passing, listStaged)).paths)

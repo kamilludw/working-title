@@ -189,7 +189,7 @@ export const update = Effect.fnUntraced(function* (
     }
     const start = yield* startOf(root, branch, ref)
     yield* refuseLoss(root, ref)
-    yield* refuseLossOfRepeat(root, `${start}..HEAD`)
+    yield* refuseLossOfRepeat(root, [`${start}..HEAD`])
     return untilConflicts(root, rebaseOnto(root, ['--onto', ref, start], base))
   })
   return { fetched: fetch ? loudGit(fetch, { cwd: root }) : Stream.empty, joined: Stream.unwrap(join) }
@@ -225,12 +225,27 @@ const commitSolved = Effect.fnUntraced(function* (root: string, kind: keyof type
   return { commit: loudGit(['commit', ...options, '-C', PICKED[kind]], { cwd: root }), isDone }
 })
 
+/** The commits that a stopped rebase has yet to repeat, as git log takes them. */
+const leftToRepeat = Effect.fnUntraced(function* (root: string, before: string) {
+  // A range would also have what the branch merged from the base, which isn't repeated.
+  const todo = yield* readNote(yield* gitDirAt(root), 'rebase-merge/git-rebase-todo')
+  if (todo !== null) {
+    const picks = todo.matchAll(/^(?:p|pick|r|reword|e|edit|s|squash|f|fixup) (?:-[Cc] )?(\S+)/gm)
+    const commits = [...picks].map(([, commit = '']) => commit)
+    return commits.length > 0 ? ['--no-walk', ...commits] : []
+  }
+  // With `--apply`, git only has them as patches.
+  return (yield* commitAt(root, PICKED.rebase)) === null ? [] : [`${PICKED.rebase}..${before}`]
+})
+
 export const goOn = Effect.fnUntraced(function* (root: string) {
   const { before, conflicted, kind } = yield* stoppedAt(root)
   if (conflicted.length > 0)
     return yield* new Rejected({ message: `Solve the conflicts first: ${conflicted.join(', ')}` })
-  if (kind === 'rebase' && (yield* commitAt(root, PICKED.rebase)) !== null)
-    yield* refuseLossOfRepeat(root, `${PICKED.rebase}..${before}`)
+  if (kind === 'rebase') {
+    const left = yield* leftToRepeat(root, before)
+    if (left.length > 0) yield* refuseLossOfRepeat(root, left)
+  }
   const { code } = yield* tryGit(['diff', '--cached', '--quiet', 'HEAD', '--'], { cwd: root })
   // When the solution is what was there already, a pick has nothing left to commit, and git asks what to do.
   const isEmpty = code === 0 && (kind === 'cherryPick' || kind === 'revert')

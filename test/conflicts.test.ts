@@ -438,6 +438,49 @@ describe('updating a branch', () => {
       assert.deepStrictEqual([text('other.txt/secret'), git('stash', 'list')], ['mine\n', ''])
     }))
 
+  test('goes on over an ignored file that only commits of the base had', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, read, run, text, theirs, write } = repo
+      commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
+      git('checkout', '-q', 'main')
+      commit('By mistake', { '.env': 'example\n' })
+      commit('Taken out', { '.env': null, '.gitignore': '.env\n' })
+      git('push', '-q', 'origin', 'main')
+      git('checkout', '-q', 'feature')
+      git('merge', '-q', '--no-edit', 'main')
+      const last = commit('More', { 'more.txt': 'more\n' })
+      write('.env', 'mine\n')
+      theirs({ 'a.txt': 'one\ntheirs\nthree\n' })
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      assert.strictEqual((yield* read).stopped?.kind, 'rebase')
+      write('a.txt', 'solved\n')
+      yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+      yield* run({ _tag: 'Continue' })
+      assert.isNull((yield* read).stopped)
+      assert.notStrictEqual(git('rev-parse', 'feature'), last)
+      assert.deepStrictEqual([text('.env'), text('more.txt')], ['mine\n', 'more\n'])
+    }))
+
+  for (const how of ['merge', 'apply'])
+    test(`by rebase --${how} in a terminal isn’t continued over what a later commit brings back`, (repo) =>
+      Effect.gen(function* () {
+        const { commit, git, read, refusal, run, text, tryTo, write } = repo
+        commit('Mine', { 'a.txt': 'mine\n' })
+        commit('Keys', { '.env': 'example\n' })
+        // Git repeats even commits that are there already, though not with --apply.
+        git('checkout', '-qb', 'target', how === 'merge' ? 'feature' : 'main')
+        if (how === 'merge') commit('Taken out', { '.env': null })
+        commit('Theirs', { 'a.txt': 'theirs\n', '.gitignore': '.env\n' })
+        git('checkout', '-q', 'feature')
+        tryTo('rebase', `--${how}`, '--onto', 'target', 'main')
+        assert.strictEqual((yield* read).stopped?.kind, 'rebase')
+        write('.env', 'mine\n')
+        write('a.txt', 'solved\n')
+        yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+        assert.include(yield* refusal({ _tag: 'Continue' }), 'overwrite .env')
+        assert.strictEqual(text('.env'), 'mine\n')
+      }))
+
   test('is neither merged, stashed nor aborted over changes that git is told not to look at', (repo) =>
     Effect.gen(function* () {
       const { commit, git, read, refusal, run, text, theirs, write } = repo
