@@ -38,6 +38,7 @@ const ScheduleForm = (props: {
   }
   const [once, setOnce] = useState(kept ? kept.repeat === 'once' : schedule.when._tag === 'Once')
   const catalogs = useAtomValue(catalogsAtom(schedule.projectId))
+  const account = props.accounts.find(({ id }) => id === kept?.account)?.id ?? schedule.account
   const [days, setDays] = useState<ReadonlyArray<Day>>(() => {
     if (kept) return DAYS.filter((day) => kept.days?.includes(String(day)))
     return schedule.when._tag === 'Weekly' ? schedule.when.days : [1, 2, 3, 4, 5]
@@ -132,8 +133,8 @@ const ScheduleForm = (props: {
             />
           </>
         )}
-        <select name="account" aria-label="Agent" defaultValue={kept?.account ?? schedule.account} className={FIELD}>
-          {usable(props.accounts, catalogs, schedule.account).map((account) => (
+        <select name="account" aria-label="Agent" defaultValue={account} className={FIELD}>
+          {usable(props.accounts, catalogs, account).map((account) => (
             <option key={account.id} value={account.id}>
               {accountLabel(account, props.accounts)}
             </option>
