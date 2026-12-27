@@ -39,10 +39,16 @@ export const besideUndoable = (state: EditorState, changes: ReadonlyArray<Change
   const { doc } = state
   const parts = state.field(undoableParts)
   const isStart = (at: number) => doc.lineAt(at).from === at
-  /** Whether what was typed around `at` begins with a line break, or with the end of a line. */
+  const isEnd = (at: number) => doc.lineAt(at).to === at
+  /**
+   * Whether what was typed up to `at` or beyond begins with a line break. From within or the end of a line, it always
+   * does. From the start of one, only if it also stops at the end of one: else it is whole lines, or stands before what
+   * was there.
+   */
   const isAfterBreak = (at: number) => {
-    const part = parts.find(({ from, to }) => from < at && at < to)
-    return part !== undefined && (!isStart(part.from) || doc.sliceString(part.from, part.from + 1) === '\n')
+    const part = parts.find(({ from, to }) => from < at && at <= to)
+    if (part === undefined) return false
+    return !isStart(part.from) || (isEnd(part.to) && doc.sliceString(part.from, part.from + 1) === '\n')
   }
   return changes.map((change) => {
     const { from, insert, to } = change

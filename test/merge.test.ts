@@ -346,6 +346,48 @@ describe('saved text and changes on disk in several places', () => {
     }
   })
 
+  it('join no lines when ⌘Z takes out a line break beside a new line', () => {
+    for (const [from, insert, theirs, left] of [
+      // ↵ at the end of a line, with the agent's line below and above the empty one.
+      [1, '\n', 'a\n\nnew\nb\nc', 'a\nnew\nb\nc'],
+      [1, '\n', 'a\nnew\n\nb\nc', 'a\nnew\nb\nc'],
+      // Twice at the start of one, with the agent's line between them.
+      [2, '\n\n', 'a\n\nnew\n\nb\nc', 'a\nnew\nb\nc'],
+    ] as const) {
+      const start = bufferOf('a.txt', disk('a\nb\nc', '1'))
+      const typed = start.update({ changes: { from, insert }, userEvent: 'input.type' }).state
+      const mine = apply(typed, saved(typed, typed, v('2')))
+      const now = apply(mine, meet(mine, disk(theirs, '3')))
+      assert.strictEqual(now.doc.toString(), theirs)
+      assert.strictEqual(run(undo, now).doc.toString(), left, JSON.stringify([insert, theirs]))
+    }
+  })
+
+  it('join no lines, wherever at the end of a line something was typed and a new line came', () => {
+    let seed = 5
+    const below = (count: number) => {
+      seed = (seed * 48_271) % 2_147_483_647
+      return seed % count
+    }
+    for (let round = 0; round < 5_000; round++) {
+      const lines = Array.from({ length: 1 + below(5) }, (_, at) => (below(4) === 0 ? '' : `line ${at}`))
+      let mine = bufferOf('a', disk(lines.join('\n'), '1'))
+      for (let times = 1 + below(2); times > 0; times--) {
+        const { from, to } = mine.doc.line(1 + below(mine.doc.lines))
+        const insert = ['\n', '\n\n', 'my', 'my\n', '\nmy', '\nmy\n'][below(6)] ?? ''
+        mine = mine.update({ changes: { from: below(2) === 0 ? from : to, insert }, userEvent: 'input.type' }).state
+      }
+      const written = apply(mine, saved(mine, mine, v('2')))
+      const theirs = mine.doc.toString().split('\n')
+      theirs.splice(below(theirs.length + 1), 0, 'new')
+      const now = apply(written, meet(written, disk(theirs.join('\n'), '3')))
+      assert.strictEqual(now.doc.toString(), theirs.join('\n'))
+      const back = run(undo, run(undo, now)).doc.toString()
+      const [before, after] = [lines, back.split('\n')].map((all) => all.filter((line) => line !== '').sort())
+      assert.deepStrictEqual(after, [...(before ?? []), 'new'].sort(), JSON.stringify({ lines, theirs, back }))
+    }
+  })
+
   it('leave a cursor in its line, wherever in that it is', () => {
     const start = bufferOf('a.ts', disk('load()\nrun()\n\nend', '1'))
     const inLine = (anchor: number, text: string, unsaved: boolean) => {
