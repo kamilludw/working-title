@@ -8,7 +8,7 @@ import { isExecutable, toolFolders } from './known.ts'
 
 /** The nearest one that a project itself asks for. npm also puts those there that only a package of it needs. */
 const findPrettier = async (root: string, file: string) => {
-  for (const folder of toolFolders(root, file)) {
+  for (const folder of await toolFolders(root, file)) {
     const [program, project] = [join(folder, 'prettier'), dirname(dirname(folder))]
     if (!(await isExecutable(program))) continue
     const about = await readFile(join(project, 'package.json'), 'utf8').catch(() => '')

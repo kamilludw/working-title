@@ -12,7 +12,7 @@ import { branchRef, commitAt, FETCH, git, Hookless, NO_HOOKS, setting, tryGit } 
 import { lostTo, NOTHING, nameSome } from '../git/overwritten.ts'
 import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
-import { gitDirOf, isFromFork, markAsFork, readHead } from './head.ts'
+import { gitDirOf, isFromFork, markAsFork, readHead, topOf } from './head.ts'
 
 const FETCH_TIMEOUT = 20_000
 const GH_TIMEOUT = 15_000
@@ -646,7 +646,8 @@ const isFetched = Effect.fnUntraced(function* (cwd: string) {
  * has the mark.
  */
 export const isStrange = Effect.fnUntraced(function* (folder: string) {
-  if (yield* Effect.promise(() => isFromFork(folder))) return true
+  // A project can be a folder inside the repo.
+  if (yield* Effect.promise(() => topOf(folder).then(isFromFork))) return true
   const branch = yield* readCodeOf(folder)
   if (!branch?.startsWith(LOCAL)) return yield* isFetched(folder)
   return yield* hasForksCode(folder, branch.slice(LOCAL.length))

@@ -6,6 +6,7 @@ import type { TestName, TestRun } from '../../shared/rpc/terminal.ts'
 import { Exec } from '../Exec.ts'
 import { toRead } from '../files/paths.ts'
 import type { Env } from '../LoginEnv.ts'
+import { topOf } from '../worktrees/head.ts'
 
 /** What to start, and where. Arguments go to the program as they are: no shell reads them. */
 interface Line {
@@ -139,7 +140,10 @@ const isForTests = async (path: string) => /\btest\s*:\s*(?![\s/'"`(]|\w+\s*=>)/
 
 const refuse = (message: string) => new Rejected({ message })
 
-const scriptLine = async (root: string, { path, tests }: TestRun): Promise<Line> => {
+/** `project` is its folder in the repo at `root`, where what has no settings of its own starts. */
+type LineOf = (root: string, run: TestRun, project: string) => Promise<Line>
+
+const scriptLine: LineOf = async (root, { path, tests }, project) => {
   const file = join(root, path)
   const text = (await textOf(file)) ?? ''
   const folders = foldersUp(path)
@@ -156,7 +160,7 @@ const scriptLine = async (root: string, { path, tests }: TestRun): Promise<Line>
   const config = own ?? (runner === 'vitest' ? await firstWith(root, folders, configsOf('vite'), isForTests) : null)
   const home =
     packages.find(({ folder, runners }) => folder === config?.folder || runners.includes(runner)) ?? packages[0]
-  const cwd = join(root, config && !home ? config.folder : (home?.folder ?? ''))
+  const cwd = join(root, config && !home ? config.folder : (home?.folder ?? project))
   const pattern = tests._tag === 'One' ? nameFilter(runner, tests.names, tests.isGroup) : null
 
   if (runner === 'node') {
@@ -189,10 +193,10 @@ const scriptLine = async (root: string, { path, tests }: TestRun): Promise<Line>
   }
 }
 
-const pythonLine = async (root: string, { path, tests }: TestRun): Promise<Line> => {
+const pythonLine: LineOf = async (root, { path, tests }, project) => {
   const folders = foldersUp(path)
   const home = await firstWith(root, folders, ['pyproject.toml', 'pytest.ini', 'tox.ini', 'setup.cfg'])
-  const cwd = join(root, home?.folder ?? '')
+  const cwd = join(root, home?.folder ?? project)
   const names = tests._tag === 'One' ? tests.names.map((name) => name.join('')) : []
   const target = [join(root, path), ...names].join('::')
   const own = await firstWith(root, folders, ['.venv/bin/pytest', 'venv/bin/pytest'])
@@ -221,9 +225,9 @@ const goTags = (text: string) => {
     ? words.filter((word) => !GO_TAGS.has(word) && !word.includes('.'))
     : []
 }
-const goLine = async (root: string, { path, tests }: TestRun): Promise<Line> => {
+const goLine: LineOf = async (root, { path, tests }, project) => {
   const module = await firstWith(root, foldersUp(path), ['go.mod'])
-  const cwd = join(root, module?.folder ?? '')
+  const cwd = join(root, module?.folder ?? project)
   // Go runs packages, not files.
   const folder = relative(cwd, dirname(join(root, path)))
   if (tests.names.length === 0) throw refuse('No tests found in this file.')
@@ -255,15 +259,18 @@ export const withOwnTags = Effect.fnUntraced(function* (line: Line, env: Env) {
   return { ...line, args: line.args.with(at, `-tags=${[...new Set(tags)].join(',')}`) }
 })
 
-/** What to start for some tests of a file: the runner that the file's own package has. */
+/** What to start for some tests of a file: the runner that the file's own package has, or the repo further up. */
 export const testLine = (root: string, run: TestRun) =>
   Effect.tryPromise({
     try: async () => {
       // Refuses what is outside the folder.
       await toRead(root, run.path)
-      if (/\.[cm]?[jt]sx?$/.test(run.path)) return scriptLine(root, run)
-      if (run.path.endsWith('.py')) return pythonLine(root, run)
-      if (run.path.endsWith('_test.go')) return goLine(root, run)
+      const top = await topOf(root)
+      const project = relative(top, root)
+      const inRepo = { ...run, path: join(project, run.path) }
+      if (/\.[cm]?[jt]sx?$/.test(run.path)) return scriptLine(top, inRepo, project)
+      if (run.path.endsWith('.py')) return pythonLine(top, inRepo, project)
+      if (run.path.endsWith('_test.go')) return goLine(top, inRepo, project)
       throw refuse(`${run.path} has no tests that can be run.`)
     },
     catch: (error) =>

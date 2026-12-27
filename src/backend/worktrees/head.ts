@@ -1,4 +1,5 @@
 import { access, lstat, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import type { Head } from '../../shared/rpc/worktrees.ts'
 
@@ -7,6 +8,17 @@ export const gitDirOf = async (folder: string) => {
   const path = join(folder, '.git')
   if ((await stat(path)).isDirectory()) return path
   return resolve(folder, (await readFile(path, 'utf8')).replace(/^gitdir: /, '').trim())
+}
+
+/**
+ * The top of the repo that a folder is in, or else the folder itself. A repo of the home folder doesn't count: it is
+ * for settings, and what else lies there belongs to no project.
+ */
+export const topOf = async (folder: string) => {
+  const home = homedir()
+  for (let at = folder; at !== home && at !== dirname(at); at = dirname(at))
+    if (await stat(join(at, '.git')).catch(() => null)) return at
+  return folder
 }
 
 /** For a file that may be missing. Not for one that can't be read just now. */

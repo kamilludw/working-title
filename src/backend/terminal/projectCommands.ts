@@ -3,6 +3,7 @@ import { dirname, join, posix, resolve } from 'node:path'
 import { Effect, Option, Schema } from 'effect'
 import { isSameCommand, type ProjectCommand } from '../../shared/rpc/terminal.ts'
 import { tryGit } from '../git/git.ts'
+import { topOf } from '../worktrees/head.ts'
 
 const Manifest = Schema.fromJsonString(
   Schema.Struct({
@@ -81,21 +82,23 @@ const LOCKFILES = {
   'package-lock.json': 'npm',
 }
 
-/** Of the nearest lockfile, from the package up to the root. */
+/** Of the nearest lockfile, from the package up to the top of the repo, or else the nearest one that a package names. */
 const packageManager = Effect.fnUntraced(function* (root: string, folder: string) {
-  for (let at = folder; ; at = dirname(at)) {
+  const top = yield* Effect.promise(() => topOf(root))
+  let wanted: string | undefined
+  for (let at = join(root, folder); ; at = dirname(at)) {
     for (const [file, manager] of Object.entries(LOCKFILES)) {
       const exists = yield* Effect.promise(() =>
-        access(join(root, at, file)).then(
+        access(join(at, file)).then(
           () => true,
           () => false,
         ),
       )
       if (exists) return manager
     }
-    if (at === '' || at === '.') break
+    wanted ??= (yield* readManifest(at))?.packageManager?.split('@')[0]
+    if (at === top) break
   }
-  const wanted = (yield* readManifest(root))?.packageManager?.split('@')[0]
   return Object.values(LOCKFILES).find((manager) => manager === wanted) ?? 'npm'
 })
 

@@ -164,8 +164,19 @@ describe('project commands', () => {
         args: ['run', 'test'],
         cwd: join(root, 'tools/old'),
       })
+      const web = commandLine(join(root, 'apps/web'), { kind: 'script', name: 'test', folder: '' })
+      assert.strictEqual((yield* web).file, 'npm')
+      mkdirSync(join(root, '.git'))
+      assert.deepStrictEqual(yield* web, { file: 'pnpm', args: ['run', 'test'], cwd: join(root, 'apps/web') })
       const bare = yield* inFolder({ 'package.json': '{"packageManager":"bun@1.3.0"}' })
       assert.strictEqual((yield* commandLine(bare, { kind: 'script', name: 'x', folder: '' })).file, 'bun')
+      const inner = yield* inFolder({
+        '.git/HEAD': '',
+        'package.json': '{}',
+        'web/package.json': '{"packageManager":"yarn@4.9.0"}',
+      })
+      const ofInner = commandLine(join(inner, 'web'), { kind: 'script', name: 'x', folder: '' })
+      assert.strictEqual((yield* ofInner).file, 'yarn')
     }).pipe(Effect.scoped),
   )
 })

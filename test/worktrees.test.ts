@@ -894,6 +894,10 @@ describe('worktrees', () => {
         for (const folder of [lib, first]) yield* Effect.promise(() => markAsFork(folder))
         assert.isFalse(yield* Effect.promise(() => isFromFork(lib)))
         assert.isTrue(yield* Effect.promise(() => isFromFork(first)))
+        // Also in a folder of it, without the branch that tells.
+        git(first, 'checkout', '-q', '--detach')
+        mkdirSync(join(first, 'web'))
+        assert.isTrue(yield* Repo.isStrange(join(first, 'web')))
       }).pipe(Effect.provide(tools))
     }),
   )

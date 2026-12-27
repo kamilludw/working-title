@@ -5,6 +5,7 @@ import { delimiter, dirname, extname, join } from 'node:path'
 import { Effect } from 'effect'
 import { Exec } from '../Exec.ts'
 import { LoginEnv } from '../LoginEnv.ts'
+import { topOf } from '../worktrees/head.ts'
 
 /** By extension, the name that the protocol has for a language. */
 const LANGUAGES: Readonly<Record<string, string>> = {
@@ -66,14 +67,6 @@ interface Candidate {
 const NO_DOWNLOADS = { disableAutomaticTypeAcquisition: true }
 const JAVASCRIPT = ['typescript', 'typescriptreact', 'javascript', 'javascriptreact']
 
-/** The top of the repo that a folder is in, or else the folder itself. */
-const topOf = async (folder: string) => {
-  for (let at = folder; ; at = dirname(at)) {
-    if (await stat(join(at, '.git')).catch(() => null)) return at
-    if (at === dirname(at)) return folder
-  }
-}
-
 /**
  * Whether the nearest settings in the repo are Ruff's, or without any the project has a Ruff of its own. Many use it only
  * to lint, and format with Black.
@@ -89,7 +82,7 @@ const choseRuff = async (root: string, path: string, file: string) => {
     if (own !== null || /^\[tool\.ruff[\].]/m.test(shared)) return true
     if (at === top) break
   }
-  return file.startsWith(`${root}/`)
+  return file.startsWith(`${top}/`)
 }
 
 /**
@@ -168,13 +161,14 @@ export interface FoundServer extends Candidate {
   readonly file: string
 }
 
-/** Where a project's own tools can be for a file, nearest first. */
-export const toolFolders = (root: string, path: string) => {
+/** Where a project's own tools can be for a file, nearest first, up to the top of its repo. */
+export const toolFolders = async (root: string, path: string) => {
+  const top = await topOf(root)
   const bins = ['node_modules/.bin', ...(languageOf(path) === 'python' ? ['.venv/bin', 'venv/bin'] : [])]
   const folders: Array<string> = []
-  for (let at = dirname(join(root, path)); at.length >= root.length; at = dirname(at)) {
+  for (let at = dirname(join(root, path)); at.length >= top.length; at = dirname(at)) {
     folders.push(...bins.map((bin) => join(at, bin)))
-    if (at === root) break
+    if (at === top) break
   }
   return folders
 }
@@ -192,8 +186,9 @@ export const findServers = Effect.fn('language.find')(function* (
   root: string,
   path: string,
   isRunning: (program: string) => boolean,
-  own: ReadonlyArray<string> = toolFolders(root, path),
+  known?: ReadonlyArray<string>,
 ) {
+  const own = known ?? (yield* Effect.promise(() => toolFolders(root, path)))
   const exec = yield* Exec
   const env = yield* yield* LoginEnv
   const folders = [...own, ...(env.PATH ?? '').split(delimiter).filter((folder) => folder.startsWith('/'))]

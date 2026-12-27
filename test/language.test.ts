@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -266,13 +267,13 @@ describe('finding servers', () => {
       assert.deepStrictEqual(yield* names('main.rs', path), ['~/bin/rust-analyzer'])
     }),
   )
-  it('looks no further up than the folder', () => {
-    assert.deepStrictEqual(toolFolders('/code/shop', 'web/src/a.ts'), [
+  it('looks no further up than the folder', async () => {
+    assert.deepStrictEqual(await toolFolders('/code/shop', 'web/src/a.ts'), [
       '/code/shop/web/src/node_modules/.bin',
       '/code/shop/web/node_modules/.bin',
       '/code/shop/node_modules/.bin',
     ])
-    assert.deepStrictEqual(toolFolders('/code/shop', 'api/a.py'), [
+    assert.deepStrictEqual(await toolFolders('/code/shop', 'api/a.py'), [
       '/code/shop/api/node_modules/.bin',
       '/code/shop/api/.venv/bin',
       '/code/shop/api/venv/bin',
@@ -281,6 +282,22 @@ describe('finding servers', () => {
       '/code/shop/venv/bin',
     ])
   })
+  it.effect('up to the top of the repo that the folder is in, but not of one at home', () =>
+    Effect.gen(function* () {
+      script(join(home, 'code/node_modules/.bin/biome'), '')
+      root = join(home, 'code/packages/web')
+      write('a.ts', '')
+      assert.deepStrictEqual(yield* names('a.ts'), [])
+      mkdirSync(join(home, 'code/.git'))
+      assert.deepStrictEqual(yield* names('a.ts'), ['~/code/node_modules/.bin/biome'])
+      vi.stubEnv('HOME', join(home, 'code'))
+      assert.deepStrictEqual(yield* names('a.ts'), [])
+      vi.unstubAllEnvs()
+      // As a submodule has it.
+      write('.git', 'gitdir: ../../.git/modules/web')
+      assert.deepStrictEqual(yield* names('a.ts'), [])
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs()))),
+  )
   it.effect('of a virtual environment only for Python, before the user’s own', () =>
     Effect.gen(function* () {
       const path = [join(home, 'bin'), '/usr/bin', '/bin'].join(delimiter)
@@ -667,6 +684,28 @@ describe('language servers', () => {
     )
   })
 
+  it.live('format with the Prettier at the top of the repo, unless that is a stranger’s', () => {
+    const top = root
+    script(join(top, 'node_modules/.bin/prettier'), 'pwd; echo "$@"')
+    write('package.json', '{ "devDependencies": { "prettier": "3" } }')
+    root = join(top, 'packages/web')
+    write('package.json', '{}')
+    write('a.css', '')
+    return live((handlers) =>
+      Effect.gen(function* () {
+        yield* opened(handlers, 'a.css', 'one\n')
+        const format = handlers.FormatDocument({ place, path: 'a.css', tabSize: 2, insertSpaces: true, onSave: true })
+        const formatted = Effect.map(format, (edits) => edits.map(({ text }) => text))
+        assert.deepStrictEqual(yield* formatted, [])
+        execFileSync('git', ['init', '-qb', 'main'], { cwd: top })
+        assert.deepStrictEqual(yield* formatted, [`${top}\n--stdin-filepath ${join(root, 'a.css')}\n`])
+        writeFileSync(join(top, '.git/commondir'), '.')
+        yield* Effect.promise(() => markAsFork(top))
+        assert.deepStrictEqual(yield* formatted, [])
+      }),
+    )
+  })
+
   it.live('format Python on save only where the project chose Ruff', () => {
     installLanguageServer(join(home, 'mine'), { command: 'ruff' })
     write('api/a.py', '')
@@ -724,6 +763,14 @@ describe('language servers', () => {
         rmSync(join(home, 'pyproject.toml'))
         write('pyproject.toml', '[tool.black]\n')
         assert.deepStrictEqual(yield* format, [])
+        // At the top of the repo that the project is a folder of.
+        rmSync(join(root, 'pyproject.toml'))
+        mkdirSync(join(home, '.venv/bin'), { recursive: true })
+        renameSync(join(root, '.venv/bin/ruff'), join(home, '.venv/bin/ruff'))
+        write('b.py', '')
+        yield* (yield* opened(handlers, 'b.py', 'one  \n')).until(isReady)
+        const other = handlers.FormatDocument({ place, path: 'b.py', tabSize: 4, insertSpaces: true, onSave: true })
+        assert.deepStrictEqual(yield* other, [edit(0, 3, 5, '')])
       }),
     )
   })

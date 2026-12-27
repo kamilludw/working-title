@@ -337,6 +337,24 @@ describe('what runs a test', () => {
         assert.deepStrictEqual(args, ['test', '-v', ...tags, '-run=^(TestAdd)$', './shop'], text)
       }
 
+      // A project that is a folder of the repo has the same runners and settings.
+      const inFolder = (folder: string, run: TestRun) =>
+        Effect.map(testLine(join(root, folder), run), ({ args, cwd, file }) =>
+          [cwd, file, ...args].map((part) => part.replaceAll(root, '~')),
+        )
+      const shop = file('a.test.ts')
+      write('scripts/test_b.py')
+      assert.include((yield* Effect.flip(inFolder('apps/shop', shop))).message, 'not installed')
+      write('.git/HEAD')
+      assert.deepStrictEqual(yield* inFolder('apps/shop', shop), yield* line(file('apps/shop/a.test.ts')))
+      assert.deepStrictEqual(yield* inFolder('py', file('test_a.py')), yield* line(file('py/test_a.py')))
+      // Without any it starts in the project, whose files it may read.
+      assert.deepStrictEqual(yield* inFolder('scripts', file('test_b.py')), [
+        '~/scripts',
+        'pytest',
+        '~/scripts/test_b.py',
+      ])
+
       assert.include(yield* refusal(file('gone.test.ts')), 'not there any more')
       assert(Exit.isFailure(yield* Effect.exit(testLine(root, file('../a.test.js')))))
       write('notes.md')
