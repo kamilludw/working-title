@@ -418,6 +418,7 @@ const ALL_PACKAGES = /^-[a-zA-Z]*r|^-+rec(u|$)/
 
 /** What a runner starts, with its arguments. */
 const startedBy = ([tool = '', ...args]: ReadonlyArray<string>) => {
+  if (tool === 'deno' && args[0] === 'task') return args.slice(1)
   if (!RUNNERS.has(tool)) return []
   return WRAPPERS.has(args[0] ?? '') ? args.slice(1) : args
 }
@@ -425,8 +426,9 @@ const isSelected = (program: string, args: ReadonlyArray<string>, index: number)
   SELECTS.test(`${program} ${args[index - 1]}`)
 /** Whether these start a script of the project, or a program under the same name: nobody can tell which. */
 const isScriptOrProgram = ([tool = '', first = '', second = '']: ReadonlyArray<string>) => {
-  if (!/^(npm|pnpm|yarn|bun)$/.test(tool)) return false
   const isRun = /^run(-script)?$/.test(first)
+  if ((tool === 'deno' && first === 'task') || (tool === 'composer' && isRun)) return true
+  if (!/^(npm|pnpm|yarn|bun)$/.test(tool)) return false
   // Bun runs files too, which are judged by themselves.
   if (tool === 'bun' && isScript(isRun ? second : first)) return false
   return isRun || NPM_SCRIPTS.test(first) || !(NPM.has(first) || WRAPPERS.has(first) || first === 'workspaces')
@@ -518,6 +520,10 @@ const ruleWithOwnTask = (start: ReadonlyArray<string>, args: ReadonlyArray<strin
   const isWhole = !WRAPPERS.has(task) || (skips && rest.every((arg) => arg.startsWith('-')))
   const named = isWhole ? [task] : [task, ...rest.slice(0, 1)]
   if (goesBack(named.at(-1) ?? '', rest)) return null
+  // Each further word can be one more task.
+  const tool = programOf(start.at(-1) ?? '')
+  if (rest.some((arg, index) => isTask(arg) && !NAMED.test(`${tool} ${rest[index - 1]}`) && isGraveTask(arg)))
+    return null
   return named.some((word) => runsAnything(word) || isGrave(word)) ? null : ruleFrom([...start, ...named])
 }
 
@@ -548,6 +554,7 @@ const namesProduction = (name: string) => name.split(BETWEEN).some((part) => PRO
 const INSTALLED = /(^|\/)(node_modules\/\.|\.?venv\/|vendor\/)bin\//
 /** Whether a rule is for something that the project itself defines, where a plain word can be an environment. */
 const isOwn = (rule: ReadonlyArray<string>) => {
+  if (/^(cargo r(un)?|dotnet run)( |$)/.test(rule.join(' '))) return true
   if (rule.some((word) => TASKS.has(programOf(word)) && OWN_TASKS.test(programOf(word)))) return true
   if (rule.some((word) => ONE_WORD.has(programOf(word)) || (isScript(word) && INSTALLED.test(word)))) return false
   if (rule.some((word) => (isScript(word) || isScriptFile(word)) && !/^@|(^|\/)(bundle|composer|rails)$/.test(word)))
@@ -561,9 +568,9 @@ const reachesProduction = (words: ReadonlyArray<string>) => {
   const known = ruleOf(words)?.split(' ') ?? []
   const last = known.at(-1) ?? ''
   const rest = words.slice(words.indexOf(last, known.length - 1) + 1)
-  // What goes to the script comes after npm's own options.
+  // What goes to the script or program comes after npm's or cargo's own options.
   const given = words[0] === 'npm' ? withoutWorkspaces(rest) : rest
-  const own = words[0] === 'npm' ? given.findIndex((arg) => arg === '--' || !arg.startsWith('-')) : 0
+  const own = /^(npm|cargo)$/.test(words[0] ?? '') ? given.findIndex((arg) => arg === '--' || !arg.startsWith('-')) : 0
   const [next = '', afterNext = ''] = own === -1 ? [] : given.slice(own)
   if (known.length > 0 && PRODUCTION.test(next === '--' ? afterNext : next) && isOwn(known)) return true
   const isDbt = words.some((word) => programOf(word) === 'dbt')
