@@ -12,6 +12,7 @@ import { overviewHandlers } from '../src/backend/overview/handlers.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { groupsOf, lineOf, queuedIn, startOf, togetherIn } from '../src/renderer/overview/groups.ts'
+import { statusOf } from '../src/renderer/Sidebar.tsx'
 import {
   AccountId,
   ApprovalId,
@@ -38,6 +39,25 @@ const waiting = (since: number): ThreadState => ({
   _tag: 'AwaitingApproval',
   since,
   approvalId: ApprovalId.make('a'),
+})
+
+describe('the dot of a chat in the sidebar', () => {
+  it('says when a chat goes on only while it neither works nor needs the user', () => {
+    const at = Date.now() + 3_600_000
+    const queue = [{ id: QueuedId.make('q'), text: 'go on', images: [], at }]
+    const labelOf = (state: ThreadState, provider = 'claude') =>
+      statusOf({ archived: false, provider, queue, state, unread: null } as unknown as Thread)?.label
+    const limited: ThreadState = {
+      _tag: 'Failed',
+      reason: 'Limit',
+      obstacle: { _tag: 'Limit', limit: { period: '5 hours', model: null }, resetsAt: at },
+    }
+    for (const state of [idle, limited]) assert.strictEqual(labelOf(state), `Goes on at ${momentOf(at)}`)
+    assert.strictEqual(labelOf(waiting(1)), 'Needs you')
+    assert.strictEqual(labelOf({ _tag: 'Running', asks: 1 }), 'Needs you')
+    assert.strictEqual(labelOf({ _tag: 'Running', retry: { _tag: 'Offline' } }, 'local'), 'Needs you')
+    assert.strictEqual(labelOf(running), 'Working')
+  })
 })
 
 describe('what a chat does right now', () => {

@@ -3,6 +3,7 @@ import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import {
   type Account,
   askedAt,
+  isActive,
   isChecking,
   isRestoring,
   needsModel,
@@ -49,16 +50,17 @@ const BUSY: Status = { label: 'Service was busy', className: 'bg-muted' }
 const OFFLINE: Status = { label: 'No connection', className: 'bg-muted' }
 const SIGNED_OUT: Status = { label: 'Signed out', className: 'bg-muted' }
 const CUT_OFF: Status = { label: 'Cut off', className: 'bg-muted' }
-const statusOf = (thread: Thread): Status | null => {
+export const statusOf = (thread: Thread): Status | null => {
   const {
     archived,
     queue: [next],
     state,
     unread,
   } = thread
-  if (!archived && next?.at !== undefined && next.at > Date.now())
-    return { label: `Goes on at ${momentOf(next.at)}`, className: 'bg-muted' }
   if (askedAt(state) !== null || needsModel(thread)) return STATUS.AwaitingApproval
+  // An agent can wake before that time.
+  if (!archived && !isActive(state) && next?.at !== undefined && next.at > Date.now())
+    return { label: `Goes on at ${momentOf(next.at)}`, className: 'bg-muted' }
   if (isChecking(state)) return CHECKING
   if (isRestoring(state)) return RESTORING
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Limit') return LIMITED
