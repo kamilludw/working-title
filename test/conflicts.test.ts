@@ -551,6 +551,20 @@ describe('updating a branch', () => {
       )
     }))
 
+  test('puts what was changed after a conflict was solved and committed in a stash', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, run, text, theirs, write } = repo
+      commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
+      theirs({ 'a.txt': 'one\ntheirs\nthree\n' })
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      write('a.txt', 'one\nsolved\nthree\n')
+      git('commit', '-qam', 'Solved')
+      write('a.txt', 'one\nsolved\nthree\nmore\n')
+      yield* run({ _tag: 'Abort' })
+      assert.strictEqual(text('a.txt'), 'one\nmine\nthree\n')
+      assert.strictEqual(git('show', 'stash@{0}:a.txt'), 'one\nsolved\nthree\nmore')
+    }))
+
   /** `feature` goes on from `parent`, whose two commits change the same line, and has one of its own. */
   const stack = ({ commit, git }: Effect.Success<typeof setup>) => {
     git('checkout', '-qb', 'parent')

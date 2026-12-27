@@ -276,7 +276,8 @@ const stashOthers = Effect.fnUntraced(function* (
   // Except in a rebase, git leaves alone what isn't staged.
   const lost = new Set(kind === 'rebase' ? [...staged, ...(yield* differing('HEAD'))] : staged)
   const edited = new Set([...(yield* differing('--cached', tree)), ...(yield* differing(tree))])
-  const solved = new Set([...conflicted, ...stoppedAt])
+  // Once somebody has committed the solution, what is in the file is something else.
+  const solved = new Set([...conflicted, ...stoppedAt.filter((path) => staged.includes(path))])
   const others = [...lost].filter((path) => edited.has(path) && !solved.has(path))
   if (others.length === 0) return null
   const rest = [...new Set([...solved, ...staged])].filter((path) => !others.includes(path))
