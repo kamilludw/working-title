@@ -1717,6 +1717,16 @@ describe('missingRules', () => {
         expect(missing(`${start} ${args}`, start), `${start} ${args}`).toEqual([])
       expect(isStillRule(start, '/repo'), start).toBe(true)
     }
+    // A script of the project may be called that.
+    for (const [line, rule] of [
+      ['npm run playwright tests/a.spec.ts', 'npm run playwright'],
+      ['npm run playwright -- a.spec.ts --headed', 'npm run playwright'],
+      ['pnpm playwright tests/a.spec.ts', 'pnpm playwright'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
+    // There the folder is npm's, and what follows it Playwright's.
+    for (const args of ['install', '-- install', '-w ./packages/web install', '--prefix ./web install'])
+      expect(missingRules(`npm run playwright ${args}`, ['npm run playwright'], '/repo'), args).toBeNull()
     for (const line of ['npx playwright@1.50 install', 'npx --yes playwright install'])
       expect(missingRules(line, ['npx playwright', 'npx playwright@1.50'], '/repo'), line).toBeNull()
   })

@@ -603,8 +603,11 @@ const isBuild = (rule: string, words: ReadonlyArray<string>) => {
 /** Whether Playwright is to do more than test: it also installs, records and serves. By itself it only shows its help. */
 const isBesidesTests = (rule: string, words: ReadonlyArray<string>) => {
   const known = rule.split(' ')
-  const command = words.slice(known.length).find((word) => !word.startsWith('-')) ?? 'test'
-  return programOf(known.at(-1) ?? '') === 'playwright' && !/^(test|show-report)$/.test(command)
+  const args = words.slice(known.length)
+  const command = args.find((word) => !word.startsWith('-')) ?? 'test'
+  // For a script of that name. Only at the start: after an option it can be that one's value, with a command to come.
+  const isFile = /[./]/.test(command) && command === args.find((word) => word !== '--')
+  return programOf(known.at(-1) ?? '') === 'playwright' && !isFile && !/^(test|show-report)$/.test(command)
 }
 /** The rule for a command, or null when it can't have one. */
 const ruleFor = (words: ReadonlyArray<string>) => {
