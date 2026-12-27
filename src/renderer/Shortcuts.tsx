@@ -19,7 +19,7 @@ const asRange = (shortcuts: ReadonlyArray<Shortcut>) => {
   )
 }
 
-/** Every shortcut there is, also of what isn't on screen now. */
+/** Those of all commands, also of what isn't on screen now. */
 export const Shortcuts = (props: { readonly onChange: () => void; readonly onClose: () => void }) => {
   const { close, dialog } = useModal(props.onClose)
   const all = COMMANDS.flatMap(({ group, id, title }) => {

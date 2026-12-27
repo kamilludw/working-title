@@ -24,7 +24,7 @@ flowchart LR
 |---|---|---|
 | Main | windows (the app's, and Quick ask's with a page of its own), menus, the menu bar, native dialogs, notifications, keeping the Mac awake | thin; no native modules on startup path |
 | Renderer | UI only, sandboxed, CSP | standard Electron security baseline |
-| Backend (`utilityProcess`) | threads, SQLite, git, files, PTYs, language servers, driver lifecycles | single writer; crash isolated from UI; no open port; `runAsNode` fuse stays off |
+| Backend (`utilityProcess`) | threads, SQLite, git, files, PTYs, language servers, driver lifecycles | single writer; crash isolated from UI; no open port but that of the app's own tools, on 127.0.0.1 (ADR 84); `runAsNode` fuse stays off |
 | Agent processes | `codex app-server`, `claude` | one per thread in use, owned by an Effect `Scope` |
 
 `node:sqlite` and node-pty work in `utilityProcess` ([spike](research/spike.md)).
@@ -50,7 +50,7 @@ flowchart LR
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
-- Tables: `accounts`, `grants`, `projects` (setup command and branch names for new worktrees, check command), `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`; `working` lists the chats with a turn and `left` what others have running or set, so that a crash can be told, and `halted` those whose last turn was stopped, failed or was cut off; `search-unfilled` is there while `item_search` lacks older items, ADR 176), `schedules`, `follow_ups` (at most one per chat, and whether its words are the agent’s), `templates`, `pairs` (the two chats of Ask both), `brought_in` (which conversation from elsewhere a chat has a copy of), `care` (what is switched on per chat, what it was told of its pull request, and whether it owes a check), `token_usage` (per turn and account; stays when the thread is deleted) and `token_totals` (the last running total of each conversation). Images of messages are files next to it, in `images/<thread>/`.
+- Tables: `accounts`, `grants`, `projects` (setup command and branch names for new worktrees, check command), `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`; `working` lists the chats with a turn and `left` what others have running or set, so that a crash can be told, and `halted` those whose last turn was stopped, failed or was cut off; `search-unfilled` is there while `item_search` lacks older items, ADR 176), `schedules`, `follow_ups` (at most one per chat, and whether its words are the agent’s), `templates`, `pairs` (the two chats of Ask both), `asides` (chats made to ask another agent something), `ports` (the first port of each folder), `brought_in` (which conversation from elsewhere a chat has a copy of), `care` (what is switched on per chat, what it was told of its pull request, and whether it owes a check), `token_usage` (per turn and account; stays when the thread is deleted) and `token_totals` (the last running total of each conversation). Images of messages are files next to it, in `images/<thread>/`.
 - The provider thread id is saved when the first turn starts: neither agent can resume a conversation without one. It is saved again when a turn ends, because `/clear` in Claude starts a new conversation.
 - Migrations that an earlier build skipped are run first: the migrator only looks at the newest one.
 - Before a migration the database is copied to `data.db.<last migration>`; the newest three stay (`src/backend/backup.ts`). `DailyBackup.ts` makes another once a day, `data.db.day-<date>`, in a worker (ADR 163), of which three stay too.
@@ -59,7 +59,7 @@ flowchart LR
 - Why: plain CRUD is enough for one writer; event sourcing cost t3code a migration that dropped history.
 
 ## Worktrees and checkpoints
-- Worktree per thread, by choice and only before the agent has a conversation (ADR 34): branch from fresh `origin/<default>`, copy `.worktreeinclude` files, run the user's setup command (`projects.setup`). Never removed with its thread. When Claude goes to another worktree by itself (`Moved`), the thread follows with its session and conversation (ADR 200).
+- Worktree per thread, by choice and only before the agent has a conversation (ADR 40): branch from fresh `origin/<default>`, copy `.worktreeinclude` files, run the user's setup command (`projects.setup`). Never removed with its thread. When Claude goes to another worktree by itself (`Moved`), the thread follows with its session and conversation (ADR 200).
 - Made in the backend, so that it goes on without the window. `Threads` holds messages back until it is there.
 - Heads are read from `.git` files every 2 s for all folders in use; asking git would cost a process each.
 - Merged = in the default branch's history, or merging would change nothing (`git merge-tree`), or a merged pull request has the commit (`gh`). A branch without commits of its own is new, not merged.
@@ -73,7 +73,7 @@ flowchart LR
 
 ## Checks and care for pull requests
 - `Threads.finished` tells of every turn after which a chat has nothing more to do, and whether it ended well. After a good end `src/backend/care/` runs the project's check if files differ from the checkpoint of the first message since the chat was idle, in the user's shell as the setup command, and like that one not for a pull request from a fork. After any other end the check is owed to the next turn. It runs in `Threads.workIn`, so that a worktree is only removed once the check has stopped.
-- Pull requests are read with the panel's own query and intervals, but only while the chat is idle without queued messages (ADR 47). What was seen is stored before it is sent: after a crash, a message is lost rather than sent twice.
+- Pull requests are read with the panel's own query and intervals, but only while the chat is idle without queued messages (ADR 51). What was seen is stored before it is sent: after a crash, a message is lost rather than sent twice.
 
 ## Terminals
 - node-pty in the backend, xterm in the renderer. A place (chat or project) owns its terminals; they end with it or with the app.
