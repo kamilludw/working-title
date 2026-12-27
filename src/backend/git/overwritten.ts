@@ -186,10 +186,13 @@ export const refuseLossOfAbort = Effect.fnUntraced(function* (root: string, to: 
   yield* refuse(all.filter((path) => ignored.includes(path) || !committed.has(fold(path))))
 })
 
-/** The same for repeating these commits: each writes what it had, if only for a while. */
+/**
+ * The same for repeating these commits: each writes what it had, if only for a while. By then git may go by the
+ * `.gitignore` of another commit, so it doesn't matter which files are ignored now.
+ */
 export const refuseLossOfRepeat = Effect.fnUntraced(function* (root: string, commits: ReadonlyArray<string>) {
   const args = ['log', '--no-merges', '--format=', '--diff-filter=d', ...RAW, ...commits, '--']
   const passing = readRaw(yield* git(args, { cwd: root })).map(({ path }) => ({ path, id: null }))
   // Nothing else is staged before an update, and Continue commits what is.
-  yield* refuse((yield* findLost(root, passing, listStaged)).paths)
+  yield* refuse((yield* findLost(root, passing, listStaged)).all)
 })

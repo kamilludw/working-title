@@ -173,6 +173,16 @@ describe('updating a branch', () => {
       assert.strictEqual(text('.env'), 'newer\n')
     }))
 
+  test('by rebase is refused over a file that git only ignored in a commit it passes', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, refusal, text, theirs, write } = repo
+      theirs({ 'their.txt': 'x\n', '.gitignore': '.env\n' })
+      commit('Keys', { '.env': 'example\n' })
+      const tip = commit('Taken out', { '.env': null })
+      write('.env', 'MINE\n')
+      assert.match(yield* refusal({ _tag: 'Update', base: 'origin/main', how: 'rebase' }), /overwrite \.env/)
+      assert.deepStrictEqual([text('.env'), git('rev-parse', 'feature')], ['MINE\n', tip])
+    }))
   test('by rebase is refused when only an older commit of its own has a file that git ignores', (repo) =>
     Effect.gen(function* () {
       const { commit, git, refusal, text, theirs, write } = repo
