@@ -117,8 +117,8 @@ const everyMoment = (
 /** Everything is committed, and git waits for nothing. */
 const isClean = ({ git, root }: Repo) => {
   assert.strictEqual(git('status', '--porcelain'), '')
-  for (const name of ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD'])
-    assert.isFalse(existsSync(join(root, '.git', name)))
+  const left = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD'].filter((name) => existsSync(join(root, '.git', name)))
+  assert.deepStrictEqual(left, [])
 }
 
 describe('a Stop at any moment', () => {
