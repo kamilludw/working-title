@@ -720,6 +720,19 @@ test('the editor finds only what it replaces', async ({ hearthside }) => {
   await expect(editor(hearthside)).toHaveText('e \u00e9 \u2026 x\u00b2 bar')
 })
 
+test('what comes in place stays when there is nothing to find yet', async ({ hearthside }) => {
+  const { field, page, replacement } = await openToReplace(hearthside, 'cat cat\n')
+  await replacement.fill('dog')
+  await editor(hearthside).press('Meta+a')
+  await field.press('Enter')
+  await expect(replacement).toHaveValue('dog')
+  await editor(hearthside).press('Meta+ArrowUp')
+  await page.keyboard.press('Shift+Alt+ArrowRight')
+  await page.keyboard.press('Meta+g')
+  await expect(field).toHaveValue('cat')
+  await expect(replacement).toHaveValue('dog')
+})
+
 test('a file that opens late leaves the keyboard where the user went', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.write('stock.ts', 'export const quantity = 1\n')

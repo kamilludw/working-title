@@ -47,7 +47,7 @@ import {
   rectangularSelection,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
-import { editorFind, openFind } from './editorFind.ts'
+import { editorFind, findDown, findUp, openFind } from './editorFind.ts'
 import { drawIcon } from './Icon.tsx'
 import { languages } from './languages.ts'
 
@@ -139,6 +139,7 @@ const KEYS: ReadonlyArray<KeyBinding> = [
   { key: 'Ctrl-g', run: gotoLine },
   ...closeBracketsKeymap,
   { key: 'Mod-f', run: openFind, scope: 'editor search-panel' },
+  { key: 'Mod-g', run: findDown, shift: findUp, scope: 'editor search-panel', preventDefault: true },
   ...searchKeymap,
   ...foldKeymap,
   ...historyKeymap,

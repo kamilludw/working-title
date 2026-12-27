@@ -121,6 +121,8 @@ const ESCAPES: Readonly<Record<string, string>> = { n: '\n', r: '\r', t: '\t' }
 const isPattern = ({ readOnly }: EditorState, { regexp, valid }: SearchQuery) => regexp && valid && !readOnly
 
 export const openFind = keeping(openSearchPanel)
+export const findDown = keeping(findNext)
+export const findUp = keeping(findPrevious)
 const replaceOne = keeping((view) => {
   const { state } = view
   const query = getSearchQuery(state)
@@ -185,8 +187,8 @@ const createPanel = (view: EditorView): Panel => {
   const bar = element('div', 'flex flex-wrap items-center gap-x-1')
   const buttons = element('div', 'flex items-center')
   buttons.append(
-    iconButton('arrowUp', 'Previous match', () => findPrevious(view)),
-    iconButton('arrowDown', 'Next match', () => findNext(view)),
+    iconButton('arrowUp', 'Previous match', () => findUp(view)),
+    iconButton('arrowDown', 'Next match', () => findDown(view)),
     ...switches.map(({ button }) => button),
     ...(view.state.readOnly ? [] : [toggle]),
     iconButton('close', 'Close', () => closeSearchPanel(view)),
@@ -197,7 +199,7 @@ const createPanel = (view: EditorView): Panel => {
   dom.onkeydown = (event) => {
     if (event.isComposing) return
     if (runScopeHandlers(view, event, 'search-panel')) event.preventDefault()
-    else if (event.key === 'Enter' && event.target === field) (event.shiftKey ? findPrevious : findNext)(view)
+    else if (event.key === 'Enter' && event.target === field) (event.shiftKey ? findUp : findDown)(view)
     else if (event.key === 'Enter' && event.target === replacement) replaceOne(view)
     else return
     event.preventDefault()
