@@ -71,12 +71,13 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
     {
       id: 'format-on-save',
       title: formats ? 'No longer format on save' : 'Format on save',
+      showsEditor: true,
       run: () => {
         setFormats(!formats)
         setNote(formats ? 'Files are saved as they are.' : 'Files are formatted when you save them.')
       },
     },
-    { id: 'restart-language', run: () => void actions.restart() },
+    { id: 'restart-language', showsEditor: true, run: () => void actions.restart() },
   ])
 
   const servers = state?.servers ?? []

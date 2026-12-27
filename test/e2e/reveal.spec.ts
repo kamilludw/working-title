@@ -110,6 +110,11 @@ test('a command shows the part of the window that it is about', async ({ hearths
   await fill('Terminal')
   await command(hearthside, 'Word wrap')
   await expect(page.locator('.cm-content')).toBeVisible()
+  for (const name of ['Format on save', 'Restart language servers']) {
+    await fill('Terminal')
+    await command(hearthside, name)
+    await expect(page.locator('.cm-content')).toBeVisible()
+  }
   await fill('Terminal')
   await command(hearthside, 'History of this file')
   await expect(panel(hearthside, 'Changes')).toBeVisible()
