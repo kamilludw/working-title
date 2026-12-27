@@ -103,6 +103,39 @@ const test = (
 ) => it.live(name, () => setup.pipe(Effect.flatMap(body), Effect.scoped, Effect.provide(Tools)))
 
 describe('updating a branch', () => {
+  test('stops at a conflict that git solved from memory, and goes on from there', ({
+    commit,
+    git,
+    read,
+    run,
+    text,
+    theirs,
+    tryTo,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      theirs({ 'a.txt': 'one\nTHEIRS\nthree\n' })
+      const tip = commit('Mine', { 'a.txt': 'one\nMINE\nthree\n' })
+      git('fetch', '-q')
+      git('config', 'rerere.enabled', 'true')
+      git('config', 'rerere.autoupdate', 'true')
+      const solved = 'one\nBOTH\nthree\n'
+      tryTo('merge', 'origin/main')
+      write('a.txt', solved)
+      git('add', 'a.txt')
+      git('commit', '-qm', 'Solved')
+      for (const how of ['merge', 'rebase'] as const) {
+        git('reset', '-q', '--hard', tip)
+        yield* run({ _tag: 'Update', base: 'origin/main', how })
+        const { conflicts, stopped } = yield* read
+        assert.deepStrictEqual([stopped?.kind, conflicts], [how, ['a.txt']])
+        assert.strictEqual(text('a.txt'), solved)
+        yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+        yield* run({ _tag: 'Continue' })
+        assert.isNull((yield* read).stopped)
+        assert.strictEqual(git('show', 'HEAD:a.txt'), solved.trim())
+      }
+    }))
   test('is refused when it would replace a file that git ignores', ({
     commit,
     git,

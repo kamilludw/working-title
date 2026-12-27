@@ -13,8 +13,11 @@ const ENV = {
   LC_ALL: 'C',
 }
 
-/** What a program can read, whatever the user prefers to see. */
-const PLAIN = ['-c', 'core.quotePath=false', '-c', 'log.showSignature=false']
+/**
+ * What a program can read, whatever the user prefers to see. What git solves from memory stays listed as conflicted, or
+ * a merge that waits for a look at it would seem to have failed.
+ */
+const PLAIN = ['-c', 'core.quotePath=false', '-c', 'log.showSignature=false', '-c', 'rerere.autoupdate=false']
 
 /** A repo can bring its own hooks. */
 export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null']
