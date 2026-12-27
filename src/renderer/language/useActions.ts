@@ -7,12 +7,13 @@ import { useContext, useMemo } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { type Change, toChanges } from '../../shared/edits.ts'
 import { inCodeBlock } from '../../shared/failure.ts'
+import { askToOpen } from '../areas.ts'
 import { useCall } from '../call.ts'
 import { bufferAtom, folderAtom, formatOnSaveAtom, unsavedAtom } from '../files/state.ts'
 import { type Buffers, views } from '../files/useBuffers.ts'
 import { openFile } from '../openFile.ts'
 import { addToDraft } from '../review.ts'
-import { draftAtom, revealAtom } from '../ui.ts'
+import { draftAtom, openedAtom, revealAtom } from '../ui.ts'
 import { type Answer, openDocuments, positionIn, rangeIn } from './documents.ts'
 import { problemsIn } from './extension.ts'
 import type { OutsideFile } from './Outside.tsx'
@@ -78,24 +79,34 @@ export const useActions = (
       say('The text changed meanwhile. Try again.')
       return null
     }
-    const goToDefinition = async (view: EditorView, at: number) => {
+    const goToDefinition = async (view: EditorView, at: number, mayOpen: () => boolean) => {
+      say('Looking…')
       const answer = current(
         await (openDocuments
           .get(file)
           ?.ask((client, open) => client('FindDefinition', { ...open, position: positionIn(view.state.doc, at) })) ??
           NOT_KNOWN),
       )
-      const found = answer?.value
-      if (found?._tag === 'Outside') showOutside(found)
-      else if (found) openFile(place, found.path, found.position.line + 1, found.position.character + 1)
-      else if (answer) say('No definition found.')
+      if (!answer) return
+      const found = answer.value
+      if (!found) return say('No definition found.')
+      if (!mayOpen()) return say(`Found in ${found.path}:${found.position.line + 1}`)
+      say(null)
+      if (found._tag === 'Outside') showOutside(found)
+      else openFile(place, found.path, found.position.line + 1, found.position.character + 1)
     }
     const withView =
       (
-        work: (view: EditorView, known: NonNullable<ReturnType<typeof openDocuments.get>>) => unknown,
+        work: (
+          view: EditorView,
+          known: NonNullable<ReturnType<typeof openDocuments.get>>,
+          /** Whether the user still waits for it. */
+          mayOpen: () => boolean,
+        ) => unknown,
         needsServer = true,
       ) =>
       async () => {
+        const mayOpen = askToOpen(() => registry.get(openedAtom))
         const view = views.get(file)
         const known = openDocuments.get(file)
         if (!view) return
@@ -105,7 +116,7 @@ export const useActions = (
         if (servers === null) return say(FROM_FORK)
         if (!known || !servers || (needsServer && servers.length === 0)) return say('No language server for this file.')
         say(null)
-        void work(view, known)
+        void work(view, known, mayOpen)
       }
     const step = (direction: 1 | -1) => () => {
       const view = views.get(file)
@@ -149,9 +160,9 @@ export const useActions = (
     return {
       goToDefinition: (at: number) => {
         const clicked = views.get(file)?.state.doc
-        void withView((view) => view.state.doc === clicked && goToDefinition(view, at))()
+        void withView((view, _, mayOpen) => view.state.doc === clicked && goToDefinition(view, at, mayOpen))()
       },
-      goToDefinitionHere: withView((view) => goToDefinition(view, view.state.selection.main.head)),
+      goToDefinitionHere: withView((view, _, mayOpen) => goToDefinition(view, view.state.selection.main.head, mayOpen)),
       findReferences: withView(async (view, known) => {
         const { main } = view.state.selection
         const position = positionIn(view.state.doc, main.head)
@@ -215,7 +226,7 @@ export const useActions = (
         }
         await buffers.save(path)
       },
-      quickFixes: withView(async (view, known) => {
+      quickFixes: withView(async (view, known, mayOpen) => {
         const { main } = view.state.selection
         const { from, to } = view.state.doc.lineAt(main.head)
         const all = problemsIn(view.state)
@@ -226,12 +237,13 @@ export const useActions = (
         const range = rangeIn(view.state.doc, near)
         const asked = openTexts()
         const answer = current(await known.ask((client, open) => client('QuickFixes', { ...open, range })))
-        if (answer?.value.length === 0) say('No quick fix here.')
-        else if (answer)
-          registry.set(
-            fixesAtom,
-            answer.value.map(({ edits, title }) => ({ title, apply: () => void apply(edits, title, asked) })),
-          )
+        if (!answer) return
+        if (answer.value.length === 0) return say('No quick fix here.')
+        if (!mayOpen()) return say('Quick fixes found. Ask again to see them.')
+        registry.set(
+          fixesAtom,
+          answer.value.map(({ edits, title }) => ({ title, apply: () => void apply(edits, title, asked) })),
+        )
       }),
       next: step(1),
       previous: step(-1),

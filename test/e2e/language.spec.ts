@@ -345,6 +345,74 @@ test('shows where a name is from, or that nobody knows, when the search covers t
   await expect(bar.getByRole('status')).toHaveText('No references found.')
 })
 
+test('what is found late leaves you where you went meanwhile', async ({ hearthside }) => {
+  const { bar, editor, goTo, open, page, panel, told } = await setUp(hearthside)
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1500, 900))
+  writeFileSync(join(hearthside.project, '..', 'far.ts'), 'def far\n')
+  hearthside.write('near.ts', 'far price BAD\n')
+  await panel.getByRole('button', { name: 'Show the chat too' }).click()
+  await hearthside.send('hello')
+  await open('near.ts')
+  await expect(bar).toContainText('1 problem')
+  const message = page.getByLabel('Message', { exact: true })
+  const note = bar.getByRole('status')
+  const hold = join(hearthside.project, '..', 'typescript-language-server.log.hold')
+  const asked = (what: string) => told().filter(({ method }) => method === `textDocument/${what}`).length
+  /** Asks for something at a character of the first line, and does something else before the answer. */
+  const askAt = async (character: number, keys: string, what: string, meanwhile: () => Promise<void>) => {
+    writeFileSync(hold, what)
+    await goTo(1, character)
+    const before = asked(what)
+    await page.keyboard.press(keys)
+    await expect.poll(() => asked(what)).toBeGreaterThan(before)
+    await meanwhile()
+    rmSync(hold)
+  }
+  const write = (text: string) => async () => {
+    await message.click()
+    await page.keyboard.type(text)
+  }
+
+  await askAt(5, 'F12', 'definition', write('one'))
+  await expect(note).toHaveText('Found in price.ts:1')
+  await expect(panel.getByRole('tab')).toHaveText(['near.ts'])
+  await expect(message).toBeFocused()
+
+  await askAt(1, 'F12', 'definition', write('two'))
+  await expect(note).toHaveText(/^Found in .*far\.ts:1$/)
+  await expect(panel.getByRole('region', { name: 'Definition' })).toBeHidden()
+  await expect(message).toBeFocused()
+
+  await askAt(11, 'Meta+.', 'codeAction', write('three'))
+  await expect(note).toHaveText('Quick fixes found. Ask again to see them.')
+  await expect(page.locator('dialog')).toHaveCount(0)
+  await expect(message).toBeFocused()
+  await expect(message).toHaveValue('onetwothree')
+
+  // The search that somebody went back to stays, too.
+  await askAt(5, 'F12', 'definition', async () => {
+    await page.keyboard.press('Meta+Shift+f')
+    await page.keyboard.type('price')
+  })
+  const search = panel.getByLabel('Search in files')
+  await expect(note).toHaveText('Found in price.ts:1')
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('price')
+
+  await askAt(5, 'F12', 'definition', () => hearthside.newThread())
+  await expect(note).toHaveText('Found in price.ts:1')
+  await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
+  await expect(message).toBeFocused()
+
+  // Whoever waits gets there.
+  await askAt(5, 'F12', 'definition', async () => {
+    await expect(note).toHaveText('Looking…')
+    await page.keyboard.press('Meta')
+  })
+  await expect(panel.getByRole('tab', { selected: true })).toContainText('price.ts')
+  await expect(editor).toBeFocused()
+})
+
 test('says that a linter can’t look, not that there is nothing', async ({ hearthside }) => {
   const { bar, goTo, open, page, panel } = await setUp(hearthside, { command: 'biome', symbols: false })
   await open('price.ts')

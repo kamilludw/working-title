@@ -136,7 +136,7 @@ export const askForFocus = () => {
 }
 
 /**
- * For what opens another chat only after a while. Tells later whether it may: not once the user did anything else, also
+ * For what opens a chat, a file or a list only after a while. Tells later whether it may: not once the user did anything else, also
  * where the focus already was, nor when something else is `opened` by then.
  */
 export const askToOpen = (opened: () => unknown) => {

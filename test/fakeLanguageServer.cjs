@@ -1,7 +1,7 @@
 /**
  * A language server in which every word is a symbol, and `def word` its definition. BAD is an error, MEH a warning and
  * CRASH the end. It logs what it is told, one JSON message a line. Uses, moves and symbols of the project wait while there is a file with the
- * log's name and `.hold`. As gopls does, it leaves out other Go modules, unless there is a `go.work`. Without `formats` it says it can format, and then answers null, as Biome does when that is off. Without `symbols` it can't tell where any name is, as linters can't.
+ * log's name and `.hold`, or only what that says. As gopls does, it leaves out other Go modules, unless there is a `go.work`. Without `formats` it says it can format, and then answers null, as Biome does when that is off. Without `symbols` it can't tell where any name is, as linters can't.
  */
 const { appendFileSync, existsSync, readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
@@ -208,6 +208,7 @@ const notifications = {
   },
   'textDocument/didClose': ({ textDocument }) => texts.delete(textDocument.uri),
 }
+const HELD = 'references|willRename|workspace/symbol'
 let buffer = Buffer.alloc(0)
 process.stdin.on('data', (piece) => {
   buffer = Buffer.concat([buffer, piece])
@@ -219,8 +220,8 @@ process.stdin.on('data', (piece) => {
     buffer = buffer.subarray(end + 4 + length)
     if (method) appendFileSync(log, JSON.stringify({ pid: process.pid, method, params }) + '\n')
     const answer = () => {
-      if (/references|willRename|workspace\/symbol/.test(method) && existsSync(`${log}.hold`))
-        return setTimeout(answer, 20)
+      const held = existsSync(`${log}.hold`) && (readFileSync(`${log}.hold`, 'utf8') || HELD)
+      if (held && new RegExp(held).test(method)) return setTimeout(answer, 20)
       send(
         answers[method]
           ? { id, result: answers[method](params) }
