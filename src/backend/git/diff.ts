@@ -23,6 +23,8 @@ export const fileIn = Effect.fnUntraced(function* (root: string, path: string) {
   return at
 })
 
+/** What a repo names its objects by. */
+type ObjectFormat = 'sha1' | 'sha256'
 /** One side of a diff. The same `version` means the same content. */
 interface Side {
   readonly version: string
@@ -32,6 +34,7 @@ interface Side {
 interface Read {
   readonly before: Side | null
   readonly after: Side | null
+  readonly format: ObjectFormat
 }
 
 const fileSide = Effect.fnUntraced(function* (root: string, path: string) {
@@ -81,8 +84,10 @@ const readSides = Effect.fnUntraced(function* (root: string, diffs: ReadonlyArra
   const names = copies.flat(2)
   const answers = (yield* git(['cat-file', '-Z', '--batch-check=%(objecttype) %(objectname) %(objectsize)'], {
     cwd: root,
-    input: names.map((name) => `${name}\0`).join(''),
+    // The last one only for the length of its name, as there may be no copy.
+    input: [...names, 'HEAD^{tree}'].map((name) => `${name}\0`).join(''),
   })).split('\0')
+  const format = answers.some((answer) => /^\w+ \w{64} \d+$/.test(answer)) ? 'sha256' : 'sha1'
   const copyOf = (wanted: ReadonlyArray<string>) =>
     wanted
       .map((name): Side | null => {
@@ -100,11 +105,12 @@ const readSides = Effect.fnUntraced(function* (root: string, diffs: ReadonlyArra
   return diffs.map(({ comparison, path }, index) => {
     const [old, now] = copies[index] ?? [[], []]
     const after = endsInFiles(comparison) ? fileSide(root, path) : Effect.succeed(copyOf(now))
-    return Effect.map(after, (after): Read => ({ before: copyOf(old), after }))
+    return Effect.map(after, (after): Read => ({ before: copyOf(old), after, format }))
   })
 })
+const NOTHING: Read = { before: null, after: null, format: 'sha1' }
 const readBoth = (root: string, of: DiffOf) =>
-  Effect.flatMap(readSides(root, [of]), ([sides]) => sides ?? Effect.succeed({ before: null, after: null }))
+  Effect.flatMap(readSides(root, [of]), ([sides]) => sides ?? Effect.succeed(NOTHING))
 
 /** Null for what is not one, such as the text that Git LFS keeps in place of it. */
 const pictureOf = (path: string, content: Buffer | null = null): Picture | null => {
@@ -113,23 +119,24 @@ const pictureOf = (path: string, content: Buffer | null = null): Picture | null 
   return { url: `data:${type};base64,${content.toString('base64')}`, size: content.length }
 }
 
-const sha1 = (...parts: ReadonlyArray<string | Buffer>) =>
-  parts.reduce((hash, part) => hash.update(part), createHash('sha1')).digest('hex')
-
 /** As git names it, so that a file is still the same once it is staged. */
-const blobId = (content: Buffer) => sha1(`blob ${content.length}\0`, content)
+const blobId = (content: Buffer, format: ObjectFormat) =>
+  createHash(format).update(`blob ${content.length}\0`).update(content).digest('hex')
 
 /** Stands for two sides, by git's names for them. */
 const versionOf = (before: Side | null, after: string | null) =>
-  sha1(`${before?.version ?? ''} ${after ?? ''}`).slice(0, 16)
+  createHash('sha1')
+    .update(`${before?.version ?? ''} ${after ?? ''}`)
+    .digest('hex')
+    .slice(0, 16)
 
-const toDiff = Effect.fnUntraced(function* ({ after, before }: Read, { from, path }: DiffOf) {
+const toDiff = Effect.fnUntraced(function* ({ after, before, format }: Read, { from, path }: DiffOf) {
   if (Math.max(before?.size ?? 0, after?.size ?? 0) > MAX_FILE_SIZE) return { _tag: 'TooLarge' } satisfies Diff
   const [old, now] = yield* Effect.forEach([before, after], (side) => side?.read ?? Effect.succeed(null), {
     concurrency: 2,
   })
   const [was, is] = [pictureOf(from ?? path, old), pictureOf(path, now)]
-  const ids = { before: old ? blobId(old) : null, after: now ? blobId(now) : null }
+  const ids = { before: old ? blobId(old, format) : null, after: now ? blobId(now, format) : null }
   const version = versionOf(before, ids.after)
   // Every side that is there has to be one.
   if ((was || is) && !old === !was && !now === !is)
@@ -183,21 +190,24 @@ export const makeDiffReader = (root: string, of: DiffOf) => {
 export const makeVersionsReader = (root: string, diffs: ReadonlyArray<DiffOf>) => {
   /** Files are only read when something was written to them. */
   const known = new Map<string, { readonly version: string; readonly id: string }>()
-  const idOf = Effect.fnUntraced(function* ({ comparison, path }: DiffOf, { read, size, version }: Side) {
+  const idOf = Effect.fnUntraced(function* ({ comparison, path }: DiffOf, side: Side, format: ObjectFormat) {
+    const { read, size, version } = side
     if (!endsInFiles(comparison) || size > MAX_FILE_SIZE) return version
     const last = known.get(path)
     if (last?.version === version) return last.id
     const content = yield* read
-    const id = blobId(content)
+    const id = blobId(content, format)
     known.set(path, { version, id })
     return id
   })
   return Effect.gen(function* () {
     const all = yield* readSides(root, diffs)
     return yield* Effect.forEach(diffs, (diff, index) =>
-      (all[index] ?? Effect.succeed({ before: null, after: null })).pipe(
-        Effect.flatMap(({ after, before }) =>
-          Effect.map(after === null ? Effect.succeed(null) : idOf(diff, after), (now) => versionOf(before, now)),
+      (all[index] ?? Effect.succeed(NOTHING)).pipe(
+        Effect.flatMap(({ after, before, format }) =>
+          Effect.map(after === null ? Effect.succeed(null) : idOf(diff, after, format), (now) =>
+            versionOf(before, now),
+          ),
         ),
         Effect.catchTag('Rejected', () => Effect.succeed(null)),
       ),

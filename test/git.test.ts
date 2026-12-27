@@ -24,7 +24,7 @@ import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
 import { parseDiff, readChanges } from '../src/backend/git/changes.ts'
 import { ownIndex, saveCheckpoint } from '../src/backend/git/checkpoints.ts'
-import { fileIn, makeDiffReader, makeVersionsReader } from '../src/backend/git/diff.ts'
+import { fileIn, makeDiffReader, makeVersionsReader, readDiff } from '../src/backend/git/diff.ts'
 import { git } from '../src/backend/git/git.ts'
 import { askedIn } from '../src/backend/git/handlers.ts'
 import { slowGitHandlers } from '../src/backend/git/slowHandlers.ts'
@@ -1024,6 +1024,28 @@ describe('git actions', () => {
       const [open, locked] = yield* makeVersionsReader(root, [of(base, 'a.txt'), of(base, 'locked.txt')])
       assert.strictEqual(open, changed)
       assert.isNull(locked)
+    }))
+
+  test('know the changes of a file again in a repo with longer names, once staged', ({ folder }) =>
+    Effect.gen(function* () {
+      const root = join(folder, 'longer')
+      execFileSync('git', ['init', '-q', '--object-format=sha256', '-b', 'main', root])
+      const git = (...args: ReadonlyArray<string>) =>
+        execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@e', ...args], { cwd: root })
+      git('commit', '-q', '--allow-empty', '-m', 'First')
+      writeFileSync(join(root, 'new.txt'), 'new\n')
+      const read = (comparison: Comparison) =>
+        Effect.gen(function* () {
+          const of = { path: 'new.txt', from: null, comparison, submodule: false }
+          const [listed] = yield* makeVersionsReader(root, [of])
+          const shown = yield* readDiff(root, of)
+          assert(shown._tag === 'Text')
+          assert.strictEqual(shown.version, listed)
+          return listed
+        })
+      const before = yield* read(UNSTAGED)
+      git('add', '.')
+      assert.strictEqual(yield* read(STAGED), before)
     }))
 
   test('stop a hook with all that it started', ({ root, run, write }) =>

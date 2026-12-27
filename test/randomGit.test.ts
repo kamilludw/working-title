@@ -112,7 +112,7 @@ const play = Effect.fnUntraced(function* (seed: number, steps: Array<string>) {
     // Of trees and commits, there is nothing in it that looks like a word.
     let id = ''
     for (const line of git(['cat-file', '--batch'], unread.map((it) => `${it}\n`).join('')).split('\n')) {
-      id = /^([0-9a-f]{40}) \w+ \d+$/.exec(line)?.[1] ?? id
+      id = /^([0-9a-f]{40,}) \w+ \d+$/.exec(line)?.[1] ?? id
       if (wordsIn(line).length > 0) contents.set(id, [...(contents.get(id) ?? []), ...wordsIn(line)])
     }
     return new Set([...ids.flatMap((id) => contents.get(id) ?? []), ...[...files.values()].flatMap(wordsIn)])
