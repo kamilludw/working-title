@@ -1129,11 +1129,13 @@ test('a slow scroll up stays up while a reply is being written', async ({ hearth
   await growBy(5)
   expect(await top()).toBe(before)
 
-  // Nearly at the end is enough on the way down.
-  await scroller.evaluate((element) => {
-    element.scrollTop = element.scrollHeight - element.clientHeight - 20
-  })
-  await expect(jump).toBeHidden()
+  // Nearly at the end is enough on the way down. A line that comes at that moment takes it further away.
+  await expect(async () => {
+    await scroller.evaluate((element) => {
+      element.scrollTop = element.scrollHeight - element.clientHeight - 20
+    })
+    await expect(jump).toBeHidden({ timeout: 500 })
+  }).toPass()
   await growBy(5)
   await expect.poll(isAtEnd).toBe(true)
 })
