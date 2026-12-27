@@ -151,7 +151,7 @@ const handlers = BackendRpc.toLayer(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         ),
       ListModels: ({ projectId, accountId, maxAge }) => threads.listModels(projectId, accountId, maxAge),
-      ListSkills: ({ projectId, accountId }) => threads.listSkills(projectId, accountId),
+      ListSkills: ({ place, accountId }) => threads.listSkills(place, accountId),
       SetGrant: ({ grant, on }) => threads.setGrant(grant, on),
       SendTurn: ({ threadId, message, when }) =>
         Effect.tap(threads.queueMessage(threadId, message, when), () => nameChat([threadId], message.text)),

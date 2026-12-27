@@ -2,7 +2,7 @@ import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Cause } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useEffect } from 'react'
-import type { AccountId, ProjectId } from '../shared/domain.ts'
+import type { AccountId, Place } from '../shared/domain.ts'
 import { skillsAtom } from './backend.ts'
 import { isForCommand, matching } from './matching.ts'
 
@@ -12,10 +12,7 @@ const CLOSED: ReturnType<typeof skillsAtom> = Atom.make(AsyncResult.initial())
  * What the user can choose after `/` and what is `typed` there. Asks the agent each time that starts, but not before.
  * `query` is null when there is nothing to choose.
  */
-export const useCommands = (
-  of: { readonly projectId: ProjectId; readonly accountId: AccountId },
-  typed: string | null,
-) => {
+export const useCommands = (of: { readonly place: Place; readonly accountId: AccountId }, typed: string | null) => {
   const atom = typed === null ? CLOSED : skillsAtom(of)
   const result = useAtomValue(atom)
   const refresh = useAtomRefresh(atom)

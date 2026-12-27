@@ -156,7 +156,7 @@ const setup = Effect.gen(function* () {
           ? new ProviderError({ message: 'not signed in' })
           : Effect.succeed({ models: listing.isEmpty ? [] : [MODEL], defaults: UNSET })
       }),
-    skills: () => Effect.succeed([`${name}skill`, ...installed].map((name) => ({ name, description: '' }))),
+    skills: (cwd) => Effect.succeed([`${name}skill`, ...installed].map((name) => ({ name, description: cwd }))),
     draft: () => Effect.succeed(''),
     conversations: () => Effect.succeed([]),
     adopt: () => new ProviderError({ message: 'none' }),
@@ -4488,8 +4488,26 @@ describe('Accounts', () => {
       Effect.gen(function* () {
         const { app, dir } = yield* passedOn()
         const { id } = yield* app.threads.addProject(dir)
-        const names = (yield* app.threads.listSkills(id, CODEX)).map(({ name }) => name)
+        const names = (yield* app.threads.listSkills({ projectId: id, threadId: null }, CODEX)).map(({ name }) => name)
         assert.deepStrictEqual(names, ['skill', 'clear'])
+      }),
+    )
+
+    it.live('asks about the chat’s own folder, whose skills can be others', () =>
+      Effect.gen(function* () {
+        const { app, dir, id } = yield* passedOn()
+        const projectId = (yield* app.threads.findThread(id)).projectId
+        const tree = join(dir, 'tree')
+        mkdirSync(tree)
+        const { id: inTree } = yield* app.threads.createThread(projectId, { worktree: { path: tree, base: null } })
+        const askedIn = Effect.fnUntraced(function* (threadId: ThreadId | null) {
+          return (yield* app.threads.listSkills({ projectId, threadId }, CODEX))[0]?.description
+        })
+        assert.deepStrictEqual(yield* Effect.forEach([null, id, inTree], askedIn), [
+          realpathSync(dir),
+          realpathSync(dir),
+          tree,
+        ])
       }),
     )
   })

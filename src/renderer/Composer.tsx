@@ -126,7 +126,14 @@ export const Composer = (props: {
   const own = templates.filter((template) => template.projectId === null || template.projectId === projectId)
   const mention = closed ? null : mentionAt(text, caret)
   const typed = closed ? null : typedIn(text, own)
-  const { commands: skills, isLoading, note, query } = useCommands({ projectId, accountId: thread.account }, typed)
+  // Chats in the project's folder share a list, which is then there at once.
+  const skillsPlace = placeOf(projectId, thread.worktree && threadId)
+  const {
+    commands: skills,
+    isLoading,
+    note,
+    query,
+  } = useCommands({ place: skillsPlace, accountId: thread.account }, typed)
   const commands = query === null ? [] : withTemplates(skills, own, query)
   const {
     files,

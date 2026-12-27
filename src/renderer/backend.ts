@@ -3,7 +3,7 @@ import { Effect, Layer, Option, Stream } from 'effect'
 import { AsyncResult, Atom, AtomRegistry, AtomRpc } from 'effect/reactivity'
 import { RpcClient } from 'effect/rpc'
 import type { Bridge } from '../preload/index.ts'
-import type { AccountId, Catalog, ImageId, ProjectId, ThreadId } from '../shared/domain.ts'
+import type { AccountId, Catalog, ImageId, Place, ProjectId, ThreadId } from '../shared/domain.ts'
 import type { SharedDoc } from '../shared/rpc/context.ts'
 import { BackendRpc } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
@@ -72,7 +72,7 @@ export const modelsAtom = Atom.family((of: { readonly projectId: ProjectId; read
   }),
 )
 /** Kept, so that the menu opens at once the next time. */
-export const skillsAtom = Atom.family((of: { readonly projectId: ProjectId; readonly accountId: AccountId }) =>
+export const skillsAtom = Atom.family((of: { readonly place: Place; readonly accountId: AccountId }) =>
   Backend.query('ListSkills', of).pipe(Atom.keepAlive),
 )
 /** An image of a message, as something the page may show. */

@@ -445,7 +445,7 @@ export class Threads extends Context.Service<
     readonly findBeside: (folder: string, among: ReadonlyArray<Thread>) => Effect.Effect<Thread | null>
     /** At most as old as `maxAge`, in milliseconds, or else an hour. */
     readonly listModels: (projectId: ProjectId, account: AccountId, maxAge?: number) => Effect.Effect<Catalog, Rejected>
-    readonly listSkills: (projectId: ProjectId, account: AccountId) => Effect.Effect<ReadonlyArray<Skill>, Rejected>
+    readonly listSkills: (place: Place, account: AccountId) => Effect.Effect<ReadonlyArray<Skill>, Rejected>
     /** For every thread, from its next turn on. */
     readonly setGrant: (grant: Grant, on: boolean) => Effect.Effect<void>
     readonly watch: (id: ThreadId) => Stream.Stream<ThreadEvent, Rejected>
@@ -2523,8 +2523,8 @@ export class Threads extends Context.Service<
           )
         }),
 
-        listSkills: Effect.fn('Threads.listSkills')(function* (projectId, id) {
-          const cwd = yield* projectFolder(projectId)
+        listSkills: Effect.fn('Threads.listSkills')(function* (place, id) {
+          const cwd = yield* folderOf(place)
           yield* waitUntilFree(id)
           const account = yield* accounts.find(id)
           const skills = yield* drivers[account.provider]

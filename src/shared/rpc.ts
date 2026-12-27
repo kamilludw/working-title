@@ -12,6 +12,7 @@ import {
   ImageId,
   Message,
   Permission,
+  Place,
   Project,
   ProjectContext,
   ProjectId,
@@ -83,7 +84,7 @@ export const BackendRpc = RpcGroup.make(
     error: Rejected,
   }),
   Rpc.make('ListSkills', {
-    payload: { projectId: ProjectId, accountId: AccountId },
+    payload: { place: Place, accountId: AccountId },
     success: Schema.Array(Skill),
     error: Rejected,
   }),
