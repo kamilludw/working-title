@@ -788,7 +788,8 @@ const openIn = (cwd: string, branch: string) =>
 interface Latest {
   readonly pull: string
   readonly commit: string
-  readonly previous: string
+  /** What the pull request is known to have had before. */
+  readonly had: ReadonlyArray<string>
   readonly safely: ReadonlyArray<string>
 }
 const fetchPull = Effect.fnUntraced(function* (
@@ -806,23 +807,26 @@ const fetchPull = Effect.fnUntraced(function* (
   const [commit, safely] = [yield* readPull, hooksOff(isFork)]
   // Whatever stops this before a checkout is moved, the next time it has to be known as what that was at.
   if (previous !== '') yield* git([...safely, 'update-ref', pull, previous], { cwd })
-  return { pull, commit, previous, safely } satisfies Latest
+  const moves = isFork ? [] : yield* movesOf(cwd, `${REMOTE}${remote}/${head}`)
+  return { pull, commit, had: [previous, ...moves.map(commitOf)], safely } satisfies Latest
 })
 
 /**
- * Moves a checkout to `commit`, if that loses nothing and mixes with nothing. Otherwise says why not. `previous` is
- * what the pull request had before: a checkout still at that has nothing of its own, also when it was rebased since.
+ * Moves a checkout to `commit`, if that loses nothing and mixes with nothing. Otherwise says why not. A checkout at
+ * what the pull request once `had` has nothing of its own, also when that was rebased since.
  */
-const update = Effect.fnUntraced(function* (path: string, { commit, previous, pull, safely }: Latest) {
+const update = Effect.fnUntraced(function* (path: string, { commit, had, pull, safely }: Latest) {
   const readHead = Effect.map(git(['rev-parse', 'HEAD'], { cwd: path }), (sha) => sha.trim())
   const isThere = Effect.as(git([...safely, 'update-ref', pull, commit], { cwd: path }), [])
   const head = yield* readHead
   if (head === commit) return yield* isThere
   const isClean = (yield* git(['status', '--porcelain'], { cwd: path, timeout: STATUS_TIMEOUT })) === ''
-  const how = head === previous ? ['reset', '--quiet', '--keep'] : ['merge', '--quiet', '--ff-only']
+  const how = had.includes(head) ? ['reset', '--quiet', '--keep'] : ['merge', '--quiet', '--ff-only']
   // Status doesn't tell of what git ignores, and git replaces that without a word.
   const { paths } = isClean ? yield* lostTo(path, commit) : NOTHING
-  if (isClean && paths.length === 0) yield* tryGit([...safely, ...how, commit], { cwd: path, timeout: FOLDER_TIMEOUT })
+  // Looking takes a while, and `reset` would drop a commit that an agent made meanwhile.
+  if (isClean && paths.length === 0 && (yield* readHead) === head)
+    yield* tryGit([...safely, ...how, commit], { cwd: path, timeout: FOLDER_TIMEOUT })
   // With commits of its own on top, git has nothing to do and is content.
   if ((yield* readHead) === commit) return yield* isThere
   const own = paths.length === 0 ? 'work' : nameSome(paths)

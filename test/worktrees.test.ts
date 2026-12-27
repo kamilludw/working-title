@@ -1335,6 +1335,84 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('follows an author’s rebase from whatever the server’s branch once had', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      const own = ['origin', 'HEAD:refs/heads/basket', 'HEAD:refs/pull/7/head']
+      const author = join(dir, 'author')
+      git(dir, 'clone', '-q', 'remote.git', 'author')
+      const rebase = (text: string) => {
+        git(author, 'checkout', '-q', '--detach', 'origin/main')
+        commit(author, { 'b.txt': text })
+        git(author, 'push', '-qf', ...own)
+        return git(author, 'rev-parse', 'HEAD')
+      }
+      const head = () => git(shop, 'rev-parse', 'HEAD')
+      const source = { number: 7, remote: 'origin', base: 'main', head: 'basket', isFork: false }
+      const catchUp = Repo.catchUp(shop, 'basket', source).pipe(Effect.provide(tools))
+
+      // Made and pushed here.
+      git(shop, 'checkout', '-qb', 'basket')
+      commit(shop, { 'b.txt': '1\n' })
+      git(shop, 'push', '-qu', ...own)
+      const first = rebase('2\n')
+      yield* catchUp
+      assert.strictEqual(head(), first)
+      // A fix on top of the author's, pushed too.
+      commit(shop, { 'c.txt': 'fix\n' })
+      git(shop, 'push', '-q', ...own)
+      const second = rebase('3\n')
+      yield* catchUp
+      assert.strictEqual(head(), second)
+      // Brought by git's own pull.
+      commit(author, { 'c.txt': 'more\n' })
+      git(author, 'push', '-q', ...own)
+      git(shop, 'pull', '-q', '--ff-only')
+      const third = rebase('4\n')
+      yield* catchUp
+      assert.strictEqual(head(), third)
+
+      commit(shop, { 'c.txt': 'not pushed\n' })
+      const mine = head()
+      rebase('5\n')
+      assert.include((yield* Effect.flip(catchUp)).message, 'work of its own')
+      assert.strictEqual(head(), mine)
+    }),
+  )
+
+  it.live('leaves a commit alone that an agent makes while the folder is looked at', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      const own = ['origin', 'HEAD:refs/heads/basket', 'HEAD:refs/pull/7/head']
+      git(shop, 'checkout', '-qb', 'basket')
+      commit(shop, { 'b.txt': '1\n' })
+      git(shop, 'push', '-qu', ...own)
+      git(dir, 'clone', '-q', 'remote.git', 'author')
+      commit(join(dir, 'author'), { 'b.txt': 'rebased\n' })
+      git(join(dir, 'author'), 'push', '-qf', ...own)
+      const source = { number: 7, remote: 'origin', base: 'main', head: 'basket', isFork: false }
+      const { run } = yield* Exec.pipe(Effect.provide(tools))
+      let made = ''
+      const meanwhile = Exec.of({
+        run: (command, args, options) =>
+          Effect.tap(run(command, args, options), () =>
+            Effect.sync(() => {
+              if (made !== '' || !args.includes('status')) return
+              commit(shop, { 'agent.txt': '' })
+              made = git(shop, 'rev-parse', 'HEAD')
+            }),
+          ),
+      })
+      const refused = yield* Repo.catchUp(shop, 'basket', source).pipe(
+        Effect.provideService(Exec, meanwhile),
+        Effect.flip,
+      )
+      assert.include(refused.message, 'work of its own')
+      assert.notStrictEqual(made, '')
+      assert.strictEqual(git(shop, 'rev-parse', 'HEAD'), made)
+    }),
+  )
+
   it.live('forgets a fork’s pull request with its last branch', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools } = yield* setup
