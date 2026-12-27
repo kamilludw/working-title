@@ -182,6 +182,9 @@ export const StartTickets = (props: {
     account && catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, settings, account.provider) : null
 
   const tickets = ticketsIn(lines)
+  const many = tickets.length > 1
+  /** As with Ask both: without worktrees, agents that don't ask would undo each other's work. */
+  const isClash = many && !inGit && !planning && permission !== 'ask'
   const branchOf = (ticket: Ticket) => (inGit ? branchFor(pattern, ticket) : '')
 
   /** Of an issue it is only a number, which other branches have too. */
@@ -212,7 +215,7 @@ export const StartTickets = (props: {
   }
 
   const start = async (send: boolean) => {
-    if (busy || !account || tickets.length === 0 || (send && hasBlanks)) return
+    if (busy || !account || tickets.length === 0 || (send && (hasBlanks || isClash))) return
     setBusy(true)
     suggestAddress({ projectId: project.id, lines: tickets.map(({ line }) => line) })
     const made: Array<ThreadId> = []
@@ -285,7 +288,6 @@ export const StartTickets = (props: {
     event.preventDefault()
     void start(true)
   }
-  const many = tickets.length > 1
   const BUTTON = 'rounded-lg px-4 py-1.5 disabled:opacity-40'
   return (
     <dialog
@@ -400,6 +402,11 @@ export const StartTickets = (props: {
             onChange={(allowed) => choose({ allowed })}
           />
         </div>
+        {isClash && (
+          <p role="status" className="text-xs text-warn">
+            No worktrees here: all would change the same folder. Choose Ask first or Plan first.
+          </p>
+        )}
         {problems.length > 0 && (
           <div role="alert" className="text-xs text-bad">
             {problems.map((problem) => (
@@ -419,7 +426,7 @@ export const StartTickets = (props: {
           </button>
           <button
             type="submit"
-            disabled={busy || tickets.length === 0 || hasBlanks}
+            disabled={busy || tickets.length === 0 || hasBlanks || isClash}
             className={`${BUTTON} bg-accent text-bg`}
             title={hasBlanks ? 'The template has blanks to fill in first' : 'Send the first message (⌘⏎)'}
           >

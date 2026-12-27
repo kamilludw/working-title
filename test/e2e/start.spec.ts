@@ -395,6 +395,52 @@ test('choose what the agents of tickets may do, and full access each time', asyn
   await expect(planFirst).not.toBeChecked()
 })
 
+test('several tickets don’t start where their agents would change the same files', async ({ hearthside }) => {
+  const { app, page, project } = hearthside
+  hearthside.write('packages/web/index.ts', 'export {}\n')
+  await app.evaluate(
+    ({ dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+    },
+    join(project, 'packages/web'),
+  )
+  await hearthside.sidebar().getByRole('button', { name: 'Add project' }).click()
+  await expect(hearthside.sidebar().getByRole('button', { name: 'web', exact: true })).toBeVisible()
+  await expect(box(hearthside)).toBeFocused()
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  const [tickets, projects, planFirst, permission] = ['Tickets', 'Project', 'Plan first', 'Permissions'].map((name) =>
+    dialog(hearthside).getByLabel(name),
+  )
+  if (!tickets || !projects || !planFirst || !permission) throw new Error()
+  const start = dialog(hearthside).getByRole('button', { name: /^Start/ })
+  const why = dialog(hearthside).getByText('all would change the same folder')
+  await tickets.fill('tidy docs\nadd a till')
+  await expect(start).toBeEnabled()
+  await permission.selectOption('Edit files')
+  await expect(why).toBeVisible()
+  await expect(start).toBeDisabled()
+  await page.screenshot({ path: test.info().outputPath('clash.png') })
+  await tickets.press('ControlOrMeta+Enter')
+  await expect(tickets).toHaveValue('tidy docs\nadd a till')
+  await expect(tickets).toBeEditable()
+  await expect(dialog(hearthside).getByRole('button', { name: 'Make 2 chats' })).toBeEnabled()
+
+  // Each has a worktree there.
+  await projects.selectOption('shop')
+  await expect(why).toBeHidden()
+  await expect(start).toBeEnabled()
+  await projects.selectOption('web')
+  await expect(start).toBeDisabled()
+  await tickets.fill('tidy docs')
+  await expect(start).toBeEnabled()
+  await tickets.fill('tidy docs\nadd a till')
+  await planFirst.click()
+  await expect(why).toBeHidden()
+  await start.click()
+  await expect(dialog(hearthside)).toBeHidden()
+  await expect(hearthside.sidebar().getByText('add a till')).toBeVisible()
+})
+
 test('close the window for tickets while the chats are being made', async ({ hearthside }) => {
   const bin = join(hearthside.home, 'bin')
   mkdirSync(bin)
