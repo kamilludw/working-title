@@ -135,6 +135,23 @@ export const refuseLossOfMerge = Effect.fnUntraced(function* (root: string, thei
   yield* refuse(unseen.filter((path) => changing.has(path)))
 })
 
+/** Git only finds out that it can't write the new files of a stash once it has changed the others. */
+export const refuseTaken = Effect.fnUntraced(function* (root: string, stash: string) {
+  const added = yield* commitAt(root, `${stash}^3`)
+  if (added === null) return
+  const listed = yield* git(['ls-tree', '-rz', '--name-only', '--full-tree', added], { cwd: root })
+  const names = ['diff-tree', '-r', '--name-only', '--no-renames', '--diff-filter=D', '-z', `${stash}^1`, stash]
+  // Those make way before.
+  const going = new Set((yield* git(names, { cwd: root })).split('\0'))
+  const taken = yield* Effect.promise(async () => {
+    const found = new Set<string>()
+    for (const path of listed.split('\0').filter(Boolean))
+      for await (const file of standingAt(root, path)) if (!going.has(file.path)) found.add(file.path)
+    return [...found]
+  })
+  yield* refuse(taken)
+})
+
 /** Those marked `assume-unchanged`. Git leaves alone the ones marked `skip-worktree`. */
 const ASSUMED = /^[a-z]/
 /** What setting all files to those of `to` would replace. */

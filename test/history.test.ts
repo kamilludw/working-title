@@ -285,6 +285,42 @@ describe('stashes', () => {
       assert.strictEqual((yield* listStashes(root)).length, 1)
     }))
 
+  test('change nothing when one of their new files is there again', ({ commit, git, refusal, root, run, write }) =>
+    Effect.gen(function* () {
+      const text = (path: string) => readFileSync(join(root, path), 'utf8')
+      commit('First', { 'a.ts': 'one\n' })
+      for (const again of ['mine\n', 'new\n']) {
+        write('a.ts', 'two\n')
+        write('new.ts', 'new\n')
+        yield* run({ _tag: 'Stash', name: '' })
+        const [stash] = yield* listStashes(root)
+        assert(stash)
+        const pop = { _tag: 'Unstash', commit: stash.commit, drop: true } as const
+        write('new.ts', again)
+        assert.include(yield* refusal(pop), 'overwrite new.ts')
+        assert.deepStrictEqual([text('a.ts'), text('new.ts')], ['one\n', again])
+        rmSync(join(root, 'new.ts'))
+        yield* run(pop)
+        assert.deepStrictEqual([text('a.ts'), text('new.ts')], ['two\n', 'new\n'])
+        assert.deepStrictEqual(yield* listStashes(root), [])
+        git('checkout', '-q', '.')
+        rmSync(join(root, 'new.ts'))
+      }
+    }))
+
+  test('come back with a new file or folder in place of what they delete', ({ commit, git, root, run, write }) =>
+    Effect.gen(function* () {
+      commit('First', { 'folder/a': 'one\n', file: 'one\n' })
+      git('rm', '-qr', 'folder', 'file')
+      write('folder', 'new\n')
+      write('file/a', 'new\n')
+      yield* run({ _tag: 'Stash', name: '' })
+      const [stash] = yield* listStashes(root)
+      assert(stash)
+      yield* run({ _tag: 'Unstash', commit: stash.commit, drop: true })
+      for (const path of ['folder', 'file/a']) assert.strictEqual(readFileSync(join(root, path), 'utf8'), 'new\n')
+    }))
+
   test('are only dropped if they are the one', ({ commit, git, root, write }) =>
     Effect.gen(function* () {
       commit('First', { 'a.ts': 'one\n' })

@@ -9,7 +9,7 @@ import { refuseMarks, takeSide } from './conflicts.ts'
 import { fileIn, makeVersionsReader } from './diff.ts'
 import { commitAt, git, Hookless, loudGit, onPaths, setting, wholeGit } from './git.ts'
 import { abort, findDropped, goOn, mergeIn, update } from './operations.ts'
-import { refuseLossOfMerge, refuseLossOfStash } from './overwritten.ts'
+import { refuseLossOfMerge, refuseLossOfStash, refuseTaken } from './overwritten.ts'
 import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
 
 const quiet = <E, R>(effect: Effect.Effect<unknown, E, R>) => Stream.drain(Stream.fromEffect(effect))
@@ -191,7 +191,11 @@ const run = (root: string, action: Exclude<GitAction, { _tag: 'Update' }>): Emit
     case 'Unstash':
       return Stream.unwrap(
         Effect.as(
-          Effect.andThen(findStash(root, action.commit), refuseLossOfMerge(root, action.commit, `${action.commit}^1`)),
+          Effect.all([
+            findStash(root, action.commit),
+            refuseLossOfMerge(root, action.commit, `${action.commit}^1`),
+            refuseTaken(root, action.commit),
+          ]),
           Stream.concat(
             // By its hash, which stays the same whatever other worktrees do meanwhile.
             stash(root, ['apply', '--index', action.commit]),
