@@ -528,6 +528,26 @@ test('looks up and renames a text by a word in it', async ({ hearthside }) => {
   await expect(panel.getByRole('region', { name: 'Found' }).getByRole('status')).toHaveText('/people: 1 line in 1 file')
 })
 
+test('keeps the spaces around a text that is renamed', async ({ hearthside }) => {
+  const { bar, editor, goTo, open, page, told } = await setUp(hearthside)
+  hearthside.write('go.ts', "go('users ')\n")
+  utimesSync(join(hearthside.project, 'go.ts'), 1, 1)
+  await open('go.ts')
+  await expect(bar).toHaveText('TypeScript')
+  await goTo(1, 5)
+  const name = page.getByLabel('New name')
+  await page.keyboard.press('F2')
+  await expect(name).toHaveValue('users ')
+  await page.keyboard.press('Enter')
+  await expect(name).toBeHidden()
+  await page.keyboard.press('F2')
+  await name.fill(' people')
+  await page.keyboard.press('Enter')
+  await expect(editor.locator('.cm-line').first()).toHaveText("go(' people ')")
+  const renames = told().filter(({ method }) => method === 'textDocument/rename')
+  expect(renames.map(({ params }) => params.newName)).toEqual([' people'])
+})
+
 test('takes a new name back everywhere, but not where something changed since', async ({ hearthside }) => {
   const { bar, editor, goTo, onDisk, open, page, panel } = await setUp(hearthside)
   hearthside.write('cart.ts', 'price in cart\n')

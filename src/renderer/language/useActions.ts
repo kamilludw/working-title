@@ -198,7 +198,8 @@ export const useActions = (
         const first = old.startsWith('#') ? 1 : 0
         view.dom.querySelector<HTMLInputElement>('.cm-dialog input[name=name]')?.setSelectionRange(first, old.length)
         const form = await result
-        const name = form && String(new FormData(form).get('name')).trim()
+        const typed = form && String(new FormData(form).get('name'))
+        const name = word.isText ? typed : typed?.trim()
         view.focus()
         if (!name || name === old) return
         if (view.state.doc !== doc) return say('The text changed meanwhile. Try again.')
