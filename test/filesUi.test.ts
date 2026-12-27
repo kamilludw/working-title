@@ -1,9 +1,15 @@
 import { undo } from '@codemirror/commands'
 import { SearchQuery } from '@codemirror/search'
 import { EditorState, Text, type TransactionSpec } from '@codemirror/state'
+import { RegistryContext } from '@effect/atom-react'
 import { assert, describe, it } from '@effect/vitest'
+import { Layer, Result, Stream } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, vi } from 'vitest'
+import { askNow } from '../src/renderer/again.ts'
+import { Backend } from '../src/renderer/backend.ts'
 import { indentationOf } from '../src/renderer/editor.ts'
 import { countOf } from '../src/renderer/editorFind.ts'
 import {
@@ -16,6 +22,7 @@ import {
   saved,
   takeTheirs,
 } from '../src/renderer/files/buffer.ts'
+import { SearchResults } from '../src/renderer/files/FileSearch.tsx'
 import { makeFinder, parseLocation, partShown } from '../src/renderer/files/find.ts'
 import { candidates, fileIn, relativeTo, shorten } from '../src/renderer/files/links.ts'
 import {
@@ -25,6 +32,8 @@ import {
   inHalf,
   moveFiles,
   previewAtom,
+  queryAtom,
+  searchAtom,
   tabsAtom,
   unsavedIn,
   unsavedInAtom,
@@ -44,6 +53,7 @@ import {
   switchHalf,
   type Tabs,
 } from '../src/renderer/files/tabs.ts'
+import { ProjectId } from '../src/shared/domain.ts'
 import { matchIn } from '../src/shared/edits.ts'
 import { FileVersion, NO_STYLE } from '../src/shared/rpc/files.ts'
 
@@ -525,6 +535,51 @@ describe('short paths', () => {
     assert.strictEqual(home('/Users/sam/a.md x/Users/kim/a.md'), '/Users/sam/a.md x/Users/kim/a.md')
   })
   it('is the whole path without a folder', () => assert.strictEqual(shorten('', 'Read /a/b'), 'Read /a/b'))
+})
+
+it('searches again once the folder is there, and says until then that it is gone', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }))
+  const place = { projectId: ProjectId.make('p'), threadId: null }
+  const match = { path: 'a.ts', line: 1, column: 1, text: 'one', ranges: [[0, 3]] }
+  let isThere = false
+  let asked = 0
+  const client = () =>
+    Stream.suspend(() => {
+      asked++
+      return isThere
+        ? Stream.concat(Stream.succeed(Result.succeed({ matches: [match], capped: false })), Stream.never)
+        : Stream.fail(new Error('The folder is gone.'))
+    })
+  const registry = AtomRegistry.make({
+    initialValues: [
+      [
+        Backend.runtime.layer,
+        Layer.succeed(Backend, ((name: string) => (name === 'WatchSearch' ? client() : Stream.never)) as never),
+      ],
+    ],
+  })
+  registry.set(queryAtom, 'one')
+  registry.mount(searchAtom(place))
+  const shown = () =>
+    renderToStaticMarkup(createElement(RegistryContext, { value: registry }, createElement(SearchResults, { place })))
+  assert.include(shown(), 'Searching…')
+  await vi.advanceTimersByTimeAsync(1_000)
+  assert.include(shown(), 'The folder is gone.')
+  // Without a flicker each time that it asks.
+  askNow()
+  await vi.advanceTimersByTimeAsync(100)
+  assert.isTrue(registry.get(searchAtom(place)).waiting)
+  assert.include(shown(), 'The folder is gone.')
+  await vi.advanceTimersByTimeAsync(1_000)
+  assert.strictEqual(asked, 2)
+  isThere = true
+  await vi.advanceTimersByTimeAsync(10_000)
+  assert.include(shown(), '1 line in 1 file')
+  registry.dispose()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe('counting what the editor finds', () => {

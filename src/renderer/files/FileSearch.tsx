@@ -164,11 +164,7 @@ export const SearchResults = ({ place }: { readonly place: Place }) => {
   const result = useAtomValue(searchAtom(place))
   const now = AsyncResult.isSuccess(result) ? result.value : null
   const problem =
-    now && Result.isFailure(now)
-      ? now.failure.message
-      : AsyncResult.isFailure(result) && !result.waiting
-        ? messageOf(result.cause)
-        : null
+    now && Result.isFailure(now) ? now.failure.message : AsyncResult.isFailure(result) ? messageOf(result.cause) : null
   if (problem !== null)
     return (
       <p role="alert" className="px-3 py-2 text-xs text-bad">

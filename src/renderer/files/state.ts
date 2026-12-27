@@ -350,7 +350,7 @@ export const searchAtom = Atom.family((place: Place) =>
     const folder = get(searchFolderAtom(get(folderAtom(place))))
     const payload = { place, folder, query: get(queryAtom), options: get(optionsAtom) }
     const search = Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchSearch', payload))))
-    return Stream.unwrap(Effect.delay(Effect.succeed(whileVisible(search)), '150 millis'))
+    return Stream.unwrap(Effect.delay(Effect.succeed(again(whileVisible(search))(get)), '150 millis'))
   }),
 )
 

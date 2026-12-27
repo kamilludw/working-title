@@ -862,8 +862,16 @@ test('the tree and the open file come once the folder is there, also when it was
   // In the tree, and for the file.
   const gone = panel(hearthside).getByText('folder is gone')
   await expect(gone).toHaveCount(2)
+  // The search takes the place of the tree.
+  const search = hearthside.page.getByRole('textbox', { name: 'Search in files' })
+  await search.fill('const')
+  await expect(item(hearthside, 'app.ts')).toHaveCount(0)
+  await expect(panel(hearthside).getByText('Searching…')).toHaveCount(0)
+  await expect(gone).toHaveCount(2)
   renameSync(`${hearthside.project}-away`, hearthside.project)
-  await expect(gone).toHaveCount(0)
+  await expect(gone).toHaveCount(0, { timeout: 20_000 })
+  await expect(panel(hearthside).getByText('1 line in 1 file')).toBeVisible()
+  await search.fill('')
   await expect(item(hearthside, 'app.ts')).toBeVisible()
   await expect(editor(hearthside)).toHaveText('const a = 1')
 })
