@@ -35,7 +35,7 @@ import { documentStateAtom } from './language/documents.ts'
 import { OpenDocuments } from './language/OpenDocuments.tsx'
 import { Outside } from './language/Outside.tsx'
 import { foundAtom } from './language/state.ts'
-import { panelAtom } from './ui.ts'
+import { showPanelAtom } from './ui.ts'
 
 const Tab = (props: {
   readonly file: string
@@ -119,12 +119,12 @@ const HistoryButtons = ({ path, place }: { readonly place: Place; readonly path:
   const setHistoryOf = useAtomSet(historyOfAtom(place))
   const setShown = useAtomSet(shownCommitAtom(place))
   const setScope = useAtomSet(scopeAtom)
-  const setPanel = useAtomSet(panelAtom)
+  const showPanel = useAtomSet(showPanelAtom)
   const showHistory = () => {
     setHistoryOf(path)
     setShown(null)
     setScope('history')
-    setPanel('changes')
+    showPanel('changes')
   }
   useHalfCommands([
     { id: 'blame', title: blaming ? 'Hide blame' : 'Show blame', showsEditor: true, run: () => setBlaming(!blaming) },

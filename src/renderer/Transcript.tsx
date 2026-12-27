@@ -1,4 +1,4 @@
-import { useAtom } from '@effect/atom-react'
+import { RegistryContext, useAtom } from '@effect/atom-react'
 import {
   type ReactNode,
   type Ref,
@@ -6,6 +6,7 @@ import {
   type RefObject,
   startTransition,
   useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -13,6 +14,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { flushSync } from 'react-dom'
 import type { Item, ItemId, ThreadId } from '../shared/domain.ts'
 import { useAppCommands } from './commands.ts'
 import { FindBar } from './FindBar.tsx'
@@ -21,7 +23,7 @@ import { Icon } from './Icon.tsx'
 import { RowView } from './ItemView.tsx'
 import { ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
 import { StayContext } from './stay.ts'
-import { type Target, targetAtom } from './ui.ts'
+import { revealChatAtom, type Target, targetAtom } from './ui.ts'
 
 /** The row at the top, and how far below the top edge it starts. */
 interface Reading {
@@ -290,12 +292,16 @@ export const Transcript = ({
     // The newest: that is where the user mostly is.
     setAt(Math.max(0, next.lookIn(items).count - 1))
   }
+  const registry = useContext(RegistryContext)
+  // Drawn at once: what is hidden can neither scroll nor have the focus.
+  const uncover = () => flushSync(() => registry.set(revealChatAtom, undefined))
   useAppCommands([
     {
       id: 'find',
       title: 'Find in chat',
       when: () => !isElsewhere(),
       run: () => {
+        uncover()
         if (led !== null) {
           const index = items.findIndex(({ id }) => id === led)
           setAt(finder.lookIn(items.slice(0, Math.max(0, index))).count)
@@ -335,6 +341,7 @@ export const Transcript = ({
     return reading && reading.offset < -1 ? at + 0.5 : at
   }
   const step = (by: 1 | -1) => () => {
+    uncover()
     const [element, content] = [scroller.current, log.current]
     if (!element || !content) return
     const itemId = ownMessage(rows, place(element, content), by)

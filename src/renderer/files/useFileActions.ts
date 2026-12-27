@@ -4,6 +4,7 @@ import type { FileAction } from '../../main/index.ts'
 import type { Place } from '../../shared/domain.ts'
 import { errorAtom, useCall } from '../call.ts'
 import { openFile } from '../openFile.ts'
+import { showPanelAtom } from '../ui.ts'
 import {
   type Against,
   browsingAtom,
@@ -25,6 +26,7 @@ export const useFileActions = (place: Place) => {
     const openBeside = (path: string) => {
       registry.update(tabsAtom(folder()), (tabs) => showBeside(tabs, path))
       registry.set(browsingAtom, false)
+      registry.set(showPanelAtom, 'files')
       registry.set(goToAtom, { file: `${folder()}/${path}`, line: undefined, column: undefined })
     }
     const compare = (path: string, against: Against) => {

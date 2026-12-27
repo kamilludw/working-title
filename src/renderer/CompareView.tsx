@@ -18,7 +18,7 @@ import { inspectWorktree, removeWorktrees } from './removeWorktrees.ts'
 import { resolve } from './settings.ts'
 import { comparedAtom } from './startAtoms.ts'
 import { ApprovalView, useAside } from './ThreadView.tsx'
-import { openedAtom, panelAtom, placeOf, targetAtom } from './ui.ts'
+import { openedAtom, panelAtom, placeOf, targetAtom, terminalTallAtom } from './ui.ts'
 import { useAnswering } from './useAnswering.ts'
 import { headAtom, makingAtom } from './worktrees.ts'
 
@@ -169,6 +169,8 @@ export const CompareView = (props: {
   const show = ({ id }: Thread) => {
     setCompared(null)
     open(id)
+    // Left that way, it would hide what was asked for.
+    registry.set(terminalTallAtom, false)
   }
   const keep = async (kept: Thread, other: Thread) => {
     const { projectId, worktree } = other

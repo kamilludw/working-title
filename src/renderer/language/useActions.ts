@@ -14,7 +14,7 @@ import { nameOf, parentOf } from '../files/tabs.ts'
 import { type Buffers, views } from '../files/useBuffers.ts'
 import { openFile } from '../openFile.ts'
 import { addToDraft } from '../review.ts'
-import { draftAtom, openedAtom, revealAtom } from '../ui.ts'
+import { draftAtom, openedAtom, revealChatAtom } from '../ui.ts'
 import { type Answer, openDocuments, positionIn, rangeIn } from './documents.ts'
 import { problemsIn } from './extension.ts'
 import { firstWordOf, nameAt } from './name.ts'
@@ -159,7 +159,7 @@ export const useActions = (
       if (place.threadId === null) return say('Open a chat first.')
       const draft = draftAtom(place.threadId)
       registry.set(draft, addToDraft(registry.get(draft), text))
-      registry.set(revealAtom, undefined)
+      registry.set(revealChatAtom, undefined)
       requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
     }
 

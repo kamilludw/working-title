@@ -15,7 +15,7 @@ import { useShowCommit } from './history.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Segments } from './Switch.tsx'
 import { useBranchName, useSuggestedBranch } from './suggestedBranch.ts'
-import { openedAtom } from './ui.ts'
+import { openedAtom, terminalTallAtom } from './ui.ts'
 import { useSlowAction } from './useGit.ts'
 import { nameOf } from './worktrees.ts'
 
@@ -344,7 +344,12 @@ export const BranchMenu = ({ place, repository }: { readonly place: Place; reado
   const [open, setOpen] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
-  const toggle = () => button.current && menu.current?.togglePopover({ source: button.current })
+  const setTall = useAtomSet(terminalTallAtom)
+  const toggle = () => {
+    // It would hide the menu.
+    setTall(false)
+    if (button.current) menu.current?.togglePopover({ source: button.current })
+  }
   useAppCommands(busy ? [] : [{ id: 'git-Branches', run: toggle }])
   return (
     <>

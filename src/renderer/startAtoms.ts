@@ -3,7 +3,7 @@ import { AsyncResult, Atom } from 'effect/reactivity'
 import type { ProjectId, Thread, ThreadId } from '../shared/domain.ts'
 import type { Template } from '../shared/rpc/start.ts'
 import { Backend, workspaceAtom } from './backend.ts'
-import { saved } from './ui.ts'
+import { saved } from './saved.ts'
 
 const watchedTemplates = Backend.runtime
   .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchTemplates', undefined)))))

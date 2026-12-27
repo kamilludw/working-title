@@ -4,6 +4,7 @@ import { workspaceAtom } from './backend.ts'
 import { arrange } from './chats.ts'
 import type { SettingsSection } from './Settings.tsx'
 import { saved } from './saved.ts'
+import { comparedAtom } from './startAtoms.ts'
 
 export { saved }
 
@@ -43,6 +44,15 @@ export const revealAtom = Atom.writable(
   (context, _: undefined) => {
     context.set(wideAtom, false)
     if (window.matchMedia('(width < 1100px)').matches) context.set(panelAtom, null)
+  },
+)
+/** Shows the opened chat itself, whatever is there instead of it: also its terminal, or a comparison. */
+export const revealChatAtom = Atom.writable(
+  () => null,
+  (context, _: undefined) => {
+    context.set(revealAtom, undefined)
+    context.set(terminalTallAtom, false)
+    if (context.get(comparedAtom) === context.get(openedAtom)) context.set(comparedAtom, null)
   },
 )
 export const sidebarAtom = saved('sidebar', true)

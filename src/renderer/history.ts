@@ -8,7 +8,7 @@ import { Backend } from './backend.ts'
 import { openKey } from './changedFiles.ts'
 import { openFilesAtom, scopeAtom } from './changes.ts'
 import { folderAtom } from './files/state.ts'
-import { panelAtom, placeOf, saved } from './ui.ts'
+import { placeOf, saved, showPanelAtom } from './ui.ts'
 
 /** What the Changes panel shows instead of a list. */
 export interface ShownCommit {
@@ -70,11 +70,11 @@ export const useShowCommit = (place: Place) => {
   const setShown = useAtomSet(shownCommitAtom(place))
   const setOpen = useAtomSet(openFilesAtom(place))
   const setScope = useAtomSet(scopeAtom)
-  const setPanel = useAtomSet(panelAtom)
+  const showPanel = useAtomSet(showPanelAtom)
   return (commit: Commit, file: FileInCommit | null) => {
     if (file) setOpen((now) => new Set(now).add(openKey({ _tag: 'InCommit', commit, parent: null }, file.earlier)))
     setShown({ commit, isStash: false, file })
     setScope('history')
-    setPanel('changes')
+    showPanel('changes')
   }
 }

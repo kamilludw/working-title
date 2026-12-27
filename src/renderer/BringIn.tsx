@@ -12,7 +12,7 @@ import { useAppCommands } from './commands.ts'
 import { best } from './fuzzy.ts'
 import { Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
-import { openedAtom, openedProjectAtom } from './ui.ts'
+import { openedAtom, openedProjectAtom, revealChatAtom } from './ui.ts'
 
 /** How many the project page shows. */
 const FEW = 5
@@ -79,7 +79,12 @@ const useBringIn = (projectId: ProjectId | undefined) => {
       client('BringIn', { projectId, accountId: account.id, id }).pipe(
         Effect.tap(({ id: threadId }) =>
           // Or nothing would say that it is there.
-          mayOpen() ? Effect.sync(() => registry.set(openedAtom, threadId)) : client('MarkUnread', { threadId }),
+          mayOpen()
+            ? Effect.sync(() => {
+                registry.set(openedAtom, threadId)
+                registry.set(revealChatAtom, undefined)
+              })
+            : client('MarkUnread', { threadId }),
         ),
       ),
     )

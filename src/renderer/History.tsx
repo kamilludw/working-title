@@ -24,8 +24,7 @@ import {
 } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { nowAtom } from './now.ts'
-import { comparedAtom } from './startAtoms.ts'
-import { openedAtom, revealAtom, targetAtom } from './ui.ts'
+import { openedAtom, revealChatAtom, targetAtom } from './ui.ts'
 import { useSlowAction } from './useGit.ts'
 import { nameOf } from './worktrees.ts'
 
@@ -255,10 +254,9 @@ const Writers = ({ place, commit }: { readonly place: Place; readonly commit: Co
             title={`Written in “${title}”`}
             className="block max-w-full truncate hover:text-text"
             onClick={() => {
-              registry.set(revealAtom, undefined)
-              registry.set(comparedAtom, null)
               registry.set(targetAtom, target)
               registry.set(openedAtom, target.threadId)
+              registry.set(revealChatAtom, undefined)
             }}
           >
             {title}

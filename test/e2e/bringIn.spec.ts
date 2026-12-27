@@ -116,7 +116,10 @@ test('a conversation that takes a while to bring in does not take you from what 
   await expect(heading).toHaveText('New chat')
 
   // A key that does nothing by itself is no reason to stay.
+  await hearthside.panel('Changes')
+  await page.getByRole('button', { name: 'Fill the window' }).click()
   await bringIn('Paint it red', () => page.keyboard.press('Meta'))
+  // Not behind the panel.
   await expect(heading).toHaveText('Paint it red')
 })
 

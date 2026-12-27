@@ -1,9 +1,10 @@
-import { useAtom } from '@effect/atom-react'
+import { useAtom, useAtomSet } from '@effect/atom-react'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { messageOf } from './call.ts'
 import { useAppCommands } from './commands.ts'
 import type { Drafted } from './drafts.ts'
 import { IconButton } from './Icon.tsx'
+import { terminalTallAtom } from './ui.ts'
 
 /** Runs an agent that writes something, as one of the atoms in `drafts.ts` does. */
 export const useDraft = <A, I>(atom: Atom.AtomResultFn<I, Drafted<A>, { readonly message: string }>) => {
@@ -42,7 +43,13 @@ export const DraftButton = (props: {
   readonly onBack: (() => void) | null
 }) => {
   const { disabled, onBack, onStop, onWrite, command, writing } = props
-  useAppCommands(writing || disabled ? [] : [{ id: 'draft', title: command, run: onWrite }])
+  const setTall = useAtomSet(terminalTallAtom)
+  const write = () => {
+    // It would hide the text.
+    setTall(false)
+    onWrite()
+  }
+  useAppCommands(writing || disabled ? [] : [{ id: 'draft', title: command, run: write }])
   return (
     <span className="flex">
       {onBack && !writing && (
@@ -58,7 +65,7 @@ export const DraftButton = (props: {
           label="Let the agent write it"
           title="Let the agent write it"
           disabled={disabled}
-          onClick={onWrite}
+          onClick={write}
         />
       )}
     </span>

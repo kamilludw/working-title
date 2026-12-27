@@ -62,6 +62,7 @@ import {
   revealAtom,
   sentAtom,
   settingsAtom,
+  showPanelAtom,
   sidebarAtom,
   targetAtom,
   terminalAtom,
@@ -92,7 +93,8 @@ export const App = () => {
   const setAnswering = useAtomSet(answeringAtom)
   const [error, setError] = useAtom(errorAtom)
   const place = useAtomValue(placeAtom)
-  const [panel, setPanel] = useAtom(panelAtom)
+  const panel = useAtomValue(panelAtom)
+  const showPanel = useAtomSet(showPanelAtom)
   const wide = useAtomValue(wideAtom)
   const reveal = useAtomSet(revealAtom)
   const terminal = useAtomValue(terminalAtom)
@@ -442,7 +444,7 @@ export const App = () => {
                   projects={projects}
                   onOpen={(id, panel) => {
                     openThread(id)
-                    if (panel) setPanel(panel)
+                    if (panel) showPanel(panel)
                   }}
                   onPin={pinThread}
                   onMarkUnread={markUnread}

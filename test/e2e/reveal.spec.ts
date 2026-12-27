@@ -50,6 +50,81 @@ test('what the terminal sends to the chat can be seen there', async ({ hearthsid
   await expect(box(hearthside)).toBeFocused()
 })
 
+/** Runs what ⌘K finds first. */
+const command = async ({ page }: Hearthside, name: string) => {
+  // A terminal keeps ⌘K for itself.
+  await page.getByRole('button', { name: 'Settings', exact: true }).focus()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type(name)
+  const first = page.getByRole('dialog', { name: 'Commands and chats' }).getByRole('option').first()
+  await expect(first).toContainText(name)
+  await page.keyboard.press('Enter')
+}
+
+test('a command shows the part of the window that it is about', async ({ hearthside }) => {
+  const { page } = hearthside
+  writeFileSync(join(hearthside.home, '.zshrc'), 'PROMPT="%1~ $ "\nunsetopt PROMPT_SP\n')
+  await resize(hearthside, 1400)
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const find = page.getByRole('textbox', { name: 'Find in chat' })
+  const fill = async (part: string) => {
+    await page.getByLabel(part, { exact: true }).getByRole('button', { name: 'Fill the window' }).click()
+    await expect(box(hearthside)).toBeHidden()
+  }
+  await hearthside.panel('Changes')
+  await fill('Changes')
+  await command(hearthside, 'Find in chat')
+  await expect(find).toBeFocused()
+  await find.press('Escape')
+  await fill('Changes')
+  await page.keyboard.press('Control+Meta+ArrowUp')
+  await expect(hearthside.transcript()).toBeVisible()
+
+  await page.keyboard.press('Meta+j')
+  await expect(page.locator('.xterm-rows')).toContainText('shop $')
+  const terminal = page.getByRole('region', { name: 'Terminal' })
+  await fill('Terminal')
+  await command(hearthside, 'Find in chat')
+  await expect(find).toBeFocused()
+  await find.press('Escape')
+
+  await fill('Terminal')
+  await command(hearthside, 'Switch branch…')
+  await expect(page.getByRole('searchbox', { name: 'Search branches' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await fill('Terminal')
+  await command(hearthside, 'Fetch')
+  await expect(panel(hearthside, 'Changes')).toBeVisible()
+
+  await hearthside.panel('Files')
+  await panel(hearthside, 'Files').getByRole('treeitem', { name: 'README.md' }).click()
+  await expect(page.locator('.cm-content')).toBeFocused()
+  await fill('Terminal')
+  await command(hearthside, 'Word wrap')
+  await expect(page.locator('.cm-content')).toBeVisible()
+  await fill('Terminal')
+  await command(hearthside, 'History of this file')
+  await expect(panel(hearthside, 'Changes')).toBeVisible()
+  await expect(terminal).toBeVisible()
+})
+
+test('what goes to a chat is shown there, also while it is compared', async ({ hearthside }) => {
+  const { page } = hearthside
+  await resize(hearthside, 1400)
+  await box(hearthside).fill('compare us')
+  await page.getByRole('button', { name: 'Ask both' }).click()
+  await expect(page.getByRole('region', { name: 'Codex', exact: true })).toContainText('Echo: compare us')
+  await expect(box(hearthside)).toHaveCount(0)
+  await hearthside.panel('Files')
+  await panel(hearthside, 'Files').getByRole('treeitem', { name: 'README.md' }).click()
+  await expect(page.locator('.cm-content')).toBeFocused()
+  await page.keyboard.press('Meta+a')
+  await page.keyboard.press('Meta+l')
+  await expect(box(hearthside)).toHaveValue(/# Shop/)
+  await expect(box(hearthside)).toBeFocused()
+})
+
 test('a new chat from the overview, and a project that is added is shown', async ({ hearthside }) => {
   const { app, page } = hearthside
   const heading = (name: string) => page.getByRole('heading', { level: 1, name, exact: true })

@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
@@ -7,6 +7,7 @@ import type { Repository } from '../shared/rpc/git.ts'
 import { squashingAtom, unpushedAtom, useUndisturbed } from './branches.ts'
 import { useAppCommands } from './commands.ts'
 import { isFinishKey } from './finishKey.ts'
+import { terminalTallAtom } from './ui.ts'
 import { useSlowAction } from './useGit.ts'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-40'
@@ -23,7 +24,12 @@ export const SquashButton = ({ place, repository }: { readonly place: Place; rea
   const [squashing, setSquashing] = useAtom(squashingAtom(place))
   const { busy } = useSlowAction(place)
   const isPossible = commits.length > 1 && squashing === null
-  const start = () => setSquashing(commits[1] ? { oldest: commits[1].commit, written: null } : null)
+  const setTall = useAtomSet(terminalTallAtom)
+  const start = () => {
+    // It would hide the form.
+    setTall(false)
+    setSquashing(commits[1] ? { oldest: commits[1].commit, written: null } : null)
+  }
   useAppCommands(isPossible && !busy ? [{ id: 'git-Squash', run: start }] : [])
   if (!isPossible) return null
   return (

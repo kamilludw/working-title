@@ -8,7 +8,7 @@ import { useUndisturbed } from './branches.ts'
 import { useCall } from './call.ts'
 import { joiningAtom, slowActionAtom, stoppingAtom } from './changes.ts'
 import { addToDraft } from './review.ts'
-import { draftAtom, revealAtom } from './ui.ts'
+import { draftAtom, revealChatAtom, terminalTallAtom } from './ui.ts'
 
 const NOTHING_RUNS: ReadonlyArray<QuickAction> = []
 const runningAtom = Atom.family((_: Place) => Atom.make(NOTHING_RUNS).pipe(Atom.keepAlive))
@@ -43,6 +43,8 @@ export const useSlowAction = (place: Place) => {
   const registry = useContext(RegistryContext)
   const undisturbed = useUndisturbed(place)
   const run = async (action: SlowAction) => {
+    // The panel says how it goes.
+    registry.set(terminalTallAtom, false)
     if (CHANGE_FILES.has(action._tag) && !(await undisturbed())) return
     // By now, another one may have begun: only one at a time is listened to.
     if (registry.get(slowActionAtom(place)).waiting) return
@@ -66,7 +68,7 @@ export const useHandToChat = () => {
   return (threadId: ThreadId, text: string, mayGo: () => boolean = () => true, end = '') => {
     registry.update(draftAtom(threadId), (draft) => addToDraft(draft, text, end))
     if (!mayGo()) return
-    registry.set(revealAtom, undefined)
+    registry.set(revealChatAtom, undefined)
     requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
   }
 }
