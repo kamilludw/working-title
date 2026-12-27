@@ -542,6 +542,32 @@ describe('branches', () => {
       assert.match(yield* refusal(run({ _tag: 'RenameBranch', name: 'typo', to: 'main' })), /already/)
     }))
 
+  test('are renamed when only capitals change, but never onto another', ({ folder, git, root, run, server, step }) =>
+    Effect.gen(function* () {
+      const names = () => git('for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads').split('\n')
+      git('commit', '-q', '--allow-empty', '-m', 'Theirs')
+      git('push', '-q', server, 'main:refs/pull/8/head')
+      git('reset', '-q', '--hard', 'HEAD~1')
+      git('fetch', '-q', 'origin', 'pull/8/head:adplat-1')
+      git('config', 'branch.adplat-1.hearthside-parent', 'release')
+      git('worktree', 'add', '-q', join(folder, 'shop-2'), 'adplat-1')
+      yield* step({ _tag: 'RenameBranch', name: 'adplat-1', to: 'ADPLAT-1' })
+      assert.deepStrictEqual(names(), ['ADPLAT-1', 'main'])
+      assert.strictEqual(git('config', 'branch.ADPLAT-1.hearthside-parent'), 'release')
+      assert.strictEqual(git('-C', join(folder, 'shop-2'), 'branch', '--show-current'), 'ADPLAT-1')
+      assert.isTrue(yield* hasForksCode(root, 'ADPLAT-1'))
+
+      // Packed, there can be two that a disk which ignores capitals takes for one.
+      git('pack-refs', '--all')
+      const packed = join(root, '.git/packed-refs')
+      const line = `${git('rev-parse', 'main')} refs/heads/Main\n`
+      writeFileSync(packed, readFileSync(packed, 'utf8').replace(/^\w+ refs\/heads\/main$/m, `${line}$&`))
+      assert.deepStrictEqual(names(), ['ADPLAT-1', 'Main', 'main'])
+      yield* refusal(run({ _tag: 'RenameBranch', name: 'Main', to: 'main' }))
+      yield* refusal(run({ _tag: 'RenameBranch', name: 'ADPLAT-1', to: 'main' }))
+      assert.deepStrictEqual(names(), ['ADPLAT-1', 'Main', 'main'])
+    }))
+
   test('are deleted, and come back', ({ commit, git, goBack, root, run, step }) =>
     Effect.gen(function* () {
       git('switch', '-qc', 'feature')

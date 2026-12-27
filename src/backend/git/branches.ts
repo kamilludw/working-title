@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { Cause, Effect, Option, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Branch, BranchAction, BranchEvent, Replaced } from '../../shared/rpc/branches.ts'
@@ -362,11 +363,23 @@ const newBranch = Effect.fnUntraced(function* (
   )
 })
 
+/**
+ * Whether a branch gets the same name in other capitals. A disk that ignores those has it already, so git has to be
+ * forced, which must not replace another branch. In a folder with other capitals, others may keep the old one.
+ */
+const isRecased = Effect.fnUntraced(function* (root: string, name: string, branch: string) {
+  if (dirname(name) !== dirname(branch)) return false
+  const names = lines(yield* git(['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'], { cwd: root }))
+  const same = names.filter((other) => other.toLowerCase() === branch.toLowerCase())
+  return same.length === 1 && same[0] === name
+})
+
 const renameBranch = Effect.fnUntraced(function* (root: string, name: string, to: string) {
   const branch = yield* branchFrom(root, to)
   if ((yield* commitAt(root, `refs/heads/${name}`)) === null) return yield* fail(`There is no branch ${name} any more.`)
   const isOwn = (yield* setting(root, `branch.${name}.merge`)) === `refs/heads/${name}`
-  yield* git(['branch', '-m', '--', name, branch], { cwd: root })
+  const how = (yield* isRecased(root, name, branch)) ? '-M' : '-m'
+  yield* git(['branch', how, '--', name, branch], { cwd: root })
   // Otherwise git wouldn't push it: the one on the server keeps the old name.
   if (isOwn) yield* git(['branch', '--unset-upstream', branch], { cwd: root })
   return null
