@@ -19,6 +19,7 @@ import { offsetIn, openDocuments, positionIn } from './documents.ts'
 export type ShowProse = (element: HTMLElement, markdown: string) => () => void
 
 const WORD = /[\p{L}_$][\p{L}\p{N}_$]*/u
+const PRIVATE = /#[\p{L}\p{N}_$]*/u
 const WHOLE_WORD = /^[\p{L}\p{N}_$]*$/u
 
 const proseBox = (show: ShowProse, markdown: string) => {
@@ -85,8 +86,10 @@ const complete =
     )
     if (context.aborted || answer._tag === 'Failed' || !answer.doc.eq(doc)) return null
     const { complete, id, items } = answer.value
-    const from = word?.from ?? context.pos
-    const start = word?.text ?? ''
+    // The servers count the `#` as part of a name, but don't say that they replace it.
+    const name = (items.some(({ text }) => text.startsWith('#')) && context.matchBefore(PRIVATE)) || word
+    const from = name?.from ?? context.pos
+    const start = name?.text ?? ''
     return {
       from,
       options: items.map((item, index) => ({
@@ -103,7 +106,9 @@ const complete =
         },
       })),
       // The others were left out already.
-      ...(complete && { validFor: (text: string) => WHOLE_WORD.test(text) && text.startsWith(start) }),
+      ...(complete && {
+        validFor: (text: string) => text.startsWith(start) && WHOLE_WORD.test(text.slice(start.length)),
+      }),
     }
   }
 

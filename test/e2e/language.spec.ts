@@ -456,6 +456,21 @@ test('completions and the parameters of a call', async ({ hearthside }) => {
   await expect(signature).toBeHidden()
 })
 
+test('completes a private name after its #', async ({ hearthside }) => {
+  const { bar, editor, goTo, open, page } = await setUp(hearthside)
+  await open('price.ts')
+  await expect(bar).toHaveText('TypeScript')
+  await goTo(2, 0)
+  await page.keyboard.press('Meta+ArrowDown')
+  const choice = page.locator('.cm-tooltip-autocomplete').getByRole('option', { name: '#secret' })
+  for (const typed of ['this.#', ' this.#s']) {
+    await page.keyboard.type(typed)
+    await choice.click()
+    await expect(choice).toBeHidden()
+  }
+  await expect(editor.locator('.cm-line').last()).toHaveText('this.#secret this.#secret')
+})
+
 test('a new name everywhere, in saved and unsaved files', async ({ hearthside }) => {
   const { bar, editor, goTo, onDisk, open, page, panel } = await setUp(hearthside)
   await open('total.ts')

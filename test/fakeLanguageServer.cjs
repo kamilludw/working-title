@@ -86,7 +86,7 @@ const answers = {
       documentSymbolProvider: hasSymbols,
       workspaceSymbolProvider: hasSymbols,
       codeActionProvider: true,
-      completionProvider: { triggerCharacters: ['.'], resolveProvider: true },
+      completionProvider: { triggerCharacters: ['.', '#'], resolveProvider: true },
       signatureHelpProvider: { triggerCharacters: ['(', ','] },
       ...(pull && { diagnosticProvider: { identifier: 'fake' } }),
     },
@@ -142,12 +142,15 @@ const answers = {
         .filter(({ word }) => word.includes(query))
         .map(({ range, word }) => ({ name: word, kind: 12, location: { uri, range } })),
     ),
-  'textDocument/completion': () => ({
+  // As TypeScript does, without saying that the `#` before the cursor is a part of it.
+  'textDocument/completion': ({ position, textDocument }) => ({
     isIncomplete: false,
-    items: [
-      { label: 'priceOf', kind: 3, detail: '(cents: number) => string', sortText: '1' },
-      { label: 'priceList', kind: 6, sortText: '2', data: 1 },
-    ],
+    items: /#\w*$/.test(textOf(textDocument.uri).split('\n')[position.line].slice(0, position.character))
+      ? [{ label: '#secret', kind: 5 }]
+      : [
+          { label: 'priceOf', kind: 3, detail: '(cents: number) => string', sortText: '1' },
+          { label: 'priceList', kind: 6, sortText: '2', data: 1 },
+        ],
   }),
   'completionItem/resolve': (item) => ({
     ...item,
