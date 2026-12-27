@@ -150,6 +150,8 @@ const realOf = (path: string) => Effect.promise(() => realpath(path).catch(() =>
 const ELSEWHERE = { providerThreadId: null, context: null, upTo: null, away: {} }
 /** For the window, while a check decides. */
 const UNSETTLED = { unread: null, state: { _tag: 'Idle', checking: true } } as const
+/** For the window, and so that nothing else begins, while files are put back. */
+const RESTORING = { _tag: 'Starting', restoring: true } as const
 /** For the window, once an agent is gone. */
 const NOTHING_LEFT = { background: [], timer: null }
 /** How the chat begins to say what was lost when the agent was stopped as something could not be saved. */
@@ -280,8 +282,8 @@ interface Live {
   stopped: boolean
   /** The turn began without the user while messages were queued, so those go on waiting for the user. */
   held: boolean
-  /** A turn was stopped or failed since putting files back last began. `halted` may be from one before that. */
-  cutShort: boolean
+  /** While its files are put back: the state it has once they are. What it left running can wake the agent until then. */
+  restoring: ThreadState | null
   /** When the agent began the turn by itself, in milliseconds. Null for one that a message began. */
   wokenAt: number | null
   /** Every message that was queued to go first. They keep their order, also when a turn ends before all have gone. */
@@ -825,7 +827,7 @@ export class Threads extends Context.Service<
           stopRequested: false,
           stopped: false,
           held: false,
-          cutShort: false,
+          restoring: null,
           wokenAt: null,
           urgent: new Set(),
           steering: new Set(),
@@ -1079,16 +1081,13 @@ export class Threads extends Context.Service<
         const lastText = items.findLastIndex(({ content }) => 'text' in content && !('by' in content))
         const isTold = items.slice(lastText + 1).some(({ status }) => status === 'interrupted')
         if (stopped && failure === null && !isTold) yield* addItem(thread, { _tag: 'Notice', text: 'Stopped.' })
-        // It was about this turn: an agent can start the next one by itself.
-        thread.stopped = false
+        // It was about this turn: an agent can start the next one by itself. Putting files back asks for it at its end.
+        thread.stopped = thread.restoring !== null && (stopped || failure !== null)
         // What it didn't read, it never gets.
         thread.handed.clear()
         yield* tellHanded(thread)
         const wasHalted = halted.has(id)
-        if (stopped || failure !== null) {
-          thread.cutShort = true
-          yield* setHalted(id, true)
-        }
+        if (stopped || failure !== null) yield* setHalted(id, true)
         thread.endedAt = yield* Clock.currentTimeMillis
         // Whoever stops a message right after sending it knows.
         const isNews = !(stopped && Date.now() - startedAt < 5_000) && isMissed(thread)
@@ -1099,7 +1098,7 @@ export class Threads extends Context.Service<
         }
         // One with a time waits for that, also when the agent woke before it.
         const next = thread.row.queue.find(({ at }) => at === undefined)
-        if (next && (steering.size > 0 || (failure === null && !stopped && !thread.held))) {
+        if (next && !thread.restoring && (steering.size > 0 || (failure === null && !stopped && !thread.held))) {
           // Never idle in between: nothing else may start a turn, and nobody has to be told that this one is done.
           yield* setState(id, { _tag: 'Starting' })
           return yield* beginQueued(thread, next)
@@ -1109,13 +1108,15 @@ export class Threads extends Context.Service<
         const unread = isNews ? Date.now() : thread.row.unread
         if (isNews) yield* saveRow(thread, { unread })
         const isDone = failure === null && !stopped && !(wokenAt !== null && halted.has(id))
-        if (isDone && workingSince !== null && !thread.row.archived && isDecided(thread.row))
-          yield* patchThread(id, UNSETTLED)
-        else
-          yield* patchThread(id, {
-            unread,
-            state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', ...failure },
-          })
+        const patch =
+          isDone && workingSince !== null && !thread.row.archived && isDecided(thread.row)
+            ? UNSETTLED
+            : {
+                unread,
+                state: failure === null ? ({ _tag: 'Idle' } as const) : ({ _tag: 'Failed', ...failure } as const),
+              }
+        if (thread.restoring) thread.restoring = patch.state
+        yield* patchThread(id, thread.restoring ? { ...patch, state: RESTORING } : patch)
         yield* tellFinished(thread, workingSince, isDone)
         if (failure?.obstacle?._tag === 'Limit' && !stopped && !wasHalted) yield* PubSub.publish(limited, id)
       })
@@ -2055,14 +2056,18 @@ export class Threads extends Context.Service<
             yield* refuseOthers(changes, shown)
           }
           // Before anything else that takes time, or what is sent meanwhile would go to an agent that still sees the old files.
-          if (!(yield* claim(id, { _tag: 'Starting', restoring: true })))
-            return yield* new Rejected({ message: 'This chat is still working.' })
+          if (!(yield* claim(id, RESTORING))) return yield* new Rejected({ message: 'This chat is still working.' })
           // Its check has ended with this, so nothing else would settle it.
-          const putBack = Effect.suspend(() =>
-            // What it left running may have woken the agent, and then the state is that turn's.
-            isRestoring(stateOf(id)) ? Effect.andThen(setState(id, before), settle(id)) : Effect.void,
-          )
-          thread.stopRequested = thread.stopped = thread.cutShort = false
+          const putBack = Effect.suspend(() => {
+            const { restoring } = thread
+            thread.restoring = null
+            // The agent may have woken, and then the state is that turn's.
+            return restoring && isRestoring(stateOf(id))
+              ? Effect.andThen(setState(id, restoring), settle(id))
+              : Effect.void
+          })
+          thread.restoring = before
+          thread.stopRequested = thread.stopped = false
           const waiting = new Set(thread.row.queue.map(({ id }) => id))
           const undo = ItemId.make(randomUUID())
           const to =
@@ -2079,8 +2084,8 @@ export class Threads extends Context.Service<
             // The start of a woken turn forgets `stopped`. For a message that is to go at once, only the turn was stopped.
             const isStopped = thread.stopped || (thread.stopRequested && thread.steering.size === 0)
             if (!sent || isStopped || live.get(id) !== thread) return yield* putBack
-            // A woken turn that is over already leaves it to the user if it failed or was stopped.
-            if (isRestoring(stateOf(id)) || (!thread.cutShort && (yield* claim(id)))) {
+            thread.restoring = null
+            if (isRestoring(stateOf(id))) {
               // From here on it is a turn, which putting the chat away has to end.
               yield* setState(id, { _tag: 'Starting' })
               return yield* orGiveUp(thread, beginQueued(thread, sent))

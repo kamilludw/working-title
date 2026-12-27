@@ -3499,6 +3499,32 @@ describe('going back', () => {
         yield* stateIs(threads, joined, 'Idle')
       }
 
+      /** The woken turn ends, and the chat still has to wait for the files. */
+      const endEarly = Effect.fnUntraced(function* (id: ThreadId) {
+        yield* emit(end)
+        yield* Effect.map(threads.findThread(id), ({ state }) => isRestoring(state)).pipe(
+          Effect.repeat({ until: (is) => is }),
+          soon,
+        )
+        assert.include((yield* Effect.flip(threads.sendTurn(id, 'early'))).message, 'still working')
+        assert.notMatch(calls.join(), /turn/)
+        assert.isTrue(existsSync(file))
+      })
+      // One that is to go at once waits for the files too.
+      const early = yield* during((id) =>
+        Effect.gen(function* () {
+          yield* threads.queueMessage(id, { text: 'meanwhile', images: [] }, 'now')
+          yield* wake(id)
+          yield* endEarly(id)
+        }),
+      )
+      yield* stateIs(threads, early, 'Running')
+      assert.deepStrictEqual(yield* now(early), ['Running'])
+      assert.lengthOf(calls, 1)
+      assert.match(calls[0] ?? '', sent)
+      yield* emit(end)
+      yield* stateIs(threads, early, 'Idle')
+
       // Also in a chat that was stopped before: the user has sent something since.
       for (const isStopped of [false, true]) {
         const over = yield* during(
@@ -3506,8 +3532,7 @@ describe('going back', () => {
             Effect.gen(function* () {
               yield* send(id)
               yield* wake(id)
-              yield* emit(end)
-              yield* stateIs(threads, id, 'Idle')
+              yield* endEarly(id)
             }),
           isStopped,
         )
@@ -3521,7 +3546,7 @@ describe('going back', () => {
 
       // Put away while the agent still gets ready for it, it is a turn like any other.
       const slow = yield* Deferred.make<void, ProviderError>()
-      const early = yield* during((id) =>
+      const starting = yield* during((id) =>
         Effect.gen(function* () {
           yield* send(id)
           taking.slow = slow
@@ -3531,8 +3556,8 @@ describe('going back', () => {
         Effect.retry(Schedule.spaced('5 millis')),
         soon,
       )
-      yield* threads.archive(early, true)
-      assert.deepStrictEqual(yield* now(early), ['Failed'])
+      yield* threads.archive(starting, true)
+      assert.deepStrictEqual(yield* now(starting), ['Failed'])
 
       // After Stop it waits for the user, before the agent woke or after.
       const stopped = yield* during((id) =>
@@ -3552,8 +3577,7 @@ describe('going back', () => {
               yield* send(id)
               yield* wake(id)
               yield* threads.interrupt(id)
-              yield* emit(end)
-              yield* stateIs(threads, id, 'Idle')
+              yield* endEarly(id)
             }),
           isStopped,
         )
