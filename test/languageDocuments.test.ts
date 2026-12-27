@@ -2,18 +2,20 @@ import { LanguageDescription } from '@codemirror/language'
 import { setDiagnostics } from '@codemirror/lint'
 import { ChangeSet, EditorState, Text } from '@codemirror/state'
 import { describe, expect, it } from '@effect/vitest'
-import { Effect, Exit } from 'effect'
+import { Effect, Exit, Layer, Stream } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { vi } from 'vitest'
+import { askNow } from '../src/renderer/again.ts'
+import { Backend } from '../src/renderer/backend.ts'
 import { bufferOf } from '../src/renderer/files/buffer.ts'
 import { bufferAtom } from '../src/renderer/files/state.ts'
-import { openDocument, openDocuments, placeProblems } from '../src/renderer/language/documents.ts'
+import { documentNews, openDocument, openDocuments, placeProblems } from '../src/renderer/language/documents.ts'
 import { nameAt } from '../src/renderer/language/name.ts'
 import { problemsAsText, selectionAsText } from '../src/renderer/language/useActions.ts'
 import { languages } from '../src/renderer/languages.ts'
 import { ProjectId } from '../src/shared/domain.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
-import type { Problem } from '../src/shared/rpc/language.ts'
+import type { DocumentState, Problem } from '../src/shared/rpc/language.ts'
 
 const at = (line: number, from: number, to: number): Problem => ({
   range: { start: { line, character: from }, end: { line, character: to } },
@@ -125,6 +127,56 @@ it('tells the servers what was typed in other files before it asks about one, al
   for (const { document } of [a, b]) document.close()
   openDocuments.clear()
   vi.unstubAllGlobals()
+})
+
+describe('an open file whose folder was missing', () => {
+  const place = { projectId: ProjectId.make('p'), threadId: null }
+  const known: DocumentState = { servers: [], triggers: { completion: '', signature: '' }, problems: [] }
+
+  it('is asked for again, but not when no server is for it', async () => {
+    vi.useFakeTimers()
+    let isThere = false
+    const asked: Array<string> = []
+    const client = (_: string, { path }: { readonly path: string }) =>
+      Stream.suspend(() => {
+        asked.push(path)
+        if (path === 'a.txt') return Stream.empty
+        return isThere
+          ? Stream.concat(Stream.succeed(known), Stream.never)
+          : Stream.fail(new Error('The folder is gone.'))
+      })
+    const registry = AtomRegistry.make({
+      initialValues: [[Backend.runtime.layer, Layer.succeed(Backend, client as never)]],
+    })
+    const [code, text] = [documentNews({ place, path: 'a.ts' }), documentNews({ place, path: 'a.txt' })]
+    for (const news of [code, text]) registry.mount(news)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(registry.get(code)._tag).toBe('Failure')
+    isThere = true
+    askNow()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(registry.get(code)).toMatchObject({ _tag: 'Success', value: known })
+    expect(asked.sort()).toEqual(['a.ts', 'a.ts', 'a.txt'])
+    registry.dispose()
+    vi.useRealTimers()
+  })
+  it('gets its unsaved text to the servers once they answer', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+    const registry = AtomRegistry.make()
+    registry.set(bufferAtom('/w/a.ts'), bufferOf('a.ts', { text: 'mine', version: FileVersion.make('1') }))
+    const told: Array<unknown> = []
+    const run = (request: (client: unknown) => Effect.Effect<unknown>) =>
+      Effect.runPromiseExit(request((_: string, { text }: { text: string }) => Effect.sync(() => told.push(text))))
+    const document = openDocument(registry, run as never, { place, path: 'a.ts', file: '/w/a.ts' }, () => {})
+    // Each time that it fails.
+    document.end()
+    document.end()
+    document.receive(known)
+    await document.flush()
+    expect(told).toEqual(['mine'])
+    document.close()
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('the name at the cursor', () => {

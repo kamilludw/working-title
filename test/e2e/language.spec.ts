@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { installLanguageServer } from '../languageServer.ts'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -474,6 +474,25 @@ test('completes the rest of a name with a # or a hyphen', async ({ hearthside })
     await expect(choice).toBeHidden()
   }
   await expect(editor.locator('.cm-line').last()).toHaveText('this.#secret this.#secret aria-label')
+})
+
+test('unsaved text gets its language server once the folder is there, also when it wasn’t at the start', async ({
+  hearthside,
+}) => {
+  const { bar, editor, goTo, open, page } = await setUp(hearthside)
+  await open('total.ts')
+  await expect(bar).toContainText('2 problems')
+  await editor.click()
+  await goTo(1, 0)
+  await page.keyboard.type('BAD ')
+  await expect(bar).toContainText('3 problems')
+  await hearthside.app.close()
+  renameSync(hearthside.project, `${hearthside.project}-away`)
+  await hearthside.launch()
+  const panel = hearthside.page.getByRole('complementary', { name: 'Files' })
+  await expect(panel.getByText('folder is gone').first()).toBeVisible()
+  renameSync(`${hearthside.project}-away`, hearthside.project)
+  await expect(panel.getByRole('region', { name: 'Language' })).toContainText('3 problems', { timeout: 20_000 })
 })
 
 test('a new name everywhere, in saved and unsaved files', async ({ hearthside }) => {

@@ -1,13 +1,11 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
-import { Effect, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
-import { Backend } from '../backend.ts'
 import { folderAtom, isOpenAtom, unsavedAtom } from '../files/state.ts'
 import { editorsOf } from '../files/twins.ts'
 import { useRun } from '../terminal/state.ts'
-import { type LanguageDocument, openDocument, openDocuments } from './documents.ts'
+import { documentNews, type LanguageDocument, openDocument, openDocuments } from './documents.ts'
 import { drawProblems } from './extension.ts'
 import { startsAtom } from './state.ts'
 
@@ -23,15 +21,7 @@ const OpenDocument = ({
 }) => {
   const registry = useContext(RegistryContext)
   const run = useRun()
-  const news = useAtomValue(
-    useMemo(
-      () =>
-        Backend.runtime.atom(
-          Stream.unwrap(Backend.use((client) => Effect.succeed(client('OpenDocument', { place, path })))),
-        ),
-      [place, path],
-    ),
-  )
+  const news = useAtomValue(useMemo(() => documentNews({ place, path }), [place, path]))
   const known = useRef<LanguageDocument | null>(null)
   useLayoutEffect(() => {
     const document = openDocument(registry, run, { place, path, file }, () => {

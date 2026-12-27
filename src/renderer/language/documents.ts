@@ -1,10 +1,10 @@
 import { type ChangeDesc, ChangeSet, type EditorState, type Text } from '@codemirror/state'
-import type { Effect } from 'effect'
-import { Exit } from 'effect'
+import { Effect, Exit, Stream } from 'effect'
 import { Atom, type AtomRegistry } from 'effect/reactivity'
 import type { Place } from '../../shared/domain.ts'
 import type { DocumentState, Position, Problem, Range } from '../../shared/rpc/language.ts'
-import type { Backend } from '../backend.ts'
+import { again } from '../again.ts'
+import { Backend } from '../backend.ts'
 import { messageOf } from '../call.ts'
 import { bufferAtom } from '../files/state.ts'
 import type { Run } from '../terminal/view.ts'
@@ -67,6 +67,9 @@ export const placeProblems = (
 
 type Client = Backend['Service']
 type At = { readonly place: Place; readonly path: string }
+/** What the servers say about an open file. One without a server ends it, and isn't asked for again. */
+export const documentNews = (of: At) =>
+  Backend.runtime.atom(again(Stream.unwrap(Backend.use((client) => Effect.succeed(client('OpenDocument', of))))))
 export type Answer<A> =
   | { readonly _tag: 'Answer'; readonly value: A /** The text it is about. */; readonly doc: Text }
   | { readonly _tag: 'Failed'; readonly why: string }
