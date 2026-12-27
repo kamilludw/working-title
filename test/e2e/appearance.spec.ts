@@ -145,7 +145,8 @@ test('the names in Usage can be read in any window', async ({ hearthside }) => {
       },
       [width, zoom] as const,
     )
-    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(Math.round(width / zoom))
+    // Rounded up or down, as the display has it.
+    await expect.poll(async () => Math.abs((await page.evaluate(() => innerWidth)) - width / zoom)).toBeLessThan(1)
     for (const name of ['Claude', 'shop']) {
       const cut = await page.getByRole('rowheader', { name }).evaluate((cell) => cell.scrollWidth - cell.clientWidth)
       expect.soft(cut, `${name} at ${width}, ${zoom}`).toBeLessThanOrEqual(0)
@@ -168,7 +169,7 @@ test('with large text in a narrow window, nothing of Changes, Shortcuts and plan
       BrowserWindow.getAllWindows()[0]?.setSize(640, 760)
       BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(zoom)
     }, zoom)
-    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(Math.round(640 / zoom))
+    await expect.poll(async () => Math.abs((await page.evaluate(() => innerWidth)) - 640 / zoom)).toBeLessThan(1)
   }
   const beyond = (parts: ReturnType<typeof page.locator>) =>
     parts.evaluateAll((all) => all.filter((it) => it.getBoundingClientRect().right > innerWidth).length)
@@ -217,7 +218,8 @@ test('a low window grows with the text, so that what waits for you stays in sigh
     for (const _ of [1.1, 1.25, 1.5]) view?.submenu?.items.find(({ label }) => label === 'Zoom In')?.click()
   })
   await expect.poll(size).toEqual([640, 665])
-  await expect.poll(() => hearthside.page.evaluate(() => [innerWidth, innerHeight])).toEqual([427, 443])
+  // Rounded up or down, as the display has it.
+  await expect.poll(() => hearthside.page.evaluate(() => [426, 427].includes(innerWidth) && innerHeight)).toBe(443)
   // At the end, where the chat goes after it was drawn anew.
   const isInSight = () =>
     allow().evaluate((button) => {

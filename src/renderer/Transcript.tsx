@@ -157,6 +157,7 @@ export const Transcript = ({
   const held = useRef(reading && { ...reading, top: 0 })
   const following = useRef(reading === null)
   const lastTop = useRef(0)
+  const lastScale = useRef(devicePixelRatio)
   /** For the button. The ref is what counts: it is right between renders too. */
   const [away, setAway] = useState(reading !== null)
   const setFollowing = (on: boolean) => {
@@ -222,7 +223,10 @@ export const Transcript = ({
     kept.current = null
     const isUp = scrollTop < lastTop.current
     lastTop.current = scrollTop
-    if (wasKept || held.current?.top === scrollTop) return
+    // Another zoom or display rounds the place to its own pixels: that isn't the user.
+    const isRounded = lastScale.current !== devicePixelRatio
+    lastScale.current = devicePixelRatio
+    if (isRounded || wasKept || held.current?.top === scrollTop) return
     // First, as the end itself comes up when what is above it gets shorter.
     if (below(element) < 1) setFollowing(true)
     // Only the user goes up. Rows that grow leave the end further down.
