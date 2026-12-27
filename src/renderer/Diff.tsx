@@ -47,7 +47,9 @@ export const FileDiff = (props: {
             {name}
           </WrittenLink>
         ) : (
-          <FileLink text={path}>{name}</FileLink>
+          <FileLink isAddress text={path}>
+            {name}
+          </FileLink>
         )}
         {/* The app's word, which the search in a chat must not find. */}
         {diff === '' && <span data-repeated> (empty)</span>}

@@ -14,6 +14,7 @@ import { limitMarkdown } from './limitMarkdown.ts'
 import { lineBreaks } from './lineBreaks.ts'
 import { linkTickets } from './linkTickets.ts'
 import { loneDefinitions } from './loneDefinitions.ts'
+import { markSpacedPaths } from './spacedPaths.ts'
 import { ticketAddressesAtom } from './TicketLink.tsx'
 import { placeAtom } from './ui.ts'
 import { wholeRows } from './wholeRows.ts'
@@ -52,7 +53,9 @@ const Address = ({ children, href }: { readonly children: ReactNode; readonly hr
     </a>
   ) : (
     <span title={inLink ? undefined : decoded(href)}>
-      <FileLink text={decoded(href)}>{children}</FileLink>
+      <FileLink isAddress text={decoded(href)}>
+        {children}
+      </FileLink>
     </span>
   )
 }
@@ -120,7 +123,7 @@ export const Prose = (props: {
   // Other plugins may need the whole text, and that one doesn't grow.
   const blocks = props.plugins
     ? [props.text]
-    : blocksOf(props.keepsLines ? markFormulas(widenFences(props.text)) : props.text)
+    : blocksOf(props.keepsLines ? markFormulas(markSpacedPaths(widenFences(props.text))) : props.text)
   return (
     <div className="prose">
       {blocks.map((block, at) => (

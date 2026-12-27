@@ -460,6 +460,12 @@ describe('paths in an agent’s text', () => {
       return found && `${found.path}${found.line ? `:${found.line}` : ''}`
     }
     assert.strictEqual(at('src/a.ts:12'), 'src/a.ts:12')
+    assert.deepStrictEqual(fileIn('/w/My work/shop', '/w/My work/shop/src/a.ts:12'), { path: 'src/a.ts', line: 12 })
+    assert.isNull(at('src/my notes.md'))
+    assert.deepStrictEqual(fileIn('/w/shop', 'src/my notes (2).md', true), {
+      path: 'src/my notes (2).md',
+      line: undefined,
+    })
     assert.strictEqual(at('./src/../src/a.ts'), 'src/a.ts')
     assert.strictEqual(at('/w/shop/app/[id]/(group)/page.tsx'), 'app/[id]/(group)/page.tsx')
     assert.strictEqual(at('package.json'), 'package.json')

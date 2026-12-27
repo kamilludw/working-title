@@ -516,6 +516,11 @@ test('a picture and a file:// address in a reply lead to their file, and any oth
   await expect(files.getByRole('tab', { name: 'rates.ts' })).toBeVisible()
   await said.getByRole('button', { name: 'Login page' }).click()
   await expect(files.getByRole('tab', { name: 'login.png' })).toBeVisible()
+
+  hearthside.write('My notes/plan (2).md', '# Plan\n')
+  await say(hearthside, `[the plan](${project}/My notes/plan (2).md:1)`, 'the plan')
+  await reply(hearthside).getByRole('button', { name: 'the plan' }).click()
+  await expect(files.getByRole('tab', { name: 'plan (2).md' })).toBeVisible()
 })
 
 test('a to-do list opens when what you look for is in it', async ({ hearthside }) => {

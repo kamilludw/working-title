@@ -18,6 +18,8 @@ export const InLink = createContext(false)
 
 interface LinkTo {
   readonly text: string
+  /** Whether `text` is known to be the address of something, not a word that may be a file's name. */
+  readonly isAddress?: boolean
   /** Where it stands by itself, not in a line of text that wraps. */
   readonly className?: string
   readonly children: ReactNode
@@ -45,8 +47,9 @@ const PlaceLink = (props: LinkTo & { readonly place: Place }) => {
   const call = useCall()
   const base = useContext(LinkBase)
   const folder = useAtomValue(folderAtom(place))
-  const own = base === '' || props.text.startsWith('/') ? null : fileIn(folder, `${base}/${props.text}`)
-  const location = own ?? fileIn(folder, props.text)
+  const own =
+    base === '' || props.text.startsWith('/') ? null : fileIn(folder, `${base}/${props.text}`, props.isAddress)
+  const location = own ?? fileIn(folder, props.text, props.isAddress)
   if (location === null) return props.children
   const open = ({ line, path }: Location) =>
     call((client) =>
@@ -99,7 +102,11 @@ export const WrittenLink = (props: {
   const call = useCall()
   const folder = useAtomValue(folderAtom(place))
   if (folder === '' || !path.startsWith('/') || relativeTo(folder, path) !== null)
-    return <FileLink text={path}>{children}</FileLink>
+    return (
+      <FileLink isAddress text={path}>
+        {children}
+      </FileLink>
+    )
   const open = () => {
     const mayFocus = askForFocus()
     return call((client) =>

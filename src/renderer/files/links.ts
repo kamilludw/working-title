@@ -34,15 +34,19 @@ export const shorten = (folder: string, text: string) => {
   return home === null ? short : replaceStart(short, home, '~/')
 }
 
-/** Whether a word in an agent's text can only mean a file: `src/a.ts`, `a.ts:12` or `/tmp/shop/a.ts`, not `a.map`. */
-export const fileIn = (folder: string, text: string): Location | null => {
+/**
+ * Whether a word in an agent's text can only mean a file: `src/a.ts`, `a.ts:12` or `/tmp/shop/a.ts`, not `a.map`. An
+ * address can have any name.
+ */
+export const fileIn = (folder: string, text: string, isAddress = false): Location | null => {
   const { line, path } = parseLocation(text)
-  if (/[\s*?<>|"'`$={},;\\]|:\/\/|\/$/.test(path)) return null
+  if (/:\/\/|\/$/.test(path)) return null
   const relative = relativeTo(folder, path)
   if (relative === null) return null
   const name = nameOf(relative)
-  // A function call, such as `render()`. Folders may have parentheses.
-  if (/[()]/.test(name)) return null
+  // Not of the whole path, as the folder itself can be in `My work`. With parentheses it is a call, such as `render()`,
+  // but folders may have them.
+  if (!isAddress && (/[\s*?<>|"'`$={},;\\]/.test(relative) || /[()]/.test(name))) return null
   // `map` is JSON to the editor, but nearly always a function here, and `.zshrc` the one in the home folder.
   const isOther = /\.map$|^\.(?:zsh|bash|z?profile)/.test(name)
   // `0.5` could be a page of a manual, and `.ts` is only an ending.
