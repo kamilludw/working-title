@@ -1,3 +1,4 @@
+import { LanguageDescription } from '@codemirror/language'
 import { setDiagnostics } from '@codemirror/lint'
 import { ChangeSet, EditorState, Text } from '@codemirror/state'
 import { describe, expect, it } from '@effect/vitest'
@@ -7,7 +8,9 @@ import { vi } from 'vitest'
 import { bufferOf } from '../src/renderer/files/buffer.ts'
 import { bufferAtom } from '../src/renderer/files/state.ts'
 import { openDocument, openDocuments, placeProblems } from '../src/renderer/language/documents.ts'
+import { nameAt } from '../src/renderer/language/name.ts'
 import { problemsAsText, selectionAsText } from '../src/renderer/language/useActions.ts'
+import { languages } from '../src/renderer/languages.ts'
 import { ProjectId } from '../src/shared/domain.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
 import type { Problem } from '../src/shared/rpc/language.ts'
@@ -122,6 +125,34 @@ it('tells the servers what was typed in other files before it asks about one, al
   for (const { document } of [a, b]) document.close()
   openDocuments.clear()
   vi.unstubAllGlobals()
+})
+
+describe('the name at the cursor', () => {
+  /** With the cursor at `|`. */
+  const nameIn = async (path: string, code: string) => {
+    const extensions = (await LanguageDescription.matchFilename(languages, path)?.load()) ?? []
+    const state = EditorState.create({ doc: code.replace('|', ''), extensions })
+    const name = nameAt(state, code.indexOf('|'))
+    return name && state.sliceDoc(name.from, name.to)
+  }
+  it('has the # of a private member', async () => {
+    expect(await nameIn('a.ts', 'class A { #cou|nt = 1 }')).toBe('#count')
+    expect(await nameIn('a.js', 'class A { #b() { this.|#count } }')).toBe('#count')
+    expect(await nameIn('a.ts', 'class A { #b() { this.#count| } }')).toBe('#count')
+  })
+  it('is all between the quotes', async () => {
+    expect(await nameIn('a.ts', "a['content|-type']")).toBe('content-type')
+    expect(await nameIn('a.tsx', "type A = 'item-a|dded'")).toBe('item-added')
+    expect(await nameIn('a.ts', "a[|'b']")).toBeNull()
+    expect(await nameIn('a.ts', "a['|']")).toBeNull()
+  })
+  it('is otherwise the word', async () => {
+    expect(await nameIn('a.ts', 'const $sc|ope = 1')).toBe('$scope')
+    expect(await nameIn('a.ts', '@Comp|onent class A {}')).toBe('Component')
+    expect(await nameIn('a.py', "a['content|-type']")).toBe('content')
+    expect(await nameIn('a.txt', 'one tw|o')).toBe('two')
+    expect(await nameIn('a.ts', 'a = | 1')).toBeNull()
+  })
 })
 
 it('writes the problems of a file for an agent, without the hints', () => {

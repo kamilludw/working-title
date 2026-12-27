@@ -17,6 +17,7 @@ import { addToDraft } from '../review.ts'
 import { draftAtom, openedAtom, revealAtom } from '../ui.ts'
 import { type Answer, openDocuments, positionIn, rangeIn } from './documents.ts'
 import { problemsIn } from './extension.ts'
+import { nameAt } from './name.ts'
 import type { OutsideFile } from './Outside.tsx'
 import { FROM_FORK, fixesAtom, startsAtom } from './state.ts'
 import { useApply } from './useApply.ts'
@@ -181,7 +182,7 @@ export const useActions = (
         list(word ? view.state.sliceDoc(word.from, word.to) : 'References', matches, complete)
       }),
       rename: withView(async (view, known) => {
-        const word = view.state.wordAt(view.state.selection.main.head)
+        const word = nameAt(view.state, view.state.selection.main.head)
         if (!word) return say('Put the cursor on a name first.')
         const old = view.state.sliceDoc(word.from, word.to)
         const { doc } = view.state
@@ -192,13 +193,15 @@ export const useActions = (
           focus: true,
           top: true,
         })
-        view.dom.querySelector<HTMLInputElement>('.cm-dialog input[name=name]')?.select()
+        const first = old.startsWith('#') ? 1 : 0
+        // Without the `#`, so that typing over it doesn't make a private name public.
+        view.dom.querySelector<HTMLInputElement>('.cm-dialog input[name=name]')?.setSelectionRange(first, old.length)
         const form = await result
         const name = form && String(new FormData(form).get('name')).trim()
         view.focus()
         if (!name || name === old) return
         if (view.state.doc !== doc) return say('The text changed meanwhile. Try again.')
-        const position = positionIn(doc, word.from)
+        const position = positionIn(doc, word.from + first)
         const asked = openTexts()
         say('Looking…')
         const answer = current(await known.ask((client, open) => client('RenameSymbol', { ...open, position, name })))

@@ -479,6 +479,19 @@ test('a new name everywhere, in saved and unsaved files', async ({ hearthside })
   await expect(editor.locator('.cm-line').nth(1)).toHaveText('price and price')
 })
 
+test('a private name stays private', async ({ hearthside }) => {
+  const { editor, goTo, open, page } = await setUp(hearthside)
+  hearthside.write('box.ts', 'class Box { #secret = 1 }\n')
+  utimesSync(join(hearthside.project, 'box.ts'), 1, 1)
+  await open('box.ts')
+  await goTo(1, 15)
+  await page.keyboard.press('F2')
+  await expect(page.getByLabel('New name')).toHaveValue('#secret')
+  await page.keyboard.type('code')
+  await page.keyboard.press('Enter')
+  await expect(editor.locator('.cm-line').first()).toHaveText('class Box { #code = 1 }')
+})
+
 test('takes a new name back everywhere, but not where something changed since', async ({ hearthside }) => {
   const { bar, editor, goTo, onDisk, open, page, panel } = await setUp(hearthside)
   hearthside.write('cart.ts', 'price in cart\n')
