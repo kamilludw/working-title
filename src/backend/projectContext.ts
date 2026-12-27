@@ -19,7 +19,8 @@ export const readProjectContext = Effect.fn('readProjectContext')(function* (cwd
   const { CLAUDE_CONFIG_DIR } = yield* yield* LoginEnv
   const home = homedir()
   return yield* Effect.promise(async (): Promise<ProjectContext> => {
-    const skills = [...(await findSkills(cwd, home)), ...(await findClaudeSkills(cwd, home, true))]
+    const from = isStrange ? null : cwd
+    const skills = [...(await findSkills(from, home)), ...(await findClaudeSkills(from, home, true))]
     const own = isStrange ? {} : (await projectServers(cwd, CLAUDE_CONFIG_DIR)).servers
     const added = Object.keys(own).filter((name) => !Object.hasOwn(mcpServers, name))
     return {

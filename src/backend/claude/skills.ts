@@ -33,14 +33,17 @@ const skillsIn = async (folders: ReadonlyArray<string>) => {
   return found
 }
 
-/** The shared skills that apply to `cwd`, nearest first, and the user's own last. */
-export const findSkills = (cwd: string, home: string) =>
-  skillsIn([...foldersUpwards(cwd), home].map((dir) => join(dir, '.agents/skills')))
+/**
+ * The shared skills that apply to `cwd`, nearest first, and the user's own last. Here and below, `cwd` is null where the
+ * code is a stranger's: only the user's own count then.
+ */
+export const findSkills = (cwd: string | null, home: string) =>
+  skillsIn([...(cwd === null ? [] : foldersUpwards(cwd)), home].map((dir) => join(dir, '.agents/skills')))
 
 /** The skills in Claude's own folders that aren't shared ones, one of each name, for agents that don't look there. */
-export const findClaudeSkills = async (cwd: string, home: string, withUsers: boolean) => {
+export const findClaudeSkills = async (cwd: string | null, home: string, withUsers: boolean) => {
   const known = new Set((await findSkills(cwd, home)).map(({ name }) => name))
-  const folders = [...foldersUpwards(cwd), ...(withUsers ? [home] : [])]
+  const folders = [...(cwd === null ? [] : foldersUpwards(cwd)), ...(withUsers ? [home] : [])]
   const own = await skillsIn(folders.map((dir) => join(dir, '.claude/skills')))
   // Adds each name as it goes.
   return own.filter(({ name }) => !known.has(name) && known.add(name))
@@ -53,7 +56,7 @@ const isPlain = (name: string) => /^[\p{L}\p{M}\p{N}_.:-]+$/u.test(name)
  * The skills that have Claude's mark for “only when the user asks”, but not Codex's: what to call them to Codex, and the
  * folders of those that can't be named there.
  */
-export const askedOnlyInClaude = async (cwd: string, home: string, withUsers: boolean) => {
+export const askedOnlyInClaude = async (cwd: string | null, home: string, withUsers: boolean) => {
   const skills = [...(await findSkills(cwd, home)), ...(await findClaudeSkills(cwd, home, withUsers))]
   const named = new Set<string>()
   const unnamed: Array<string> = []

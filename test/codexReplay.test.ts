@@ -1234,7 +1234,7 @@ describe('Codex edge cases', () => {
         'skills/list': { data: [{ skills: [], errors: [...errors, 'odd'] }] },
       })
       const why = (name: string) => `Codex can’t use the skill ${name}. It says of its header: ${reason}.`
-      assert.sameMembers(yield* refusedSkills(server, cwd), ['star', 'mine', 'ours'].map(why))
+      assert.sameMembers(yield* refusedSkills(server, cwd, false), ['star', 'mine', 'ours'].map(why))
       const session = yield* openSession(server, { ...PARAMS, cwd }, null, [])
       const { events } = yield* listen(session)
       for (const text of ['/star now', '/bare', '/claudes', '/tmp/a.log', '/other'])
@@ -1377,7 +1377,7 @@ describe('Codex edge cases', () => {
         'model/list': { data: [{ model: 1 }, { model: 'sol', displayName: 'Sol', serviceTiers: null }] },
         'config/read': { config: {} },
       })
-      assert.deepStrictEqual(yield* listSkills(server, '/'), [{ ...skill, description: '' }])
+      assert.deepStrictEqual(yield* listSkills(server, '/', false), [{ ...skill, description: '' }])
       const { models } = yield* listModels(server, '/')
       assert.deepStrictEqual(models, [
         {

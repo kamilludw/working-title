@@ -175,7 +175,7 @@ flowchart LR
 - `CODEX_HOME` only for an added account.
 - `thread/start.developerInstructions`: `~/.agents/AGENTS.md` + memory protocol + `MEMORY.md` (first 200 lines / 25 KB, mirroring Claude).
 - `thread/start.config`: `project_doc_fallback_filenames: ["CLAUDE.md"]` (CLAUDE.md-only repos; AGENTS.md still wins per dir); `project_doc_max_bytes: 1000000`, not for local models (all dirs share it from the root down, so Codex's own 32 KiB left out the nearest first); `mcp_servers.<name>.*` from `mcp.json`; `features.omit_skill_descriptions: false` (descriptions listed, as in Claude); `sandbox_workspace_write.writable_roots`: the memory dir, after those of the user's own config, as this list replaces theirs (not for a stranger's code).
-- Skills: `~/.agents/skills`, repo `.agents/skills` native. Those in `.claude/skills` of the repo and, for the user's own account, of the home folder → `skills/extraRoots/set`, one root per skill (Claude keeps other things in there). Process-wide; fine, as sessions never share an app-server.
+- Skills: `~/.agents/skills`, repo `.agents/skills` native. Those in `.claude/skills` of the repo and, for the user's own account, of the home folder → `skills/extraRoots/set`, one root per skill (Claude keeps other things in there). Process-wide; fine, as sessions never share an app-server. With a stranger's code only the user's own, and `thread/start.config.skills` has `include_instructions: false` and each of scope `repo` with `enabled: false` (tried with 0.171.0).
 
 ### Memory
 - One store per repo in Claude's format; Claude writes natively, Codex via file tools following the injected protocol (read index, write typed topic files, update index).

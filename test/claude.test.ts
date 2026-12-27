@@ -1038,6 +1038,9 @@ describe('skills for Claude', () => {
       { name: 'morning', folder: join(dir, 'home/.claude/skills') },
     ])
     expect((await find(false)).map(({ name }) => name)).toEqual(['deploy'])
+    // Where the code is a stranger's.
+    expect((await findClaudeSkills(null, join(dir, 'home'), true)).map(({ name }) => name)).toEqual(['morning'])
+    expect(await findClaudeSkills(null, join(dir, 'home'), false)).toEqual([])
   })
 
   it('lets no agent start a skill that has the other one’s mark for only when asked', async () => {
@@ -1083,6 +1086,9 @@ describe('skills for Claude', () => {
       'the one in the folder spaced',
     ])
     expect(unnamed).toEqual(['no name. Push'])
+    const users = await askedOnlyInClaude(null, home, true)
+    expect(users.named.toSorted()).toEqual(['déployer', 'ship', 'the one in the folder spaced'])
+    expect(users.unnamed).toEqual([])
     const folders = { bridge: join(dir, 'key-1'), cwd, home, claudeHome: join(home, '.claude') }
     expect((await askedOnlyInCodex(folders)).sort()).toEqual(['both', 'cod', 'key-1:clash', 'users'])
   })

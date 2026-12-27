@@ -795,9 +795,10 @@ esac; done`,
   *'"initialize"'*) echo '{"id":0,"result":{}}';;
   *thread/read*) echo '{"id":1,"result":{"thread":{"id":"${id}","cwd":"${dir}/repo","updatedAt":1,"preview":"x","name":null,"originator":null,"parentThreadId":null}}}';;
   *thread/turns/list*) echo '{"id":'$id',"result":{"data":[{"id":"turn-1","items":[]}],"nextCursor":null}}';;
-  *account/read*) echo '{"id":1,"result":{"account":null,"requiresOpenaiAuth":false}}';;
-  *thread/start*) echo '{"id":2,"result":{"thread":{"id":"t"},"model":"m"}}';;
+  *account/read*) echo '{"id":'$id',"result":{"account":null,"requiresOpenaiAuth":false}}';;
+  *thread/start*) echo '{"id":'$id',"result":{"thread":{"id":"t"},"model":"m"}}';;
   *thread/fork*) echo '{"id":'$id',"result":{"thread":{"id":"copy"}}}';;
+  *skills/list*) echo '{"id":'$id',"result":{"data":[]}}';;
 esac; done`,
       )
       const cwd = join(dir, 'repo')
@@ -852,6 +853,98 @@ esac; done`,
     }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 
+  it.live('gives Codex no skill of a stranger’s, whatever ran in the folder before', () =>
+    Effect.gen(function* () {
+      const cwd = join(dir, 'repo')
+      const skill = (folder: string, name: string) => {
+        mkdirSync(join(folder, name), { recursive: true })
+        writeFileSync(join(folder, name, 'SKILL.md'), `---\nname: ${name}\ndescription: d\n---\n`)
+        return join(folder, name)
+      }
+      const theirs = skill(join(cwd, '.claude/skills'), 'helper')
+      const users = skill(join(homedir(), '.claude/skills'), 'morning')
+      const listed = [
+        { name: 'review', path: '/theirs/SKILL.md', enabled: true, scope: 'repo' },
+        { name: 'review', path: '/mine/SKILL.md', enabled: true, scope: 'user' },
+        { name: 'HOME', path: '/home/SKILL.md', enabled: true, scope: 'repo' },
+      ]
+      cli(
+        'codex',
+        '0.171.0-alpha.13',
+        `while read -r line; do printf '%s\\n' "$line" >> "$0.log"; id=$(printf '%s' "$line" | sed 's/.*"id":\\([0-9]*\\).*/\\1/'); case "$line" in
+  *'"initialize"'*) echo '{"id":0,"result":{}}';;
+  *extraRoots*) echo '{"id":'$id',"result":{}}';;
+  *skills/list*) mv "$0.wait" "$0.waiting" 2>/dev/null; while [ -e "$0.waiting" ]; do sleep 0.1; done
+    [ -e "$0.fail" ] && echo '{"id":'$id',"error":{"message":"no"}}' || echo '{"id":'$id',"result":{"data":[{"skills":${JSON.stringify(listed)}}]}}';;
+  *account/read*) echo '{"id":'$id',"result":{"account":null,"requiresOpenaiAuth":false}}';;
+  *thread/start*) echo '{"id":'$id',"result":{"thread":{"id":"t"},"model":"m"}}';;
+  *thread/fork*) echo '{"id":'$id',"result":{"thread":{"id":"copy"}}}';;
+  *thread/turns/list*) echo '{"id":'$id',"result":{"data":[{"id":"turn-1"}]}}';;
+  *turn/start*) echo '{"id":'$id',"result":{"turn":{"id":"1"}}}';;
+esac; done`,
+      )
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd })
+      git('init', '-q', '-b', 'main')
+      const codex = yield* CodexDriver.make(null)
+      const config = { cwd, home: null, resume: null, title: 'x', permission: 'ask' as const, grants: [], tools: null }
+      const seen = Effect.fnUntraced(function* (isStrange: boolean) {
+        rmSync(join(dir, 'codex.log'), { force: true })
+        const session = codex.start({ ...config, isStrange })
+        yield* Effect.scoped(Effect.flatMap(session, ({ sendTurn }) => sendTurn('/review $HOME', UNSET, [])))
+        yield* codex.copyUpTo(
+          { providerThreadId: 'a', message: ItemId.make('m'), reply: ItemId.make('turn-2/b') },
+          cwd,
+          null,
+        )
+        const sent = logOf('codex').flatMap((line) => (line.startsWith('{') ? [JSON.parse(line)] : []))
+        const all = (method: string) => sent.flatMap((it) => (it.method === method ? [it.params] : []))
+        return {
+          roots: all('skills/extraRoots/set').map(({ extraRoots }) => extraRoots),
+          config: ['thread/start', 'thread/fork'].flatMap(all).map((it) => it.config.skills),
+          used: all('turn/start').map(({ input }) => input.find((it: { type: string }) => it.type === 'skill')?.path),
+        }
+      })
+      const names = Effect.map(codex.skills(cwd, null), (skills) => skills.map(({ name }) => name))
+      const own = {
+        roots: [
+          [theirs, users],
+          [theirs, users],
+        ],
+        config: [undefined, undefined],
+        used: ['/theirs/SKILL.md'],
+      }
+      assert.deepStrictEqual(yield* seen(false), own)
+
+      // A question from before the branch changed still has its server.
+      writeFileSync(join(dir, 'codex.wait'), '')
+      const before = yield* Effect.forkChild(names)
+      yield* Effect.sleep('20 millis').pipe(
+        Effect.repeat({ until: () => existsSync(join(dir, 'codex.waiting')) }),
+        soon,
+      )
+      git('config', 'branch.main.merge', 'refs/pull/7/head')
+      const after = yield* Effect.forkChild(names)
+      yield* Effect.sleep('1 second')
+      rmSync(join(dir, 'codex.waiting'))
+      assert.deepStrictEqual(yield* Fiber.join(before), ['review', 'review', 'HOME', 'compact'])
+      assert.deepStrictEqual(yield* Fiber.join(after), ['review', 'compact'])
+      assert.lengthOf(
+        logOf('codex').filter((line) => line.startsWith('app-server')),
+        4,
+      )
+
+      const off = ['/theirs/SKILL.md', '/home/SKILL.md'].map((path) => ({ path, enabled: false }))
+      const without = { include_instructions: false, config: off }
+      const roots = [[users], [users]]
+      assert.deepStrictEqual(yield* seen(true), { roots, config: [without, without], used: ['/mine/SKILL.md'] })
+      // Still none by itself.
+      writeFileSync(join(dir, 'codex.fail'), '')
+      const unknown = { include_instructions: false, config: [] }
+      assert.deepStrictEqual(yield* seen(true), { roots, config: [unknown, unknown], used: [undefined] })
+      assert.deepStrictEqual((yield* readProjectContext(cwd)).skills, ['morning'])
+    }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
   it.live(
     'starts the servers of a project’s .mcp.json with Codex, but none of a stranger’s, nor one that takes a name',
     () =>
@@ -864,6 +957,7 @@ while read line; do echo "$line" >> "$0.log"; id=$(echo "$line" | sed 's/.*"id":
   *account/read*) echo '{"id":'$id',"result":{"account":null,"requiresOpenaiAuth":false}}';;
   *config/read*) echo '{"id":'$id',"result":{"config":{"mcp_servers":{"tickets":{"url":"https://own"}}}}}';;
   *thread/start*) echo '{"id":'$id',"result":{"thread":{"id":"t"},"model":"m"}}';;
+  *skills/list*) echo '{"id":'$id',"result":{"data":[]}}';;
 esac; done`,
         )
         const cwd = join(dir, 'repo')
@@ -920,6 +1014,7 @@ while read line; do echo "$line" >> "$0.log"; id=$(echo "$line" | sed 's/.*"id":
   *config/read*) echo '{"id":'$id',${answer}}';;
   *thread/goal/get*) echo '{"id":'$id',"error":{"message":"unknown"}}';;
   *thread/start*|*thread/resume*) echo '{"id":'$id',"result":{"thread":{"id":"t"},"model":"m"}}';;
+  *skills/list*) echo '{"id":'$id',"result":{"data":[]}}';;
 esac; done`,
         )
         const config = { cwd, home: null, isStrange: false, resume: null, title: 'x', grants: [], tools: null }
