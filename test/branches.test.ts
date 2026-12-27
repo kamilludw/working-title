@@ -284,6 +284,23 @@ describe('branches', () => {
       assert.strictEqual(git('rev-parse', 'MERGE_HEAD'), git('rev-parse', 'feature'))
     }))
 
+  test('are made from here with a stash’s conflicts still open, but not switched to', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, run, step, text, write } = repo
+      git('branch', 'other')
+      write('a.txt', 'one\nmine\nthree\n')
+      git('stash', '-q')
+      commit('Theirs', { 'a.txt': 'one\ntheirs\nthree\n' })
+      assert.throws(() => git('stash', 'apply'))
+      const [conflict, stashes] = [text('a.txt'), git('stash', 'list')]
+      yield* step({ _tag: 'NewBranch', name: 'fix', start: { _tag: 'Here' }, stash: false })
+      for (const stash of [false, true])
+        assert.match(yield* refusal(run(to('other', { stash }))), /Finish or abort what is going on/)
+      assert.strictEqual(git('branch', '--show-current'), 'fix')
+      assert.strictEqual(git('status', '--short'), 'UU a.txt')
+      assert.deepStrictEqual([text('a.txt'), git('stash', 'list')], [conflict, stashes])
+    }))
+
   test('are not switched when changes are in the way, unless those are stashed', ({
     commit,
     git,
