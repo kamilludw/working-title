@@ -17,7 +17,7 @@ import { addToDraft } from '../review.ts'
 import { draftAtom, openedAtom, revealAtom } from '../ui.ts'
 import { type Answer, openDocuments, positionIn, rangeIn } from './documents.ts'
 import { problemsIn } from './extension.ts'
-import { nameAt } from './name.ts'
+import { firstWordOf, nameAt } from './name.ts'
 import type { OutsideFile } from './Outside.tsx'
 import { FROM_FORK, fixesAtom, startsAtom } from './state.ts'
 import { useApply } from './useApply.ts'
@@ -171,8 +171,8 @@ export const useActions = (
       goToDefinitionHere: withView((view, _, mayOpen) => goToDefinition(view, view.state.selection.main.head, mayOpen)),
       findReferences: withView(async (view, known) => {
         const { main } = view.state.selection
-        const position = positionIn(view.state.doc, main.head)
         const word = nameAt(view.state, main.head)
+        const position = positionIn(view.state.doc, word ? firstWordOf(view.state, word) : main.head)
         say('Looking…')
         const answer = current(await known.ask((client, open) => client('FindReferences', { ...open, position })))
         if (!answer) return
@@ -186,6 +186,7 @@ export const useActions = (
         if (!word) return say('Put the cursor on a name first.')
         const old = view.state.sliceDoc(word.from, word.to)
         const { doc } = view.state
+        const position = positionIn(doc, firstWordOf(view.state, word))
         const { result } = showDialog(view, {
           label: 'Rename',
           input: { type: 'text', name: 'name', value: old, 'aria-label': 'New name', spellcheck: 'false' },
@@ -193,15 +194,14 @@ export const useActions = (
           focus: true,
           top: true,
         })
-        const first = old.startsWith('#') ? 1 : 0
         // Without the `#`, so that typing over it doesn't make a private name public.
+        const first = old.startsWith('#') ? 1 : 0
         view.dom.querySelector<HTMLInputElement>('.cm-dialog input[name=name]')?.setSelectionRange(first, old.length)
         const form = await result
         const name = form && String(new FormData(form).get('name')).trim()
         view.focus()
         if (!name || name === old) return
         if (view.state.doc !== doc) return say('The text changed meanwhile. Try again.')
-        const position = positionIn(doc, word.from + first)
         const asked = openTexts()
         say('Looking…')
         const answer = current(await known.ask((client, open) => client('RenameSymbol', { ...open, position, name })))

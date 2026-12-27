@@ -509,6 +509,25 @@ test('a private name stays private', async ({ hearthside }) => {
   await expect(panel.getByRole('region', { name: 'Found' }).getByRole('status')).toHaveText('#code: 1 line in 1 file')
 })
 
+test('looks up and renames a text by a word in it', async ({ hearthside }) => {
+  const { bar, editor, goTo, open, page, panel, told } = await setUp(hearthside)
+  hearthside.write('go.ts', "go('/users')\n")
+  utimesSync(join(hearthside.project, 'go.ts'), 1, 1)
+  await open('go.ts')
+  await expect(bar).toHaveText('TypeScript')
+  await goTo(1, 4)
+  await page.keyboard.press('F2')
+  await expect(page.getByLabel('New name')).toHaveValue('/users')
+  await page.keyboard.type('people')
+  await page.keyboard.press('Enter')
+  await expect(editor.locator('.cm-line').first()).toHaveText("go('/people')")
+  const renames = told().filter(({ method }) => method === 'textDocument/rename')
+  expect(renames.map(({ params }) => params.position)).toEqual([{ line: 0, character: 5 }])
+  await goTo(1, 4)
+  await page.keyboard.press('Shift+F12')
+  await expect(panel.getByRole('region', { name: 'Found' }).getByRole('status')).toHaveText('/people: 1 line in 1 file')
+})
+
 test('takes a new name back everywhere, but not where something changed since', async ({ hearthside }) => {
   const { bar, editor, goTo, onDisk, open, page, panel } = await setUp(hearthside)
   hearthside.write('cart.ts', 'price in cart\n')

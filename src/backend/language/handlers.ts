@@ -512,8 +512,9 @@ export const languageHandlers = Effect.gen(function* () {
       ),
     )
     const names = [nameAt(document.text ?? '', position), ...defined.map(({ name }) => name)].filter(Boolean)
-    if (names.length === 0 || (defined.length > 0 && defined.every(({ isLocal }) => isLocal)))
-      return { answer: yield* asked, complete: true }
+    if (defined.length > 0 && defined.every(({ isLocal }) => isLocal)) return { answer: yield* asked, complete: true }
+    // Such as the text `', '`: there is no word to look for.
+    if (names.length === 0) return { answer: yield* asked, complete: false }
     const files = yield* filesNaming(root, [...new Set(names)]).pipe(
       Effect.provideContext(context),
       Effect.orElseSucceed(() => null),

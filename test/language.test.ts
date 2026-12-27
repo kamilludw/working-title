@@ -1295,6 +1295,28 @@ describe('language servers', () => {
     )
   })
 
+  it.live('rename a text in all packages, or say when no file can be looked for', () => {
+    writePackages()
+    const given = "export type Route = '/users' | ', '\nexport const go = (_: Route) => {}\n"
+    write(core, given)
+    write('packages/api/src/index.ts', "import { go } from '@m/core'\ngo('/users')\ngo(', ')\n")
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const file = yield* opened(handlers, core, given)
+        yield* file.until(isReady)
+        const rename = (character: number, name: string) =>
+          handlers.RenameSymbol({ place, path: core, position: at(0, character), name })
+        const { complete, edits } = yield* rename(22, '/people')
+        assert.isTrue(complete)
+        assert.sameMembers(
+          edits.files.map(({ path }) => path),
+          [core, 'packages/api/src/index.ts'],
+        )
+        assert.isFalse((yield* rename(32, '; ')).complete)
+      }),
+    )
+  })
+
   it.live('say when only what was built from it was found', () => {
     writePackages()
     execFileSync('git', ['init', '-q'], { cwd: root })

@@ -14,3 +14,7 @@ export const nameAt = (state: EditorState, at: number): { readonly from: number;
   }
   return state.wordAt(at)
 }
+
+/** Where to ask about a name: at its first word, by which the backend finds the files that have it. */
+export const firstWordOf = (state: EditorState, { from, to }: { readonly from: number; readonly to: number }) =>
+  from + Math.max(0, state.sliceDoc(from, to).search(/[\p{ID_Continue}$]/u))
