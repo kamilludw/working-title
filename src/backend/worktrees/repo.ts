@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { realpath, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, sep } from 'node:path'
-import { Effect } from 'effect'
+import { Effect, Exit } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { branchIn, type ListedWorktree, type TicketPlace, type WorktreeState } from '../../shared/rpc/worktrees.ts'
 import { hasTicket, ticketIn } from '../../shared/ticket.ts'
@@ -511,7 +511,6 @@ const checkOut = Effect.fnUntraced(function* (
     branch,
     worktrees.map((other) => other.path),
   )
-  const what = from ? [...from.options, '-b', branch, '--', path, from.start] : ['--', path, branch]
   // Git keeps it locked until all files are there. When stopped, it deletes what it knows of it first, then the files.
   const isComplete = Effect.promise(async () => {
     const dir = await gitDirOf(path).catch(() => null)
@@ -523,18 +522,35 @@ const checkOut = Effect.fnUntraced(function* (
     yield* Effect.tryPromise(() => rm(path, { recursive: true, force: true, maxRetries: 3 }))
     yield* tryGit(['worktree', 'remove', '--force', '--force', '--', path], { cwd })
   }).pipe(Effect.ignore)
-  const problem = yield* tryGit([...before, 'worktree', 'add', ...what], { cwd, timeout: FOLDER_TIMEOUT }).pipe(
-    Effect.onError(() => tidy),
-    Effect.map(({ code, stderr }) => (code === 0 ? null : { hook: 'failed.\n', why: stderr.trim() })),
-    Effect.catch(({ message }) => Effect.succeed({ hook: 'did not finish. ', why: message })),
+  const add = Effect.gen(function* () {
+    const args = [...before, 'worktree', 'add', '--', path, branch]
+    const problem = yield* tryGit(args, { cwd, timeout: FOLDER_TIMEOUT }).pipe(
+      Effect.onError(() => tidy),
+      Effect.map(({ code, stderr }) => (code === 0 ? null : { hook: 'failed.\n', why: stderr.trim() })),
+      Effect.catch(({ message }) => Effect.succeed({ hook: 'did not finish. ', why: message })),
+    )
+    // With all files there, only the repo's checkout hook went wrong.
+    if (problem !== null && !(yield* isComplete))
+      return yield* new Rejected({ message: problem.why || 'git worktree add failed.' })
+    return {
+      path: yield* Effect.promise(() => realpath(path)),
+      notices: problem === null ? [] : [`The checkout hook ${problem.hook}${problem.why}`],
+    }
+  })
+  if (from === null) return yield* add
+  const start = yield* commitAt(cwd, from.start)
+  // Left behind, it would count as one that was there already: the user's own, with the default base.
+  const forget = Effect.gen(function* () {
+    if (yield* isComplete) return
+    if (start === null || (yield* commitAt(cwd, `${LOCAL}${branch}`)) !== start) return
+    yield* git([...before, 'branch', '-D', '--', branch], { cwd })
+  }).pipe(Effect.ignore)
+  // By itself, as `worktree add -b` doesn't tell whether the branch was there already when it fails.
+  return yield* Effect.acquireUseRelease(
+    git([...before, 'branch', ...from.options, '--', branch, from.start], { cwd }),
+    () => add,
+    (_, exit) => (Exit.isSuccess(exit) ? Effect.void : forget),
   )
-  // With all files there, only the repo's checkout hook went wrong.
-  if (problem !== null && !(yield* isComplete))
-    return yield* new Rejected({ message: problem.why || 'git worktree add failed.' })
-  return {
-    path: yield* Effect.promise(() => realpath(path)),
-    notices: problem === null ? [] : [`The checkout hook ${problem.hook}${problem.why}`],
-  }
 })
 
 /** Where a new branch starts. `isFork`: whether the code there is, or may be, a stranger's. */
@@ -684,7 +700,15 @@ export const addWorktree = Effect.fnUntraced(function* (
   const isFork =
     chosen?.isFork || (from?._tag === 'Commit' && from.isFork) || (isLocal && (yield* isStrangers(cwd, branch)))
 
+  // One that was there already doesn't start with it.
+  const isNoted = isFork && !isLocal && !isRemote
+  const forgetUnlessMade = Effect.gen(function* () {
+    if (!(yield* exists(cwd, `${LOCAL}${branch}`))) yield* forgetFork(cwd, branch)
+  }).pipe(Effect.ignore)
+
   yield* onAdd
+  // Before it is there: whatever ends this halfway, it must not count as the user's own.
+  if (isNoted) yield* noteFork(cwd, branch)
   const { notices, path } = yield* checkOut(
     cwd,
     branch,
@@ -694,12 +718,8 @@ export const addWorktree = Effect.fnUntraced(function* (
         ? { options: ['--track'], start: `origin/${branch}` }
         : { options: ['--no-track'], start: from?._tag === 'Commit' ? from.commit : (base ?? 'HEAD') },
     hooksOff(isFork),
-  )
-  if (isFork) {
-    yield* Effect.promise(() => markAsFork(path))
-    // One that was there already doesn't start with it.
-    if (!isLocal && !isRemote) yield* noteFork(cwd, branch)
-  }
+  ).pipe(Effect.onError(() => (isNoted ? forgetUnlessMade : Effect.void)))
+  if (isFork) yield* Effect.promise(() => markAsFork(path))
   // What a pull request goes into, also for gh. It has to be there.
   if (chosen?.isThere) yield* git(['config', `branch.${branch}.gh-merge-base`, onServer(chosen.base)], { cwd })
   // One without anything of its own, such as a new release, would look merged from the start.
@@ -786,6 +806,11 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
   yield* onAdd
   const open = yield* openIn(cwd, branch)
   const isKnown = open !== undefined || (yield* exists(cwd, `${LOCAL}${branch}`))
+  // Before it is there, as in `addWorktree`.
+  if (!isOurs) {
+    yield* git(['config', `branch.${branch}.remote`, remote], { cwd })
+    yield* git(['config', `branch.${branch}.merge`, pull], { cwd })
+  }
   const { notices, path } = open
     ? { path: open.path, notices: [] }
     : yield* checkOut(
@@ -797,10 +822,6 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
         safely,
       )
   if (isFork) yield* Effect.promise(() => markAsFork(path))
-  if (!isOurs) {
-    yield* git(['config', `branch.${branch}.remote`, remote], { cwd })
-    yield* git(['config', `branch.${branch}.merge`, pull], { cwd })
-  }
   return {
     worktree: { path, base: `${remote}/${base}` },
     isNew: open === undefined,

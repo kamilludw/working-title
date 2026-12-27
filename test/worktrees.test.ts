@@ -15,7 +15,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Stream } from 'effect'
+import { Effect, Fiber, Layer, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
@@ -854,9 +854,79 @@ describe('worktrees', () => {
           yield* Effect.flip(add('two'))
           assert.isFalse(existsSync(join(dir, 'shop-two')))
           assert.lengthOf(yield* Repo.listWorktrees(shop, []), 1)
+          assert.strictEqual(git(shop, 'branch', '--list', 'two'), '')
         }
         git(shop, 'config', '--unset', 'filter.big.smudge')
         assert.strictEqual(yield* add('two'), join(dir, 'shop-two'))
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('knows a fork’s code and the chosen base again after a checkout that failed or was stopped', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      const colleague = join(dir, 'colleague')
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      git(colleague, 'switch', '-qc', 'release')
+      commit(colleague, { '.gitattributes': 'big.txt filter=big\n', 'big.txt': '1\n' })
+      git(colleague, 'push', '-q', 'origin', 'release', 'release:refs/pull/7/head')
+      git(shop, 'fetch', '-q', 'origin', 'refs/pull/7/head')
+      git(shop, 'branch', '-q', 'pr-7', 'FETCH_HEAD')
+      git(shop, 'config', 'branch.pr-7.merge', 'refs/pull/7/head')
+      git(shop, 'config', 'branch.pr-7.remote', 'origin')
+      commit(colleague, { 'c.txt': '' })
+      git(colleague, 'push', '-q', 'origin', 'release')
+      const smudge = (command: string) => git(shop, 'config', 'filter.big.smudge', command)
+      const note = (branch: string, name: string) =>
+        git(shop, 'config', '--default=', '--get', `branch.${branch}.${name}`)
+      yield* Effect.gen(function* () {
+        const from = (branch: string, name: string) =>
+          Repo.addWorktree(shop, branch, Effect.void, { _tag: 'Branch', name })
+        const failed = (branch: string, name: string) => Effect.flip(from(branch, name))
+        const stopped = (branch: string, name: string) =>
+          Effect.gen(function* () {
+            rmSync(join(dir, 'started'), { force: true })
+            const running = yield* Effect.forkChild(from(branch, name))
+            while (!existsSync(join(dir, 'started'))) yield* Effect.sleep(20)
+            // Before a crash too it must be known whose code it is.
+            assert.strictEqual(note(branch, 'hearthside-fork'), name === 'pr-7' ? 'true' : '')
+            yield* Fiber.interrupt(running)
+          })
+        git(shop, 'config', 'filter.big.required', 'true')
+        for (const [how, command, first] of [
+          ['failed', 'false', failed],
+          ['stopped', `touch '${join(dir, 'started')}'; sleep 60`, stopped],
+        ] as const) {
+          smudge(command)
+          yield* first(`${how}-fork`, 'pr-7')
+          yield* first(`${how}-fix`, 'origin/release')
+          assert.strictEqual(git(shop, 'branch', '--list', `${how}*`), '')
+          assert.notInclude(readFileSync(join(shop, '.git/config'), 'utf8'), how)
+          smudge('cat')
+          assert.isTrue((yield* from(`${how}-fork`, 'pr-7')).isFork)
+          const { worktree } = yield* from(`${how}-fix`, 'origin/release')
+          assert.strictEqual(worktree.base, 'origin/release')
+          assert.strictEqual(note(`${how}-fix`, 'gh-merge-base'), 'release')
+          assert.strictEqual(note(`${how}-fix`, 'hearthside-parent'), 'release')
+        }
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('keeps a branch that isn’t its own, or that got a commit, when a checkout fails', () =>
+    Effect.gen(function* () {
+      const { add, commit, git, shop, tools } = yield* setup
+      commit(shop, { '.gitattributes': 'big.txt filter=big\n', 'big.txt': '1\n' })
+      git(shop, 'push', '-q', 'origin', 'main')
+      git(shop, 'branch', '-q', 'mine')
+      git(shop, 'config', 'filter.big.required', 'true')
+      const moved = git(shop, 'commit-tree', '-p', 'main', '-m', 'Work', 'main^{tree}')
+      git(shop, 'config', 'filter.big.smudge', `git update-ref refs/heads/moved ${moved}; false`)
+      yield* Effect.gen(function* () {
+        yield* Effect.flip(add('mine'))
+        yield* Effect.flip(add('moved'))
+        assert.strictEqual(git(shop, 'rev-parse', 'mine'), git(shop, 'rev-parse', 'main'))
+        assert.strictEqual(git(shop, 'rev-parse', 'moved'), moved)
       }).pipe(Effect.provide(tools))
     }),
   )
