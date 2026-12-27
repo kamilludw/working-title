@@ -992,7 +992,7 @@ describe('Threads', () => {
 
   it.live('starts the agent anew when the project folder goes to a fork’s branch, or back', () =>
     Effect.gen(function* () {
-      const { calls, checked, dir, emit, launch, ready, strange } = yield* setup
+      const { calls, checked, conversation, dir, emit, launch, ready, strange } = yield* setup
       yield* Deferred.succeed(ready, undefined)
       const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
       const { threads } = yield* launch
@@ -1022,6 +1022,15 @@ describe('Threads', () => {
         calls.filter((call) => call.startsWith('start')),
         ['start null', 'start provider-1', 'start provider-1'],
       )
+
+      // While the next one waits for the last one to end.
+      conversation.closing = Duration.seconds(2)
+      yield* threads.setPermission(id, 'edit')
+      const sending = yield* Effect.forkChild(send('own at first'))
+      yield* Effect.sleep(1_000)
+      git('switch', '-q', 'theirs')
+      yield* Fiber.join(sending)
+      assert.deepStrictEqual(strange, [false, true, false, true])
     }),
   )
 

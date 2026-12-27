@@ -1370,7 +1370,7 @@ export class Threads extends Context.Service<
       )
 
       /** Null when the turn is called off first. */
-      const connect = Effect.fnUntraced(function* (thread: Live, turn: Turn, isStrange: boolean) {
+      const connect = Effect.fnUntraced(function* (thread: Live, turn: Turn, wasStrange: boolean) {
         const orCalledOff = <A, E>(wait: Effect.Effect<A, E>) =>
           Effect.raceFirst(wait, Effect.as(Deferred.await(turn.calledOff), null))
         const { grants } = SubscriptionRef.getUnsafe(workspace)
@@ -1379,7 +1379,7 @@ export class Threads extends Context.Service<
         const port = yield* ports.portOf(projectId, cwd)
         const { session: open } = thread
         // The port can wait: the agent may have gone to another folder itself, and left something running there.
-        const fits = open?.grants === grants && open.isStrange === isStrange
+        const fits = open?.grants === grants && open.isStrange === wasStrange
         const isKept = fits && (open.port === port || (yield* open.api.isNeeded))
         if (fits && thread.session === open) {
           if (isKept) {
@@ -1408,6 +1408,8 @@ export class Threads extends Context.Service<
             return Deferred.succeed(session.stopped, undefined)
           }),
         )
+        // A fork's branch may have been checked out while the last agent ended.
+        const isStrange = wasStrange || (yield* Effect.provideService(seemsStrange(cwd, wasStrange), Exec, exec))
         const starting = yield* drivers[account.provider]
           .start({
             cwd,
