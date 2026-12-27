@@ -119,7 +119,11 @@ const push = Effect.fnUntraced(function* (root: string, shown: string) {
   const target = yield* findTarget(root, branch, upstream)
   if (target === 'Fork')
     return yield* new Rejected({ message: 'This pull request comes from a fork, so there is no branch to push to.' })
-  if (target === 'Upstream') return loudGit(['push'], { cwd: root })
+  if (target === 'Upstream') {
+    // Told otherwise, git would push nothing, or every branch that is on the server too.
+    const isTold = ['upstream', 'tracking'].includes(yield* setting(root, 'push.default'))
+    return loudGit([...(isTold ? [] : ['-c', 'push.default=current']), 'push'], { cwd: root })
+  }
   const remotes = (yield* git(['remote'], { cwd: root })).split('\n').filter(Boolean)
   const wanted = [
     yield* setting(root, `branch.${branch}.pushRemote`),
@@ -139,10 +143,11 @@ const pull = (root: string) => {
       .split('\n')
       .map((it) => it.split('\t'))
     const [[commit = '', mark] = [], next] = fetched
+    // Told to rebase, git would refuse for any change in the folder, though there is nothing to rebase.
     // Git says itself what is wrong when there is not exactly one thing to pull.
-    if (mark !== '' || next?.[1] === '') return loudGit(['pull', '--ff-only'], { cwd: root })
+    if (mark !== '' || next?.[1] === '') return loudGit(['pull', '--no-rebase', '--ff-only'], { cwd: root })
     yield* refuseLossOfMerge(root, commit, null)
-    return mergeIn(root, 'merge', ['pull', '--ff-only', '.', commit], commit.slice(0, 7))
+    return mergeIn(root, 'merge', ['pull', '--no-rebase', '--ff-only', '.', commit], commit.slice(0, 7))
   })
   return Stream.concat(loudGit(['fetch'], { cwd: root }), Stream.unwrap(join))
 }

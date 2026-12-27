@@ -158,6 +158,7 @@ describe('a new pull request', () => {
         git('checkout', '-qb', 'basket')
         commit('basket.ts', 'Add a basket')
         writeFileSync(join(folder, 'more.ts'), '')
+        git('config', 'status.showUntrackedFiles', 'no')
         gh.set({ template: '## Why' })
         const proposed = yield* gitHub.read(folder, null)
         assert.deepStrictEqual(proposed, {

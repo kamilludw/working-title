@@ -14,10 +14,16 @@ const ENV = {
 }
 
 /**
- * What a program can read, whatever the user prefers to see. What git solves from memory stays listed as conflicted, or
- * a merge that waits for a look at it would seem to have failed.
+ * What a program can read, whatever the user prefers to see. New files count, also before a folder is removed. What git
+ * solves from memory stays listed as conflicted, or a merge that waits for a look at it would seem to have failed.
  */
-const PLAIN = ['-c', 'core.quotePath=false', '-c', 'log.showSignature=false', '-c', 'rerere.autoupdate=false']
+const PLAIN = [
+  'core.quotePath=false',
+  'diff.relative=false',
+  'log.showSignature=false',
+  'rerere.autoupdate=false',
+  'status.showUntrackedFiles=normal',
+].flatMap((setting) => ['-c', setting])
 
 /** A repo can bring its own hooks. */
 export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null']

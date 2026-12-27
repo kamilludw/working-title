@@ -110,6 +110,7 @@ describe('commits', () => {
       git('mv', 'apps/a b.ts', 'apps/[c].ts')
       commit('Move')
       commit('Change', { 'apps/[c].ts': `${text}five\n` })
+      git('config', 'diff.relative', 'true')
       const { commits } = yield* list('[c].ts', 0, join(root, 'apps'))
       assert.deepStrictEqual(commits.map(short), [
         'Change branch:main apps/[c].ts',

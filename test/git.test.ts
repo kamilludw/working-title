@@ -861,6 +861,41 @@ describe('git actions', () => {
       assert.strictEqual(git('rev-parse', 'refs/remotes/origin/v2'), git('rev-parse', 'HEAD'))
     }))
 
+  test('push only the branch, however git is told to push', ({ folder, git, run }) =>
+    Effect.gen(function* () {
+      execFileSync('git', ['init', '-q', '--bare', join(folder, 'server.git')])
+      git('remote', 'add', 'origin', join(folder, 'server.git'))
+      const other = git('rev-parse', 'HEAD')
+      git('branch', 'other')
+      git('push', '-q', 'origin', 'other')
+      git('checkout', '-qb', 'mine')
+      yield* run({ _tag: 'Push', branch: 'mine' })
+      git('branch', '-f', 'other', git('commit-tree', '-p', 'HEAD', '-m', 'Not yet', 'HEAD^{tree}').trim())
+      for (const how of ['nothing', 'matching', 'upstream']) {
+        git('config', 'push.default', how)
+        git('commit', '-q', '--allow-empty', '-m', how)
+        yield* run({ _tag: 'Push', branch: 'mine' })
+        assert.strictEqual(git('rev-parse', 'origin/mine'), git('rev-parse', 'HEAD'))
+        assert.strictEqual(git('rev-parse', 'origin/other'), other)
+      }
+    }))
+
+  test('pull with changes in the folder, also when git is told to rebase', ({ git, root, run, write }) =>
+    Effect.gen(function* () {
+      write('b.txt', 'b\n')
+      git('add', '.')
+      git('commit', '-qm', 'Second')
+      git('branch', 'theirs')
+      git('reset', '-q', '--hard', 'HEAD^')
+      git('config', 'pull.rebase', 'true')
+      git('config', 'branch.main.remote', '.')
+      git('config', 'branch.main.merge', 'refs/heads/theirs')
+      write('a.txt', 'mine\n')
+      yield* run({ _tag: 'Pull' })
+      assert.strictEqual(git('rev-parse', 'main'), git('rev-parse', 'theirs'))
+      assert.strictEqual(readFileSync(join(root, 'a.txt'), 'utf8'), 'mine\n')
+    }))
+
   test('push no other branch than the one that was shown', ({ folder, git, refusal, run }) =>
     Effect.gen(function* () {
       const server = join(folder, 'server.git')
