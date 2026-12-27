@@ -3564,17 +3564,19 @@ describe('going back', () => {
       yield* emit(end)
       yield* stateIs(threads, urgent, 'Idle')
 
-      // Sent after the agent woke, it was given to that turn or has stopped it already.
-      for (const works of [true, false]) {
-        steering.works = works
-        const joined = yield* during((id) =>
-          Effect.andThen(wake(id), threads.queueMessage(id, { text: 'meanwhile', images: [] }, 'now')),
-        )
-        assert.deepStrictEqual(calls, [works ? 'steer meanwhile' : 'interrupt'])
-        yield* threads.interrupt(joined)
-        yield* emit(end)
-        yield* stateIs(threads, joined, 'Idle')
-      }
+      // Sent after the agent woke, it has stopped that turn already: only one that it begins tells of the files.
+      steering.works = true
+      const joined = yield* during((id) =>
+        Effect.andThen(wake(id), threads.queueMessage(id, { text: 'meanwhile', images: [] }, 'now')),
+      )
+      assert.deepStrictEqual(calls, ['interrupt'])
+      yield* emit(end)
+      yield* stateIs(threads, joined, 'Starting')
+      yield* stateIs(threads, joined, 'Running')
+      assert.lengthOf(calls, 2)
+      assert.match(calls[1] ?? '', /^turn .*<files_restored>.*meanwhile$/s)
+      yield* emit(end)
+      yield* stateIs(threads, joined, 'Idle')
 
       /** The woken turn ends, and the chat still has to wait for the files. */
       const endEarly = Effect.fnUntraced(function* (id: ThreadId) {

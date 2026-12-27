@@ -1962,7 +1962,8 @@ export class Threads extends Context.Service<
           stateOf(id)._tag === 'Running' &&
           !thread.stopped &&
           !thread.row.planning &&
-          // Only a message that begins a turn can tell of that.
+          // Only a message that begins a turn can tell of that, also of files that are still being put back.
+          !thread.restoring &&
           !hasMissed(thread.transcript.items) &&
           // Nor past one that waits.
           queue.slice(0, at).every(({ id }) => thread.handed.has(id))
