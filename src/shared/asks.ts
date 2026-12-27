@@ -1,5 +1,6 @@
 import type { Item } from './domain.ts'
 import { isOwnWords } from './limits.ts'
+import { askingIn, questionsIn } from './openQuestions.ts'
 import { type Check, linesOf, type PullRequest, type ReviewThread } from './pullRequest.ts'
 
 /** Text of others for an agent. The fence is longer than any in the text, so nothing in it can end the block. */
@@ -56,6 +57,13 @@ const LEFT_OUT = '[…]'
 /** These are about the conversation, not the work. */
 const TO_THE_AGENT = new Set(['/clear', '/compact'])
 
+/** The question that the message `at` answers. Several of them are in its text already. */
+const answeredBy = (items: ReadonlyArray<Item>, at: number) => {
+  const [asked, open] = [at, at + 1].map((end) => askingIn(items.slice(0, end), { handed: [], queue: [] }))
+  const [question, ...others] = questionsIn((asked ?? []).filter((item) => !open?.includes(item)))
+  return others.length === 0 ? question : undefined
+}
+
 /** The user's own words in a chat, without the agent's: its reviewer is not to take over what it assumed. */
 export const askedFor = (items: ReadonlyArray<Item>) => {
   const [first = '', ...later] = items
@@ -66,7 +74,10 @@ export const askedFor = (items: ReadonlyArray<Item>) => {
       // One that didn't arrive is told with the next that does, unless that repeats it.
       const arrived = items.slice(at).find((item) => item.content._tag === 'UserMessage' && item.status === 'completed')
       if (arrived?.content._tag !== 'UserMessage') return []
-      return arrived.content === content || !arrived.content.text.includes(content.text) ? [content.text.trim()] : []
+      if (arrived.content !== content && arrived.content.text.includes(content.text)) return []
+      const text = content.text.trim()
+      const question = answeredBy(items, at)
+      return question && text !== '' ? [`${oneLine(question.text)} → ${text}`] : [text]
     })
     .filter(Boolean)
     .map((text) =>

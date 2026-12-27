@@ -148,6 +148,28 @@ describe('what a reviewer is told that the user asked for', () => {
       'Add tests\n\nAnd docs',
     )
   })
+  it('has the question to an answer that was sent as a message', () => {
+    const question = (text: string) => ({ id: text, text, options: [], many: false, open: true, secret: false })
+    const asking = (id: string, ...texts: ReadonlyArray<string>) => ({
+      ...item({ _tag: 'AgentMessage', text: '', asks: texts.map(question) }),
+      id: ItemId.make(id),
+    })
+    const said = (id: string, text: string, upTo?: string) => ({
+      ...item({ _tag: 'UserMessage', text, ...(upTo !== undefined && { upTo: ItemId.make(upTo) }) }),
+      id: ItemId.make(id),
+    })
+    const first = said('1', 'Move users')
+    const asked = asking('2', 'Drop the\nold table?')
+    expect(askedFor([first, asked, said('3', 'No'), said('4', 'Thanks')])).toBe(
+      'Move users\n\nDrop the old table? → No\n\nThanks',
+    )
+    // Written before the question was there.
+    expect(askedFor([first, asked, said('3', 'In May', '1'), said('4', 'No')])).toBe(
+      'Move users\n\nIn May\n\nDrop the old table? → No',
+    )
+    // These come with their questions.
+    expect(askedFor([asking('1', 'A?', 'B?'), said('2', 'A?\nyes\n\nB?\nno')])).toBe('A?\nyes\n\nB?\nno')
+  })
   it('has a message that only reached the agent with the next one, but none that it never got', () => {
     const unsent = (text: string, status: ItemStatus) => item({ _tag: 'UserMessage', text }, status)
     const told = [unsent('Not below 20', 'failed'), unsent('In euros', 'interrupted')]
