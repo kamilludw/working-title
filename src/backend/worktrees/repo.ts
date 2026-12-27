@@ -405,14 +405,14 @@ export const branchFrom = Effect.fnUntraced(function* (cwd: string, input: strin
 const exists = (cwd: string, ref: string) =>
   tryGit(['show-ref', '--verify', '--quiet', ref], { cwd }).pipe(Effect.map(({ code }) => code === 0))
 
-/** The line of a failed fetch that says why. Ssh warns of other things first, and gives its reason last, before git's. */
+/** The line of a failed fetch that says why. A server marks its own. Ssh warns of other things first, and gives its reason last, before git's. */
 const reasonIn = (stderr: string) => {
   const lines = stderr
     .split('\n')
     .map((line) => line.replace(/^remote:/, '').trim())
     .filter((line) => /[a-z\d]/i.test(line) && !/^(\*\*|warning:)/i.test(line))
   const end = lines.findIndex((line) => line.startsWith('fatal: Could not read from remote'))
-  return lines[Math.max(0, end - 1)] ?? ''
+  return lines.find((line) => line.startsWith('ERROR:')) ?? lines[Math.max(0, end - 1)] ?? ''
 }
 /** Null when the branch is up to date now, or not on the remote at all. Otherwise what went wrong. */
 const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>

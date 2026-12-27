@@ -364,6 +364,10 @@ describe('worktrees', () => {
           'remote: \nremote: ========\nremote: ERROR: Repository not found.\nremote: \nremote: ========',
           'ERROR: Repository not found.',
         ],
+        [
+          "ERROR: The `acme' organization has enabled or enforced SAML SSO.\nTo access this repository, you must use the HTTPS remote.\nVisit https://docs.github.com/articles/saml for more information.\n",
+          "ERROR: The `acme' organization has enabled or enforced SAML SSO.",
+        ],
       ] as const
       yield* Effect.gen(function* () {
         for (const [index, [said, reason]] of cases.entries()) {
