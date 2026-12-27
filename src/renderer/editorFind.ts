@@ -69,11 +69,21 @@ const textButton = (label: string, run: () => void) => {
   return button
 }
 
+/**
+ * CodeMirror also finds `é` for `e`, which it then doesn't replace, and `x²` for `x2`, which it does. Only how an accent
+ * is written makes no difference here.
+ */
+const isExact = (match: string, state: EditorState) => {
+  const { caseSensitive, regexp, search } = getSearchQuery(state)
+  const plain = (text: string) => (caseSensitive ? text : text.toLowerCase()).normalize()
+  return regexp || plain(match) === plain(search)
+}
+
 const changed = (query: SearchQuery, change: Partial<ConstructorParameters<typeof SearchQuery>[0]>) => {
   const { caseSensitive, regexp, replace, search, wholeWord } = query
   const next = { caseSensitive, regexp, replace, search, wholeWord, ...change }
   // `\n` is a line break only in a regular expression and in what replaces it.
-  return new SearchQuery({ ...next, literal: !next.regexp })
+  return new SearchQuery({ ...next, literal: !next.regexp, test: isExact })
 }
 
 /**

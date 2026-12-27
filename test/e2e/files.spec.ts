@@ -703,6 +703,23 @@ test('a group that took no part leaves nothing in the editor', async ({ hearthsi
   await expect(editor(hearthside)).toHaveText('[a] [b] a b')
 })
 
+test('the editor finds only what it replaces', async ({ hearthside }) => {
+  const { bar, field, replacement, status } = await openToReplace(hearthside, 'e \u00e9 \u2026 x\u00b2 cafe\u0301\n')
+  await field.fill('e')
+  // The one in the last word has its accent after it, as a letter of its own.
+  await expect(status).toHaveText('2 found')
+  await field.fill('.')
+  await expect(status).toHaveText('None')
+  await field.fill('x2')
+  await expect(status).toHaveText('None')
+  // However the accent is written.
+  await field.fill('CAF\u00c9')
+  await expect(status).toHaveText('1 found')
+  await replacement.fill('bar')
+  await bar.getByRole('button', { name: 'Replace all' }).click()
+  await expect(editor(hearthside)).toHaveText('e \u00e9 \u2026 x\u00b2 bar')
+})
+
 test('a file that opens late leaves the keyboard where the user went', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.write('stock.ts', 'export const quantity = 1\n')
