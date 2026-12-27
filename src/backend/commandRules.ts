@@ -511,6 +511,12 @@ const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>)
   return runsAnything(first) || (program === 'coverage' && first === 'run') ? null : ruleFrom([...start, first])
 }
 
+/** Also one with its project (`:app:x`), its plugin (`org.x:plugin:1.2:x`), or arguments (`x[2]`, `x@id`) in it. */
+const isGraveFurther = (arg: string) => {
+  const task = arg.replace(/[[@].*/, '')
+  return isTask(task.replace(/^(?!-)([\w.-]*:)+(?=[a-z])/i, '')) && isGraveTask(task)
+}
+
 /** The rule for a tool of `OWN_TASKS`, `start`, which goes with the first task it is given. */
 const ruleWithOwnTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>) => {
   if (args.every((arg) => arg.startsWith('-'))) return ruleFrom(start)
@@ -522,8 +528,7 @@ const ruleWithOwnTask = (start: ReadonlyArray<string>, args: ReadonlyArray<strin
   if (goesBack(named.at(-1) ?? '', rest)) return null
   // Each further word can be one more task.
   const tool = programOf(start.at(-1) ?? '')
-  if (rest.some((arg, index) => isTask(arg) && !NAMED.test(`${tool} ${rest[index - 1]}`) && isGraveTask(arg)))
-    return null
+  if (rest.some((arg, index) => !NAMED.test(`${tool} ${rest[index - 1]}`) && isGraveFurther(arg))) return null
   return named.some((word) => runsAnything(word) || isGrave(word)) ? null : ruleFrom([...start, ...named])
 }
 
