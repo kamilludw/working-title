@@ -859,7 +859,8 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
     notices: [
       ...(stale === null ? [] : [`Could not fetch ${base}, so it may be older here. ${stale}`]),
       ...notices,
-      ...(yield* update(path, latest)),
+      // Asked again for this too: `checkOut` does so only for itself, and not at all for one that is open.
+      ...(yield* withoutTheirHooks(update(path, latest), cwd)),
     ],
   }
 }, withoutTheirHooks)

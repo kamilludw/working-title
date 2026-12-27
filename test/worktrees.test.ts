@@ -1183,14 +1183,14 @@ describe('worktrees', () => {
       const { commit, dir, git, shop, tools, write } = yield* setup
       const ran = join(dir, 'ran')
       const log = () => (existsSync(ran) ? readFileSync(ran, 'utf8') : '')
-      const hooks = ['post-checkout', 'reference-transaction']
+      const hooks = ['post-checkout', 'post-merge', 'reference-transaction']
       write(shop, Object.fromEntries(hooks.map((name) => [`.hooks/${name}`, `#!/bin/sh\necho ${name} >> '${ran}'\n`])))
       for (const name of hooks) chmodSync(join(shop, '.hooks', name), 0o755)
       commit(shop, { 'b.txt': '' })
       git(shop, 'push', '-q', 'origin', 'main', 'main:basket', 'main:refs/pull/7/head')
       git(shop, 'checkout', '-qb', 'pr-8-fix')
       git(shop, 'config', 'branch.pr-8-fix.merge', 'refs/pull/8/head')
-      git(shop, 'config', 'core.hooksPath', '.hooks')
+      git(shop, 'config', 'core.hooksPath', join(shop, '.hooks'))
       const source = { number: 7, remote: 'origin', base: 'main', head: 'basket', isFork: false }
       yield* Effect.gen(function* () {
         const added = yield* Repo.addWorktree(shop, 'mine', Effect.void)
@@ -1221,6 +1221,17 @@ describe('worktrees', () => {
         })
         assert.deepStrictEqual((yield* Repo.addWorktree(shop, 'late', comes)).notices, told)
         assert.strictEqual(log(), '')
+        // Also when that is only brought to the latest commit: in a new folder, and in the one there is.
+        const { path } = pull.worktree
+        yield* Repo.removeWorktree(shop, path, false)
+        git(shop, 'checkout', '-q', 'main')
+        git(shop, 'branch', '-qf', 'basket', 'main~1')
+        assert.deepStrictEqual((yield* Repo.checkOutPullRequest(shop, source, comes)).notices, told)
+        assert.deepStrictEqual([git(path, 'rev-parse', 'HEAD'), log()], [git(shop, 'rev-parse', 'main'), ''])
+        git(shop, 'checkout', '-q', 'main')
+        git(path, 'reset', '-q', '--hard', 'main~1')
+        assert.deepStrictEqual((yield* Repo.checkOutPullRequest(shop, source, comes)).notices, [])
+        assert.deepStrictEqual([git(path, 'rev-parse', 'HEAD'), log()], [git(shop, 'rev-parse', 'main'), ''])
       }).pipe(Effect.provide(tools))
     }),
   )
