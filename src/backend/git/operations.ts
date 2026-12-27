@@ -227,15 +227,18 @@ const commitSolved = Effect.fnUntraced(function* (root: string, kind: keyof type
 
 /** The commits that a stopped rebase has yet to repeat, as git log takes them. */
 const leftToRepeat = Effect.fnUntraced(function* (root: string, before: string) {
+  const gitDir = yield* gitDirAt(root)
   // A range would also have what the branch merged from the base, which isn't repeated.
-  const todo = yield* readNote(yield* gitDirAt(root), 'rebase-merge/git-rebase-todo')
-  if (todo !== null) {
+  const todo = yield* readNote(gitDir, 'rebase-merge/git-rebase-todo')
+  // One that keeps merges also brings back what it has repeated already, and only names that by a label.
+  if (todo !== null && !/^(?:m|merge) /m.test(todo)) {
     const picks = todo.matchAll(/^(?:p|pick|r|reword|e|edit|s|squash|f|fixup) (?:-[Cc] )?(\S+)/gm)
     const commits = [...picks].map(([, commit = '']) => commit)
     return commits.length > 0 ? ['--no-walk', ...commits] : []
   }
-  // With `--apply`, git only has them as patches.
-  return (yield* commitAt(root, PICKED.rebase)) === null ? [] : [`${PICKED.rebase}..${before}`]
+  // With `--apply`, git only has them as patches. Stopped by a command, it has no commit that is being repeated.
+  const from = (yield* commitAt(root, PICKED.rebase)) ?? (yield* readNote(gitDir, 'rebase-merge/onto'))
+  return from === null ? [] : [`${from}..${before}`]
 })
 
 export const goOn = Effect.fnUntraced(function* (root: string) {

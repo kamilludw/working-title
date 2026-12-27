@@ -481,6 +481,32 @@ describe('updating a branch', () => {
         assert.strictEqual(text('.env'), 'mine\n')
       }))
 
+  for (const how of ['by the app', 'with a command after each commit'])
+    test(`by rebase ${how} isn’t continued over what a merge that it keeps brings back`, (repo) =>
+      Effect.gen(function* () {
+        const { commit, git, read, refusal, run, text, theirs, tryTo, write } = repo
+        git('config', 'rebase.rebaseMerges', 'true')
+        git('checkout', '-qb', 'side')
+        commit('Keys', { '.env': 'example\n' })
+        git('checkout', '-q', 'feature')
+        commit('Mine', { 'a.txt': 'mine\n' })
+        git('merge', '-q', '--no-edit', 'side')
+        theirs({ 'gone.txt': null, '.gitignore': '.env\n', ...(how === 'by the app' ? { 'a.txt': 'theirs\n' } : {}) })
+        if (how === 'by the app') {
+          yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+          write('a.txt', 'solved\n')
+          yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+        } else {
+          git('fetch', '-q')
+          tryTo('rebase', '--exec', 'test -f .env', 'origin/main')
+        }
+        assert.strictEqual((yield* read).stopped?.kind, 'rebase')
+        assert.isFalse(existsSync(join(repo.root, '.env')))
+        write('.env', 'mine\n')
+        assert.include(yield* refusal({ _tag: 'Continue' }), 'overwrite .env')
+        assert.strictEqual(text('.env'), 'mine\n')
+      }))
+
   test('is neither merged, stashed nor aborted over changes that git is told not to look at', (repo) =>
     Effect.gen(function* () {
       const { commit, git, read, refusal, run, text, theirs, write } = repo
