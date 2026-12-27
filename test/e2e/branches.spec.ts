@@ -237,6 +237,8 @@ test('not without asking while an agent works there', async ({ hearthside }) => 
     await expect(menu).toBeHidden()
   }
   await pick()
+  // Or the next answer would be given to this question.
+  await hearthside.asked()
   await expect(name).toHaveText('main')
   await hearthside.answer(0)
   await pick()
