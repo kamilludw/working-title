@@ -121,21 +121,16 @@ const tryTo = <A>(run: () => Promise<A>) =>
     catch: (error) => (error instanceof Rejected ? error : new Rejected({ message: (error as Error).message })),
   })
 
-/** The text of a file on disk, null when it has none. */
-const textAt = async (root: string, file: string) => {
-  const content = await readContent(root, file)
-  return content._tag === 'Text' ? content : null
-}
-
 /** Writes all files, or none when one can't be changed as it should. With `skips`, all but those. */
 export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, askedAt: number, skips = false) => {
   const plan = async ({ edits, path }: FileEdits) => {
     const file = await toWrite(root, path)
     const { mtimeMs } = await stat(file)
     await access(file, constants.W_OK)
-    const content = await textAt(root, path)
-    const changes = content && toChanges(content.text, edits)
-    if (!content || !changes || mtimeMs > askedAt - NEWS_DELAY)
+    const content = await readContent(root, path)
+    if ('why' in content) throw new Rejected({ message: `${path}: ${content.why}` })
+    const changes = content._tag === 'Text' ? toChanges(content.text, edits) : null
+    if (content._tag !== 'Text' || !changes || mtimeMs > askedAt - NEWS_DELAY)
       throw new Rejected({ message: `${path} has just changed, so nothing was done. Try again.` })
     return { path, content, text: applyChanges(content.text, changes), changes }
   }
@@ -420,8 +415,12 @@ export const languageHandlers = Effect.gen(function* () {
   })
 
   /** Null when it has none, or can't be read. */
-  const textNow = async (root: string, file: string) =>
-    documents.get(join(root, file))?.text ?? (await textAt(root, file).catch(() => null))?.text ?? null
+  const textNow = async (root: string, file: string) => {
+    const known = documents.get(join(root, file))?.text
+    if (known != null) return known
+    const content = await readContent(root, file).catch(() => null)
+    return content && 'text' in content ? content.text : null
+  }
   type Found = ReturnType<typeof protocol.readLocations>[number]
   /** The lines of these places, and whether something can be missing from them. */
   const linesAt = async (document: Document, places: ReadonlyArray<Found>) => {
@@ -458,8 +457,8 @@ export const languageHandlers = Effect.gen(function* () {
     const texts = yield* Effect.promise(() =>
       Promise.all(
         chosen.files.map(async (file) => {
-          const [language, content] = [languageOf(file), await textAt(root, file).catch(() => null)]
-          return language && content ? [{ file, language, text: content.text }] : []
+          const [language, content] = [languageOf(file), await readContent(root, file).catch(() => null)]
+          return language && content?._tag === 'Text' ? [{ file, language, text: content.text }] : []
         }),
       ),
     )

@@ -438,6 +438,19 @@ describe('changing files', () => {
     assert.strictEqual(read('b.ts'), 'three\n')
   })
 
+  it('say which file is only to read, and change none', async () => {
+    write('a.ts', 'one\n')
+    writeFileSync(join(root, 'old.ts'), Buffer.from('one // café\n', 'latin1'))
+    const files = ['a.ts', 'old.ts'].map((path) => ({ path, edits: [edit(0, 0, 3, 'two')] }))
+    const later = Date.now() + 1_000
+    const why = await applyEdits(root, files, later).then(
+      () => assert.fail(),
+      (error: Error) => error.message,
+    )
+    assert.strictEqual(why, 'old.ts: Not UTF-8, so only to read.')
+    assert.strictEqual(read('a.ts'), 'one\n')
+  })
+
   it('stay out of all files when one can’t be written', async () => {
     const files = ['a.ts', 'b.ts', 'c.ts'].map((path) => ({ path, edits: [edit(0, 0, 3, 'two')] }))
     const olds = ['\uFEFFone\r\none\r\n', 'one\n', 'one']
@@ -1201,6 +1214,19 @@ describe('language servers', () => {
         assert.deepStrictEqual(servers?.[0]?.state, { _tag: 'Failed', why: 'no luck' })
         const left = Number(readFileSync(join(home, 'pid'), 'utf8'))
         yield* Effect.promise(() => until(() => !isAlive(left)))
+      }),
+    )
+  })
+
+  it.live('list uses in a file that is only to read', () => {
+    installLanguageServer(root)
+    writeFileSync(join(root, 'old.ts'), Buffer.from('// café\nprice\n', 'latin1'))
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const file = yield* opened(handlers, 'a.ts', 'def price\n')
+        yield* file.until(isReady)
+        const { matches } = yield* handlers.FindReferences({ place, path: 'a.ts', position: at(0, 5) })
+        assert.deepInclude(matches, { path: 'old.ts', line: 2, text: 'price', ranges: [[0, 5]] })
       }),
     )
   })
