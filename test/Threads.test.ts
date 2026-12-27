@@ -3408,7 +3408,7 @@ describe('going back', () => {
 
   it.live('keeps to what the agent does when it wakes while files are put back', () =>
     Effect.gen(function* () {
-      const { calls, dir: home, emit, launch, ready, taking, tools } = yield* setup
+      const { calls, dir: home, emit, launch, ready, steering, taking, tools } = yield* setup
       const dir = join(home, 'repo')
       mkdirSync(dir)
       yield* Deferred.succeed(ready, undefined)
@@ -3468,6 +3468,36 @@ describe('going back', () => {
       assert.match(calls[0] ?? '', sent)
       yield* emit(end)
       yield* stateIs(threads, waits, 'Idle')
+
+      // One that is to go at once ends the woken turn, though only when the files are back.
+      const urgent = yield* during((id) =>
+        Effect.gen(function* () {
+          yield* threads.queueMessage(id, { text: 'meanwhile', images: [] }, 'now')
+          yield* wake(id)
+          assert.deepStrictEqual(calls, [])
+        }),
+      )
+      assert.deepStrictEqual(calls, ['interrupt'])
+      yield* emit(end)
+      yield* stateIs(threads, urgent, 'Starting')
+      yield* stateIs(threads, urgent, 'Running')
+      assert.deepStrictEqual(yield* now(urgent), ['Running'])
+      assert.lengthOf(calls, 2)
+      assert.match(calls[1] ?? '', sent)
+      yield* emit(end)
+      yield* stateIs(threads, urgent, 'Idle')
+
+      // Sent after the agent woke, it was given to that turn or has stopped it already.
+      for (const works of [true, false]) {
+        steering.works = works
+        const joined = yield* during((id) =>
+          Effect.andThen(wake(id), threads.queueMessage(id, { text: 'meanwhile', images: [] }, 'now')),
+        )
+        assert.deepStrictEqual(calls, [works ? 'steer meanwhile' : 'interrupt'])
+        yield* threads.interrupt(joined)
+        yield* emit(end)
+        yield* stateIs(threads, joined, 'Idle')
+      }
 
       // Also in a chat that was stopped before: the user has sent something since.
       for (const isStopped of [false, true]) {

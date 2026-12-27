@@ -2087,6 +2087,8 @@ export class Threads extends Context.Service<
             }
             // It goes after the woken turn, unless others wait before it.
             if (thread.row.queue.find(({ at }) => at === undefined) === sent) thread.held = false
+            // One that is to go at once couldn't stop that turn before it began.
+            if (thread.stopRequested) yield* Effect.ignore(stopTurn(thread))
           }).pipe(Effect.onError(() => putBack))
           // Also when the window that asked for it is gone.
         }, Effect.uninterruptible),
