@@ -16,6 +16,7 @@ import {
 } from '../../shared/rpc/terminal.ts'
 import { Exec } from '../Exec.ts'
 import { listFiles } from '../files/list.ts'
+import { isInside } from '../files/paths.ts'
 import { type Env, type EnvChange, FolderEnv, isLeftover, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
 import { Ports } from '../worktrees/Ports.ts'
@@ -324,8 +325,10 @@ export const terminalHandlers = Effect.gen(function* () {
         return yield* new Rejected({ message: `${command.name} is no longer in this project.` })
       const line = yield* command.kind === 'test' ? testLine(root, command) : commandLine(root, command)
       const isStrange = yield* Effect.provideService(seemsStrange(line.cwd), Exec, exec)
+      // A test can start further up, where nothing says what the project's own folder chooses.
+      const chooses = isInside(root, line.cwd) ? line.cwd : root
       // A stranger's code chooses no versions or variables.
-      const env = terminalEnv(yield* ownLogin, isStrange ? {} : yield* folderEnv(line.cwd))
+      const env = terminalEnv(yield* ownLogin, isStrange ? {} : yield* folderEnv(chooses))
       if (!(yield* isInstalled(line.file, env.PATH ?? '')))
         return yield* new Rejected({ message: `${basename(line.file)} is not installed.` })
       // Tests are asked for again because the code is new. Two runs at once could want the same port or files.

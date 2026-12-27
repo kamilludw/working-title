@@ -28,7 +28,7 @@ import { Ports } from '../src/backend/worktrees/Ports.ts'
 import { pathsIn, placesIn } from '../src/renderer/terminal/text.ts'
 import { type Place, ProjectId, ThreadId, type Workspace } from '../src/shared/domain.ts'
 import { inCodeBlock } from '../src/shared/failure.ts'
-import type { ProjectCommand, Terminal, TerminalEvent, TerminalId } from '../src/shared/rpc/terminal.ts'
+import type { Command, Terminal, TerminalEvent, TerminalId } from '../src/shared/rpc/terminal.ts'
 import { pretending } from './agents.ts'
 
 const SIZE = { cols: 80, rows: 24 }
@@ -289,7 +289,7 @@ const setup = Effect.fnUntraced(function* (
       }),
     ),
   )
-  const open = (command: ProjectCommand | null = null) => api.OpenTerminal({ place: PLACE, command, ...SIZE })
+  const open = (command: Command | null = null) => api.OpenTerminal({ place: PLACE, command, ...SIZE })
   const watch = Effect.fnUntraced(function* (terminalId: TerminalId) {
     const seen = { text: '', events: [] as Array<TerminalEvent> }
     const fiber = yield* Effect.forkScoped(
@@ -828,6 +828,21 @@ describe('the environment of a folder', () => {
       execFileSync('git', ['init', '-q'], { cwd: root })
       const { seen } = yield* watch(yield* open({ kind: 'script', name: 'dev', folder: 'web' }))
       yield* until(() => seen.text.includes('[20 41230 test gone]'))
+    }),
+  )
+
+  live('is the project’s for a test that starts further up', () =>
+    Effect.gen(function* () {
+      const pytest = '#!/bin/sh\necho "[$(pwd) $CHOSEN]"\n'
+      const { folder, open, root, watch } = yield* setup(
+        { 'pytest.ini': '[pytest]', 'api/test_a.py': '', 'api/.venv/bin/pytest': pytest },
+        { folderEnv: (chosen) => ({ CHOSEN: chosen }) },
+      )
+      execFileSync('git', ['init', '-q'], { cwd: root })
+      folder.now = join(root, 'api')
+      const { seen } = yield* watch(yield* open({ kind: 'test', path: 'test_a.py', tests: { _tag: 'All', names: [] } }))
+      yield* until(() => /\[.*\]/s.test(seen.text))
+      assert.include(seen.text.replaceAll(/[\r\n]/g, ''), `[${root} ${root}/api]`)
     }),
   )
 
