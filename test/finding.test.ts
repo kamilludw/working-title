@@ -13,13 +13,16 @@ vi.mock('../src/renderer/Diagram.tsx', () => ({ Diagram: ({ code }: { code: stri
 vi.mock('../src/renderer/MessageActions.tsx', () => ({ MessageActions: () => null }))
 
 const registry = AtomRegistry.make()
-/** The text of an opened item, without what `rangesIn` leaves out. */
-const pageOf = (item: Item) => {
+/** An opened item. */
+const htmlOf = (item: Item) => {
   const row = { key: item.id, items: [item] } as const
   const props = { row, threadId: ThreadId.make('t'), working: false, revealed: item.id, keep: () => {} }
-  const html = renderToStaticMarkup(createElement(RegistryContext, { value: registry }, createElement(RowView, props)))
+  return renderToStaticMarkup(createElement(RegistryContext, { value: registry }, createElement(RowView, props)))
+}
+/** Its text, without what `rangesIn` leaves out. */
+const pageOf = (item: Item) => {
   let [page, depth] = ['', 0]
-  for (const [, end, attributes, text] of html.matchAll(/<(\/?)\w+((?:"[^"]*"|[^>"])*)>([^<]*)/g)) {
+  for (const [, end, attributes, text] of htmlOf(item).matchAll(/<(\/?)\w+((?:"[^"]*"|[^>"])*)>([^<]*)/g)) {
     if (end) depth = Math.max(0, depth - 1)
     else if (!attributes?.endsWith('/') && (depth > 0 || attributes?.includes('data-repeated="true"'))) depth++
     if (depth === 0) page += text
@@ -64,4 +67,11 @@ it.each<[word: string, count: number, status: ItemStatus, content: ItemContent]>
   const item: Item = { id: ItemId.make('a'), status, content }
   expect(finderFor(word).lookIn([item]).count).toBe(count)
   expect(pageOf(item).split(word).length - 1).toBe(count)
+})
+
+it('keeps the lines and formulas of a thought', () => {
+  const text = 'Title: a\nRisk: \\(x_i\\)'
+  const html = htmlOf({ id: ItemId.make('a'), status: 'completed', content: { _tag: 'Reasoning', text } })
+  expect(html).toMatch(/Title: a<br\/>\s*Risk: /)
+  expect(html).toContain('\\(x_i\\)')
 })

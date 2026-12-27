@@ -302,7 +302,7 @@ const ItemView = ({
             </span>
           }
         >
-          <Prose text={content.text} />
+          <Prose keepsLines text={content.text} />
         </Details>
       )
     case 'Plan':
