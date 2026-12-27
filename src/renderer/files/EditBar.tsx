@@ -60,7 +60,7 @@ export const EditBar = (props: {
       if (!wasWriting.current) return
       wasWriting.current = false
       ask(Atom.Interrupt)
-      setError(`${nameOf(path)} wasn’t changed: you left while the agent was writing.`)
+      setError(`Your last request for ${nameOf(path)} was stopped: you left while the agent was writing.`)
     },
     [ask, path, setError],
   )

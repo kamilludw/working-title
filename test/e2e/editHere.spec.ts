@@ -87,7 +87,7 @@ test('what to change is kept when the user looks elsewhere, which stops the agen
   await page.keyboard.press('Meta+i')
   await expect(wish).toHaveValue('')
 
-  const told = 'cart.ts wasn’t changed: you left while the agent was writing.'
+  const told = 'Your last request for cart.ts was stopped: you left while the agent was writing.'
   await page.keyboard.type('wait for it')
   await page.keyboard.press('Enter')
   await expect(wish).not.toBeEditable()
@@ -104,6 +104,21 @@ test('what to change is kept when the user looks elsewhere, which stops the agen
   await expect(wish).toBeEditable()
   await leaveAndReturn()
   await expect(alert).toHaveCount(0)
+
+  // What it wrote before that stays in the file.
+  await wish.fill('again')
+  await wish.press('Enter')
+  await expect(editor).toContainText('// Written by')
+  await wish.fill('wait for it')
+  await wish.press('Enter')
+  await expect(wish).not.toBeEditable()
+  await open('price.ts')
+  await expect(alert).toHaveText(told)
+  await page.getByRole('button', { name: 'Dismiss' }).click()
+  await open('cart.ts')
+  await editor.getByText('// Written by').click()
+  await page.keyboard.press('Meta+i')
+  await expect(wish).toHaveValue('wait for it')
 
   // Another chat in the same folder has the same file open.
   await panel.getByRole('button', { name: 'Show the chat too' }).click()
