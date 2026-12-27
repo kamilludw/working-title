@@ -165,9 +165,10 @@ export const refuseTaken = Effect.fnUntraced(function* (root: string, stash: str
 /** Those marked `assume-unchanged`. Git leaves alone the ones marked `skip-worktree`. */
 const ASSUMED = /^[a-z]/
 /** What setting all files to those of `to` would replace. */
-const lostToReset = Effect.fnUntraced(function* (root: string, to: string) {
-  const args = ['diff', '--diff-filter=D', '--ignore-submodules=all', ...RAW, to, '--']
-  return yield* findLost(root, readRaw(yield* git(args, { cwd: root })))
+const lostToReset = Effect.fnUntraced(function* (root: string, to: string, listKnown?: typeof listStaged) {
+  // The other way round, as git then says what it writes.
+  const args = ['diff', '-R', '--diff-filter=A', '--ignore-submodules=all', ...RAW, to, '--']
+  return yield* findLost(root, readRaw(yield* git(args, { cwd: root })), listKnown)
 })
 /** Of those that a stash would replace, it only leaves out what git ignores or takes for unchanged. */
 export const lostToStash = Effect.fnUntraced(function* (root: string) {
@@ -177,10 +178,11 @@ export const refuseLossOfStash = (root: string) => Effect.flatMap(lostToStash(ro
 /** Before what is staged is put in a stash for an abort: git refuses that because of a file that it doesn't know. */
 export const refuseLossOfAbort = Effect.fnUntraced(function* (root: string, to: string, isRebase: boolean) {
   if (isRebase) yield* refuse(yield* changedUnseen(root, ASSUMED))
-  const { all } = yield* lostToReset(root, to)
+  const { all, ignored } = yield* lostToReset(root, to, listStaged)
   if (all.length === 0) return
-  const staged = new Set((yield* listStaged(root)).split('\0'))
-  yield* refuse(all.filter((path) => !staged.has(path)))
+  const committed = new Set((yield* listCommitted(root)).split('\0').map(fold))
+  // What was only taken out of git goes to the stash as well, but no secret should.
+  yield* refuse(all.filter((path) => ignored.includes(path) || !committed.has(fold(path))))
 })
 
 /** The same for repeating these commits: each writes what it had, if only for a while. */

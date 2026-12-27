@@ -370,6 +370,74 @@ describe('updating a branch', () => {
       assert.strictEqual(text('.env'), 'example\n')
     }))
 
+  for (const kind of ['merge', 'rebase', 'cherry-pick', 'revert'] as const) {
+    test(`a ${kind} is only aborted over a file that git ignores when that has the same in it`, (repo) =>
+      Effect.gen(function* () {
+        const { commit, git, read, refusal, run, text, tryTo, write } = repo
+        const before = { 'a.txt': 'before\n' }
+        commit('Start', { ...before, '.env': 'example\n' })
+        git('checkout', '-qb', 'theirs')
+        commit('Theirs', { 'a.txt': 'theirs\n', '.env': null, '.gitignore': '.env\n' })
+        // A revert of this one takes the file out as well.
+        git('checkout', '-qb', 'reverse', 'HEAD^')
+        git('rm', '-q', '.env')
+        commit('Without', { ...before, '.gitignore': '.env\n' })
+        git('checkout', 'HEAD^', '--', '.env')
+        git('rm', '-q', '--cached', '.gitignore')
+        rmSync(join(repo.root, '.gitignore'))
+        commit('With', { 'a.txt': 'theirs\n' })
+        git('checkout', '-q', 'feature')
+        const mine = commit('Mine', { 'a.txt': 'mine\n' })
+        tryTo(kind, kind === 'revert' ? 'reverse' : 'theirs')
+        const state = () => git('status', '--porcelain') + git('stash', 'list')
+        const stopped = state()
+        assert.isFalse(existsSync(join(repo.root, '.env')))
+
+        write('.env', 'mine\n')
+        assert.strictEqual(yield* refusal({ _tag: 'Abort' }), 'This would overwrite .env. Move your own away first.')
+        assert.deepStrictEqual([text('.env'), state()], ['mine\n', stopped])
+
+        write('.env', 'example\n')
+        yield* run({ _tag: 'Abort' })
+        assert.isNull((yield* read).stopped)
+        assert.deepStrictEqual([git('rev-parse', 'HEAD'), text('.env'), state()], [mine, 'example\n', ''])
+      }))
+  }
+
+  test('puts what was taken out of git meanwhile in a stash when it is aborted, but nothing ignored', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, refusal, run, text, tryTo, write } = repo
+      git('checkout', '-qb', 'theirs')
+      commit('Theirs', { 'a.txt': 'theirs\n' })
+      git('checkout', '-q', 'feature')
+      commit('Mine', { 'a.txt': 'mine\n' })
+      tryTo('merge', 'theirs')
+      git('rm', '-q', '--cached', 'other.txt')
+      write('other.txt', 'later\n')
+      write('.git/info/exclude', 'other.txt\n')
+      assert.include(yield* refusal({ _tag: 'Abort' }), 'overwrite other.txt')
+      assert.deepStrictEqual([text('other.txt'), git('stash', 'list')], ['later\n', ''])
+      write('.git/info/exclude', '')
+      yield* run({ _tag: 'Abort' })
+      assert.deepStrictEqual([text('other.txt'), git('show', 'stash:other.txt')], ['o\n', 'later'])
+    }))
+
+  test('is not aborted over an ignored file next to a staged one, both in place of a file', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, refusal, root, text, tryTo, write } = repo
+      commit('Theirs', { 'a.txt': 'theirs\n', '.gitignore': 'secret\n' })
+      git('checkout', '-qB', 'mine', 'main')
+      commit('Mine', { 'a.txt': 'mine\n', '.gitignore': 'secret\n' })
+      tryTo('merge', 'feature')
+      rmSync(join(root, 'other.txt'))
+      mkdirSync(join(root, 'other.txt'))
+      write('other.txt/index', 'mine\n')
+      git('add', 'other.txt')
+      write('other.txt/secret', 'mine\n')
+      assert.include(yield* refusal({ _tag: 'Abort' }), 'overwrite other.txt/secret')
+      assert.deepStrictEqual([text('other.txt/secret'), git('stash', 'list')], ['mine\n', ''])
+    }))
+
   test('is neither merged, stashed nor aborted over changes that git is told not to look at', (repo) =>
     Effect.gen(function* () {
       const { commit, git, read, refusal, run, text, theirs, write } = repo
