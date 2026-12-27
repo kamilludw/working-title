@@ -1,6 +1,6 @@
 import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { type CommandId, commandOf, type Shortcuts, shortcutsWith } from '../shared/commands.ts'
 import { DEFAULT_PREFERENCES } from '../shared/preferences.ts'
 import { isShortcut } from '../shared/shortcuts.ts'
@@ -19,6 +19,16 @@ export interface AppCommand {
 }
 
 const registered = new Set<{ current: ReadonlyArray<AppCommand> }>()
+let changes = 0
+const listeners = new Set<() => void>()
+const changed = () => {
+  changes++
+  for (const listener of listeners) listener()
+}
+const listen = (listener: () => void) => {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
 
 /** Offers commands for as long as the component is shown. */
 export const useAppCommands = (commands: ReadonlyArray<AppCommand>) => {
@@ -28,8 +38,19 @@ export const useAppCommands = (commands: ReadonlyArray<AppCommand>) => {
     registered.add(latest)
     return () => void registered.delete(latest)
   }, [])
+  // After it was added or taken out above.
+  const shown = commands.map((command) => titleOf(command)).join('\n')
+  useEffect(() => {
+    changed()
+    return changed
+  }, [shown])
 }
-export const appCommands = () => [...registered].flatMap(({ current }) => current)
+const appCommands = () => [...registered].flatMap(({ current }) => current)
+/** Those of now, for what lists them: some only come once git has answered. */
+export const useOffered = () => {
+  useSyncExternalStore(listen, () => changes)
+  return appCommands()
+}
 
 let shortcuts = shortcutsWith(DEFAULT_PREFERENCES.shortcuts.changed)
 /** The keys of a command now. The whole window is drawn again when they change. */

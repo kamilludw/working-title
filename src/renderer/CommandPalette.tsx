@@ -6,7 +6,7 @@ import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { inPalette, shownProjects } from './chats.ts'
-import { appCommands, keysOf, titleOf } from './commands.ts'
+import { keysOf, titleOf, useOffered } from './commands.ts'
 import { best } from './fuzzy.ts'
 import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
@@ -28,13 +28,14 @@ export const CommandPalette = (props: {
   const unused = useAtomValue(unusedWorktreesAtom)
   const call = useCall()
   const [recent, setRecent] = useAtom(recentAtom)
+  const commands = useOffered()
   const open = props.onOpen
   if (!AsyncResult.isSuccess(workspace)) return null
   const { projects, threads } = workspace.value
   const shown = shownProjects(projects, threads)
   const wordsOf = new Map<string, string>(shown.map((project) => [project.id, inPalette(project).words]))
   const all: ReadonlyArray<Choice> = [
-    ...appCommands()
+    ...commands
       .filter(({ id, keysOnly }) => !keysOnly && !commandOf(id).hidden)
       .map((command) => ({
         id: command.id,

@@ -156,6 +156,22 @@ test('Settings leaves the chat behind it alone', async ({ hearthside }) => {
   await expect(palette.getByRole('option', { name: 'Archive this chat' })).toBeVisible()
 })
 
+test('⌘K shows what can be done only since it is open', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('branch', 'theirs')
+  hearthside.git('branch', '--set-upstream-to=theirs')
+  await hearthside.panel('Changes')
+  await expect(page.getByRole('button', { name: 'Fetch', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Push', exact: true })).toBeDisabled()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('push')
+  const push = page.getByRole('dialog', { name: 'Commands' }).getByRole('option', { name: 'Push', exact: true })
+  await expect(push).toHaveCount(0)
+  hearthside.git('commit', '-q', '--allow-empty', '-m', 'More')
+  // Not only when something else draws it again.
+  await expect(push).toBeVisible({ timeout: 10_000 })
+})
+
 test('no command gets what the menu has', async ({ hearthside }) => {
   const SIGNS: Record<string, string> = { Cmd: '⌘', Command: '⌘', CmdOrCtrl: '⌘', CommandOrControl: '⌘' }
   const MORE: Record<string, string> = { Control: '⌃', Ctrl: '⌃', Shift: '⇧', Alt: '⌥', Option: '⌥', Plus: '⇧+' }

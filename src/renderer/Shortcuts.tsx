@@ -1,5 +1,5 @@
 import { COMMANDS } from '../shared/commands.ts'
-import { appCommands, keysOf } from './commands.ts'
+import { keysOf, useOffered } from './commands.ts'
 import { editorShortcuts } from './editor.ts'
 import { IconButton } from './Icon.tsx'
 import { useModal } from './useModal.ts'
@@ -27,7 +27,7 @@ export const Shortcuts = (props: { readonly onChange: () => void; readonly onClo
     return keys === undefined ? [] : [{ id, title, keys, group }]
   })
   // The app's own come first, unless they are only for some parts of it.
-  const taken = new Set(appCommands().flatMap(({ id, when }) => (when ? [] : [keysOf(id)])))
+  const taken = new Set(useOffered().flatMap(({ id, when }) => (when ? [] : [keysOf(id)])))
   const groups = [
     ...Map.groupBy(all, ({ group }) => group),
     ['Editor', editorShortcuts.filter(({ keys }) => !taken.has(keys))] as const,
