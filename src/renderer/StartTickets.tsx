@@ -6,10 +6,7 @@ import {
   type Account,
   AccountId,
   accountLabel,
-  type Permission,
   type Project,
-  type ProjectId,
-  type Settings,
   type Thread,
   type ThreadId,
   UNSET,
@@ -32,6 +29,7 @@ import { lastSelection } from './selection.ts'
 import { resolve, withModel } from './settings.ts'
 import { branchPatternAtom, templatesAtom } from './startAtoms.ts'
 import { suggestAddressAtom } from './TicketLink.tsx'
+import { type Choices, chosenSince, NO_CHOICES } from './ticketChoices.ts'
 import { messageFor, titleFor } from './tickets.ts'
 import { draftsAtom, saved } from './ui.ts'
 import { useModal } from './useModal.ts'
@@ -43,17 +41,6 @@ const linesAtom = Atom.make('').pipe(Atom.keepAlive)
 const busyAtom = Atom.make(false).pipe(Atom.keepAlive)
 const NO_PROBLEMS: ReadonlyArray<string> = []
 const problemsAtom = Atom.make(NO_PROBLEMS).pipe(Atom.keepAlive)
-interface Choices {
-  /** Null for the one that is open. */
-  readonly projectId: ProjectId | null
-  readonly agent: { readonly account: Account; readonly settings: Settings } | null
-  /** Null until it is chosen here: full access never comes from another chat. */
-  readonly allowed: Permission | null
-  readonly planning: boolean
-  /** The lines that get a branch of their own all the same. */
-  readonly apart: ReadonlySet<string>
-}
-const NO_CHOICES: Choices = { projectId: null, agent: null, allowed: null, planning: false, apart: new Set() }
 /** What was chosen for the lines, kept as long as they are. */
 const choicesAtom = Atom.make(NO_CHOICES).pipe(Atom.keepAlive)
 /** The one used last. */
@@ -139,16 +126,18 @@ export const StartTickets = (props: {
   const [choices, setChoices] = useAtom(choicesAtom)
   const { allowed, apart, planning } = choices
   const choose = (chosen: Partial<Choices>) => setChoices((before) => ({ ...before, ...chosen }))
+  /** What was chosen for the lines of an earlier opening. Null once those are gone. */
+  const kept = useRef<Choices | null>(null)
   useLayoutEffect(() => {
-    if (lines.trim() === '') setChoices(NO_CHOICES)
-    // This has to be chosen each time.
-    else if (allowed === 'full') choose({ allowed: null })
+    if (lines.trim() === '') return setChoices(NO_CHOICES)
+    // Full access has to be chosen each time.
+    kept.current = allowed === 'full' ? { ...choices, allowed: null } : choices
+    setChoices(kept.current)
   }, [])
-  /** Whether the lines are still those from an earlier opening. */
-  const isKept = useRef(lines.trim() !== '')
   const dropKept = () => {
-    if (isKept.current) setChoices(NO_CHOICES)
-    isKept.current = false
+    const old = kept.current
+    kept.current = null
+    if (old) setChoices((now) => chosenSince(old, now))
   }
   const [templateId, setTemplateId] = useAtom(templateAtom)
   const [busy, setBusy] = useAtom(busyAtom)

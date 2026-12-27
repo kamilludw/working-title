@@ -8,7 +8,8 @@ import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { ticketHandlers } from '../src/backend/tickets.ts'
 import { linkTickets } from '../src/renderer/linkTickets.ts'
-import { ProjectId } from '../src/shared/domain.ts'
+import { type Choices, chosenSince, NO_CHOICES } from '../src/renderer/ticketChoices.ts'
+import { AccountId, ProjectId, UNSET } from '../src/shared/domain.ts'
 import { hasTicket, splitAtTickets, ticketAddressFrom, ticketUrl } from '../src/shared/ticket.ts'
 
 const ADDRESS = 'https://example.atlassian.net/browse/{{TICKET}}'
@@ -107,4 +108,22 @@ describe('keys in a text', () => {
     const link = { type: 'link', url: 'https://example.atlassian.net/browse/ADPLAT-1', children: [text('ADPLAT-1')] }
     assert.deepStrictEqual(tree.children[0]?.children as unknown, [text('See '), link, text('.'), ...kept])
   })
+})
+
+it('new ticket lines keep only what was chosen since the window for them was opened', () => {
+  const [shop, till] = [ProjectId.make('shop'), ProjectId.make('till')]
+  const agent = {
+    account: { id: AccountId.make('claude'), provider: 'claude', kind: 'own', name: 'Claude' },
+    settings: UNSET,
+  } as const
+  const kept: Choices = { projectId: shop, agent, allowed: 'edit', planning: false, apart: new Set(['old']) }
+  assert.deepStrictEqual(chosenSince(kept, kept), NO_CHOICES)
+  const now: Choices = { ...kept, projectId: till, agent: { ...agent }, allowed: 'full', planning: true }
+  assert.deepStrictEqual(chosenSince(kept, now), { ...now, apart: NO_CHOICES.apart })
+  // Each by itself.
+  assert.deepStrictEqual(chosenSince(kept, { ...kept, planning: true }), { ...NO_CHOICES, planning: true })
+  // Plan first as it was, or switched off.
+  const planned = { ...kept, planning: true }
+  assert.isFalse(chosenSince(planned, planned).planning)
+  assert.isFalse(chosenSince(planned, kept).planning)
 })
