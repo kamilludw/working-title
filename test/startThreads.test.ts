@@ -355,6 +355,32 @@ describe('chats for tickets', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('are not begun anew when the folder of their worktree is gone', () =>
+    Effect.gen(function* () {
+      const { all, dir, git, shop, start, threads, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const folder = join(dir, 'retry')
+      git(shop, 'worktree', 'add', '-qb', 'ORCH-42-retry', folder)
+      git(folder, 'commit', '-q', '--allow-empty', '-m', 'Work')
+      // One that is merged stays out as before.
+      const done = join(dir, 'done')
+      git(shop, 'worktree', 'add', '-qb', 'ORCH-7-done', done)
+      writeFileSync(join(done, 'done'), 'done')
+      git(done, 'add', '.')
+      git(done, 'commit', '-qm', 'Done')
+      git(shop, 'merge', '-q', '--squash', 'ORCH-7-done')
+      git(shop, 'commit', '-qm', 'Done')
+      for (const path of [folder, done]) rmSync(path, { recursive: true })
+      const branch = 'ORCH-42-retry'
+      const found = yield* worktrees.FindTickets({ projectId, keys: ['ORCH-42', 'ORCH-7'] })
+      assert.deepStrictEqual(found, [{ key: 'ORCH-42', branch, path: null }])
+      const work = { projectId, accountId: CODEX, settings: UNSET, ...ASKING, title: 'Retry', text: 'go' }
+      const { message } = yield* Effect.flip(start.StartThread({ ...work, branch }))
+      assert.include(message, 'whose folder is gone')
+      assert.lengthOf(yield* all, 0)
+    }).pipe(Effect.scoped),
+  )
+
   it.live('are not sent to a branch that is still being prepared for another one', () =>
     Effect.gen(function* () {
       const { answered, dir, shop, start, threads, worktrees } = yield* setup

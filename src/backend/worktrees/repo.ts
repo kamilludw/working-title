@@ -380,9 +380,15 @@ export const findTickets = Effect.fnUntraced(function* (
       Effect.map(({ loss, merged }) => merged && loss.files + loss.repositories === 0),
       Effect.orElseSucceed(() => false),
     )
+  // A start on one whose folder is gone is refused, and says why. Without it, the work there would be begun anew.
+  const places = [
+    ...open.filter(({ worktree }) => !worktree.gone),
+    ...others,
+    ...open.filter(({ worktree }) => worktree.gone),
+  ]
   const found: Array<TicketPlace> = []
   for (const key of keys)
-    for (const { branch, worktree } of [...open.filter(({ worktree }) => !worktree.gone), ...others]) {
+    for (const { branch, worktree } of places) {
       if (branch === null || unfinished.has(branch) || !hasTicket(branch, key) || (yield* isDone(worktree))) continue
       found.push({ key, branch, path: worktree.gone ? null : worktree.path })
       break
