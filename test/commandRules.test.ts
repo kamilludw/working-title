@@ -211,6 +211,7 @@ describe('isFinal', () => {
       ...['npx prisma *', 'cargo sqlx *', 'dotnet ef *', 'php artisan *', 'npm *', 'npx *', 'make *', 'python3 *'],
       ...['npm add *', 'pnpm add *', 'yarn add *', 'cargo add *', 'uv add *', 'npm ci *', 'pip install *'],
       ...['go get *', 'uv sync *', 'pnpm up *', 'yarn global *', 'npm it *'],
+      ...['npx playwright *', 'playwright:*', 'pnpm exec playwright *', 'npx playwright install *'],
       // However it is written, and whatever comes before it.
       ...['/bin/bash *', './node_modules/.bin/tsx *', 'python3.13 *', "'git' *", '\\git *', 'A=1 bash *', 'A=1 *'],
       ...['npm test && rm *', 'git commit -m x; git push *', 'git log | sh *', 'npm test\nrm *', 'echo $(rm *'],
@@ -233,6 +234,7 @@ describe('isFinal', () => {
       ],
       ...['A=1 npm test *', 'git log --grep "a|b" *', './run.sh *', 'sed *', 'sqlite3x *'],
       ...['curl *', 'curl -sS *', 'ls *', 'mkdir q *', 'touch *', 'cp *', 'npx vitest *', 'pnpm exec tsc *'],
+      'npx playwright test *',
       ...[
         'npm run build',
         'npm ls *',
@@ -1691,6 +1693,21 @@ describe('missingRules', () => {
       ['cd packages/a && tsc --noEmit', 'tsc'],
     ] as const)
       expect(missing(line, rule), line).toEqual([])
+  })
+  it('has none for what Playwright does besides tests: it installs, records or serves', () => {
+    for (const start of [
+      ...['playwright', 'npx playwright', 'pnpm playwright', 'pnpm exec playwright', 'npm exec playwright'],
+      ...['yarn playwright', 'yarn workspace web playwright', 'pnpm --filter web playwright', 'uv run playwright'],
+      ...['./node_modules/.bin/playwright', './vendor/bin/sail playwright'],
+    ]) {
+      const what = ['install', 'install --with-deps chromium', 'uninstall', 'codegen', 'run-server', '--x install']
+      for (const args of what) expect(missingRules(`${start} ${args}`, [start], '/repo'), `${start} ${args}`).toBeNull()
+      for (const args of ['test', 'test install', '--version', 'show-report'])
+        expect(missing(`${start} ${args}`, start), `${start} ${args}`).toEqual([])
+      expect(isStillRule(start, '/repo'), start).toBe(true)
+    }
+    for (const line of ['npx playwright@1.50 install', 'npx --yes playwright install'])
+      expect(missingRules(line, ['npx playwright', 'npx playwright@1.50'], '/repo'), line).toBeNull()
   })
   it('asks for a script or git when nobody says in which folder it would run', () => {
     expect(missingRules('./run.sh', ['./run.sh'], '/repo', null)).toBeNull()

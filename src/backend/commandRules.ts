@@ -597,10 +597,17 @@ const isBuild = (rule: string, words: ReadonlyArray<string>) => {
     more.every((word, index) => /^-|=/.test(word) || builds(word) || isValue(more[index - 1]))
   )
 }
+/** Whether Playwright is to do more than test: it also installs, records and serves. By itself it only shows its help. */
+const isBesidesTests = (rule: string, words: ReadonlyArray<string>) => {
+  const known = rule.split(' ')
+  const command = words.slice(known.length).find((word) => !word.startsWith('-')) ?? 'test'
+  return programOf(known.at(-1) ?? '') === 'playwright' && !/^(test|show-report)$/.test(command)
+}
 /** The rule for a command, or null when it can't have one. */
 const ruleFor = (words: ReadonlyArray<string>) => {
   const rule = ruleOf(words)
-  return rule !== null && reachesProduction(words) && !isBuild(rule, words) ? null : rule
+  if (rule === null || isBesidesTests(rule, words)) return null
+  return reachesProduction(words) && !isBuild(rule, words) ? null : rule
 }
 
 /** The first words of a command that say what it does, or null when saying yes to those would say yes to anything. */
@@ -775,6 +782,8 @@ export const isFinal = (pattern: string) => {
   if (tool === '' || /['"\\]/.test(named) || FINAL.has(tool)) return true
   if (tool === 'git') return !GIT.has(second)
   if (tool === 'gh') return !GH.has(third)
+  // It would cover `install` too.
+  if (programOf(words.at(-1) ?? '') === 'playwright') return true
   // Claude often names only what starts it, as in `npm run *`.
   if (TWO_WORDS.has(tool)) return ruleFor(words) === null || isTaskless(words)
   if (RUNS_ANYTHING.has(tool) || GROUP.test(words.join(' ')) || reachesProduction([named, ...rest])) return true
