@@ -225,6 +225,8 @@ export const followProjects = (registry: AtomRegistry.AtomRegistry) => {
     { immediate: true },
   )
 }
+/** What an agent was asked to change there, until that is done or given up. By `inHalf`. */
+export const wishAtom = Atom.family((_: string) => Atom.make('').pipe(Atom.keepAlive))
 /** What a file is compared with there, instead of edited. */
 export const comparedAtom = Atom.family((_: string) => Atom.make<Against | null>(null).pipe(Atom.keepAlive))
 

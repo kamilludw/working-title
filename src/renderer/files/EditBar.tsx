@@ -1,14 +1,16 @@
 import type { EditorView } from '@codemirror/view'
-import { useAtom } from '@effect/atom-react'
+import { useAtom, useAtomSet } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { type RefObject, useEffect, useMemo, useState } from 'react'
+import { type RefObject, useEffect, useMemo, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { Backend } from '../backend.ts'
-import { messageOf } from '../call.ts'
+import { errorAtom, messageOf } from '../call.ts'
 import { Icon, IconButton } from '../Icon.tsx'
 import { change, end, type Here, materialIn, undo } from './editHere.ts'
+import { inHalf, wishAtom } from './state.ts'
+import { nameOf, type Side } from './tabs.ts'
 
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-text hover:bg-bg'
 
@@ -17,11 +19,14 @@ export const EditBar = (props: {
   readonly own: RefObject<EditorView | null>
   readonly place: Place
   readonly path: string
+  readonly file: string
+  readonly side: Side
   readonly here: Here
   readonly input: RefObject<HTMLInputElement | null>
 }) => {
-  const { here, input, own, path, place } = props
-  const [wish, setWish] = useState('')
+  const { file, here, input, own, path, place, side } = props
+  const [wish, setWish] = useAtom(wishAtom(inHalf(side, file)))
+  const setError = useAtomSet(errorAtom)
   const [result, ask] = useAtom(
     useMemo(
       () =>
@@ -39,14 +44,33 @@ export const EditBar = (props: {
             }),
           )
         }),
-      [own, path, place],
+      [own, path, place, setWish],
     ),
   )
-  useEffect(() => input.current?.focus(), [input])
+  useEffect(() => {
+    input.current?.focus()
+    input.current?.select()
+  }, [input])
   const isChanged = here.before !== null
   const writing = result.waiting
+  const wasWriting = useRef(false)
+  // When the bar goes, or another chat has the same file open. The lines and what they were are only known to this one.
+  useEffect(
+    () => () => {
+      if (!wasWriting.current) return
+      wasWriting.current = false
+      ask(Atom.Interrupt)
+      setError(`${nameOf(path)} wasn’t changed: you left while the agent was writing.`)
+    },
+    [ask, path, setError],
+  )
+  // Not while drawing, and after the effect above, which is about what was drawn before.
+  useEffect(() => {
+    wasWriting.current = writing
+  }, [writing])
 
   const leave = () => {
+    setWish('')
     own.current?.dispatch(end)
     own.current?.focus()
   }

@@ -50,3 +50,67 @@ test('an agent changes the lines of the cursor, and the user keeps or undoes tha
   await page.keyboard.press('Meta+s')
   await expect.poll(read).toMatch(/^const one = 1\n {2}\/\/ Written by .+\nconst three = 3\n$/)
 })
+
+test('what to change is kept when the user looks elsewhere, which stops the agent', async ({ hearthside }) => {
+  const { page } = hearthside
+  const before = 'const one = 1\nconst two = 2\n'
+  hearthside.write('cart.ts', before)
+  hearthside.write('price.ts', 'price\n')
+  await hearthside.panel('Files')
+  const panel = page.getByRole('complementary', { name: 'Files' })
+  await panel.getByRole('button', { name: 'Fill the window' }).click()
+  const open = (name: string) => panel.getByRole('treeitem', { name, exact: true }).click()
+  const editor = panel.locator('.cm-content')
+  const wish = panel.getByLabel('What to change')
+  const alert = page.getByRole('alert')
+  const leaveAndReturn = async () => {
+    await open('price.ts')
+    await expect(editor).toHaveText('price')
+    await expect(wish).toHaveCount(0)
+    await open('cart.ts')
+    await editor.getByText('two').click()
+    await expect(wish).toHaveCount(0)
+    await page.keyboard.press('Meta+i')
+    await expect(wish).toBeFocused()
+  }
+  await open('cart.ts')
+  await editor.getByText('two').click()
+  await page.keyboard.press('Meta+i')
+  await page.keyboard.type('say who')
+  await leaveAndReturn()
+  await expect(wish).toHaveValue('say who')
+  await expect(alert).toHaveCount(0)
+  // Typing replaces it, and Escape forgets it.
+  await page.keyboard.type('wait for it')
+  await expect(wish).toHaveValue('wait for it')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Meta+i')
+  await expect(wish).toHaveValue('')
+
+  const told = 'cart.ts wasn’t changed: you left while the agent was writing.'
+  await page.keyboard.type('wait for it')
+  await page.keyboard.press('Enter')
+  await expect(wish).not.toBeEditable()
+  await leaveAndReturn()
+  await expect(alert).toHaveText(told)
+  await expect(wish).toHaveValue('wait for it')
+  await expect(wish).toBeEditable()
+  await expect(editor).toHaveText(before.replaceAll('\n', ''))
+  await page.getByRole('button', { name: 'Dismiss' }).click()
+
+  // Stopped by the user, there is nothing to tell.
+  await wish.press('Enter')
+  await panel.getByRole('button', { name: 'Stop writing' }).click()
+  await expect(wish).toBeEditable()
+  await leaveAndReturn()
+  await expect(alert).toHaveCount(0)
+
+  // Another chat in the same folder has the same file open.
+  await panel.getByRole('button', { name: 'Show the chat too' }).click()
+  await hearthside.send('hello')
+  await wish.press('Enter')
+  await expect(wish).not.toBeEditable()
+  await hearthside.newThread()
+  await expect(alert).toHaveText(told)
+  await expect(wish).toHaveCount(0)
+})

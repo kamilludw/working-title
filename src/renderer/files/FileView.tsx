@@ -224,7 +224,7 @@ const CodeEditor = (props: {
   return (
     <>
       <div ref={parent} className="min-h-0 flex-1" />
-      {here && <EditBar input={wishBox} own={own} place={place} path={path} here={here} />}
+      {here && <EditBar input={wishBox} own={own} place={place} path={path} file={file} side={side} here={here} />}
       {prose}
     </>
   )
