@@ -409,13 +409,23 @@ describe('changing files', () => {
     assert.strictEqual(read('a.ts'), 'one\r\none\r\n')
     // Unless the others are to be changed without it.
     utimesSync(join(root, 'a.ts'), 1, 1)
-    const some = await applyEdits(root, [...files('gone.ts'), ...files('b.ts').slice(1)], Date.now() - 1_000, true)
+    writeFileSync(join(root, 'old.ts'), Buffer.from('one // café\n', 'latin1'))
+    const all = [...files('gone.ts'), ...['b.ts', 'old.ts'].flatMap((path) => files(path).slice(1))]
+    const some = await applyEdits(root, all, Date.now() - 1_000, true)
     assert.deepStrictEqual(
-      some.map(({ path }) => path),
+      some.applied.map(({ path }) => path),
       ['a.ts'],
     )
+    assert.sameDeepMembers(
+      [...some.refused],
+      [
+        { path: 'gone.ts', why: 'gone.ts is not there any more.' },
+        { path: 'b.ts', why: 'b.ts has just changed, so it was left as it is.' },
+        { path: 'old.ts', why: 'old.ts: Not UTF-8, so only to read.' },
+      ],
+    )
     write('a.ts', 'one\r\none\r\n')
-    const applied = await applyEdits(root, files('b.ts'), later)
+    const { applied } = await applyEdits(root, files('b.ts'), later)
     assert.strictEqual(read('a.ts'), 'one\r\ntwo\r\nand\r\n')
     assert.strictEqual(read('b.ts'), 'two\n')
     assert.deepStrictEqual(

@@ -6,7 +6,7 @@ import type { Place } from '../../shared/domain.ts'
 import { applyChanges, changedLines, linesWith, partsAt, toChanges } from '../../shared/edits.ts'
 import { isPackage } from '../../shared/paths.ts'
 import { Rejected } from '../../shared/rejected.ts'
-import type { SearchMatch } from '../../shared/rpc/files.ts'
+import type { LeftOut, SearchMatch } from '../../shared/rpc/files.ts'
 import type {
   Applied,
   Completions,
@@ -121,7 +121,7 @@ const tryTo = <A>(run: () => Promise<A>) =>
     catch: (error) => (error instanceof Rejected ? error : new Rejected({ message: (error as Error).message })),
   })
 
-/** Writes all files, or none when one can't be changed as it should. With `skips`, all but those. */
+/** Writes all files, or none when one can't be changed as it should. With `skips`, all but those, and says why. */
 export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, askedAt: number, skips = false) => {
   const plan = async ({ edits, path }: FileEdits) => {
     const file = await toWrite(root, path)
@@ -131,7 +131,9 @@ export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, 
     if ('why' in content) throw new Rejected({ message: `${path}: ${content.why}` })
     const changes = content._tag === 'Text' ? toChanges(content.text, edits) : null
     if (content._tag !== 'Text' || !changes || mtimeMs > askedAt - NEWS_DELAY)
-      throw new Rejected({ message: `${path} has just changed, so nothing was done. Try again.` })
+      throw new Rejected({
+        message: `${path} has just changed, so ${skips ? 'it was left as it is.' : 'nothing was done. Try again.'}`,
+      })
     return { path, content, text: applyChanges(content.text, changes), changes }
   }
   const write = async ({ changes, content, path, text }: Awaited<ReturnType<typeof plan>>): Promise<Applied> => {
@@ -140,8 +142,11 @@ export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, 
     const olds = changes.map(({ from, to }) => content.text.slice(from, to))
     return { path, version: result.version, changes, olds, lines: changedLines(path, text, changes) }
   }
+  const refused: Array<LeftOut[number]> = []
   const skip = (path: string) => (error: unknown) => {
-    if (!skips) throw rejected(path)(error)
+    const why = rejected(path)(error)
+    if (!skips) throw why
+    refused.push({ path, why: why.message })
     return []
   }
   const planned = await Promise.all(files.map((file) => plan(file).then((one) => [one], skip(file.path))))
@@ -159,13 +164,16 @@ export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, 
     try {
       written.push({ applied: await write(one), old: one.content.text })
     } catch (error) {
-      if (skips) continue
+      if (skips) {
+        skip(one.path)(error)
+        continue
+      }
       const { message } = rejected(one.path)(error)
       const stuck = await putBack()
       const left = stuck.length > 0 ? ` Changed already, and not put back: ${stuck.join(', ')}.` : ''
       throw new Rejected({ message: message + left })
     }
-  return written.map(({ applied }) => applied)
+  return { applied: written.map(({ applied }) => applied), refused }
 }
 
 /** Handles `LanguageRpc`. Servers start with the first file they are for, or a search for a symbol, and end with the scope at the latest. */

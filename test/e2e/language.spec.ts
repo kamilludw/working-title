@@ -690,6 +690,10 @@ test('a file is moved without the imports in files that changed meanwhile', asyn
   const found = panel.getByRole('region', { name: 'Found' })
   await expect(found.getByRole('status')).toHaveText('Renamed to cost.ts: 1 line in 1 file')
   await expect(found.getByRole('alert')).toHaveText('Left as they were: cart.ts and 1 more')
+  await expect(found.getByRole('alert')).toHaveAttribute(
+    'title',
+    'cart.ts changed meanwhile.\nlate.ts has just changed, so it was left as it is.',
+  )
   expect(onDisk('shop.ts')).toBe('from ./cost\n')
   expect(onDisk('late.ts')).toBe('late from ./price\n')
   await expect(editor.locator('.cm-line')).toHaveText(['from ./price', 'unsaved'])

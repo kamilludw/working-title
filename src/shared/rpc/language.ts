@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { Place } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
-import { FileChanges, SearchMatch } from './files.ts'
+import { FileChanges, LeftOut, SearchMatch } from './files.ts'
 
 /** Both count from 0; `character` in UTF-16 units, as in a JavaScript string. */
 export const Position = Schema.Struct({ line: Schema.Number, character: Schema.Number })
@@ -201,10 +201,10 @@ export const LanguageRpc = RpcGroup.make(
     success: Schema.Array(Schema.Struct({ title: Schema.String, edits: Edits })),
     error: Rejected,
   }),
-  /** Changes files on disk: all, or none when one of them isn't as it was. With `skips`, all that are. */
+  /** Changes files on disk: all, or none when one of them isn't as it was. With `skips`, all that are, and `refused` has the others. */
   Rpc.make('ApplyEdits', {
     payload: { place: Place, edits: Edits, skips: Schema.Boolean },
-    success: Schema.Array(Applied),
+    success: Schema.Struct({ applied: Schema.Array(Applied), refused: LeftOut }),
     error: Rejected,
   }),
 )

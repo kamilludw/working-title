@@ -4,7 +4,7 @@ import { Effect } from 'effect'
 import { useContext, useMemo, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { applyChanges, changedLines, toChanges } from '../../shared/edits.ts'
-import type { SearchMatch } from '../../shared/rpc/files.ts'
+import type { LeftOut, SearchMatch } from '../../shared/rpc/files.ts'
 import type { Applied, Edits } from '../../shared/rpc/language.ts'
 import { useCall } from '../call.ts'
 import { baseOf } from '../files/buffer.ts'
@@ -14,6 +14,8 @@ import { browsingAtom, bufferAtom, folderAtom, queryAtom, unsavedAtom } from '..
 import type { Buffers } from '../files/useBuffers.ts'
 import { openDocuments } from './documents.ts'
 import { foundAtom, noteAtom } from './state.ts'
+
+const leftOut = (path: string) => ({ path, why: `${path} changed meanwhile.` })
 
 /** Does what language servers propose, and lists it. */
 export const useApply = (place: Place, buffers: Buffers) => {
@@ -29,14 +31,14 @@ export const useApply = (place: Place, buffers: Buffers) => {
       title: string,
       matches: ReadonlyArray<SearchMatch>,
       complete: boolean,
-      left: ReadonlyArray<string> = [],
+      refused: LeftOut = [],
       undo?: () => void,
     ) => {
       registry.set(foundAtom(folder), {
         title: `${title}: ${countOf(matches)}`,
         matches,
         complete,
-        refused: left.map((path) => ({ path, why: `${path} changed meanwhile.` })),
+        refused,
         query: registry.get(queryAtom),
         ...(undo && { undo }),
       })
@@ -75,8 +77,8 @@ export const useApply = (place: Place, buffers: Buffers) => {
           wasSaved: !registry.get(unsavedAtom(file)),
         }
       })
-      const left = plans.flatMap(({ changes, path }) => (changes === null ? [path] : []))
-      if (left.length > 0 && !takeBack) return say(`${left[0]} has changed, so nothing was done. Try again.`)
+      const left = plans.flatMap(({ changes, path }) => (changes === null ? [leftOut(path)] : []))
+      if (left[0] && !takeBack) return say(`${left[0].path} has changed, so nothing was done. Try again.`)
       const able = plans.filter(({ changes }) => changes !== null)
       const [here, onDisk] = [able.filter(({ isOpen }) => isOpen), able.filter(({ isOpen }) => !isOpen)]
       let written: ReadonlyArray<Applied> = []
@@ -84,10 +86,14 @@ export const useApply = (place: Place, buffers: Buffers) => {
         const edits = { askedAt, files: onDisk.map(({ edits, path }) => ({ edits, path })) }
         const payload = { place, edits, skips: takeBack !== undefined }
         const done = await call((client) =>
-          Effect.tap(client('ApplyEdits', payload), (applied) => Effect.sync(() => (written = applied))),
+          Effect.tap(client('ApplyEdits', payload), ({ applied, refused }) =>
+            Effect.sync(() => {
+              written = applied
+              left.push(...refused)
+            }),
+          ),
         )
         if (!done) return
-        left.push(...onDisk.map(({ path }) => path).filter((path) => !written.some((one) => one.path === path)))
       }
       const lines = written.flatMap(({ lines }) => lines)
       const undo = written.map((step): Step => backFrom(step, { _tag: 'Disk', version: step.version }))
@@ -95,7 +101,7 @@ export const useApply = (place: Place, buffers: Buffers) => {
       for (const { changes, doc, file, path, wasSaved } of here) {
         if (!changes || !doc) continue
         if (!buffers.edit(path, doc, changes)) {
-          left.push(path)
+          left.push(leftOut(path))
           continue
         }
         const step = { path, changes, olds: changes.map(({ from, to }) => doc.sliceString(from, to)) }

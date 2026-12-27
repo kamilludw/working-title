@@ -120,7 +120,7 @@ export const Replaceable = Schema.Struct({
   after: Schema.String,
 })
 export type Replaceable = typeof Replaceable.Type
-const LeftOut = Schema.Array(Schema.Struct({ path: Schema.String, why: Schema.String }))
+export const LeftOut = Schema.Array(Schema.Struct({ path: Schema.String, why: Schema.String }))
 export type LeftOut = typeof LeftOut.Type
 export const ReplaceableFiles = Schema.Struct({
   files: Schema.Array(Schema.Struct({ path: Schema.String, version: FileVersion, matches: Schema.Array(Replaceable) })),
