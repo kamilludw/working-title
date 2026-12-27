@@ -60,7 +60,7 @@ import {
 import { TableView } from './TableView.tsx'
 import { nameOf, parentOf, type Side } from './tabs.ts'
 import { oneHistory, openEditor } from './twins.ts'
-import { type Buffers, views } from './useBuffers.ts'
+import { type Buffers, savers, views } from './useBuffers.ts'
 
 /** Where the user was in each file when it was last on screen. By `inHalf`. */
 const left = new Map<string, { readonly scrollTo: ReturnType<EditorView['scrollSnapshot']>; readonly cursor: number }>()
@@ -417,6 +417,11 @@ export const FileView = (props: {
   }, [goTo, file])
   const actions = useActions(place, path, buffers, setOutside)
   useHalfCommands([{ id: 'save-file', run: () => void actions.save() }])
+  useEffect(() => {
+    const half = inHalf(side, file)
+    savers.set(half, actions.save)
+    return () => void savers.delete(half)
+  }, [side, file, actions])
 
   const missing = theirs?.text === null && theirs.why === null
   /** Why the file is no text any more. */

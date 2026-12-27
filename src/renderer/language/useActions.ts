@@ -215,7 +215,7 @@ export const useActions = (
         if (!answer.value?.length) return say('Nothing to format.')
         buffers.edit(path, answer.doc, answer.value)
       }, false),
-      /** Saves, formatted first when the user wants that and it doesn't take long. */
+      /** Saves, formatted first when the user wants that and it doesn't take long. Whether that got to the disk. */
       save: async () => {
         const view = views.get(file)
         const known = openDocuments.get(file)
@@ -231,9 +231,9 @@ export const useActions = (
             hasFailed = true
             say(`Saved, but not formatted. ${answer.why}`)
           }
-          return
+          return isSaved
         }
-        await buffers.save(path)
+        return buffers.save(path)
       },
       quickFixes: withView(async (view, known, mayOpen) => {
         const { main } = view.state.selection

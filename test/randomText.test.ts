@@ -21,9 +21,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { readNow, saveText } from '../src/backend/files/files.ts'
 import { baseOf, isUnsaved } from '../src/renderer/files/buffer.ts'
-import { bufferAtom, folderAtom, formatOnSaveAtom, tabsAtom } from '../src/renderer/files/state.ts'
+import { bufferAtom, folderAtom, formatOnSaveAtom, inHalf, tabsAtom } from '../src/renderer/files/state.ts'
 import { NO_TABS, show } from '../src/renderer/files/tabs.ts'
-import { type Buffers, useBuffers, views } from '../src/renderer/files/useBuffers.ts'
+import { type Buffers, savers, useBuffers, views } from '../src/renderer/files/useBuffers.ts'
 import { openDocument, openDocuments } from '../src/renderer/language/documents.ts'
 import { type Actions, useActions } from '../src/renderer/language/useActions.ts'
 import { type Place, ProjectId } from '../src/shared/domain.ts'
@@ -187,8 +187,11 @@ const play = async (seed: number, names: ReadonlyArray<string>, length: number) 
     }
     for (const one of FILES) {
       const [file, buffer] = [fileOf(one), bufferOf(one)]
-      if (one !== path || !buffer) views.delete(file)
-      else if (!views.has(file)) {
+      if (one !== path || !buffer) {
+        views.delete(file)
+        savers.delete(inHalf('left', file))
+      } else if (!views.has(file)) {
+        savers.set(inHalf('left', file), using(one).actions.save)
         views.set(file, editorFor(one, buffer) as unknown as EditorView)
         openDocuments.get(file)?.shown()
       }
@@ -314,6 +317,7 @@ const play = async (seed: number, names: ReadonlyArray<string>, length: number) 
       openDocuments.get(fileOf(path))?.close()
       openDocuments.delete(fileOf(path))
       views.delete(fileOf(path))
+      savers.delete(inHalf('left', fileOf(path)))
     }
     rmSync(root, { recursive: true, force: true })
   }

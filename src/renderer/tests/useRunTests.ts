@@ -20,7 +20,7 @@ export const useRunTests = (place: Place) => {
       registry.set(lastTestsAtom(place), tests)
       const folder = registry.get(folderAtom(place))
       const kept = await Promise.all(
-        unsavedIn(registry, folder).map(async (path) => (await buffers.save(path)) || path !== tests.path),
+        unsavedIn(registry, folder).map(async (path) => (await buffers.saveAsUser(path)) || path !== tests.path),
       )
       if (kept.every(Boolean)) await open(tests, 'keepFocus')
       // What is in the way is told there.

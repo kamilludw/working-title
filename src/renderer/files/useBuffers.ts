@@ -17,6 +17,8 @@ import { allOpen, close, forget, isIn, move, movedPath, nameOf, type Side, show,
  * make every change of its buffer itself.
  */
 export const views = new Map<string, EditorView>()
+/** How ⌘S saves a file on screen, by `inHalf`: formatted first, if the user wants that. */
+export const savers = new Map<string, () => Promise<boolean>>()
 /** Files that are being saved, with what was read from the disk meanwhile. */
 const saving = new Map<string, FileNow | null>()
 /** The last save of each file, and whether it got to the disk. */
@@ -104,6 +106,13 @@ export const useBuffers = (place: Place) => {
       return sent && refused.length === 0
     }
 
+    /** As ⌘S does. A file that isn't on screen is saved as it is. */
+    const saveAsUser = (path: string) => {
+      const file = fileOf(path)
+      const saver = savers.get(inHalf('left', file)) ?? savers.get(inHalf('right', file))
+      return saver?.() ?? save(path)
+    }
+
     /** Or the file would still be compared when it is opened again. */
     const endComparison = (side: Side, path: string) => registry.set(comparedAtom(inHalf(side, fileOf(path))), null)
     const forgetFile = (path: string) => {
@@ -128,7 +137,7 @@ export const useBuffers = (place: Place) => {
         const answer = await window.bridge.confirmCloseFile(nameOf(path))
         if (answer === 'cancel') return
         // Whatever is in the way is told there. What was typed meanwhile is in the way too.
-        if (answer === 'save' && (!(await save(path)) || registry.get(unsavedAtom(fileOf(path)))))
+        if (answer === 'save' && (!(await saveAsUser(path)) || registry.get(unsavedAtom(fileOf(path)))))
           return registry.update(tabs(), (tabs) => show(tabs, path))
       }
       forgetFile(path)
@@ -137,6 +146,7 @@ export const useBuffers = (place: Place) => {
     return {
       read,
       save,
+      saveAsUser,
       close: closeFile,
       /** All of this half, or all but one. Those with text that isn't saved stay, for the user to decide about. */
       closeAll: (except: string | null) => {
