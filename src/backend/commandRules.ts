@@ -179,8 +179,9 @@ const COMPOSER =
   )
 /** The real ones, which install when they are given nothing. */
 const INSTALLS_BARE = /(^|\/)\.?bin\/(bundle|composer|yarn)$/
-/** Options with the name of a test or a package after them, not of a task. */
-const NAMED = /^(\S+ --(tests|filter|projects)|turbo -F|nx -p|mvnw? -pl)$/
+/** Options with the name of a test, a package or a task to leave out after them, not of one to run. */
+const NAMED =
+  /^(\S+ --(tests|filter|projects)|turbo -F|nx -p|mvnw? -pl|gradlew? (-x|--exclude-task)|rails (-n|--name))$/
 /** The same for programs that nobody knows. */
 const SELECTS = /^(\S+ --(select|exclude|filter)|dbt -s)$/
 /** With these nx takes tasks anywhere. After a task of its own it takes a project. */
@@ -526,9 +527,11 @@ const ruleWithOwnTask = (start: ReadonlyArray<string>, args: ReadonlyArray<strin
   const isWhole = !WRAPPERS.has(task) || (skips && rest.every((arg) => arg.startsWith('-')))
   const named = isWhole ? [task] : [task, ...rest.slice(0, 1)]
   if (goesBack(named.at(-1) ?? '', rest)) return null
-  // Each further word can be one more task.
   const tool = programOf(start.at(-1) ?? '')
-  if (rest.some((arg, index) => !NAMED.test(`${tool} ${rest[index - 1]}`) && isGraveFurther(arg))) return null
+  // Each further word can be one more task, but not to Rails' own commands. Rake may have one called `test:x`.
+  const takesTasks = tool !== 'rails' || task.includes(':') || !RAILS_OWN.test(task)
+  if (takesTasks && rest.some((arg, index) => !NAMED.test(`${tool} ${rest[index - 1]}`) && isGraveFurther(arg)))
+    return null
   return named.some((word) => runsAnything(word) || isGrave(word)) ? null : ruleFrom([...start, ...named])
 }
 
