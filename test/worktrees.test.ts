@@ -1191,6 +1191,14 @@ describe('worktrees', () => {
         rmSync(ran)
         yield* Repo.deleteBranch(shop, 'mine')
         assert.include(log(), 'reference-transaction')
+
+        // It came while the new one was fetched.
+        const comes = Effect.sync(() => {
+          git(shop, 'checkout', '-q', 'pr-8-fix')
+          rmSync(ran)
+        })
+        assert.deepStrictEqual((yield* Repo.addWorktree(shop, 'late', comes)).notices, told)
+        assert.strictEqual(log(), '')
       }).pipe(Effect.provide(tools))
     }),
   )

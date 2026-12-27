@@ -500,16 +500,28 @@ const isStrangers = Effect.fnUntraced(function* (cwd: string, branch: string) {
   return moves.slice(0, start < 0 ? undefined : start).some((move) => theirs.has(commitOf(move)))
 })
 
+/** Leaves out the hooks in the project folder while they are a stranger's, whatever branch the work is about. */
+const withoutTheirHooks = <A, E, R>(work: Effect.Effect<A, E, R>, cwd: string) =>
+  Effect.flatMap(isStrange(cwd), (hookless) => Effect.provideService(work, Hookless, hookless))
+
+/** What to say of a new worktree of the user's own. One with a stranger's code never runs hooks, and says so itself. */
+const leftOut = (isFork: boolean) =>
+  Effect.map(Hookless, (hookless) =>
+    hookless && !isFork ? ['Made without git hooks, as a fork’s branch is checked out in the project folder.'] : [],
+  )
+
 /**
  * Makes a folder with `branch` in it, which is a new one unless `from` is null. Next to the main one, or to the repo that
- * has that as a submodule: inside, it would be a new folder there.
+ * has that as a submodule: inside, it would be a new folder there. Whose hooks there are is
+ * asked again for this, as the fetch before it can take a while.
  */
 const checkOut = Effect.fnUntraced(function* (
   cwd: string,
   branch: string,
   from: { readonly options: ReadonlyArray<string>; readonly start: string } | null,
-  before: ReadonlyArray<string> = [],
+  isFork: boolean,
 ) {
+  const before = hooksOff(isFork)
   const worktrees = yield* listWorktrees(cwd, [])
   const main = worktrees.find(({ fixed }) => fixed === 'main')?.path ?? cwd
   const path = freeFolder(
@@ -541,7 +553,10 @@ const checkOut = Effect.fnUntraced(function* (
       return yield* new Rejected({ message: problem.why || 'git worktree add failed.' })
     return {
       path: yield* Effect.promise(() => realpath(path)),
-      notices: problem === null ? [] : [`The checkout hook ${problem.hook}${problem.why}`],
+      notices: [
+        ...(yield* leftOut(isFork)),
+        ...(problem === null ? [] : [`The checkout hook ${problem.hook}${problem.why}`]),
+      ],
     }
   })
   if (from === null) return yield* add
@@ -558,7 +573,7 @@ const checkOut = Effect.fnUntraced(function* (
     () => add,
     (_, exit) => (Exit.isSuccess(exit) ? Effect.void : forget),
   )
-})
+}, withoutTheirHooks)
 
 /** Where a new branch starts. `isFork`: whether the code there is, or may be, a stranger's. */
 export type StartAt =
@@ -659,16 +674,6 @@ export const isStrange = Effect.fnUntraced(function* (folder: string) {
  */
 export const seemsStrange = (folder: string, before = true) => Effect.orElseSucceed(isStrange(folder), () => before)
 
-/** Leaves out the hooks in the project folder while they are a stranger's, whatever branch the work is about. */
-const withoutTheirHooks = <A, E, R>(work: Effect.Effect<A, E, R>, cwd: string) =>
-  Effect.flatMap(isStrange(cwd), (hookless) => Effect.provideService(work, Hookless, hookless))
-
-/** What to say of a new worktree of the user's own. One with a stranger's code never runs hooks, and says so itself. */
-const leftOut = (isFork: boolean) =>
-  Effect.map(Hookless, (hookless) =>
-    hookless && !isFork ? ['Made without git hooks, as a fork’s branch is checked out in the project folder.'] : [],
-  )
-
 /** The branch to start at: as it is on the remote, unless the one here has commits that it lacks. */
 const readStart = Effect.fnUntraced(function* (cwd: string, name: string) {
   const short = onServer(name)
@@ -726,7 +731,7 @@ export const addWorktree = Effect.fnUntraced(function* (
       : isRemote
         ? { options: ['--track'], start: `origin/${branch}` }
         : { options: ['--no-track'], start: from?._tag === 'Commit' ? from.commit : (baseRef ?? 'HEAD') },
-    hooksOff(isFork),
+    isFork,
   ).pipe(Effect.onError(() => (isNoted ? forgetUnlessMade : Effect.void)))
   if (isFork) yield* Effect.promise(() => markAsFork(path))
   // What a pull request goes into, also for gh. It has to be there.
@@ -735,7 +740,7 @@ export const addWorktree = Effect.fnUntraced(function* (
   if (chosen?.isThere && baseRef !== null && known !== null && !(yield* addsNothing(cwd, baseRef, known)))
     yield* git(['config', `branch.${branch}.${PARENT}`, onServer(chosen.base)], { cwd })
   const stale = problem === undefined ? [] : [`Could not fetch, so this starts from what was fetched last. ${problem}`]
-  return { worktree: { path, base }, isFork, notices: [...stale, ...(yield* leftOut(isFork)), ...notices] }
+  return { worktree: { path, base }, isFork, notices: [...stale, ...notices] }
 }, withoutTheirHooks)
 
 export interface PullRequestSource {
@@ -808,7 +813,7 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
   const { base, head, isFork, number, remote } = source
   const stale = yield* fetchBranch(cwd, base, remote)
   const latest = yield* fetchPull(cwd, source)
-  const { pull, safely } = latest
+  const { pull } = latest
   const isOurs = !isFork && (yield* exists(cwd, `${REMOTE}${remote}/${head}`))
   const branch = isOurs ? head : `pr-${number}-${head}`
 
@@ -828,7 +833,7 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
         isKnown
           ? null
           : { options: [isOurs ? '--track' : '--no-track'], start: isOurs ? `${remote}/${head}` : latest.commit },
-        safely,
+        isFork,
       )
   if (isFork) yield* Effect.promise(() => markAsFork(path))
   return {
@@ -836,7 +841,6 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
     isNew: open === undefined,
     notices: [
       ...(stale === null ? [] : [`Could not fetch ${base}, so it may be older here. ${stale}`]),
-      ...(open ? [] : yield* leftOut(isFork)),
       ...notices,
       ...(yield* update(path, latest)),
     ],

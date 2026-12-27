@@ -709,6 +709,24 @@ describe('asking both', () => {
       assert.isTrue((yield* notices(other)).some((text) => text.startsWith('Treated as from a fork')))
     }).pipe(Effect.scoped),
   )
+  it.live('does not set up a stranger’s branch that came while the worktree was made', () =>
+    Effect.gen(function* () {
+      const { dir, notices, shop, start, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const hook = join(shop, '.git/hooks/post-checkout')
+      writeFileSync(hook, '#!/bin/sh\ngit config branch.x.merge refs/pull/7/head\n')
+      chmodSync(hook, 0o755)
+      yield* worktrees.SetSetup({ projectId, command: `touch '${join(dir, 'ran')}'` })
+      const id = yield* start.StartThread({
+        ...{ ...ASKING, projectId, accountId: CLAUDE, settings: UNSET, title: 'New chat', branch: 'x', text: null },
+      })
+      yield* until(id, ({ worktree }) => worktree !== null)
+      assert.isFalse(existsSync(join(dir, 'ran')))
+      assert.deepStrictEqual(yield* notices(id), [
+        'A fork’s branch is checked out here now, so the setup command did not run.',
+      ])
+    }).pipe(Effect.scoped),
+  )
   it.live('knows a stranger’s branch again when its first folder is gone', () =>
     Effect.gen(function* () {
       const { dir, git, shop, start, threads, until, worktrees } = yield* setup

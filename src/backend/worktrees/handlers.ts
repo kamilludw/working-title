@@ -122,10 +122,14 @@ export const worktreeHandlers = Effect.gen(function* () {
     if (command === null) return null
     const env = yield* login
     const { run } = yield* Exec
+    const chosen = yield* folderEnv(cwd)
+    // Last, as copying takes a while, and somebody can switch there meanwhile.
+    if (yield* Repo.seemsStrange(cwd))
+      return 'A fork’s branch is checked out here now, so the setup command did not run.'
     // The user's own command line, so it needs their shell.
     const { code, stderr, stdout } = yield* run(env.SHELL ?? '/bin/zsh', ['-c', command], {
       cwd,
-      env: { ...(yield* folderEnv(cwd)), ...(yield* ports.envOf(projectId, cwd)) },
+      env: { ...chosen, ...(yield* ports.envOf(projectId, cwd)) },
       timeout: SETUP_TIMEOUT,
     })
     return code === 0
