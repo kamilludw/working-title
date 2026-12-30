@@ -120,6 +120,7 @@ export const terminalHandlers = Effect.gen(function* () {
   const ports = yield* Ports
   const ownLogin = yield* LoginEnv
   const folderEnv = yield* FolderEnv
+  const scope = yield* Effect.scope
   const login = Effect.map(ownLogin, (env) => terminalEnv(env))
   const shell = Effect.map(login, ({ SHELL = '/bin/zsh' }) => SHELL)
   const open = new Map<TerminalId, Open>()
@@ -300,14 +301,12 @@ export const terminalHandlers = Effect.gen(function* () {
   })
 
   const openShell = Effect.fnUntraced(function* (place: Place, root: string, size: Size) {
-    const terminal = yield* start(
-      { place, command: null },
-      { file: yield* shell, args: ['-l'], cwd: root },
-      size,
-      yield* login,
+    const [file, env] = [yield* shell, yield* login]
+    return yield* start({ place, command: null }, { file, args: ['-l'], cwd: root }, size, env).pipe(
+      Effect.tap((terminal) => SubscriptionRef.update(list, (all) => [...all, terminal])),
+      Effect.map(({ id }) => id),
+      Effect.uninterruptible,
     )
-    yield* SubscriptionRef.update(list, (all) => [...all, terminal])
-    return terminal.id
   })
   const openCommand = Effect.fnUntraced(
     function* (place: Place, root: string, command: Command, size: Size) {
@@ -331,18 +330,21 @@ export const terminalHandlers = Effect.gen(function* () {
       const env = terminalEnv(yield* ownLogin, isStrange ? {} : yield* folderEnv(chooses))
       if (!(yield* isInstalled(line.file, env.PATH ?? '')))
         return yield* new Rejected({ message: `${basename(line.file)} is not installed.` })
-      // Tests are asked for again because the code is new. Two runs at once could want the same port or files.
-      const old = isRunning ? open.get(earlier.id) : undefined
-      if (old) yield* endTerminal(old.process.pid)
-      const terminal = yield* start({ place, command }, yield* withOwnTags(line, env), size, env)
-      yield* SubscriptionRef.update(list, (all) =>
-        // In the tab of the earlier run, if that is still there.
-        all.some(({ id }) => id === earlier?.id)
-          ? all.map((one) => (one.id === earlier?.id ? terminal : one))
-          : [...all, terminal],
-      )
-      if (earlier) yield* close(earlier.id)
-      return terminal.id
+      const tagged = yield* withOwnTags(line, env)
+      return yield* Effect.gen(function* () {
+        // Tests are asked for again because the code is new. Two runs at once could want the same port or files.
+        const old = isRunning ? open.get(earlier.id) : undefined
+        if (old) yield* endTerminal(old.process.pid)
+        const terminal = yield* start({ place, command }, tagged, size, env)
+        yield* SubscriptionRef.update(list, (all) =>
+          // In the tab of the earlier run, if that is still there.
+          all.some(({ id }) => id === earlier?.id)
+            ? all.map((one) => (one.id === earlier?.id ? terminal : one))
+            : [...all, terminal],
+        )
+        if (earlier) yield* close(earlier.id)
+        return terminal.id
+      }).pipe(Effect.uninterruptible)
     },
     Effect.provideService(Exec, exec),
     // Or choosing a command twice would start it twice.
@@ -352,16 +354,17 @@ export const terminalHandlers = Effect.gen(function* () {
   return {
     WatchTerminals: () => SubscriptionRef.changes(list),
 
-    OpenTerminal: Effect.fnUntraced(function* ({
-      command,
-      place,
-      ...size
-    }: Size & { readonly place: Place; readonly command: Command | null }) {
-      const root = yield* threads.folderOf(place)
-      if (!statSync(root, { throwIfNoEntry: false })?.isDirectory())
-        return yield* new Rejected({ message: `${root} is not there any more.` })
-      return yield* command === null ? openShell(place, root, size) : openCommand(place, root, command, size)
-    }, Effect.uninterruptible),
+    OpenTerminal: Effect.fnUntraced(
+      function* ({ command, place, ...size }: Size & { readonly place: Place; readonly command: Command | null }) {
+        const root = yield* threads.folderOf(place)
+        if (!statSync(root, { throwIfNoEntry: false })?.isDirectory())
+          return yield* new Rejected({ message: `${root} is not there any more.` })
+        return yield* command === null ? openShell(place, root, size) : openCommand(place, root, command, size)
+      },
+      // It goes on when the window is loaded again, but preparing it, which can take seconds, doesn't hold up a quit.
+      Effect.forkIn(scope),
+      Effect.flatMap(Fiber.join),
+    ),
 
     CloseTerminal: Effect.fnUntraced(function* ({ ask, terminalId }: Id & { readonly ask: boolean }) {
       const terminal = open.get(terminalId)

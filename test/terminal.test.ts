@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Fiber, Layer, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
+import { Effect, Exit, Fiber, Latch, Layer, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
 import { signalGroup } from '../src/backend/AgentProcesses.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { type EnvChange, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
@@ -246,7 +246,7 @@ const setup = Effect.fnUntraced(function* (
     port = null,
   }: {
     readonly SHELL?: string
-    readonly folderEnv?: (folder: string) => EnvChange
+    readonly folderEnv?: (folder: string) => EnvChange | Effect.Effect<EnvChange>
     readonly port?: number | null
   } = {},
 ) {
@@ -272,7 +272,10 @@ const setup = Effect.fnUntraced(function* (
   const api = yield* terminalHandlers.pipe(
     Scope.provide(scope),
     Effect.provide(Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(env))))),
-    Effect.provideService(FolderEnv, (folder) => Effect.succeed(folderEnv(folder))),
+    Effect.provideService(FolderEnv, (folder) => {
+      const change = folderEnv(folder)
+      return Effect.isEffect(change) ? change : Effect.succeed(change)
+    }),
     Effect.provideService(Threads, threads as unknown as Threads['Service']),
     Effect.provide(
       Layer.mock(Ports, {
@@ -465,6 +468,42 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
       const { pids, scope } = yield* withJobs
       yield* Scope.close(scope, Exit.void)
       yield* until(() => !pids.some(alive))
+    }),
+  )
+
+  live('don’t hold up a quit while a command is still being prepared', () =>
+    Effect.gen(function* () {
+      const asked = Latch.makeUnsafe(false)
+      const { list, open, scope } = yield* setup(
+        { Makefile: 'dev:\n\t@echo hi\n' },
+        { folderEnv: () => Effect.andThen(asked.open, Effect.never) },
+      )
+      yield* Effect.forkScoped(open({ kind: 'make', name: 'dev', folder: '' }))
+      yield* asked.await
+      yield* Scope.close(scope, Exit.void).pipe(Effect.timeout('2 seconds'))
+      assert.deepStrictEqual(list(), [])
+    }),
+  )
+
+  live('start a command once, also when the window goes while it is being prepared', () =>
+    Effect.gen(function* () {
+      const [asked, ready] = [Latch.makeUnsafe(false), Latch.makeUnsafe(false)]
+      const { list, open } = yield* setup(
+        { Makefile: 'dev:\n\t@sleep 313\n' },
+        { folderEnv: () => asked.open.pipe(Effect.andThen(ready.await), Effect.as({})) },
+      )
+      const command = { kind: 'make', name: 'dev', folder: '' } as const
+      const first = yield* Effect.forkScoped(open(command))
+      yield* asked.await
+      first.interruptUnsafe()
+      const second = yield* Effect.forkScoped(open(command))
+      yield* ready.open
+      const id = yield* Fiber.join(second)
+      yield* until(() => list().length > 0)
+      assert.deepStrictEqual(
+        list().map((one) => [one.id, one.state._tag]),
+        [[id, 'Running']],
+      )
     }),
   )
 
