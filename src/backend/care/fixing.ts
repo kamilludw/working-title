@@ -16,11 +16,11 @@ const fixingBy = (item: Item) => {
   return by === 'check' || by === 'gone' ? by : null
 }
 
-/** What came after the last message that wasn't about a check, nor sent by itself after a limit. */
-const roundsOf = (items: ReadonlyArray<Item>) => {
+/** What came after the last message that wasn't about a check, nor one that `goesOn` holds for. */
+const roundsOf = (items: ReadonlyArray<Item>, goesOn: (message: Said) => boolean) => {
   const start = items.findLastIndex((item) => {
     const message = messageIn(item)
-    return message !== null && fixingBy(item) === null && message.by !== 'limit'
+    return message !== null && fixingBy(item) === null && !goesOn(message)
   })
   return items.slice(start + 1)
 }
@@ -41,7 +41,8 @@ export const afterFailure = (items: ReadonlyArray<Item>, since: number): AfterFa
   const last = checkIn(items)
   if (last?.status !== 'failed') return null
   const { command, output } = last.content
-  const rounds = roundsOf(items).filter(({ at = 0 }) => at >= since)
+  // A click on Continue starts the count again.
+  const rounds = roundsOf(items, ({ by }) => by === 'limit').filter(({ at = 0 }) => at >= since)
   // With a file back that was gone, it may well fail as at first.
   const sinceAsked = rounds.slice(rounds.findLastIndex((item) => fixingBy(item) === 'gone') + 1)
   const isRepeated = sinceAsked.some(
@@ -56,7 +57,7 @@ export const afterFailure = (items: ReadonlyArray<Item>, since: number): AfterFa
 
 /** What there is to know once a check passes that had failed. Null when it doesn't, or the agent was never sent after it. */
 export const fixedIn = (items: ReadonlyArray<Item>, since: number) => {
-  const rounds = roundsOf(items)
+  const rounds = roundsOf(items, isGoingOn)
   const start = rounds.findIndex((item) => fixingBy(item) === 'check' && (item.at ?? 0) >= since)
   const first = rounds[start]
   if (!first || rounds.findLast(({ content }) => content._tag === 'Check')?.status !== 'completed') return null
@@ -89,13 +90,13 @@ const isOver = ({ content }: Item) =>
   content._tag === 'Notice' && [STOPPED, PASSED].some((line) => content.text.startsWith(line))
 
 /**
- * What about its check the agent was working on, also when a limit came in between. Null for anything else, and once the
- * chat says how that ended: the agent can still wake by itself.
+ * What about its check the agent was working on, also when it was made to go on since. Null for anything else, and once
+ * the chat says how that ended: the agent can still wake by itself.
  */
 export const lastFixing = (items: ReadonlyArray<Item>) => {
   const last = items.findLast((item) => {
     const message = messageIn(item)
-    return isOver(item) || (message !== null && message.by !== 'limit')
+    return isOver(item) || (message !== null && !isGoingOn(message))
   })
   return last ? fixingBy(last) : null
 }

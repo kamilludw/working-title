@@ -105,7 +105,7 @@ describe('a check that failed', () => {
     ]
     assert.strictEqual(afterFailure(after(said('limit')), 0)?._tag, 'GiveUp')
     assert.strictEqual(afterFailure(after(clickedGoOn()), 0)?._tag, 'Fix')
-    assert.strictEqual(lastFixing([said('check'), said('limit')]), 'check')
+    for (const goOn of [said('limit'), clickedGoOn()]) assert.strictEqual(lastFixing([said('check'), goOn]), 'check')
     assert.strictEqual(lastFixing([said('check'), said('gone')]), 'gone')
     assert.isNull(lastFixing([said('check'), said()]))
     assert.isNull(lastFixing([said(), said('limit')]))
@@ -127,7 +127,11 @@ describe('a check that failed', () => {
     const first = said('check')
     const rounds = [said(), failed('a'), first, failed('b'), said('check'), passes()]
     assert.deepStrictEqual(fixedIn(rounds, 0), { first: first.id, printed: 'a\nb', isAsked: false })
-    assert.isTrue(fixedIn([...rounds, said('gone'), said('limit')], 0)?.isAsked)
+    for (const goOn of [said('limit'), clickedGoOn()]) {
+      assert.isTrue(fixedIn([...rounds, said('gone'), goOn], 0)?.isAsked)
+      const goneOn = [...rounds.slice(0, -1), goOn, passes()]
+      assert.deepStrictEqual(fixedIn(goneOn, 0), { first: first.id, printed: 'a\nb', isAsked: false })
+    }
     assert.isNull(fixedIn([...rounds, failed('c')], 0))
     assert.isNull(fixedIn([...rounds, said(), passes()], 0))
     assert.isNull(fixedIn([said(), failed('a'), passes()], 0))
