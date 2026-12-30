@@ -1,22 +1,20 @@
 import { RegistryContext, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useContext, useEffect, useRef, useState } from 'react'
-import { type ItemId, type ItemStatus, isActive, PROVIDER_NAMES, type Thread } from '../shared/domain.ts'
+import { type ItemId, type ItemStatus, isActive, type Thread } from '../shared/domain.ts'
 import { progressOf } from '../shared/obstacleText.ts'
 import { totalOf } from '../shared/rpc/git.ts'
 import { branchIn } from '../shared/rpc/worktrees.ts'
 import { checkIn } from '../shared/transcript.ts'
-import { catalogsAtom, transcriptAtom } from './backend.ts'
+import { transcriptAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { scopeAtom, useChangesAtom } from './changes.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
-import { inspectWorktree, removeWorktrees } from './removeWorktrees.ts'
-import { resolve } from './settings.ts'
-import { comparedAtom } from './startAtoms.ts'
+import { offerRemoval } from './removeWorktrees.ts'
+import { comparedAtom, sideNamesAtom } from './startAtoms.ts'
 import { ApprovalView, useAside } from './ThreadView.tsx'
 import { openedAtom, panelAtom, placeOf, targetAtom, terminalTallAtom } from './ui.ts'
 import { useAnswering } from './useAnswering.ts'
@@ -60,25 +58,22 @@ const CHECKS: Record<ItemStatus, typeof STOPPED> = {
 
 const Side = (props: {
   readonly thread: Thread
+  readonly name: string
   readonly busy: boolean
   readonly onOpen: () => void
   readonly onOpenChanges: () => void
   readonly onOpenItem: (id: ItemId) => void
   readonly onKeep: () => void
 }) => {
-  const { thread } = props
+  const { name, thread } = props
   const { id: threadId, provider, state } = thread
   const call = useCall()
   const result = useAtomValue(transcriptAtom(threadId))
-  const catalog = useAtomValue(catalogsAtom(thread.projectId)).get(thread.account)
   const making = useAtomValue(makingAtom(threadId))
   const head = useAtomValue(headAtom(thread.worktree?.path ?? null))
   const transcript = AsyncResult.isSuccess(result) ? result.value : null
   const section = useRef<HTMLElement>(null)
   useAnswering(threadId, transcript !== null, section)
-  const agent = PROVIDER_NAMES[provider]
-  const model =
-    catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, thread.settings, provider).model?.name : null
   const items = transcript?.items ?? []
   const last = items.findLastIndex(({ content }) => content._tag === 'AgentMessage' || content._tag === 'Proposal')
   const { asking, card: aside } = useAside(thread, transcript, (message) =>
@@ -96,14 +91,14 @@ const Side = (props: {
   return (
     <section
       ref={section}
-      aria-label={agent}
-      className="flex min-w-0 flex-1 flex-col not-first:border-l not-first:border-line"
+      aria-label={name}
+      className="flex min-w-80 flex-1 flex-col not-first:border-l not-first:border-line"
     >
       <div className="flex items-center gap-2 border-b border-line px-5 py-2">
         <ProviderIcon provider={provider} />
-        <h2 className="shrink-0 font-semibold">{model ?? agent}</h2>
+        <h2 className="max-w-3/4 shrink-0 truncate font-semibold">{name}</h2>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{branchIn(head)}</span>
-        <IconButton icon="expand" label={`Open the chat with ${agent}`} onClick={props.onOpen} />
+        <IconButton icon="expand" label={`Open the chat with ${name}`} onClick={props.onOpen} />
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
         {(said?._tag === 'AgentMessage' || said?._tag === 'Proposal') && <Prose keepsLines text={said.text} />}
@@ -139,10 +134,10 @@ const Side = (props: {
         )}
         <button
           type="button"
-          aria-label={`Keep ${agent}’s`}
+          aria-label={`Keep ${name}’s`}
           disabled={props.busy}
           className="ml-auto rounded-lg border border-line px-3 py-1.5 hover:bg-panel disabled:opacity-40"
-          title="Archives the other chat"
+          title="Archives the others"
           onClick={props.onKeep}
         >
           Keep this one
@@ -152,12 +147,10 @@ const Side = (props: {
   )
 }
 
-/** What two agents made of the same message, side by side. */
-export const CompareView = (props: {
-  readonly sides: readonly [Thread, Thread]
-  readonly threads: ReadonlyArray<Thread>
-}) => {
-  const { sides, threads } = props
+/** What several models made of the same message, side by side. */
+export const CompareView = (props: { readonly sides: ReadonlyArray<Thread> }) => {
+  const { sides } = props
+  const [first] = sides
   const registry = useContext(RegistryContext)
   const call = useCall()
   const open = useAtomSet(openedAtom)
@@ -172,42 +165,33 @@ export const CompareView = (props: {
     // Left that way, it would hide what was asked for.
     registry.set(terminalTallAtom, false)
   }
-  const keep = async (kept: Thread, other: Thread) => {
-    const { projectId, worktree } = other
+  const names = useAtomValue(sideNamesAtom(first?.id ?? null))
+  const keep = async (kept: Thread) => {
     setBusy(true)
     const done = await call((client) => client('KeepThread', { threadId: kept.id }))
     setBusy(false)
     if (!done) return
     show(kept)
-    if (worktree === null) return
     await call((client) =>
-      Effect.gen(function* () {
-        const listed = (yield* client('ListWorktrees', { projectId })).find(({ path }) => path === worktree.path)
-        if (!listed || listed.gone || listed.fixed !== null) return
-        const state = yield* inspectWorktree(client, projectId, listed.path)
-        const chats = threads.filter((it) => it.worktree?.path === listed.path).map(({ id }) => id)
-        const problems = yield* removeWorktrees(client, registry, projectId, [{ worktree: listed, state, chats }])
-        if (problems && problems.length > 0) return yield* Effect.fail({ message: problems.join('\n') })
-      }),
+      offerRemoval(
+        client,
+        registry,
+        sides.filter((side) => side !== kept),
+      ),
     )
   }
-  const [one, other] = sides
   return (
     <>
       <header className="drag flex h-11 shrink-0 items-center gap-2 border-b border-line px-5">
         <Icon name="columns" className="text-muted" />
-        <h1 className="truncate font-semibold">{one.title}</h1>
+        <h1 className="truncate font-semibold">{first?.title}</h1>
         <PanelButtons />
       </header>
-      <div className="flex min-h-0 flex-1">
-        {(
-          [
-            [one, other],
-            [other, one],
-          ] as const
-        ).map(([thread, rival]) => (
+      <div className="flex min-h-0 flex-1 overflow-x-auto">
+        {sides.map((thread) => (
           <Side
             key={thread.id}
+            name={names.get(thread.id) ?? ''}
             thread={thread}
             busy={busy}
             onOpen={() => show(thread)}
@@ -220,7 +204,7 @@ export const CompareView = (props: {
               setTarget({ threadId: thread.id, itemId })
               show(thread)
             }}
-            onKeep={() => void keep(thread, rival)}
+            onKeep={() => void keep(thread)}
           />
         ))}
       </div>

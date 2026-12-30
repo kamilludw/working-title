@@ -16,9 +16,15 @@ export const Template = Schema.Struct({
 })
 export type Template = typeof Template.Type
 
-/** Two threads that got the same message, until the user keeps one. */
-export const Pair = Schema.Struct({ one: ThreadId, other: ThreadId })
-export type Pair = typeof Pair.Type
+/** A model that answers beside the thread's own. */
+export const Rival = Schema.Struct({ accountId: AccountId, settings: Settings })
+export type Rival = typeof Rival.Type
+/** How many threads can be compared. */
+export const MOST_COMPARED = 4
+
+/** Threads that get the same messages, two or more, until the user keeps one. */
+export const Group = Schema.Array(ThreadId)
+export type Group = typeof Group.Type
 
 /** Of a GitHub issue. */
 export const Issue = Schema.Struct({ title: Schema.String, body: Schema.String })
@@ -26,7 +32,7 @@ export type Issue = typeof Issue.Type
 
 const { id: _, ...template } = Template.fields
 
-/** The ways to begin: templates, tickets, and asking two agents. */
+/** The ways to begin: templates, tickets, and asking several models. */
 export const StartRpc = RpcGroup.make(
   Rpc.make('WatchTemplates', { success: Schema.Array(Template), stream: true }),
   /** A new one when `id` is null. */
@@ -64,12 +70,17 @@ export const StartRpc = RpcGroup.make(
     success: ThreadId,
     error: Rejected,
   }),
-  Rpc.make('WatchPairs', { success: Schema.Array(Pair), stream: true }),
+  Rpc.make('WatchGroups', { success: Schema.Array(Group), stream: true }),
   /**
-   * Sends a message to both threads of a pair. A thread without a conversation first gets another one with the other
-   * agent, and in a repo each has a worktree of its own.
+   * Sends the first message of a thread to other models too, each in a thread like it. In a repo each has a worktree of
+   * its own.
    */
-  Rpc.make('AskBoth', { payload: { threadId: ThreadId, message: Message }, error: Rejected }),
-  /** Ends the pair and archives the other thread, which is returned. */
-  Rpc.make('KeepThread', { payload: { threadId: ThreadId }, success: ThreadId, error: Rejected }),
+  Rpc.make('Compare', {
+    payload: { threadId: ThreadId, others: Schema.NonEmptyArray(Rival), message: Message },
+    error: Rejected,
+  }),
+  /** Sends a message to every thread of a group. */
+  Rpc.make('AskAll', { payload: { threadId: ThreadId, message: Message }, error: Rejected }),
+  /** Ends the group and archives the other threads, which are returned. */
+  Rpc.make('KeepThread', { payload: { threadId: ThreadId }, success: Group, error: Rejected }),
 )

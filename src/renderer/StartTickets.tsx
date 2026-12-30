@@ -176,7 +176,7 @@ export const StartTickets = (props: {
 
   const tickets = ticketsIn(lines)
   const many = tickets.length > 1
-  /** As with Ask both: without worktrees, agents that don't ask would undo each other's work. */
+  /** As when models are compared: without worktrees, agents that don't ask would undo each other's work. */
   const isClash = many && !inGit && !planning && permission !== 'ask'
   const branchOf = (ticket: Ticket) => (inGit ? branchFor(pattern, ticket) : '')
 

@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Fiber, Layer, Option, Schedule, Scope, Stream } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
@@ -25,15 +26,17 @@ import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
 import {
   AccountId,
   isActive,
+  type Message,
   PROVIDER_NAMES,
   type ProjectId,
   type Thread,
-  type ThreadId,
+  ThreadId,
   UNSET,
 } from '../src/shared/domain.ts'
 import type { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 import { pretending } from './agents.ts'
 import { pageOf, rawPullRequest } from './fakeGh.ts'
+import { asBefore } from './oldDatabase.ts'
 
 const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
 /** Only so that a wait for ever says where. One may take 37 starts of git, each of which can take a second on a busy Mac. */
@@ -117,11 +120,32 @@ const setup = Effect.gen(function* () {
             : first.items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : []))
         }),
       )
-    const pairs = Effect.map(Stream.runHead(start.WatchPairs()), Option.getOrThrow)
     const never = yield* neverRunHandlers
+    const groups = Effect.map(Stream.runHead(start.WatchGroups()), Option.getOrThrow)
+    const othersOf = (id: ThreadId) =>
+      Effect.map(groups, (all) => all.find((group) => group.includes(id))?.filter((it) => it !== id) ?? [])
+    const partnerOf = (id: ThreadId) => Effect.map(othersOf(id), ([other]) => other ?? id)
+    /** The other agent too at first, and both from then on. */
+    const askBoth = Effect.fnUntraced(function* (threadId: ThreadId, message: Message) {
+      if ((yield* othersOf(threadId)).length > 0) return yield* start.AskAll({ threadId, message })
+      const { provider } = yield* threads.findThread(threadId)
+      const accountId = provider === 'claude' ? CODEX : CLAUDE
+      yield* start.Compare({ threadId, others: [{ accountId, settings: UNSET }], message })
+    })
     return {
       ...{ never, choosing, dir, shell, shop, plain, git, fakeGh, images: yield* Images, threads, worktrees, start },
-      ...{ all, until, answered, said, notices, pairs, quit: Scope.close(scope, Exit.void) },
+      ...{
+        all,
+        until,
+        answered,
+        said,
+        notices,
+        groups,
+        othersOf,
+        partnerOf,
+        askBoth,
+        quit: Scope.close(scope, Exit.void),
+      },
     }
   }).pipe(Effect.provideContext(context))
 })
@@ -520,7 +544,7 @@ describe('chats for tickets', () => {
   )
   it.live('need a commit to start from, here or on the server', () =>
     Effect.gen(function* () {
-      const { all, answered, dir, git, shop, start, threads, worktrees } = yield* setup
+      const { all, answered, askBoth, dir, git, shop, start, threads, worktrees } = yield* setup
       const empty = join(dir, 'empty')
       git(dir, 'init', '-qb', 'main', empty)
       const { id: projectId } = yield* threads.addProject(empty)
@@ -530,7 +554,7 @@ describe('chats for tickets', () => {
       assert.strictEqual((yield* Effect.flip(start.StartThread(work))).message, refusal)
       assert.lengthOf(yield* all, 0)
       const { id } = yield* threads.createThread(projectId)
-      const ask = start.AskBoth({ threadId: id, message: { text: 'go', images: [] } })
+      const ask = askBoth(id, { text: 'go', images: [] })
       assert.strictEqual((yield* Effect.flip(ask)).message, refusal)
       assert.lengthOf(yield* all, 1)
       assert.strictEqual(
@@ -585,23 +609,22 @@ describe('chats for tickets', () => {
   )
 })
 
-describe('asking both', () => {
+describe('comparing', () => {
   it.live('leaves the next chat with the agent the user works with', () =>
     Effect.gen(function* () {
-      const { answered, pairs, plain, start, threads } = yield* setup
+      const { answered, askBoth, partnerOf, plain, threads } = yield* setup
       const { id: projectId } = yield* threads.addProject(plain)
       const { id } = yield* threads.createThread(projectId)
       yield* threads.configureThread(id, CLAUDE, UNSET)
-      yield* start.AskBoth({ threadId: id, message: { text: 'go', images: [] } })
-      const other = (yield* pairs)[0]?.other
-      if (other) yield* Effect.all([answered(id), answered(other)])
+      yield* askBoth(id, { text: 'go', images: [] })
+      yield* Effect.all([answered(id), answered(yield* partnerOf(id))])
       assert.strictEqual((yield* threads.createThread(projectId)).account, CLAUDE)
     }).pipe(Effect.scoped),
   )
 
   it.live('leaves the next chat with the agent that was kept, whichever that is', () =>
     Effect.gen(function* () {
-      const { pairs, plain, start, threads } = yield* setup
+      const { askBoth, partnerOf, plain, start, threads } = yield* setup
       const { id: projectId } = yield* threads.addProject(plain)
       for (const [mine, kept] of [
         [CLAUDE, CLAUDE],
@@ -609,8 +632,8 @@ describe('asking both', () => {
       ] as const) {
         const { id: one } = yield* threads.createThread(projectId)
         yield* threads.configureThread(one, mine, UNSET)
-        yield* start.AskBoth({ threadId: one, message: { text: 'go', images: [] } })
-        const other = (yield* pairs)[0]?.other ?? one
+        yield* askBoth(one, { text: 'go', images: [] })
+        const other = yield* partnerOf(one)
         yield* start.KeepThread({ threadId: kept === mine ? one : other })
         assert.strictEqual((yield* threads.createThread(projectId)).account, kept)
       }
@@ -619,14 +642,14 @@ describe('asking both', () => {
 
   it.live('gives both chats the same short name, but not one that the user has named', () =>
     Effect.gen(function* () {
-      const { pairs, plain, start, threads, until } = yield* setup
+      const { askBoth, partnerOf, plain, threads, until } = yield* setup
       const { id: projectId } = yield* threads.addProject(plain)
       const text = 'look at the prices of everything in the cart, and name it Check cart prices'
       const ask = Effect.fnUntraced(function* (name: string | null) {
         const { id: one } = yield* threads.createThread(projectId)
         if (name) yield* threads.renameThread(one, name)
-        yield* start.AskBoth({ threadId: one, message: { text, images: [] } })
-        const other = (yield* pairs).find((pair) => pair.one === one)?.other ?? one
+        yield* askBoth(one, { text, images: [] })
+        const other = yield* partnerOf(one)
         yield* until(other, ({ title }) => title === 'Check cart prices')
         return one
       })
@@ -637,7 +660,7 @@ describe('asking both', () => {
 
   it.live('names both while a worktree is still being made', () =>
     Effect.gen(function* () {
-      const { answered, dir, pairs, shop, start, threads, until, worktrees } = yield* setup
+      const { answered, askBoth, dir, partnerOf, shop, threads, until, worktrees } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       const text = 'look at the prices of everything in the cart, and name it Check cart prices'
       const isNamed = ({ title }: Thread) => title === 'Check cart prices'
@@ -650,8 +673,8 @@ describe('asking both', () => {
         }
         const ready = join(dir, `ready-${branch}`)
         yield* worktrees.SetSetup({ projectId, command: `while [ ! -e '${ready}' ]; do sleep 0.05; done` })
-        yield* start.AskBoth({ threadId: one, message: { text, images: [] } })
-        const other = (yield* pairs).find((pair) => pair.one === one)?.other ?? one
+        yield* askBoth(one, { text, images: [] })
+        const other = yield* partnerOf(one)
         yield* Effect.all([until(one, isNamed), until(other, isNamed)])
         assert.isTrue(yield* threads.isPreparing(other))
         writeFileSync(ready, '')
@@ -662,17 +685,15 @@ describe('asking both', () => {
 
   it.live('gives each agent a worktree and the same message, until one is kept', () =>
     Effect.gen(function* () {
-      const { all, answered, git, pairs, said, shop, start, threads, until } = yield* setup
+      const { all, answered, askBoth, git, groups, partnerOf, said, shop, start, threads, until } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       yield* start.SetBranchPattern({ projectId, pattern: ' try/{{slug}} ' })
       const { id: one } = yield* threads.createThread(projectId)
       yield* threads.configureThread(one, CLAUDE, UNSET)
       yield* threads.setPermission(one, 'edit')
-      const ask = (text: string) => start.AskBoth({ threadId: one, message: { text, images: [] } })
+      const ask = (text: string) => askBoth(one, { text, images: [] })
       yield* ask('Fix the price\nplease')
-      const other = (yield* pairs)[0]?.other
-      assert.isDefined(other)
-      if (!other) return
+      const other = yield* partnerOf(one)
       const [first, second] = [yield* answered(one), yield* answered(other)]
       assert.deepStrictEqual([second.account, second.permission, second.title], [CODEX, 'edit', 'Fix the price'])
       assert.strictEqual(branchOf(git, first), 'try/fix-the-price-claude')
@@ -688,26 +709,26 @@ describe('asking both', () => {
         assert.include(yield* said(id), 'Echo: and tests')
       }
 
-      assert.strictEqual(yield* start.KeepThread({ threadId: other }), one)
-      assert.deepStrictEqual(yield* pairs, [])
+      assert.deepStrictEqual(yield* start.KeepThread({ threadId: other }), [one])
+      assert.deepStrictEqual(yield* groups, [])
       assert.deepStrictEqual(
         (yield* all).filter(({ archived }) => archived).map(({ id }) => id),
         [one],
       )
       const late = yield* Effect.flip(ask('again'))
-      assert.strictEqual(late.message, 'Only a new chat can be asked together with another agent.')
+      assert.strictEqual(late.message, 'Only a new chat can be compared.')
       assert.lengthOf(yield* all, 2)
 
       // The branches of the first time are left alone.
       const { id: again } = yield* threads.createThread(projectId)
       yield* threads.configureThread(again, CODEX, UNSET)
-      yield* start.AskBoth({ threadId: again, message: { text: 'Fix the price', images: [] } })
+      yield* askBoth(again, { text: 'Fix the price', images: [] })
       assert.strictEqual(branchOf(git, yield* answered(again)), 'try/fix-the-price-codex-2')
     }).pipe(Effect.scoped),
   )
   it.live('never lets both change the same folder unasked', () =>
     Effect.gen(function* () {
-      const { all, answered, pairs, plain, shop, start, threads } = yield* setup
+      const { all, answered, askBoth, partnerOf, plain, shop, threads } = yield* setup
       mkdirSync(join(shop, 'app'))
       const refusal = 'Both agents would change the same folder. Choose Ask first or Plan first'
       for (const [folder, instead] of [
@@ -717,14 +738,14 @@ describe('asking both', () => {
         const { id: projectId } = yield* threads.addProject(folder)
         const { id: one } = yield* threads.createThread(projectId)
         const before = (yield* all).length
-        const ask = start.AskBoth({ threadId: one, message: { text: 'go', images: [] } })
+        const ask = askBoth(one, { text: 'go', images: [] })
         yield* threads.setPermission(one, 'edit')
         assert.strictEqual((yield* Effect.flip(ask)).message, `${refusal}${instead}`)
         assert.lengthOf(yield* all, before)
 
         yield* threads.setPlanning(one, true)
         yield* ask
-        const other = (yield* pairs).find((pair) => pair.one === one)?.other ?? one
+        const other = yield* partnerOf(one)
         yield* Effect.all([answered(one), answered(other)])
         yield* threads.setPlanning(other, false)
         const { provider } = yield* threads.findThread(other)
@@ -740,16 +761,16 @@ describe('asking both', () => {
   )
   it.live('takes another message while the worktrees are being made', () =>
     Effect.gen(function* () {
-      const { answered, dir, pairs, shop, start, threads, until, worktrees } = yield* setup
+      const { answered, askBoth, dir, partnerOf, shop, threads, until, worktrees } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       const ready = join(dir, 'ready')
       yield* worktrees.SetSetup({ projectId, command: `while [ ! -e '${ready}' ]; do sleep 0.05; done` })
       const { id: one } = yield* threads.createThread(projectId)
       yield* threads.setPermission(one, 'edit')
-      const ask = (text: string) => start.AskBoth({ threadId: one, message: { text, images: [] } })
+      const ask = (text: string) => askBoth(one, { text, images: [] })
       yield* ask('go')
       yield* ask('and tests')
-      const other = (yield* pairs)[0]?.other ?? one
+      const other = yield* partnerOf(one)
       assert.lengthOf((yield* until(other, () => true)).queue, 2)
       writeFileSync(ready, '')
       yield* Effect.all([answered(one), answered(other)])
@@ -757,7 +778,7 @@ describe('asking both', () => {
   )
   it.live('gives a stranger’s code neither secrets nor the setup command, also in the second folder', () =>
     Effect.gen(function* () {
-      const { answered, dir, pairs, shop, start, threads, until, worktrees } = yield* setup
+      const { answered, askBoth, dir, partnerOf, shop, start, threads, until, worktrees } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       writeFileSync(join(shop, '.gitignore'), '.env\n')
       writeFileSync(join(shop, '.worktreeinclude'), '.env\n')
@@ -777,8 +798,8 @@ describe('asking both', () => {
       assert.isTrue(existsSync(join(worktree?.path ?? '', '.env')))
       yield* Effect.promise(() => markAsFork(worktree?.path ?? ''))
       yield* worktrees.SetSetup({ projectId, command: `touch '${join(dir, 'ran')}'` })
-      yield* start.AskBoth({ threadId: one, message: { text: 'go', images: [] } })
-      const other = (yield* answered((yield* pairs)[0]?.other ?? one)).worktree?.path ?? ''
+      yield* askBoth(one, { text: 'go', images: [] })
+      const other = (yield* answered(yield* partnerOf(one))).worktree?.path ?? ''
       assert.notStrictEqual(other, worktree?.path)
       assert.isTrue(yield* Effect.promise(() => isFromFork(other)))
       assert.deepStrictEqual([join(other, '.env'), join(dir, 'ran')].map(existsSync), [false, false])
@@ -802,7 +823,7 @@ describe('asking both', () => {
   )
   it.live('knows a stranger’s branch in a worktree without a mark', () =>
     Effect.gen(function* () {
-      const { answered, dir, git, notices, pairs, shop, start, threads, worktrees } = yield* setup
+      const { answered, askBoth, dir, git, notices, partnerOf, shop, threads, worktrees } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       writeFileSync(join(shop, '.gitignore'), '.env\n')
       writeFileSync(join(shop, '.worktreeinclude'), '.env\n')
@@ -813,8 +834,8 @@ describe('asking both', () => {
       git(shop, 'worktree', 'add', '-qb', 'pr-8', path)
       git(shop, 'config', 'branch.pr-8.merge', 'refs/pull/8/head')
       const { id } = yield* worktrees.CreateThread({ projectId, path })
-      yield* start.AskBoth({ threadId: id, message: { text: 'go', images: [] } })
-      const other = (yield* pairs)[0]?.other ?? id
+      yield* askBoth(id, { text: 'go', images: [] })
+      const other = yield* partnerOf(id)
       const folder = (yield* answered(other)).worktree?.path ?? ''
       assert.notStrictEqual(folder, path)
       assert.isTrue(yield* Effect.promise(() => isFromFork(folder)))
@@ -942,12 +963,12 @@ describe('asking both', () => {
   )
   it.live('sends to neither when one can’t get it', () =>
     Effect.gen(function* () {
-      const { answered, pairs, said, shop, start, threads } = yield* setup
+      const { answered, askBoth, partnerOf, said, shop, threads } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       const { id: one } = yield* threads.createThread(projectId)
-      const ask = (text: string) => start.AskBoth({ threadId: one, message: { text, images: [] } })
+      const ask = (text: string) => askBoth(one, { text, images: [] })
       yield* ask('go')
-      const other = (yield* pairs)[0]?.other ?? one
+      const other = yield* partnerOf(one)
       yield* answered(one)
       const { worktree } = yield* answered(other)
       rmSync(worktree?.path ?? '', { recursive: true })
@@ -958,13 +979,13 @@ describe('asking both', () => {
   )
   it.live('leaves the other one archived when its worktree is only ready later', () =>
     Effect.gen(function* () {
-      const { dir, pairs, shop, start, threads, until, worktrees } = yield* setup
+      const { askBoth, dir, partnerOf, shop, start, threads, until, worktrees } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       const ready = join(dir, 'ready')
       yield* worktrees.SetSetup({ projectId, command: `while [ ! -e '${ready}' ]; do sleep 0.05; done` })
       const { id: one } = yield* threads.createThread(projectId)
-      yield* start.AskBoth({ threadId: one, message: { text: 'go', images: [] } })
-      const other = (yield* pairs)[0]?.other ?? one
+      yield* askBoth(one, { text: 'go', images: [] })
+      const other = yield* partnerOf(one)
       yield* start.KeepThread({ threadId: one })
       writeFileSync(ready, '')
       yield* until(other, ({ worktree }) => worktree !== null)
@@ -976,7 +997,7 @@ describe('asking both', () => {
   )
   it.live('starts the second where the first one’s own worktree is, and needs no repo', () =>
     Effect.gen(function* () {
-      const { answered, git, images, pairs, plain, shop, start, threads, until } = yield* setup
+      const { answered, askBoth, git, images, partnerOf, plain, shop, start, threads, until } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       const settings = UNSET
       const one = yield* start.StartThread({
@@ -984,8 +1005,8 @@ describe('asking both', () => {
       })
       const { worktree } = yield* until(one, ({ worktree }) => worktree !== null)
       git(worktree?.path ?? '', 'commit', '-q', '--allow-empty', '-m', 'Second')
-      yield* start.AskBoth({ threadId: one, message: { text: 'go', images: [] } })
-      const other = yield* answered((yield* pairs)[0]?.other ?? one)
+      yield* askBoth(one, { text: 'go', images: [] })
+      const other = yield* answered(yield* partnerOf(one))
       assert.strictEqual(git(other.worktree?.path ?? '', 'log', '-1', '--format=%s'), 'Second')
       assert.strictEqual((yield* answered(one)).worktree?.path, worktree?.path)
 
@@ -993,8 +1014,8 @@ describe('asking both', () => {
       const { id } = yield* threads.createThread(folder.id)
       yield* threads.setPlanning(id, true)
       const image = yield* images.add(id, Buffer.from('89504e470d0a1a0a00', 'hex').toString('base64'))
-      yield* start.AskBoth({ threadId: id, message: { text: 'go', images: [image] } })
-      const partner = (yield* pairs).find((pair) => pair.one === id)?.other ?? id
+      yield* askBoth(id, { text: 'go', images: [image] })
+      const partner = yield* partnerOf(id)
       assert.strictEqual(yield* images.read(partner, image), yield* images.read(id, image))
       const { planning, worktree: none } = yield* answered(partner)
       assert.deepStrictEqual([planning, none], [true, null])
@@ -1002,6 +1023,106 @@ describe('asking both', () => {
       yield* threads.deleteThread(partner)
       const gone = yield* Effect.flip(start.KeepThread({ threadId: id }))
       assert.strictEqual(gone.message, 'This chat is no longer compared with another one.')
+    }).pipe(Effect.scoped),
+  )
+  it.live('asks several models, also of one agent, and archives all but the one that is kept', () =>
+    Effect.gen(function* () {
+      const { all, answered, git, groups, othersOf, said, shop, start, threads } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const { id: one } = yield* threads.createThread(projectId)
+      yield* threads.configureThread(one, CLAUDE, { ...UNSET, model: 'opus', effort: 'high' })
+      const opus = { ...UNSET, model: 'opus', effort: 'low', speed: 'fast', ultracode: true }
+      yield* start.Compare({
+        threadId: one,
+        others: [
+          { accountId: CLAUDE, settings: opus },
+          { accountId: CODEX, settings: { ...UNSET, model: 'sol-5' } },
+        ],
+        message: { text: 'Fix it', images: [] },
+      })
+      const [low = one, sol = one] = yield* othersOf(one)
+      assert.deepStrictEqual(yield* groups, [[one, low, sol]])
+      const sides = yield* Effect.all([one, low, sol].map(answered))
+      assert.deepStrictEqual(
+        sides.map((side) => branchOf(git, side)?.replace(/^.*fix-it-/, '')),
+        ['opus-high', 'opus-low', 'sol-5'],
+      )
+      // What costs extra is off.
+      assert.deepStrictEqual(sides[1]?.settings, { ...opus, speed: null, ultracode: null })
+      const message = { text: 'and tests', images: [] }
+      const more = yield* Effect.flip(
+        start.Compare({ threadId: one, others: [{ accountId: CODEX, settings: UNSET }], message }),
+      )
+      assert.strictEqual(more.message, 'Only a new chat can be compared.')
+
+      yield* start.AskAll({ threadId: sol, message })
+      for (const id of [one, low, sol])
+        yield* Effect.repeat(said(id), {
+          until: (all) => all.includes('Echo: and tests'),
+          schedule: Schedule.spaced('20 millis'),
+        }).pipe(patiently)
+      yield* Effect.all([one, low, sol].map(answered))
+      assert.deepStrictEqual(yield* start.KeepThread({ threadId: low }), [one, sol])
+      assert.deepStrictEqual(
+        (yield* all).flatMap(({ archived, id }) => (archived ? [] : [id])),
+        [low],
+      )
+      assert.strictEqual((yield* threads.createThread(projectId)).settings.effort, 'low')
+    }).pipe(Effect.scoped),
+  )
+  it.live('goes on with the others when one is deleted, and ends with the last but one', () =>
+    Effect.gen(function* () {
+      const { answered, groups, othersOf, plain, start, threads } = yield* setup
+      const { id: projectId } = yield* threads.addProject(plain)
+      const { id: one } = yield* threads.createThread(projectId)
+      const rival = { accountId: CODEX, settings: UNSET }
+      const message = { text: 'go', images: [] }
+      const tooMany = start.Compare({ threadId: one, others: [rival, rival, rival, rival], message })
+      assert.strictEqual((yield* Effect.flip(tooMany)).message, 'At most 4 can be compared.')
+      yield* start.Compare({ threadId: one, others: [rival, rival], message })
+      const [two = one, three = one] = yield* othersOf(one)
+      yield* Effect.all([one, two, three].map(answered))
+      yield* threads.setPermission(two, 'edit')
+      yield* threads.setPermission(three, 'edit')
+      assert.strictEqual(
+        (yield* Effect.flip(start.AskAll({ threadId: one, message }))).message,
+        'Several agents would change the same folder. Choose Ask first or Plan first in all chats.',
+      )
+      yield* threads.setPermission(two, 'ask')
+      yield* threads.setPermission(three, 'ask')
+      yield* threads.deleteThread(one)
+      yield* start.AskAll({ threadId: two, message })
+      yield* threads.deleteThread(three)
+      const gone = yield* Effect.flip(start.AskAll({ threadId: two, message }))
+      assert.strictEqual(gone.message, 'This chat is no longer compared with another one.')
+      assert.lengthOf(yield* groups, 1)
+    }).pipe(Effect.scoped),
+  )
+  it.live('has the pairs of older builds as groups', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(join(tmpdir(), 'start-'))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      const file = join(dir, 'data.db')
+      const asides = Effect.provide(
+        Effect.flatMap(Store, (store) => store.asides),
+        Layer.fresh(Store.layer(file)),
+      )
+      yield* asides
+      asBefore(file, (db) =>
+        db.exec(`INSERT INTO projects (id, name, path) VALUES ('p', 'p', '/p');
+          INSERT INTO threads (id, projectId, title) VALUES ('one', 'p', 'a'), ('other', 'p', 'a'), ('third', 'p', 'a');
+          INSERT INTO pairs VALUES ('one', 'other')`),
+      )
+      assert.deepStrictEqual(yield* asides, [ThreadId.make('other')])
+      const db = new DatabaseSync(file)
+      const rows = db.prepare('SELECT threadId, groupId FROM compared ORDER BY position').all()
+      db.close()
+      assert.deepStrictEqual(
+        rows.map((row) => ({ ...row })),
+        ['one', 'other'].map((threadId) => ({ threadId, groupId: 'one' })),
+      )
     }).pipe(Effect.scoped),
   )
 })

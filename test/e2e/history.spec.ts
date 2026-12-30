@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { addCommits } from '../commits.ts'
 import { FakeGh, rawPullRequest } from '../fakeGh.ts'
-import { expect, type Hearthside, test, withBreakableGit } from './harness.ts'
+import { expect, type Hearthside, OPUS, SOL, test, withBreakableGit } from './harness.ts'
 
 const changes = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Changes' })
 const files = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Files' })
@@ -103,10 +103,8 @@ test('a window that stays open overnight knows that it is another day', async ({
 
 test('go from a commit to the chat that wrote it', async ({ hearthside }) => {
   const line = 'export const toCents = (euros: number) => Math.round(euros * 100)'
-  await message(hearthside).fill('Fix the prices')
-  await hearthside.page.getByRole('button', { name: 'Ask both' }).click()
-  for (const name of ['Claude', 'Codex'])
-    await expect(hearthside.page.getByRole('region', { name, exact: true })).toContainText('Echo: Fix the prices')
+  await hearthside.compare('Fix the prices')
+  for (const name of [OPUS, SOL]) await expect(hearthside.side(name)).toContainText('Echo: Fix the prices')
   await hearthside.app.close()
   const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
   const changes = [{ path: '/gone/shop-prices/src/price.ts', kind: 'update', diff: `@@ -1,1 +1,1 @@\n-old\n+${line}` }]

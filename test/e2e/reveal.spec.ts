@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, type Hearthside, test } from './harness.ts'
+import { expect, type Hearthside, SOL, test } from './harness.ts'
 
 const resize = ({ app }: Hearthside, width: number) =>
   app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 760), width)
@@ -186,9 +186,8 @@ test('Settings leaves the terminal as big as it is', async ({ hearthside }) => {
 test('what goes to a chat is shown there, also while it is compared', async ({ hearthside }) => {
   const { page } = hearthside
   await resize(hearthside, 1400)
-  await box(hearthside).fill('compare us')
-  await page.getByRole('button', { name: 'Ask both' }).click()
-  await expect(page.getByRole('region', { name: 'Codex', exact: true })).toContainText('Echo: compare us')
+  await hearthside.compare('compare us')
+  await expect(hearthside.side(SOL)).toContainText('Echo: compare us')
   await expect(box(hearthside)).toHaveCount(0)
   await hearthside.panel('Files')
   await panel(hearthside, 'Files').getByRole('treeitem', { name: 'README.md' }).click()

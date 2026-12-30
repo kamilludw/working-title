@@ -1,6 +1,6 @@
 import { Effect, Option, Stream } from 'effect'
 import { AsyncResult, type AtomRegistry } from 'effect/reactivity'
-import type { ProjectId, ThreadId } from '../shared/domain.ts'
+import type { ProjectId, Thread, ThreadId } from '../shared/domain.ts'
 import { isAhead } from '../shared/limits.ts'
 import type { ListedWorktree, WorktreeState } from '../shared/rpc/worktrees.ts'
 import { type Backend, workspaceAtom } from './backend.ts'
@@ -77,3 +77,29 @@ export const inspectWorktree = (client: Backend['Service'], projectId: ProjectId
       return state ? Effect.succeed(state) : Effect.fail({ message: `${path} can’t be read, so it stays.` })
     }),
   )
+
+/** Offers to remove the worktrees of threads that were put away. */
+export const offerRemoval = Effect.fnUntraced(function* (
+  client: Backend['Service'],
+  registry: AtomRegistry.AtomRegistry,
+  gone: ReadonlyArray<Thread>,
+) {
+  const [first] = gone
+  const paths = new Set(gone.flatMap(({ worktree }) => worktree?.path ?? []))
+  if (!first || paths.size === 0) return
+  const { projectId } = first
+  const listed = yield* client('ListWorktrees', { projectId })
+  const { threads } = AsyncResult.getOrElse(registry.get(workspaceAtom), () => ({ threads: [] }))
+  const unwanted = yield* Effect.forEach(
+    listed.filter((it) => paths.has(it.path) && !it.gone && it.fixed === null),
+    (worktree) =>
+      Effect.map(inspectWorktree(client, projectId, worktree.path), (state) => ({
+        worktree,
+        state,
+        chats: threads.filter((it) => it.worktree?.path === worktree.path).map(({ id }) => id),
+      })),
+  )
+  if (unwanted.length === 0) return
+  const problems = yield* removeWorktrees(client, registry, projectId, unwanted)
+  if (problems && problems.length > 0) return yield* Effect.fail({ message: problems.join('\n') })
+})

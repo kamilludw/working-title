@@ -60,6 +60,10 @@ export const sideCommand = ({ text }: Message) => {
   return command === undefined ? null : rest
 }
 
+type Deliver = (message: Message) => Promise<boolean>
+/** Empties the box and brings what was in it somewhere. It is back when that fails. */
+export type Send = (deliver: Deliver) => Promise<void>
+
 /** How soon a second Escape has to follow, in milliseconds. */
 const TWICE = 1_000
 
@@ -101,14 +105,18 @@ export const Composer = (props: {
   readonly call: (request: Call) => Promise<boolean>
   /** `now` doesn't wait for the turn to end. */
   readonly onSend: (message: Message, now: boolean) => Promise<boolean>
-  /** Sends it to another agent too. Null when that can't be. */
-  readonly onAskBoth: ((message: Message) => Promise<boolean>) | null
+  /** Sends it to other models too, by `send` once the user has chosen those. Null when that can't be. */
+  readonly others: {
+    readonly label: string
+    readonly title: string
+    readonly onAsk: (send: Send) => void
+  } | null
   readonly onStop: () => void
   readonly onPlanning: (planning: boolean) => void
   /** The choices below the box. */
   readonly children: ReactNode
 }) => {
-  const { active, call, input, onAskBoth, printed, thread } = props
+  const { active, call, input, others, printed, thread } = props
   // Files that are being put back can't be left halfway.
   const mayStop = active && !isRestoring(thread.state)
   const { background, handed, id: threadId, projectId, provider, queue } = thread
@@ -225,18 +233,25 @@ export const Composer = (props: {
   const choice = completions[marked]
   const isWaiting = isTooEarly({ choice, isLoading: completing.isLoading, moved, query })
 
-  const send = async (deliver: (message: Message) => Promise<boolean>) => {
+  /** Shows the first blank that is left to fill in, if any. */
+  const isUnfinished = () => {
     const box = input.current
-    if (blocked || !box) return
+    if (blocked || !box) return true
     const names = own.flatMap((template) => namesIn(template.text))
     const left = blankLeft(text, names, { from: box.selectionStart, to: box.selectionEnd })
-    if (left) return showBlank(box, left)
+    if (left) showBlank(box, left)
+    return left !== null
+  }
+  const sendAway: Send = async (deliver) => {
     // At once, or what is typed next would go too.
     change('')
     setImages([])
     if (await deliver({ text: text.trimEnd(), images })) return forgetSelection()
     setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
     setImages((added) => [...images, ...added])
+  }
+  const send = async (deliver: Deliver) => {
+    if (!isUnfinished()) await sendAway(deliver)
   }
   /**
    * The text that Enter was pressed on before the list, or an image, was there. Whatever the user does next takes that
@@ -511,15 +526,17 @@ export const Composer = (props: {
       </div>
       <div className="flex flex-wrap items-center gap-x-4 pt-2 text-xs text-muted *:min-h-6">
         {props.children}
-        {onAskBoth && !making && (
+        {others && !making && (
           <button
             type="button"
             disabled={blocked}
             className="order-last rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-40"
-            title="Send to Claude and Codex, and compare"
-            onClick={() => void send(onAskBoth)}
+            title={others.title}
+            onClick={() => {
+              if (!isUnfinished()) others.onAsk(sendAway)
+            }}
           >
-            Ask both
+            {others.label}
           </button>
         )}
       </div>

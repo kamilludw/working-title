@@ -397,6 +397,14 @@ const MIGRATIONS = {
       id TEXT PRIMARY KEY, projectId TEXT REFERENCES projects(id) ON DELETE CASCADE, command TEXT NOT NULL,
       instead TEXT NOT NULL
     )`
+    }),
+  '0043_groups': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // `pairs` stays, unused, or an older build could not start any more.
+    yield* sql`CREATE TABLE compared (
+      threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, groupId TEXT NOT NULL, position INTEGER NOT NULL
+    )`
+    yield* sql`INSERT INTO compared SELECT one, one, 0 FROM pairs UNION ALL SELECT other, one, 1 FROM pairs`
   }),
 }
 
@@ -460,7 +468,7 @@ export class Store extends Context.Service<
     /** Reads all that every agent was told of the memory: for one chat there is `thread`. */
     readonly threads: Effect.Effect<ReadonlyArray<ThreadRow>>
     readonly thread: (id: ThreadId) => Effect.Effect<ThreadRow | undefined>
-    /** The threads that ask another agent something, for Ask both or a review, and those of schedules. */
+    /** The threads that ask another model something, to compare or for a review, and those of schedules. */
     readonly asides: Effect.Effect<ReadonlyArray<ThreadId>>
     readonly setAside: (id: ThreadId) => Effect.Effect<void>
     readonly items: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
@@ -671,7 +679,9 @@ export class Store extends Context.Service<
           sql`INSERT INTO never_rules ${sql.insert(rule)}
             ON CONFLICT (id) DO UPDATE SET ${sql.update(rule, ['id'])}`.pipe(Effect.asVoid, Effect.orDie),
         deleteNeverRule: (id) => sql`DELETE FROM never_rules WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
-        asides: sql<{ id: ThreadId }>`SELECT other AS id FROM pairs UNION SELECT threadId FROM asides`.pipe(
+        asides: sql<{ id: ThreadId }>`SELECT threadId AS id FROM compared WHERE position > 0
+            AND groupId IN (SELECT groupId FROM compared GROUP BY groupId HAVING count(*) > 1)
+          UNION SELECT threadId FROM asides`.pipe(
           Effect.map((rows) => rows.map(({ id }) => id)),
           Effect.orDie,
         ),

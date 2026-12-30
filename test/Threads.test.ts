@@ -396,9 +396,9 @@ const withoutSearch = (db: DatabaseSync) =>
   db.exec(`DROP TRIGGER items_added; DROP TRIGGER items_changed; DROP TRIGGER items_deleted;
     DROP TABLE item_search; DROP VIEW item_texts; ALTER TABLE items DROP COLUMN at; DROP TABLE settings`)
 
-/** The same for migration 15. */
+/** The same for migrations 15 and 43. */
 const withoutStart = (db: DatabaseSync) =>
-  db.exec('DROP TABLE templates; DROP TABLE pairs; ALTER TABLE projects DROP COLUMN branchPattern')
+  db.exec('DROP TABLE templates; DROP TABLE pairs; DROP TABLE compared; ALTER TABLE projects DROP COLUMN branchPattern')
 
 /** The same for migrations 16, 19 and 20. */
 const withoutUsage = (db: DatabaseSync) =>
@@ -6068,7 +6068,7 @@ describe('Messages', () => {
     Effect.gen(function* () {
       const { calls, emit, id, idOf, threads } = yield* atWork
       yield* threads.unqueueMessage(id, yield* idOf('later'))
-      // As “Ask both” does, which can't say what was seen in each chat.
+      // As “Compare models…” does, which can't say what was seen in each chat.
       yield* threads.queueMessage(id, say('docs too'), 'afterTurn')
       yield* emit({ _tag: 'ItemUpdated', item: question('Which database?') })
       yield* emit(ended)

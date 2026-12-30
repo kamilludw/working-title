@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { expect, type Hearthside, test } from './harness.ts'
+import { expect, type Hearthside, OPUS, SOL, test } from './harness.ts'
 
 const box = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
 const sibling = ({ project }: Hearthside, name: string) => join(dirname(project), name)
@@ -100,7 +100,7 @@ test('Enter stops at a blank of a template that is left', async ({ hearthside })
   await expect.poll(() => box(hearthside).evaluate((it) => it.scrollTop)).toBeGreaterThan(700)
   await page.screenshot({ path: test.info().outputPath('blank.png') })
   await page.keyboard.press('ArrowRight')
-  for (const name of ['Send', 'Ask both']) {
+  for (const name of ['Send', 'Compare models…']) {
     await page.getByRole('button', { name, exact: true }).click()
     await expect.poll(() => selected(hearthside)).toBe('{{what}}')
     await expect(box(hearthside)).toBeFocused()
@@ -571,24 +571,21 @@ test('compare says why an agent can’t start, and ends when one is deleted', as
   await page.getByLabel('Ticket branches').fill('main/{{slug}}')
   await page.keyboard.press('Enter')
   await hearthside.sidebar().getByText('New chat', { exact: true }).click()
-  await box(hearthside).fill('Fix it')
-  await page.getByRole('button', { name: 'Ask both' }).click()
-  for (const name of ['Claude', 'Codex'])
-    await expect(page.getByRole('region', { name, exact: true })).toContainText('refs/heads/main')
+  await hearthside.compare('Fix it')
+  for (const name of [OPUS, SOL]) await expect(hearthside.side(name)).toContainText('refs/heads/main')
 
-  await page.getByRole('button', { name: 'Open the chat with Claude' }).click()
+  await page.getByRole('button', { name: `Open the chat with ${OPUS}` }).click()
   await expect(page.getByRole('button', { name: 'Compare' })).toBeVisible()
   const deleting = hearthside.sidebar().getByRole('button', { name: 'Delete New chat' })
   await deleting.first().press('Enter')
   await expect(deleting).toHaveCount(1)
-  await expect(page.getByRole('button', { name: 'Compare' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Compare', exact: true })).toBeHidden()
 })
 
 test('answer what an agent asks as it goes on next to the other one', async ({ hearthside }) => {
   const { page } = hearthside
-  await box(hearthside).fill('ask aside one')
-  await page.getByRole('button', { name: 'Ask both' }).click()
-  const codex = page.getByRole('region', { name: 'Codex', exact: true })
+  await hearthside.compare('ask aside one')
+  const codex = hearthside.side(SOL)
   await codex.getByRole('radio', { name: 'SQLite' }).check()
   await expect(codex.getByText('Which database?')).toHaveCount(1)
   await codex.getByRole('button', { name: 'Answer', exact: true }).click()
@@ -596,11 +593,10 @@ test('answer what an agent asks as it goes on next to the other one', async ({ h
   await expect(page.getByRole('form', { name: 'Questions' })).toHaveCount(1)
 })
 
-test('ask both agents the same, and keep one', async ({ hearthside }) => {
+test('ask two agents the same, and keep one', async ({ hearthside }) => {
   const { page } = hearthside
-  await box(hearthside).fill('write ADPLAT-9')
-  await page.getByRole('button', { name: 'Ask both' }).click()
-  const [claude, codex] = ['Claude', 'Codex'].map((name) => page.getByRole('region', { name, exact: true }))
+  await hearthside.compare('write ADPLAT-9')
+  const [claude, codex] = [OPUS, SOL].map((name) => hearthside.side(name))
   if (!claude || !codex) throw new Error()
   for (const side of [claude, codex]) {
     await expect(side).toContainText('Wrote it.')
@@ -611,9 +607,9 @@ test('ask both agents the same, and keep one', async ({ hearthside }) => {
   await expect(claude).toContainText('ADPLAT-9-write-claude')
   await expect(codex).toContainText('ADPLAT-9-write-codex')
 
-  await claude.getByRole('button', { name: 'Open the chat with Claude' }).click()
+  await claude.getByRole('button', { name: `Open the chat with ${OPUS}` }).click()
   await box(hearthside).fill('approve this')
-  await page.getByRole('button', { name: 'Ask both' }).click()
+  await page.getByRole('button', { name: 'Ask all' }).click()
   for (const side of [claude, codex]) await expect(side.getByRole('button', { name: 'Allow once' })).toBeVisible()
   await codex.getByRole('button', { name: 'Allow once' }).click()
   await expect(codex).toContainText('You chose accept')
@@ -639,13 +635,13 @@ test('ask both agents the same, and keep one', async ({ hearthside }) => {
     .flatMap((line) => (line.startsWith('worktree ') ? [line.slice(9)] : []))
     .slice(1)
   expect(folders).toHaveLength(2)
-  await codex.getByRole('button', { name: 'Keep Codex’s' }).click()
+  await codex.getByRole('button', { name: `Keep ${SOL}’s` }).click()
   await expect(box(hearthside)).toBeVisible()
   await expect
     .poll(() => hearthside.app.evaluate(() => JSON.stringify((globalThis as { asked?: unknown }).asked) ?? ''))
     .toContain('You lose 1 changed file')
   await expect(page.getByRole('button', { name: 'Compare' })).toBeHidden()
-  await expect(page.getByRole('button', { name: 'Ask both' })).toBeHidden()
+  await expect(page.getByRole('button', { name: /^(Ask all|Compare models…)$/ })).toBeHidden()
   await expect(hearthside.sidebar().getByText('Archived')).toBeVisible()
   const [first = '', second = ''] = folders
   await expect.poll(() => existsSync(first)).toBe(false)
@@ -653,13 +649,11 @@ test('ask both agents the same, and keep one', async ({ hearthside }) => {
 })
 
 test('compare says nothing of changes when it can’t tell', async ({ hearthside }) => {
-  const { page } = hearthside
   // Nothing says that this is the main branch.
   hearthside.git('branch', '-m', 'trunk')
-  await box(hearthside).fill('write ADPLAT-9')
-  await page.getByRole('button', { name: 'Ask both' }).click()
-  for (const name of ['Claude', 'Codex']) {
-    const side = page.getByRole('region', { name, exact: true })
+  await hearthside.compare('write ADPLAT-9')
+  for (const name of [OPUS, SOL]) {
+    const side = hearthside.side(name)
     await expect(side).toContainText('Wrote it.')
     await expect(side).toContainText('Nothing to compare with')
     await expect(side).not.toContainText('No changes')
@@ -679,10 +673,8 @@ test('⌘K and what is passed on know which of two compared chats is meant', asy
   await hearthside.send('the third one')
   await expect(hearthside.transcript()).toContainText('Echo: the third one')
   await hearthside.newThread()
-  await box(hearthside).fill('compare us')
-  await page.getByRole('button', { name: 'Ask both' }).click()
-  const side = (name: string) => page.getByRole('region', { name, exact: true })
-  for (const name of ['Claude', 'Codex']) await expect(side(name)).toContainText('Echo: compare us')
+  await hearthside.compare('compare us')
+  for (const name of [OPUS, SOL]) await expect(hearthside.side(name)).toContainText('Echo: compare us')
 
   await command('chat')
   await expect(options.filter({ hasText: 'New scratch chat' })).toBeVisible()
@@ -702,7 +694,7 @@ test('⌘K and what is passed on know which of two compared chats is meant', asy
   await passOn('the older one', 'the third one')
   await expect(box(hearthside)).toHaveValue(/From the chat “the older one”/)
   await chat('compare us').click()
-  await expect(side('Codex')).toBeVisible()
+  await expect(hearthside.side(SOL)).toBeVisible()
   await chat('the older one').click()
   await page.getByRole('button', { name: 'Pass on to another chat' }).last().click()
   await page
@@ -714,10 +706,10 @@ test('⌘K and what is passed on know which of two compared chats is meant', asy
   await expect(box(hearthside)).toHaveValue(/From the chat “the older one”/)
 
   await page.getByRole('button', { name: 'Compare', exact: true }).click()
-  await page.getByRole('button', { name: 'Open the chat with Codex' }).click()
+  await page.getByRole('button', { name: `Open the chat with ${SOL}` }).click()
   await hearthside.followUp('Look at Codex again')
   await page.getByRole('button', { name: 'Compare', exact: true }).click()
-  await page.getByRole('button', { name: 'Open the chat with Claude' }).click()
+  await page.getByRole('button', { name: `Open the chat with ${OPUS}` }).click()
   await expect(box(hearthside)).toBeVisible()
   await expect(page.getByRole('region', { name: 'Follow-up' })).toBeHidden()
 })
@@ -755,10 +747,10 @@ test('pass on to a new chat in the same folder, also when there is no other', as
   await expect(where).toHaveText('tidy-docs')
 })
 
-test('ask both takes no room from the message box', async ({ hearthside }) => {
+test('comparing takes no room from the message box', async ({ hearthside }) => {
   const { page } = hearthside
   const message = await box(hearthside).boundingBox()
-  const both = await page.getByRole('button', { name: 'Ask both' }).boundingBox()
+  const both = await page.getByRole('button', { name: 'Compare models…' }).boundingBox()
   if (!message || !both) throw new Error()
   expect(both.y).toBeGreaterThan(message.y + message.height)
 })
@@ -769,11 +761,9 @@ test('compare whether the check passed too', async ({ hearthside }) => {
   await page.getByLabel('Check command').fill('git branch --show-current | grep claude')
   await page.keyboard.press('Enter')
   await hearthside.newThread()
-  await box(hearthside).fill('write ADPLAT-9')
-  await page.getByRole('button', { name: 'Ask both' }).click()
-  const side = (name: string) => page.getByRole('region', { name, exact: true })
-  await expect(side('Claude').getByRole('button', { name: 'Check passed' })).toBeVisible()
-  await side('Codex').getByRole('button', { name: 'Check failed' }).click()
+  await hearthside.compare('write ADPLAT-9')
+  await expect(hearthside.side(OPUS).getByRole('button', { name: 'Check passed' })).toBeVisible()
+  await hearthside.side(SOL).getByRole('button', { name: 'Check failed' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'write ADPLAT-9' })).toBeVisible()
   await expect(hearthside.transcript().getByText('grep claude').first()).toBeInViewport()
 })

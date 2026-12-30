@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { _electron, test as base, type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'
 
+/** The models that the fake agents have at first. */
+export const [OPUS, SOL] = ['Opus 5.6', 'GPT-6-Sol']
+
 /** Hearthside with the fake agent, on a home folder and a project folder of its own. */
 export class Hearthside {
   app!: ElectronApplication
@@ -77,6 +80,16 @@ export class Hearthside {
   async send(text: string) {
     await this.page.getByLabel('Message', { exact: true }).fill(text)
     await this.page.getByLabel('Message', { exact: true }).press('Enter')
+  }
+  /** Asks a new chat's model and the other agent, or whatever was compared last. */
+  async compare(text: string) {
+    await this.page.getByLabel('Message', { exact: true }).fill(text)
+    await this.page.getByRole('button', { name: 'Compare models…' }).click()
+    await this.page.getByRole('dialog', { name: 'Compare models' }).getByRole('button', { name: 'Compare' }).click()
+  }
+  /** What a model made of it, beside the others. */
+  side(name: string) {
+    return this.page.getByRole('region', { name, exact: true })
   }
   /** Ends the turn of a chat that was told to `hold`. */
   goOn() {

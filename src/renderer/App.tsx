@@ -42,7 +42,7 @@ import { Settings, SettingsSidebar } from './Settings.tsx'
 import { Shortcuts } from './Shortcuts.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { StartTickets } from './StartTickets.tsx'
-import { comparedAtom, twinAtom } from './startAtoms.ts'
+import { comparedAtom, groupAtom } from './startAtoms.ts'
 import { forget } from './storage.ts'
 import { focusMessage, TerminalPanel } from './TerminalPanel.tsx'
 import { ThreadView } from './ThreadView.tsx'
@@ -88,7 +88,7 @@ export const App = () => {
   const [helping, setHelping] = useState(false)
   const [compared, setCompared] = useAtom(comparedAtom)
   const openedThread = useAtomValue(openedThreadAtom)
-  const twin = useAtomValue(twinAtom(openedThread?.id ?? null))
+  const group = useAtomValue(groupAtom(openedThread?.id ?? null))
   const groups = useAtomValue(groupsAtom)
   const setTarget = useAtomSet(targetAtom)
   const setAnswering = useAtomSet(answeringAtom)
@@ -136,12 +136,11 @@ export const App = () => {
   }
   const openThread = (id: ThreadId | undefined) => id !== undefined && show(id)
   useEffect(() => window.bridge.onOpenThread(showChat), [])
-  /** The one beside the opened thread, when they are compared. */
-  const rival = openedThread && compared === openedThread.id ? twin : null
+  /** The opened thread and those beside it, when they are compared. */
+  const sides = openedThread && compared === openedThread.id ? group : null
   useLooking(
     settings === null ? `${opened} ${compared === opened}` : 'settings',
-    settings === null ? (openedThread?.id ?? null) : null,
-    settings === null ? (rival?.id ?? null) : null,
+    settings === null && openedThread ? (sides?.map(({ id }) => id) ?? [openedThread.id]) : [],
     useAtomValue(topAtom),
   )
 
@@ -259,8 +258,8 @@ export const App = () => {
   const isKnown = known !== null
   useLayoutEffect(() => keepFocus(isSettings ? 'nav' : 'main'), [isSettings, isKnown])
 
-  /** The only chat on screen. Settings hides it, and of two that are compared nothing says which one is meant. */
-  const alone = isSettings || rival ? null : openedThread
+  /** The only chat on screen. Settings hides it, and of those that are compared nothing says which one is meant. */
+  const alone = isSettings || sides ? null : openedThread
 
   const isKeptGoing = useKeptGoing(alone?.id ?? null) !== null
   useLostRows()
@@ -419,7 +418,7 @@ export const App = () => {
             className={`flex min-w-0 flex-1 flex-col ${panel !== null && settings === null && place ? (wide ? 'hidden' : 'max-[1100px]:hidden') : ''}`}
           >
             <Boundary
-              of={`${settings} ${opened} ${rival?.id}`}
+              of={`${settings} ${opened} ${sides !== null}`}
               instead={(why) => (
                 <>
                   <header className="drag h-11 shrink-0 border-b border-line" />
@@ -429,8 +428,8 @@ export const App = () => {
             >
               {settings !== null ? (
                 <Settings section={settings} accounts={accounts} grants={grants} shortcuts={shortcuts} call={call} />
-              ) : thread && rival ? (
-                <CompareView sides={[thread, rival]} threads={threads} />
+              ) : thread && sides ? (
+                <CompareView sides={sides} />
               ) : thread ? (
                 <ThreadView key={thread.id} thread={thread} accounts={accounts} call={call} />
               ) : project ? (

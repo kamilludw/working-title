@@ -3,10 +3,26 @@ import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useContext } from 'react'
 import { askedFor, askToReviewChanges } from '../shared/asks.ts'
-import { NEW_REVIEW, NEW_THREAD, type Place, PROVIDER_NAMES, UNSET } from '../shared/domain.ts'
+import {
+  NEW_REVIEW,
+  NEW_THREAD,
+  type Place,
+  PROVIDER_NAMES,
+  type Provider,
+  UNSET,
+  type Workspace,
+} from '../shared/domain.ts'
 import { transcriptAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { draftsAtom, openedAtom, revealAtom } from './ui.ts'
+
+/** The other of the two agents, as it was used last. Null without one. A local model is no match for either. */
+export const otherAgent = ({ accounts, threads }: Workspace, provider: Provider | undefined) => {
+  const others = accounts.filter((account) => account.provider !== 'local' && account.provider !== provider)
+  const latest = threads.find(({ account }) => others.some(({ id }) => id === account))
+  const account = others.find(({ id }) => id === latest?.account) ?? others[0]
+  return account ? { account, settings: { ...(latest?.settings ?? UNSET), speed: null, ultracode: null } } : null
+}
 
 /**
  * Has the other agent look at the changes in a chat's folder: a new chat there, with the request in its message box.
@@ -17,15 +33,11 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null) => {
   const registry = useContext(RegistryContext)
   const call = useCall()
   if (!AsyncResult.isSuccess(workspace)) return null
-  const { accounts, threads } = workspace.value
-  const thread = threads.find(({ id }) => id === threadId)
-  const others = accounts.filter(({ provider }) => provider !== 'local' && provider !== thread?.provider)
-  // The one that was used last, as it was used.
-  const latest = threads.find(({ account }) => others.some(({ id }) => id === account))
-  const account = others.find(({ id }) => id === latest?.account) ?? others[0]
-  if (!thread || !account) return null
+  const thread = workspace.value.threads.find(({ id }) => id === threadId)
+  const other = otherAgent(workspace.value, thread?.provider)
+  if (!thread || !other) return null
+  const { account, settings } = other
   const { projectId, worktree } = thread
-  const settings = { ...(latest?.settings ?? UNSET), speed: null, ultracode: null }
   // Its request always begins the same, so an agent could only give every review one name.
   const name = [NEW_THREAD, NEW_REVIEW].includes(thread.title) ? null : thread.title
   const title = name && `Review: ${name.replace(/^Review: /, '')}`

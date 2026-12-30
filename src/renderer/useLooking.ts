@@ -9,7 +9,7 @@ import { openDialogAtom } from './useModal.ts'
  * went to. It is the same before the chats are loaded, and when the app starts it is where they were. `overview`: its
  * top is on screen.
  */
-export const useLooking = (place: string, shown: ThreadId | null, beside: ThreadId | null, overview: boolean) => {
+export const useLooking = (place: string, shown: ReadonlyArray<ThreadId>, overview: boolean) => {
   const isCovered = useAtomValue(openDialogAtom) !== null
   const before = useRef(place)
   const registry = useContext(RegistryContext)
@@ -18,7 +18,7 @@ export const useLooking = (place: string, shown: ThreadId | null, beside: Thread
   useEffect(() => {
     const tell = (moved: boolean) => {
       const looks = leftAt === null && document.hasFocus()
-      const threadIds = looks ? [shown, beside].filter((id) => id !== null) : []
+      const threadIds = looks ? shown : []
       const sees = overview && !isCovered && looks
       // Not `useCall`: this must not touch the error that the user may be reading.
       void send(registry, (client) => client('Look', { threadIds, overview: sees, moved, leftAt }))
@@ -32,5 +32,5 @@ export const useLooking = (place: string, shown: ThreadId | null, beside: Thread
       window.removeEventListener('focus', onFocusChange)
       window.removeEventListener('blur', onFocusChange)
     }
-  }, [place, shown, beside, overview, isCovered, leftAt, registry])
+  }, [place, shown.join(), overview, isCovered, leftAt, registry])
 }
