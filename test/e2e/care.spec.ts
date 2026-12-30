@@ -201,6 +201,17 @@ test('words in a message keep the agent going, until nothing is left or you say 
   await expect(keepGoing).toBeChecked()
   await box.fill('')
 
+  // An answer on a card has no switch to show it.
+  await hearthside.send('ask aside one')
+  const card = page.getByRole('form', { name: 'Questions' })
+  await card.getByRole('textbox').fill('todo hold, keep going')
+  await card.getByRole('button', { name: 'Answer', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await page.waitForTimeout(1_000)
+  await expect(keepGoing).toBeHidden()
+  hearthside.goOn()
+  await expect(chat.getByText('Done at last.')).toHaveCount(3)
+
   // The command does it too. A dev server gets a while first.
   await hearthside.send('serve')
   await expect(chat.getByText('It runs.')).toBeVisible()

@@ -321,14 +321,18 @@ export const ThreadView = ({
       return true
     }
     if (title !== null) return call((client) => client('RenameThread', { threadId, title }))
-    const going = thread.planning ? null : askedToKeepGoing(message.text)
     markSent()
     if (!(await saving.current)) return false
     controls.current?.follow()
     const seen = transcript && seenIn(transcript.items)
-    const isSent = await call((client) =>
+    return call((client) =>
       client('SendTurn', { threadId, message: { ...seen, ...message }, when: now ? 'now' : 'afterTurn' }),
     )
+  }
+  /** Only the message box has the switch that shows what its words do. */
+  const sendFromBox = async (message: Message, now: boolean) => {
+    const going = thread.planning || renameCommand(message) !== null ? null : askedToKeepGoing(message.text)
+    const isSent = await send(message, now)
     if (isSent && going) void call((client) => client('KeepGoing', { threadId, going }))
     return isSent
   }
@@ -561,7 +565,7 @@ export const ThreadView = ({
         printed={transcript?.printed ?? []}
         latest={items.findLast(({ content }) => content._tag === 'UserMessage' && content.by === undefined)}
         call={call}
-        onSend={send}
+        onSend={sendFromBox}
         // A second agent can't join halfway.
         onAskBoth={twin || (thread.providerThreadOf === null && !active) ? askBoth : null}
         onStop={() => void call((client) => client('Interrupt', { threadId }))}
