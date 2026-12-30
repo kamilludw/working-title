@@ -1,7 +1,15 @@
 import { assert, describe, it } from '@effect/vitest'
 import { answeredItem } from '../src/backend/questions.ts'
 import { goAlong, type Stop, type Trail, visit } from '../src/renderer/trail.ts'
-import { ApprovalId, ImageId, type Item, type ItemContent, ItemId, ThreadId } from '../src/shared/domain.ts'
+import {
+  ApprovalId,
+  ImageId,
+  type Item,
+  type ItemContent,
+  ItemId,
+  type Question,
+  ThreadId,
+} from '../src/shared/domain.ts'
 import { fileNameFor, toMarkdown } from '../src/shared/markdown.ts'
 
 let made = 0
@@ -169,6 +177,18 @@ Thanks
       assert.include(text, '> *Skipped*')
       assert.notInclude(text, 'hunter2')
     }
+  })
+  it('has what was said to all of the questions once, below them', () => {
+    const ask = (text: string): Question => ({ id: text, text, options: [], many: false, open: true, secret: false })
+    const said = answeredItem(
+      { _tag: 'Questions', id: ApprovalId.make('q'), questions: [ask('Which database?'), ask('Which parts?')] },
+      { _tag: 'Words', text: 'SQLite, all of them' },
+    )
+    assert.strictEqual(said.status, 'completed')
+    assert.include(
+      toMarkdown({ title: 'x', items: [said] }, { full: false }),
+      '**Which database? Which parts?**\n\n> SQLite, all of them',
+    )
   })
   it('has a file name that stays in its folder', () => {
     assert.strictEqual(fileNameFor('Fix a/b: “why?”'), 'Fix a b “why ”.md')

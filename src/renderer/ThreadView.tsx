@@ -8,6 +8,7 @@ import {
   type Approval,
   ApprovalId,
   accountLabel,
+  answersIn,
   askedAtWork,
   askedBy,
   type Decision,
@@ -24,7 +25,7 @@ import {
 } from '../shared/domain.ts'
 import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
 import { progressOf } from '../shared/obstacleText.ts'
-import { answersAsText, askingIn, DECIDE_YOURSELF, questionsIn, seenIn } from '../shared/openQuestions.ts'
+import { answeredBy, answersAsText, askingIn, DECIDE_YOURSELF, questionsIn, seenIn } from '../shared/openQuestions.ts'
 import { itemsAfter, type Transcript as Said, toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
@@ -46,7 +47,7 @@ import { once } from './once.ts'
 import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
-import { QuestionCard, useForgetChoices, useStay } from './QuestionCard.tsx'
+import { QuestionCard, useChosen, useForgetChoices, useStay } from './QuestionCard.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SideQuestion, useSideQuestions } from './SideQuestion.tsx'
 import { comparedAtom, groupAtom, mainOfAtom } from './startAtoms.ts'
@@ -210,7 +211,8 @@ export const AsideCard = (props: {
   const { asking, threadId } = props
   const questions = questionsIn(asking)
   const answer = (answer: Answer) => {
-    const text = typeof answer === 'string' || isRefusal(answer) ? DECIDE_YOURSELF : answersAsText(questions, answer)
+    const answers = answersIn(answer)
+    const text = answers ? answersAsText(questions, answers) : DECIDE_YOURSELF
     return props.onSend({ text, images: [], upTo: asking.at(-1)?.id ?? null })
   }
   return (
@@ -349,11 +351,23 @@ export const ThreadView = ({
       client('SendTurn', { threadId, message: { ...seen, ...message }, when: now ? 'now' : 'afterTurn' }),
     )
   }
+  const { chosenOn, forget } = useChosen(threadId)
+  const cardFor = (message: Message) => answeredBy(message, thread.provider, transcript?.approvals ?? [])
+  const answerWith = async (card: NonNullable<ReturnType<typeof cardFor>>, words: string) => {
+    controls.current?.follow()
+    const answer = { _tag: 'Words', text: [chosenOn(card), words].filter(Boolean).join('\n\n') } as const
+    const done = await call((client) => client('Respond', { threadId, approvalId: card.id, answer }))
+    if (done) forget(card)
+    return done
+  }
   /** Only the message box has the switch that shows what its words do. */
   const sendFromBox = async (message: Message, now: boolean) => {
+    const card = cardFor(message)
     const going = thread.planning || renameCommand(message) !== null ? null : askedToKeepGoing(message.text)
     // Not again with what is written later in the same run.
-    const isSent = await send(going && !isKeptGoing ? { ...message, leaves: true } : message, now)
+    const isSent = await (card
+      ? answerWith(card, message.text)
+      : send(going && !isKeptGoing ? { ...message, leaves: true } : message, now))
     if (isSent && going) void call((client) => client('KeepGoing', { threadId, going }))
     return isSent
   }
@@ -611,6 +625,7 @@ export const ThreadView = ({
         latest={items.findLast(({ content }) => content._tag === 'UserMessage' && content.by === undefined)}
         call={call}
         onSend={sendFromBox}
+        isAnswer={(message) => cardFor(message) !== undefined}
         others={
           group
             ? { label: 'Ask all', title: 'Send to all that are compared', onAsk: (send) => void send(askAll) }

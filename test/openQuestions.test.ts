@@ -1,7 +1,15 @@
 import { assert, describe, it } from '@effect/vitest'
-import { type Item, type ItemContent, ItemId, type Message, QueuedId } from '../src/shared/domain.ts'
+import {
+  ApprovalId,
+  ImageId,
+  type Item,
+  type ItemContent,
+  ItemId,
+  type Message,
+  QueuedId,
+} from '../src/shared/domain.ts'
 import { GO_ON } from '../src/shared/limits.ts'
-import { askingIn, seenIn } from '../src/shared/openQuestions.ts'
+import { answeredBy, answersAsText, askingIn, seenIn } from '../src/shared/openQuestions.ts'
 
 const item = (content: ItemContent, index: number): Item => ({
   id: ItemId.make(`${index}`),
@@ -56,4 +64,27 @@ describe('a question that the agent goes on without', () => {
     assert.deepStrictEqual(seenIn([asked, { ...writing, status: 'completed' }]), { upTo: writing.id })
     assert.deepStrictEqual(seenIn([writing]), { upTo: null })
   })
+})
+
+it('puts what was ticked into words, without the questions that have nothing', () => {
+  const one = { ...asks, id: 'one', text: 'One?' }
+  assert.strictEqual(answersAsText([one], { one: ['a', 'b'] }), 'a, b')
+  const two = { ...asks, id: 'two', text: 'Two?' }
+  assert.strictEqual(answersAsText([one, two], { one: ['a'], two: ['b'] }), 'One?\na\n\nTwo?\nb')
+  assert.strictEqual(answersAsText([one, two], { one: [], two: ['b'] }), 'Two?\nb')
+  assert.strictEqual(answersAsText([one, two], {}), '')
+})
+
+it('takes a plain message for the answer to a card of Claude’s', () => {
+  const action = { _tag: 'Action', id: ApprovalId.make('1'), title: '', detail: '', reason: null, options: [] } as const
+  const card = { _tag: 'Questions', id: ApprovalId.make('2'), questions: [asks] } as const
+  const words = { text: 'yes', images: [] }
+  assert.strictEqual(answeredBy(words, 'claude', [action, card]), card)
+  assert.isUndefined(answeredBy(words, 'claude', [action]))
+  assert.isUndefined(answeredBy(words, 'codex', [card]))
+  assert.isUndefined(
+    answeredBy({ ...words, images: [ImageId.make('00000000-0000-0000-0000-000000000000.png')] }, 'claude', [card]),
+  )
+  assert.isUndefined(answeredBy({ ...words, text: '/compact' }, 'claude', [card]))
+  assert.strictEqual(answeredBy({ ...words, text: '/tmp/a.txt' }, 'claude', [card]), card)
 })

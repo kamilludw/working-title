@@ -105,6 +105,8 @@ export const Composer = (props: {
   readonly call: (request: Call) => Promise<boolean>
   /** `now` doesn't wait for the turn to end. */
   readonly onSend: (message: Message, now: boolean) => Promise<boolean>
+  /** Whether that answers the questions on a card. */
+  readonly isAnswer: (message: Message) => boolean
   /** Sends it to other models too, by `send` once the user has chosen those. Null when that can't be. */
   readonly others: {
     readonly label: string
@@ -137,6 +139,7 @@ export const Composer = (props: {
   const escaped = useRef(Number.NEGATIVE_INFINITY)
   const isEmpty = text.trim() === '' && images.length === 0
   const blocked = adding > 0 || isEmpty
+  const isAnswer = !isEmpty && props.isAnswer({ text, images })
 
   const menu = useId()
   const [closed, setClosed] = useState(false)
@@ -513,14 +516,20 @@ export const Composer = (props: {
             type="button"
             disabled={blocked}
             className="h-11 rounded-lg bg-accent px-4 text-bg disabled:opacity-40"
-            title={active ? 'Send when the agent is done (⌘⏎ sends now)' : undefined}
+            title={
+              isAnswer
+                ? 'Answers the questions, with what you chose there'
+                : active
+                  ? 'Send when the agent is done (⌘⏎ sends now)'
+                  : undefined
+            }
             onClick={() => {
               // For what comes to mind next.
               input.current?.focus()
               void send((message) => props.onSend(message, false))
             }}
           >
-            {active || making ? 'Queue' : 'Send'}
+            {isAnswer ? 'Answer' : active || making ? 'Queue' : 'Send'}
           </button>
         )}
       </div>

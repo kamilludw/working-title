@@ -44,6 +44,7 @@ import {
   isChecking,
   isRefusal,
   isRestoring,
+  isWords,
   type Message,
   NEW_REVIEW,
   NEW_THREAD,
@@ -2115,6 +2116,12 @@ export class Threads extends Context.Service<
         const approval = thread.transcript.approvals.find((approval) => approval.id === approvalId)
         if (!thread.session || !approval)
           return yield* new Rejected({ message: 'This request is no longer waiting for an answer.' })
+        if (isWords(answer)) {
+          if (approval._tag !== 'Questions' || thread.row.provider !== 'claude')
+            return yield* new Rejected({ message: 'This request can’t be answered in the message box.' })
+          // The user is there.
+          if (thread.turn) thread.turn.asksUntil = null
+        }
         const asked = thread.asking.get(approvalId)
         // Codex takes no reason, so it gets that as a message.
         const message = isRefusal(answer) && !asked && thread.row.provider !== 'claude' ? answer.because : null

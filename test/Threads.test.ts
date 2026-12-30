@@ -1173,6 +1173,53 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('gives Claude the user’s words for its questions, but not for a request, nor to Codex', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const words = { _tag: 'Words', text: 'yes' } as const
+      const questions = [{ id: 'q', text: 'Which?', options: [], many: false, open: true, secret: false }]
+      const card = { _tag: 'Questions', id: ApprovalId.make('1'), questions } as const
+      const rest = { title: 'Run this?', detail: '', reason: null, options: ['accept', 'decline'] } as const
+      const isRejected = (id: ThreadId, approval: ApprovalId) =>
+        Effect.map(Effect.flip(threads.respond(id, approval, words)), ({ message }) =>
+          assert.include(message, 'message box'),
+        )
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.queueMessage(id, { text: 'later', images: [] }, 'afterTurn')
+      yield* emit({ _tag: 'ApprovalRequested', approval: { _tag: 'Action', id: ApprovalId.make('0'), ...rest } })
+      yield* emit({ _tag: 'ApprovalRequested', approval: card })
+      yield* snapshotIs(threads, id, ({ approvals }) => approvals.length === 2)
+      yield* isRejected(id, ApprovalId.make('0'))
+      yield* threads.respond(id, card.id, words)
+      assert.strictEqual(calls.at(-1), `respond 1 ${JSON.stringify(words)}`)
+      const { approvals, items } = yield* snapshot(threads, id)
+      assert.deepStrictEqual(
+        approvals.map(({ id }) => id),
+        ['0'],
+      )
+      assert.deepStrictEqual(items.at(-1)?.content, {
+        _tag: 'Answers',
+        answers: [{ question: 'Which?', answer: 'yes' }],
+      })
+      assert.deepStrictEqual(
+        (yield* threads.findThread(id)).queue.map(({ text }) => text),
+        ['later'],
+      )
+
+      const other = yield* newThread(threads, dir)
+      yield* threads.sendTurn(other, 'a')
+      yield* stateIs(threads, other, 'Running')
+      yield* emit({ _tag: 'ApprovalRequested', approval: card })
+      yield* stateIs(threads, other, 'AwaitingApproval')
+      yield* isRejected(other, card.id)
+    }),
+  )
+
   it.live('starts over when the provider never began the first turn', () =>
     Effect.gen(function* () {
       const { calls, dir, launch, ready } = yield* setup

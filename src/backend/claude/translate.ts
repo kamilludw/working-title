@@ -14,6 +14,7 @@ import {
   type Answer,
   type Approval,
   ApprovalId,
+  answersIn,
   type BackgroundTask,
   type Failure,
   type FileChange,
@@ -22,6 +23,7 @@ import {
   ItemId,
   type ItemStatus,
   isRefusal,
+  isWords,
   type Obstacle,
   type Printed,
   type QueuedId,
@@ -1039,9 +1041,12 @@ export const translateAsk = (
       }),
     },
     answer: (answer) => {
-      if (typeof answer === 'string' || isRefusal(answer))
+      // It takes the place of the answers, so Claude would see nothing of those.
+      if (isWords(answer)) return { behavior: 'allow', updatedInput: { ...input, answers: {}, response: answer.text } }
+      const given = answersIn(answer)
+      if (given === null)
         return { behavior: 'deny', message: 'The user skipped these questions. Use your own judgement.' }
-      const answers = Object.fromEntries(Object.entries(answer).map(([id, given]) => [id, given.join(', ')]))
+      const answers = Object.fromEntries(Object.entries(given).map(([id, given]) => [id, given.join(', ')]))
       return { behavior: 'allow', updatedInput: { ...input, answers } }
     },
   }

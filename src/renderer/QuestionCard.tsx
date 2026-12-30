@@ -1,8 +1,9 @@
-import { useAtom, useAtomSet } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomSet } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useContext, useEffect, useState } from 'react'
 import { type Answer, type Approval, askedBy, type Question, type ThreadId } from '../shared/domain.ts'
 import { momentOf } from '../shared/obstacleText.ts'
+import { answersAsText } from '../shared/openQuestions.ts'
 import { useCall } from './call.ts'
 import { InlineCode } from './InlineCode.tsx'
 import { once } from './once.ts'
@@ -32,6 +33,15 @@ export const useForgetChoices = (threadId: ThreadId, asksNothing: boolean) => {
     setSecrets(NONE)
   }, [asksNothing, setChoices, setSecrets])
 }
+
+type Card = Extract<Approval, { _tag: 'Questions' }>
+/**
+ * By what is asked, as agents count their questions from 0, and again in each session. More questions can join the first
+ * one, and must not empty the card.
+ */
+const keyOf = ({ id, questions }: Card) => JSON.stringify([id, questions[0]])
+const without = (choices: Choices, card: Card) =>
+  Object.fromEntries(Object.entries(choices).filter(([key]) => !key.startsWith(keyOf(card))))
 
 const answersOf = ({ isOwn, labels, own }: Choice) => [...labels, ...(isOwn && own.trim() !== '' ? [own.trim()] : [])]
 
@@ -130,23 +140,36 @@ export const useStay = (threadId: ThreadId, approvals: ReadonlyArray<Approval>) 
   return { onPointerDownCapture: stay, onInputCapture: stay }
 }
 
+/** For an answer in the message box: what is chosen on the card, as text. It is never a password: Claude asks for none. */
+export const useChosen = (threadId: ThreadId) => {
+  const registry = useContext(RegistryContext)
+  const atom = choicesAtom(threadId)
+  return {
+    chosenOn: (card: Card) => {
+      const choices = registry.get(atom)
+      const answers = card.questions.map(({ id }) => [id, answersOf(choices[`${keyOf(card)} ${id}`] ?? NOTHING)])
+      return answersAsText(card.questions, Object.fromEntries(answers))
+    },
+    forget: (card: Card) => registry.set(atom, without(registry.get(atom), card)),
+  }
+}
+
 /** What the agent wants to know before it goes on. */
 export const QuestionCard = (props: {
   readonly threadId: ThreadId
-  readonly approval: Extract<Approval, { _tag: 'Questions' }>
+  readonly approval: Card
   readonly onAnswer: (answer: Answer) => Promise<boolean>
 }) => {
-  const { by, id, questions, skipsAt } = props.approval
-  const stay = useStay(props.threadId, [props.approval])
+  const { approval } = props
+  const { by, id, questions, skipsAt } = approval
+  const stay = useStay(props.threadId, [approval])
   const [choices, setChoices] = useAtom(choicesAtom(props.threadId))
   const [secrets, setSecrets] = useAtom(secretsAtom(props.threadId))
-  // By what is asked, as agents count their questions from 0, and again in each session. More questions can join the
-  // first one, and must not empty the card.
-  const card = JSON.stringify([id, questions[0]])
+  const card = keyOf(approval)
   const choiceOf = (question: Question) => (question.secret ? secrets : choices)[`${card} ${question.id}`] ?? NOTHING
   const choose = (question: Question, choice: Choice) =>
     (question.secret ? setSecrets : setChoices)((now) => ({ ...now, [`${card} ${question.id}`]: choice }))
-  const forget = (now: Choices) => Object.fromEntries(Object.entries(now).filter(([key]) => !key.startsWith(card)))
+  const forget = (now: Choices) => without(now, approval)
   const [busy, setBusy] = useState(false)
   const answers = questions.map((question) => [question.id, answersOf(choiceOf(question))] as const)
   const isReady = answers.every(([, given]) => given.length > 0)

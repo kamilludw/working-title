@@ -849,6 +849,11 @@ describe('Claude requests', () => {
       updatedInput: { ...input, answers: { 'Which colour?': 'teal', 'Which fruit?': 'Blue, Red' } },
     })
     expect(answer('decline')).toMatchObject({ behavior: 'deny' })
+    // Claude goes by one or the other.
+    expect(answer({ _tag: 'Words', text: 'Teal, and no fruit' })).toEqual({
+      behavior: 'allow',
+      updatedInput: { ...input, answers: {}, response: 'Teal, and no fruit' },
+    })
   })
   it('passes on what an option would look like, and answers as without it', () => {
     const options = [{ label: 'A', description: 'a', preview: '+--+' }, { label: 'B' }]

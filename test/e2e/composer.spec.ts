@@ -550,6 +550,59 @@ test('keep what is typed while a queued message comes back', async ({ hearthside
   await expect(box(hearthside)).toHaveValue('ab')
 })
 
+test('answer questions with what you type, but nothing else that waits', async ({ hearthside }) => {
+  const { page } = hearthside
+  const card = page.getByRole('form', { name: 'Questions' })
+  const answer = page.getByRole('button', { name: 'Answer', exact: true }).last()
+  const answers = hearthside.transcript().locator('dl')
+  await hearthside.newThread()
+  await hearthside.send('hold')
+  await expect(button(hearthside, 'Stop')).toBeVisible()
+  await hearthside.send('ask me')
+  await hearthside.send('later')
+  await expect(queue(hearthside)).toHaveCount(2)
+  await box(hearthside).fill('begun before')
+  hearthside.goOn()
+  await expect(card).toBeVisible()
+  await card.getByRole('radio', { name: 'SQLite' }).check()
+  await box(hearthside).focus()
+  await expect(answer).toHaveAttribute('title', /what you chose/)
+
+  // Nor is this an answer.
+  await box(hearthside).fill('/compact')
+  await expect(button(hearthside, 'Queue')).toBeVisible()
+  await box(hearthside).fill('see this')
+  await give(hearthside, 'paste', 100)
+  await expect(page.getByRole('list', { name: 'Images' }).getByRole('listitem')).toHaveCount(1)
+  await expect(button(hearthside, 'Queue')).toBeVisible()
+  await page.getByRole('button', { name: 'Remove image' }).click()
+
+  await box(hearthside).fill('and all parts')
+  await box(hearthside).press('Enter')
+  await expect(answers).toHaveText(/^Which database\? Which parts first\?Which database\?\s+SQLite\s+and all parts$/)
+  await expect(card).toHaveCount(0)
+  await expect(box(hearthside)).toHaveValue('')
+  await expect(box(hearthside)).toBeFocused()
+  // What was queued before still came after.
+  await expect(hearthside.transcript()).toContainText('Echo: later')
+  await expect(hearthside.transcript().getByText('and all parts')).toHaveCount(2)
+
+  // At once is no different.
+  await hearthside.send('ask me')
+  await expect(card).toBeVisible()
+  await box(hearthside).fill('Postgres')
+  await box(hearthside).press('Meta+Enter')
+  await expect(hearthside.transcript()).toContainText('You said {"_tag":"Words","text":"Postgres"}')
+
+  await hearthside.send('approve')
+  await expect(button(hearthside, 'Allow once')).toBeVisible()
+  await box(hearthside).fill('yes')
+  await expect(button(hearthside, 'Queue')).toBeVisible()
+  await box(hearthside).press('Enter')
+  await expect(queue(hearthside)).toHaveCount(1)
+  await expect(button(hearthside, 'Allow once')).toBeVisible()
+})
+
 test('send images', async ({ hearthside }) => {
   const images = () => hearthside.page.getByRole('list', { name: 'Images' }).getByRole('listitem')
   await give(hearthside, 'paste', 400)

@@ -15,6 +15,7 @@ import { Clock, Context, Effect, Queue, Schedule, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, type ContextFill, type ItemId, isRefusal, type Timer, UNSET } from '../../shared/domain.ts'
 import { refusal, refusedBy } from '../../shared/neverRun.ts'
+import { isSlashCommand } from '../../shared/slashCommand.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import { within } from '../awakeTime.ts'
@@ -120,7 +121,6 @@ const messageFrom = (
   return { role: 'user', content: isAlone ? text : [...pictures, ...texts] } as const
 }
 
-const isCommand = (text: string) => /^\s*\/[^\s/]+(\s|$)/.test(text)
 /**
  * Claude 2.1.358 takes any message whose last text begins with a slash, or spaces and a slash, for a command, and
  * holds it back until all that runs is done.
@@ -407,7 +407,7 @@ export const openSession = Effect.fnUntraced(function* (
         const turn = conversation.steerable()
         const pictures = yield* picturesFrom(images)
         // The next turn may have begun with this very message. A command waits until all that runs is done.
-        if (turn === null || turn !== conversation.steerable() || isCommand(text) || stopWanted || asks.size > 0)
+        if (turn === null || turn !== conversation.steerable() || isSlashCommand(text) || stopWanted || asks.size > 0)
           return yield* new ProviderError({ message: 'Claude can’t take a message now.' })
         conversation.steer(id)
         yield* Queue.offer(input, {

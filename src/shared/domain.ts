@@ -532,9 +532,16 @@ export type Answers = typeof Answers.Type
 export const Refusal = Schema.TaggedStruct('Refusal', { because: Schema.String })
 export type Refusal = typeof Refusal.Type
 export const isRefusal = Schema.is(Refusal)
-/** For questions, anything but answers means that the user skips them. */
-export const Answer = Schema.Union([Decision, Refusal, Answers])
+/** One text for all of the questions, which only Claude takes. */
+export const Words = Schema.TaggedStruct('Words', { text: Schema.String })
+export type Words = typeof Words.Type
+export const isWords = Schema.is(Words)
+/** For questions, anything but answers and words means that the user skips them. */
+export const Answer = Schema.Union([Decision, Refusal, Words, Answers])
 export type Answer = typeof Answer.Type
+/** What was given to each question. Null when they were skipped, or answered in words. */
+export const answersIn = (answer: Answer): Answers | null =>
+  typeof answer === 'string' || isRefusal(answer) || isWords(answer) ? null : answer
 
 /** The subagent that asks, by its task. Without it, it is the agent itself or not known. */
 const by = Schema.optionalKey(Schema.String)

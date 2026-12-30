@@ -1,5 +1,6 @@
-import type { Answers, Item, Message, Question, Thread } from './domain.ts'
+import type { Answers, Approval, Item, Message, Provider, Question, Thread } from './domain.ts'
 import { isOwnWords } from './limits.ts'
+import { isSlashCommand } from './slashCommand.ts'
 
 type Waiting = Pick<Thread, 'handed' | 'queue'>
 
@@ -48,10 +49,24 @@ export const questionsIn = (asking: ReadonlyArray<Item>): ReadonlyArray<Question
     content._tag === 'AgentMessage' ? (content.asks ?? []).map((it) => ({ ...it, id: `${id}/${it.id}` })) : [],
   )
 
-/** The answers as a message. A single one needs no question with it. */
-export const answersAsText = (questions: ReadonlyArray<Question>, answers: Answers) => {
-  const said = questions.map(({ id, text }) => ({ text, answer: (answers[id] ?? []).join(', ') }))
-  return said.length === 1 ? (said[0]?.answer ?? '') : said.map(({ answer, text }) => `${text}\n${answer}`).join('\n\n')
-}
+/** The answers as a message, without the questions that have none. The only question needs no words. */
+export const answersAsText = (questions: ReadonlyArray<Question>, answers: Answers) =>
+  questions
+    .flatMap(({ id, text }) => {
+      const answer = (answers[id] ?? []).join(', ')
+      return answer === '' ? [] : [questions.length === 1 ? answer : `${text}\n${answer}`]
+    })
+    .join('\n\n')
+
+/** The questions that a message from the box answers. A command, or a picture, can't be an answer. */
+export const answeredBy = (
+  { images, text }: Message,
+  provider: Provider,
+  approvals: ReadonlyArray<Approval>,
+): Extract<Approval, { _tag: 'Questions' }> | undefined =>
+  provider !== 'claude' || images.length > 0 || isSlashCommand(text)
+    ? undefined
+    : approvals.find((it) => it._tag === 'Questions')
+
 /** What skipping them says. */
 export const DECIDE_YOURSELF = 'Decide that yourself.'
