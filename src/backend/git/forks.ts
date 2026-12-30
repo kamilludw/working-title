@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 import { ItemId, type PathChange, type ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
+import { nameSome } from '../../shared/transcript.ts'
 import { beganWith, markStart } from '../worktrees/head.ts'
 import {
   changedUnseen,
@@ -16,7 +17,7 @@ import {
   writeFiles,
 } from './checkpoints.ts'
 import { git, tryGit } from './git.ts'
-import { nameSome, refuse } from './overwritten.ts'
+import { refuse } from './overwritten.ts'
 import { inTurn } from './turns.ts'
 
 /** Among the checkpoints of a fork: the files that it began with. No item has this name. */

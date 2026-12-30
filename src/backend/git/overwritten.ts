@@ -1,5 +1,6 @@
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
+import { nameSome } from '../../shared/transcript.ts'
 import { changedUnseen, isReplaced } from './checkpoints.ts'
 import { commitAt, git, tryGit } from './git.ts'
 import { standingAt } from './standing.ts'
@@ -108,11 +109,6 @@ export const lostTo = Effect.fnUntraced(function* (root: string, to: string) {
   return yield* findLost(root, [...(yield* differing('A')), ...known.filter((_, index) => areReplaced[index])])
 })
 
-const MAX_NAMED = 3
-export const nameSome = (paths: ReadonlyArray<string>) => {
-  const more = paths.length - MAX_NAMED
-  return `${paths.slice(0, MAX_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
-}
 export const refuse = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
   if (paths.length === 0) return
   return yield* new Rejected({ message: `This would overwrite ${nameSome(paths)}. Move your own away first.` })

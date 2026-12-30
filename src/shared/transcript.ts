@@ -40,6 +40,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Tool':
       return { ...content, output: clip(content.output + delta) }
     case 'FileChange':
+    case 'ThrownAway':
     case 'FilesRestored':
     case 'Merged':
     case 'Plan':
@@ -182,8 +183,16 @@ export const toHandOver = (items: ReadonlyArray<Item>) => {
   return earlier.every(({ content }) => NOT_BY_AGENT.includes(content._tag)) ? [] : earlier
 }
 
-export const restoredText = ({ changes, to }: Extract<ItemContent, { _tag: 'FilesRestored' }>) =>
-  `The user put the files back as they were before ${to === null ? 'they last did that' : `the message “${to}”`}. Changed by that: ${changes.map(({ path }) => path).join(', ')}`
+const MAX_NAMED = 3
+export const nameSome = (paths: ReadonlyArray<string>) => {
+  const more = paths.length - MAX_NAMED
+  return `${paths.slice(0, MAX_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+}
+export const thrownAwayText = ({ paths }: Extract<ItemContent, { _tag: 'ThrownAway' }>) =>
+  `Threw away changes that were in no commit: ${nameSome(paths)}`
+
+export const restoredText = ({ changes, thrownAway, to }: Extract<ItemContent, { _tag: 'FilesRestored' }>) =>
+  `The user put ${thrownAway ? 'these files' : 'the files'} back as they were before ${to === null ? 'they last did that' : `the ${thrownAway ? 'command' : 'message'} “${to}”`}. Changed by that: ${changes.map(({ path }) => path).join(', ')}`
 
 export const numbered = (lines: ReadonlyArray<string>) => lines.map((line, at) => `${at + 1}. ${line}`).join('\n')
 
@@ -247,6 +256,8 @@ const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArr
       return `${agent} had a subagent do${outcome}: ${content.name}${content.result && `\nIt said: ${content.result}`}`
     case 'Workflow':
       return `${agent} ran a workflow${outcome}: ${content.name}, ${progressOf(content, status)}${content.error ? `\nIts script broke: ${content.error}` : ''}`
+    case 'ThrownAway':
+      return `${thrownAwayText(content)}. With: ${content.command}`
     case 'FilesRestored':
       return restoredText(content)
     case 'Merged':

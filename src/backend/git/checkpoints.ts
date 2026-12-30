@@ -37,6 +37,8 @@ const About = Schema.fromJsonString(
     ignored: Schema.optionalKey(Schema.Array(Schema.String)),
     /** When it was made. Missing in older ones. */
     at: Schema.optionalKey(Schema.Number),
+    /** The only files that going back to it is about. Missing for all. */
+    only: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
 )
 export const readAbout = Schema.decodeUnknownEffect(About)
@@ -194,8 +196,29 @@ export const saveCheckpoint = Effect.fn('saveCheckpoint')(function* (cwd: string
   const place = yield* placeOf(cwd)
   if (place === null) return []
   const { commit, over } = yield* snapshot(place)
-  yield* git([...QUIET, 'update-ref', refOf(thread, message), commit], { cwd: place.root })
+  yield* keepFor(place.root, thread, message, commit)
   return over
+})
+
+const messageOf = (root: string, commit: string) =>
+  Effect.map(git(['log', '-1', '--no-show-signature', '--format=%B', commit], { cwd: root }), (text) => text.trimEnd())
+
+/** Remembers a snapshot as what was before an item. With `only`, going back is about these files, and leaves the rest. */
+export const keepFor = Effect.fnUntraced(function* (
+  root: string,
+  thread: ThreadId,
+  item: ItemId,
+  commit: string,
+  only: ReadonlyArray<string> | null = null,
+) {
+  const noted = Effect.fnUntraced(function* (only: ReadonlyArray<string>) {
+    const about = yield* Effect.orDie(readAbout(yield* messageOf(root, commit)))
+    const args = ['commit-tree', `${commit}^{tree}`, '-p', `${commit}^`, '-F', '-']
+    const input = JSON.stringify({ ...about, only } satisfies typeof About.Type)
+    return (yield* git([...QUIET, ...args], { cwd: root, env: WHO, input })).trim()
+  })
+  const kept = only === null ? commit : yield* noted(only)
+  yield* git([...QUIET, 'update-ref', refOf(thread, item), kept], { cwd: root })
 })
 
 const isWorktree = (root: string) => Effect.promise(async () => (await sharedGitDir(await gitDirOf(root))) !== null)
@@ -208,13 +231,13 @@ export const findCheckpoint = Effect.fnUntraced(function* (cwd: string, thread: 
     : { code: 1, stdout: '' }
   if (root === null || code !== 0) return null
   const commit = stdout.trim()
-  const text = (yield* git(['log', '-1', '--no-show-signature', '--format=%B', commit], { cwd: root })).trimEnd()
+  const text = yield* messageOf(root, commit)
   // Older ones only have the paths of what was left out. In a worktree they can be of the folder the chat came from.
   const about = yield* Effect.orElseSucceed(readAbout(text), () => null)
   if (about === null)
-    return (yield* isWorktree(root)) ? null : { root, commit, leftOut: paths(text), ignored: [], at: null }
-  const { at = null, ignored = [], leftOut } = about
-  return about.root === root ? { root, commit, leftOut, ignored, at } : null
+    return (yield* isWorktree(root)) ? null : { root, commit, leftOut: paths(text), ignored: [], at: null, only: null }
+  const { at = null, ignored = [], leftOut, only = null } = about
+  return about.root === root ? { root, commit, leftOut, ignored, at, only } : null
 })
 /** What was kept before the first of these messages that has something in this folder. */
 export const findFirst = Effect.fnUntraced(function* (root: string, thread: ThreadId, messages: ReadonlyArray<ItemId>) {
@@ -399,10 +422,10 @@ const wasThereIn = ({ ignored, leftOut }: Checkpoint) => {
  * could bring them back. So do those that git ignored then, or a change of .gitignore would delete them.
  */
 const planRestore = Effect.fnUntraced(function* (then: Checkpoint, now: string) {
-  const { commit, root } = then
+  const { commit, only, root } = then
   const wasThere = wasThereIn(then)
   const changes = (yield* changesBetween(root, now, commit)).filter(
-    ({ kind, path }) => kind !== 'delete' || !wasThere(path),
+    ({ kind, path }) => (only === null || only.includes(path)) && (kind !== 'delete' || !wasThere(path)),
   )
   const taken = new Set(yield* findTaken(root, changes))
   return changes.filter(({ path }) => !taken.has(path))
@@ -423,7 +446,8 @@ export const previewRestore = Effect.fn('previewRestore')(function* (cwd: string
   const then = yield* find(cwd, thread, message)
   const { commit, leftOut } = yield* snapshotFor(then)
   const wasThere = wasThereIn(then)
-  return { changes: yield* planRestore(then, commit), stays: leftOut.filter((path) => !wasThere(path)) }
+  const stays = then.only === null ? leftOut.filter((path) => !wasThere(path)) : []
+  return { changes: yield* planRestore(then, commit), stays }
 })
 
 /** The files from before a message that are gone: not moved, and no other has the name. None when nothing was kept. */
@@ -497,12 +521,12 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
   onChanged: (changes: ReadonlyArray<PathChange>) => Effect.Effect<void, E, R> = () => Effect.void,
 ) {
   const then = yield* find(cwd, thread, message)
-  const { at, commit, root } = then
+  const { at, commit, only, root } = then
   return yield* Effect.gen(function* () {
     const { commit: now } = yield* snapshotFor(then)
     const changes = yield* planRestore(then, now)
     yield* refuseOthers(changes, shown)
-    yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
+    yield* keepFor(root, thread, undo, now, only)
     const exit = yield* Effect.exit(writeFiles(root, commit, changes))
     const going = changes.flatMap(({ kind, path }) => (kind === 'delete' ? [path] : []))
     if (at !== null) yield* Effect.promise(() => removeEmptied(root, cwd, going, at))

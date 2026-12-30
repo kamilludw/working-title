@@ -179,6 +179,8 @@ export type Home = string | null
 export type NeverRules = Effect.Effect<ReadonlyArray<NeverRule>>
 export const NO_RULES: NeverRules = Effect.succeed([])
 
+export type AroundCommand = (command: string) => Effect.Effect<Effect.Effect<void> | null>
+
 export interface SessionConfig {
   readonly cwd: string
   /** Whether the code there is a stranger's, so that nothing of it may run by itself. */
@@ -191,6 +193,11 @@ export interface SessionConfig {
   readonly grants: ReadonlyArray<Grant>
   /** What it may never run, whatever the permission says. Asked before each command, as the user can change them any time. */
   readonly neverRules?: NeverRules
+  /**
+   * What each command line waits for before it runs. The answer is what to do once it is over, or null for nothing. Only
+   * from agents that tell of both.
+   */
+  readonly aroundCommand?: AroundCommand
   /** What it is told again whenever its conversation was shortened to a summary. Empty for nothing. */
   readonly reminder?: Effect.Effect<string>
   /** Variables for this folder and chat only. */

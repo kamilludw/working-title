@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import {
+  type HookInput,
   type Options,
   type PermissionResult,
   type Query,
@@ -23,6 +24,7 @@ import { within } from '../awakeTime.ts'
 import { mayFillFile } from '../commandRules.ts'
 import { nestedInstructions } from '../context/nestedInstructions.ts'
 import {
+  type AroundCommand,
   COMPACT,
   type DraftRequest,
   type Home,
@@ -135,6 +137,7 @@ export const openSession = Effect.fnUntraced(function* (
   resume: string | null,
   notices: ReadonlyArray<string>,
   neverRules: NeverRules = NO_RULES,
+  aroundCommand?: AroundCommand,
 ) {
   const scope = yield* Effect.scope
   const sessionId = resume ?? randomUUID()
@@ -159,6 +162,23 @@ export const openSession = Effect.fnUntraced(function* (
   }
   /** Where its shell is, which stays in the folder of an earlier `cd`. By call, as only the hook before it tells. */
   const folders = new Map<string, string>()
+  /** What is to be done once a command is over, by call. */
+  const afters = new Map<string, Effect.Effect<void>>()
+  const finish = (id: string) => {
+    const after = afters.get(id) ?? Effect.void
+    afters.delete(id)
+    return after
+  }
+  /** Claude goes on once this is done, so that the next command changes nothing before. */
+  const onOver = {
+    matcher: 'Bash|Monitor',
+    hooks: [
+      async (told: HookInput) => {
+        if ('tool_use_id' in told && told.tool_use_id !== undefined) await Effect.runPromise(finish(told.tool_use_id))
+        return {}
+      },
+    ],
+  }
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly resolve: (result: PermissionResult) => void }>()
   const input = yield* Queue.make<SDKUserMessage>()
   const claude = query({
@@ -200,6 +220,8 @@ export const openSession = Effect.fnUntraced(function* (
                   const permissionDecisionReason = refusal(rule, 'The user’s')
                   return { hookSpecificOutput: { hookEventName, permissionDecision: 'deny', permissionDecisionReason } }
                 }
+                const after = aroundCommand && (await Effect.runPromise(aroundCommand(command)))
+                if (after) afters.set(told.tool_use_id, after)
                 // To Claude that is an edit, so a yes to those would cover it, although a plan changes nothing yet.
                 if (!isPlanning || told.tool_name !== 'Bash' || !mayFillFile(command)) return {}
                 const permissionDecisionReason = 'It may write to a file, although Claude is only planning.'
@@ -208,6 +230,7 @@ export const openSession = Effect.fnUntraced(function* (
             ],
           },
         ],
+        ...(aroundCommand && { PostToolUse: [onOver], PostToolUseFailure: [onOver] }),
         Stop: [
           {
             hooks: [
@@ -339,6 +362,8 @@ export const openSession = Effect.fnUntraced(function* (
         if (received.some((event) => event._tag === 'TurnEnded')) {
           sent = stopWanted = false
           folders.clear()
+          // Of a command that was stopped Claude may not say that it is over.
+          for (const id of [...afters.keys()]) yield* Effect.forkIn(finish(id), scope)
           // Claude tells nothing at the end of a turn that was stopped or failed.
           tellTimer(soonestAfter(crons, yield* Clock.currentTimeMillis))
         }
@@ -442,6 +467,7 @@ export const openSession = Effect.fnUntraced(function* (
         const waiting = asks.get(id)
         if (!waiting) return
         asks.delete(id)
+        if (answer === 'decline' || isRefusal(answer)) afters.delete(id)
         waiting.resolve(waiting.ask.answer(answer))
         if (answer === 'decline' || isRefusal(answer)) conversation.declined(id)
         emit([{ _tag: 'ApprovalResolved', id }])
@@ -516,6 +542,7 @@ export const make = (folder: string) =>
     })
 
     const start = Effect.fn('ClaudeDriver.start')(function* ({
+      aroundCommand,
       cwd,
       env: extra,
       grants,
@@ -564,7 +591,7 @@ export const make = (folder: string) =>
         title,
       }
       const notices = [...context.notices, ...mcp.notices, ...skipped]
-      return yield* openSession(options, yield* makeLauncher, resume, notices, neverRules).pipe(
+      return yield* openSession(options, yield* makeLauncher, resume, notices, neverRules, aroundCommand).pipe(
         Effect.mapError((error) =>
           resume !== null && error.message.startsWith('No conversation found')
             ? new ProviderError({ message: error.message, isLost: true })

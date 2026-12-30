@@ -24,7 +24,13 @@ import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { AppTools } from '../src/backend/appTools/access.ts'
 import { Desktop } from '../src/backend/Desktop.ts'
-import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent } from '../src/backend/Driver.ts'
+import {
+  type AroundCommand,
+  Drivers,
+  type ProviderDriver,
+  ProviderError,
+  type ProviderEvent,
+} from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { gitHandlers } from '../src/backend/git/handlers.ts'
 import { Images } from '../src/backend/Images.ts'
@@ -112,6 +118,8 @@ const setup = Effect.gen(function* () {
   const environments: Array<Env | undefined> = []
   /** What each agent would be told again once its conversation was shortened. */
   const reminders: Array<Effect.Effect<string>> = []
+  /** What the agent that started last does before each command line. */
+  const around = { command: undefined as AroundCommand | undefined }
   /** What the provider calls the conversation, and how long it takes to close. */
   /** Whether the agent takes messages while it works. */
   const steering = { works: false }
@@ -184,10 +192,11 @@ const setup = Effect.gen(function* () {
         calls.push(`${name}${folderOf(home)}usage`)
         return { limits: [], allowed: true }
       }),
-    start: ({ env, grants, home, isStrange, permission, reminder, resume }) =>
+    start: ({ aroundCommand, env, grants, home, isStrange, permission, reminder, resume }) =>
       Effect.gen(function* () {
         environments.push(env)
         if (reminder) reminders.push(reminder)
+        around.command = aroundCommand
         permissions.push(permission)
         granted.push(grants)
         strange.push(isStrange)
@@ -329,6 +338,7 @@ const setup = Effect.gen(function* () {
     installed,
     ready,
     reminders,
+    around,
     launch,
     emit: (event: ProviderEvent) => Queue.offer(events, event),
     /** The same for the agent that started last, also once another has. */
@@ -4387,6 +4397,65 @@ describe('going back', () => {
       const why = said[1] ?? ''
       assert.match(why, /^No undo for this message: .*"z.txt".*Permission denied$/)
       assert.deepStrictEqual(said, ['one', why, 'two', 'three', 'four', why])
+    }),
+  )
+
+  it.live('says what a git command threw away, brings back just that, and tells the agent', () =>
+    Effect.gen(function* () {
+      const { around, calls, dir: home, emit, launch, ready, tools } = yield* setup
+      const dir = join(home, 'repo')
+      for (const folder of ['docs', 'src']) mkdirSync(join(dir, folder), { recursive: true })
+      yield* Deferred.succeed(ready, undefined)
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+      const [report, cart] = [join(dir, 'docs/report.md'), join(dir, 'src/cart.ts')]
+      const read = () => [report, cart].map((path) => readFileSync(path, 'utf8'))
+      for (const path of [report, cart]) writeFileSync(path, 'old')
+      git('init', '-q')
+      git('add', '-A')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'x')
+      const { quit, threads } = yield* launch.pipe(Effect.provideService(UndoPatience, '1 day'))
+      const id = yield* newThread(threads, dir)
+      const begin = Effect.andThen(threads.sendTurn(id, 'go'), stateIs(threads, id, 'Running'))
+      const end = Effect.suspend(() =>
+        Effect.andThen(emit({ _tag: 'TurnEnded', failure: null }), stateIs(threads, id, 'Idle')),
+      )
+      yield* begin
+      const before = (command: string) =>
+        Effect.suspend(() => around.command?.(command) ?? Effect.die('no agent waits for it'))
+
+      writeFileSync(report, 'mine')
+      assert.isNull(yield* before('git status'))
+      const command = 'git restore docs/'
+      const after = yield* before(command)
+      git('restore', 'docs/')
+      yield* after ?? Effect.void
+      const line = (yield* snapshot(threads, id)).items.at(-1)
+      assert.deepStrictEqual(line?.content, { _tag: 'ThrownAway', command, paths: ['docs/report.md'] })
+      assert.isNull((yield* threads.findThread(id)).unread)
+      if (!line) return
+      writeFileSync(cart, 'edited')
+      assert.include((yield* Effect.flip(threads.restoreFiles(id, line.id, []))).message, 'still working')
+      yield* end
+      yield* putBack(threads, id, line.id)
+      assert.deepStrictEqual(read(), ['mine', 'edited'])
+      const restored = (yield* snapshot(threads, id)).items.at(-1)
+      assert.deepInclude(restored?.content, { _tag: 'FilesRestored', to: command, thrownAway: true })
+      yield* begin
+      const told = calls.findLast((call) => call.startsWith('turn')) ?? ''
+      assert.match(told, /files_restored.*\n.*these files back as they were before the command “git restore docs\/”/)
+      yield* end
+      if (restored) yield* putBack(threads, id, restored.id)
+      assert.deepStrictEqual(read(), ['old', 'edited'])
+      yield* quit
+
+      // One that hangs doesn't hold up the command for long.
+      const later = yield* launch.pipe(Effect.provideService(UndoPatience, '100 millis'))
+      yield* later.threads.sendTurn(id, 'go on')
+      yield* stateIs(later.threads, id, 'Running')
+      tools.held = yield* Deferred.make<void>()
+      assert.isNull(yield* before(command))
+      yield* Deferred.succeed(tools.held, undefined)
+      yield* later.quit
     }),
   )
 

@@ -575,9 +575,13 @@ export const ItemContent = Schema.Union([
   Schema.TaggedStruct('LeftOut', { lines: Schema.Array(Schema.String) }),
   /** The Mac slept while the agent was at work, in milliseconds. */
   Schema.TaggedStruct('Slept', { from: Schema.Number, until: Schema.Number }),
+  /** A git command of the agent's threw away changes that were in no commit. `paths` can be put back. */
+  Schema.TaggedStruct('ThrownAway', { command: Schema.String, paths: Schema.Array(Schema.String) }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {
     to: Schema.NullOr(Schema.String),
+    /** Set when only what a command threw away was put back. `to` is that command then. */
+    thrownAway: Schema.optionalKey(Schema.Literal(true)),
     changes: Schema.Array(PathChange),
   }),
   /** The user merged a fork: what was said there comes after this. The changes are in the folder, not committed. */

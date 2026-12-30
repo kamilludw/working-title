@@ -114,7 +114,7 @@ import {
   saveCheckpoint,
 } from './git/checkpoints.ts'
 import { mergeFork } from './git/forks.ts'
-import { nameSome } from './git/overwritten.ts'
+import { keepLost, lostSince, mayThrowAway, seeUncommitted } from './git/thrownAway.ts'
 import {
   BACK_IN_PROJECT,
   cutAt,
@@ -1639,6 +1639,40 @@ export class Threads extends Context.Service<
         Effect.forkIn(scope),
       )
 
+      /** Before a command that may throw away what is in no commit. Afterwards the chat says what went, and has it. */
+      const watchLoss = (thread: Live, command: string) => {
+        const { id, projectId } = thread.row
+        /** Not worth holding up the agent for. */
+        const inTime = <A>(work: Effect.Effect<A, Rejected, Exec>) =>
+          Effect.forkIn(Effect.provideService(work, Exec, exec), scope).pipe(
+            Effect.flatMap((working) =>
+              Fiber.join(working).pipe(
+                Effect.timeout(undoPatience),
+                // Without waiting for it: what hangs may take a while to go, or not go at all.
+                Effect.onError(() => Effect.forkIn(Fiber.interrupt(working), scope)),
+              ),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.as(Effect.logWarning('not seen what a command threw away', cause), null),
+            ),
+          )
+        return Effect.gen(function* () {
+          const seen = yield* inTime(Effect.flatMap(folderOf({ projectId, threadId: id }), seeUncommitted))
+          if (seen === null) return null
+          const line = ItemId.make(randomUUID())
+          return Effect.gen(function* () {
+            const lost = yield* inTime(
+              Effect.tap(lostSince(seen), (paths) =>
+                paths.length > 0 ? keepLost(seen, id, line, paths) : Effect.void,
+              ),
+            )
+            if (lost === null || lost.length === 0) return
+            const content = { _tag: 'ThrownAway', command: firstLine(command), paths: lost } as const
+            yield* putItem(thread, { id: line, status: 'completed', content })
+          })
+        })
+      }
+
       /** Null when the turn is called off first. */
       const connect = Effect.fnUntraced(function* (thread: Live, turn: Turn, wasStrange: boolean, memoryDir: string) {
         const orCalledOff = <A, E>(wait: Effect.Effect<A, E>) =>
@@ -1691,6 +1725,7 @@ export class Threads extends Context.Service<
             neverRules: Effect.map(store.neverRules, (all) =>
               all.filter((rule) => rule.projectId === null || rule.projectId === projectId),
             ),
+            aroundCommand: (command) => (mayThrowAway(command) ? watchLoss(thread, command) : Effect.succeed(null)),
             reminder: Effect.sync(() => reminderOf(thread.transcript.items)),
             env: { ...(yield* ports.envOf(projectId, cwd)), HEARTHSIDE_CHAT: thread.row.id },
             resume: account.id === providerThreadOf ? providerThreadId : null,
@@ -1786,7 +1821,7 @@ export class Threads extends Context.Service<
           Effect.map((over) =>
             over.length === 0
               ? null
-              : `New files add up to over 100 MB, so undo leaves out the largest: ${nameSome(over)}. Ignore them in git if they don’t belong in it.`,
+              : `New files add up to over 100 MB, so undo leaves out the largest: ${Transcript.nameSome(over)}. Ignore them in git if they don’t belong in it.`,
           ),
           Effect.catchCause((cause) => {
             const said = Cause.prettyErrors(cause)[0]?.message.split('\n') ?? []
@@ -2424,7 +2459,8 @@ export class Threads extends Context.Service<
         restoreFiles: Effect.fn('Threads.restoreFiles')(function* (id, message, shown) {
           const thread = yield* open(id)
           const item = thread.transcript.items.find((item) => item.id === message)
-          if (!item || !['UserMessage', 'FilesRestored', 'Merged'].includes(item.content._tag)) return yield* gone
+          if (!item || !['UserMessage', 'ThrownAway', 'FilesRestored', 'Merged'].includes(item.content._tag))
+            return yield* gone
           const lookBeside = Effect.gen(function* () {
             const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: id })
             // All of the repo is put back, also what is outside of this folder.
@@ -2467,11 +2503,19 @@ export class Threads extends Context.Service<
               ? firstLine(item.content.text.replace(SET_BY_AGENT, '')) || NEW_THREAD
               : item.content._tag === 'Merged'
                 ? `Merged from the fork with ${item.content.with}`
-                : null
+                : item.content._tag === 'ThrownAway'
+                  ? item.content.command
+                  : null
+          const isPart =
+            item.content._tag === 'ThrownAway' || (item.content._tag === 'FilesRestored' && item.content.thrownAway)
           yield* Effect.gen(function* () {
             const cwd = yield* lookBeside
             yield* restoreCheckpoint(cwd, id, message, undo, shown, (changes) =>
-              putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } }),
+              putItem(thread, {
+                id: undo,
+                status: 'completed',
+                content: { _tag: 'FilesRestored', to, ...(isPart && { thrownAway: true }), changes },
+              }),
             ).pipe(Effect.provideService(Exec, exec))
             // Sent meanwhile, to a thread that only seemed to work.
             const sent = thread.row.queue.find((queued) => !waiting.has(queued.id))

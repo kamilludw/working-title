@@ -2,6 +2,7 @@ import { type Item, type ItemId, lineInstead } from '../shared/domain.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { printed } from '../shared/printed.ts'
 import { fold, wordsIn } from '../shared/search.ts'
+import { thrownAwayText } from '../shared/transcript.ts'
 import { drawnText } from './drawnText.ts'
 import { partsOf } from './ownText.ts'
 
@@ -41,6 +42,8 @@ const textOf = ({ content, status }: Item): string => {
       return content.lines.map(drawnText).join('\n')
     case 'Slept':
       return sleptText(content)
+    case 'ThrownAway':
+      return thrownAwayText(content)
     case 'FilesRestored':
       return content.to ?? ''
     case 'Merged':

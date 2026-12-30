@@ -10,7 +10,7 @@ import {
 } from './domain.ts'
 import { sleptText } from './obstacleText.ts'
 import { printed } from './printed.ts'
-import { numbered } from './transcript.ts'
+import { numbered, thrownAwayText } from './transcript.ts'
 import { agentsIn, progressOf } from './workflow.ts'
 
 /** Of a command or a tool, when the rest is left out. */
@@ -145,6 +145,8 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
         ),
       )
     }
+    case 'ThrownAway':
+      return agent(quote(thrownAwayText(content)))
     case 'FilesRestored':
       return {
         by: 'You',

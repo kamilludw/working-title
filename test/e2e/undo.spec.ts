@@ -36,6 +36,30 @@ test('put files back, undo that, and start a new thread from an earlier message'
   await expect(hearthside.transcript()).not.toContainText('write a.txt second')
 })
 
+test('brings back what a git command threw away, and leaves the rest', async ({ hearthside }) => {
+  const { page } = hearthside
+  const report = join(hearthside.project, 'docs/report.md')
+  hearthside.write('docs/report.md', 'old')
+  hearthside.git('add', '-A')
+  hearthside.git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'docs')
+  hearthside.write('docs/report.md', 'mine')
+  await hearthside.send('git restore docs/')
+  const chat = hearthside.transcript()
+  await expect(chat.getByText('Threw away changes that were in no commit: docs/report.md')).toBeVisible()
+  expect(readFileSync(report, 'utf8')).toBe('old')
+  hearthside.write('src/cart.ts', 'later')
+  await page.getByRole('button', { name: 'Undo this' }).click()
+  const question = page.getByRole('region', { name: 'Put files back' })
+  await expect(question).toContainText('As before “git restore docs/”:')
+  await expect(question.getByRole('listitem')).toHaveText(['docs/report.mdchanges back'])
+  await question.getByRole('button', { name: 'Put back 1 file' }).click()
+  await expect(chat).toContainText('Put 1 file back as before “git restore docs/”')
+  await expect.poll(() => readFileSync(report, 'utf8')).toBe('mine')
+  await page.getByRole('button', { name: 'Undo this' }).last().click()
+  await expect(question).toContainText('As before that:')
+  await expect(question.getByRole('listitem')).toHaveText(['docs/report.mdchanges back'])
+})
+
 test('puts back only what the list showed, and shows the new one', async ({ hearthside }) => {
   const { page } = hearthside
   const [a, b] = ['a.txt', 'b.txt'].map((name) => join(hearthside.project, name)) as [string, string]

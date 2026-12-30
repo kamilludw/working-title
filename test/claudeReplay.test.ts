@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Fiber, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { openSession } from '../src/backend/claude/ClaudeDriver.ts'
 import { writeDraft } from '../src/backend/claude/draft.ts'
@@ -1344,6 +1344,58 @@ describe('Claude edge cases', () => {
       assert.notInclude(answer, 'permissionDecision')
       assert.strictEqual(item?.status, 'failed')
       assert.isEmpty(events.filter(({ _tag }) => _tag === 'ApprovalRequested' || _tag === 'Notice'))
+    }),
+  )
+
+  it.effect('waits with a command until it was looked at, and tells once it is over, however it ends', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const did: Array<string> = []
+      const looked = yield* Deferred.make<void>()
+      const session = yield* openSession(OPTIONS, launcher, null, [], undefined, (command) =>
+        Effect.as(Deferred.await(looked), command === 'ls' ? null : Effect.sync(() => void did.push(command))),
+      )
+      const events = yield* listen(session)
+      const hook = Effect.fnUntraced(function* (hook_event_name: string, id: string, command = 'ls', more = {}) {
+        const [, callback_id] =
+          new RegExp(
+            `"${hook_event_name}":\\[\\{"matcher":"Bash\\|Monitor[^"]*","hookCallbackIds":\\["(\\w+)"\\]`,
+          ).exec(JSON.stringify(sent[0])) ?? []
+        assert.isDefined(callback_id)
+        const input = {
+          hook_event_name,
+          tool_name: 'Bash',
+          tool_use_id: id,
+          cwd: '/',
+          tool_input: { command },
+          ...more,
+        }
+        const request_id = `${hook_event_name} ${id}`
+        say({ type: 'control_request', request_id, request: { subtype: 'hook_callback', callback_id, input } })
+        yield* settle
+        return () => sent.some((line) => JSON.stringify(line).includes(`"request_id":"${request_id}"`))
+      })
+      say(running)
+      yield* settle
+      const isAnswered = yield* hook('PreToolUse', 'a', 'git reset --hard && false')
+      assert.isFalse(isAnswered())
+      yield* Deferred.succeed(looked, undefined)
+      yield* settle
+      assert.isTrue(isAnswered())
+      yield* hook('PreToolUse', 'b', 'git clean -fd', { agent_id: 'helper' })
+      yield* hook('PreToolUse', 'c', 'git restore .')
+      yield* hook('PreToolUse', 'd')
+      assert.deepStrictEqual(did, [])
+      yield* hook('PostToolUseFailure', 'a')
+      yield* hook('PostToolUse', 'b', 'git clean -fd', { agent_id: 'helper' })
+      yield* hook('PostToolUse', 'd')
+      yield* hook('PostToolUse', 'a')
+      assert.deepStrictEqual(did, ['git reset --hard && false', 'git clean -fd'])
+      // Stopped in the middle.
+      say(idle)
+      yield* settle
+      assert.strictEqual(events.at(-1)?._tag, 'TurnEnded')
+      assert.deepStrictEqual(did.slice(2), ['git restore .'])
     }),
   )
 

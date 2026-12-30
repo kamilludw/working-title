@@ -40,8 +40,10 @@ export const estimateParts = (items: ReadonlyArray<Item>, used: number): Readonl
     const isAnswered = (at: number) =>
       items
         .slice(at)
-        .find(({ content }) => !['Notice', 'Check', 'FilesRestored', 'LeftOut', 'Slept'].includes(content._tag))
-        ?.content._tag !== 'UserMessage'
+        .find(
+          ({ content }) =>
+            !['Notice', 'Check', 'ThrownAway', 'FilesRestored', 'LeftOut', 'Slept'].includes(content._tag),
+        )?.content._tag !== 'UserMessage'
     const joined = items.findLastIndex(
       ({ content }, at) => content._tag !== 'Merged' && joinedIn(content) !== null && isAnswered(at),
     )

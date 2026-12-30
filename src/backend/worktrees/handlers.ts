@@ -9,11 +9,11 @@ import {
   mayHang,
   WorktreesRpc,
 } from '../../shared/rpc/worktrees.ts'
+import { nameSome } from '../../shared/transcript.ts'
 import { Exec } from '../Exec.ts'
 import { requireRoot } from '../git/changes.ts'
 import { findStart, layStart } from '../git/forks.ts'
 import { git } from '../git/git.ts'
-import { nameSome } from '../git/overwritten.ts'
 import { inTurn } from '../git/turns.ts'
 import { makeGitHub } from '../github/handlers.ts'
 import { FolderEnv, LoginEnv } from '../LoginEnv.ts'

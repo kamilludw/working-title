@@ -15,7 +15,7 @@ import { lookIn } from '../shared/earlierChats.ts'
 import { commandsIn } from '../shared/neverRun.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { newestLine, printed } from '../shared/printed.ts'
-import { isWaiting, numbered } from '../shared/transcript.ts'
+import { isWaiting, numbered, thrownAwayText } from '../shared/transcript.ts'
 import { progressOf } from '../shared/workflow.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
@@ -464,6 +464,19 @@ const ItemView = ({
       )
     case 'Slept':
       return <p className="text-muted">{sleptText(content)}</p>
+    case 'ThrownAway':
+      return (
+        <div className="flex flex-wrap items-center gap-1 text-muted">
+          <p title={content.paths.join('\n')}>{thrownAwayText(content)}</p>
+          <MessageActions
+            threadId={threadId}
+            itemId={item.id}
+            message={null}
+            working={working}
+            only={`As before “${content.command}”:`}
+          />
+        </div>
+      )
     case 'FilesRestored':
       return (
         <div className="flex flex-wrap items-center gap-1 text-muted">
@@ -479,7 +492,13 @@ const ItemView = ({
               </>
             )}
           </p>
-          <MessageActions threadId={threadId} itemId={item.id} message={null} working={working} />
+          <MessageActions
+            threadId={threadId}
+            itemId={item.id}
+            message={null}
+            working={working}
+            only={content.thrownAway && 'As before that:'}
+          />
         </div>
       )
     case 'Merged': {

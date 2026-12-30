@@ -25,8 +25,10 @@ export const MessageActions = (props: {
   readonly working: boolean
   /** Sent while the agent worked, so there are no files of that moment. */
   readonly during?: boolean | undefined
+  /** What to say above the files when it is not about all that changed since. */
+  readonly only?: string | undefined
 }) => {
-  const { during = false, itemId, message, threadId, working } = props
+  const { during = false, itemId, message, only, threadId, working } = props
   const call = useCall()
   const open = useAtomSet(openedAtom)
   const setDraft = useAtomSet(draftsAtom)
@@ -108,7 +110,7 @@ export const MessageActions = (props: {
               <p>
                 {found.changes.length === 0
                   ? 'Undo changes nothing:'
-                  : 'Undoes everything since then, also what you or others changed:'}
+                  : (only ?? 'Undoes everything since then, also what you or others changed:')}
               </p>
               <ul className="max-h-60 overflow-y-auto font-mono text-xs">
                 {found.changes.map(({ kind, path }) => (
