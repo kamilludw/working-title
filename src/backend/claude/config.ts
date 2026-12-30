@@ -1,6 +1,7 @@
 import type { HookInput, HookJSONOutput, McpServerConfig, Options } from '@anthropic-ai/claude-agent-sdk/core'
 import type { Grant, Permission } from '../../shared/domain.ts'
 import { APP_INTRO, APP_SERVER, type AppAccess } from '../appTools/access.ts'
+import { STEPS_INTRO } from '../appTools/steps.ts'
 import type { Env } from '../LoginEnv.ts'
 import { REPLIES_INTRO } from '../replies.ts'
 import { readInstructions, type SharedContext } from '../SharedContext.ts'
@@ -50,6 +51,8 @@ const appServer = ({ token, url }: AppAccess): McpServerConfig => ({
   headers: { Authorization: `Bearer ${token}` },
   // The user may take long to answer.
   timeout: DAY,
+  // Or Claude would have to look for the tool that tells its steps, and doesn't.
+  alwaysLoad: true,
 })
 
 /** Claude's helpers don't get what is appended to the system prompt. These two leave out a project's CLAUDE.md too. */
@@ -110,7 +113,14 @@ export const queryOptions = (input: {
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
-      append: [input.context.instructions, input.nested, input.tools && APP_INTRO, REPLIES_INTRO, OUTPUT_IS_SEEN]
+      append: [
+        input.context.instructions,
+        input.nested,
+        input.tools && APP_INTRO,
+        input.tools && STEPS_INTRO,
+        REPLIES_INTRO,
+        OUTPUT_IS_SEEN,
+      ]
         .filter(Boolean)
         .join('\n\n'),
     },

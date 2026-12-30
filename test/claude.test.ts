@@ -773,6 +773,73 @@ describe('Claude’s plan', () => {
     const [refused] = items(feed(running, ...call('t', 'TaskUpdate', { taskId: '9', status: 'completed' }, missing)))
     expect(refused).toMatchObject({ content: { _tag: 'Tool', name: 'TaskUpdate' } })
   })
+  describe('as it tells it with the app’s tool', () => {
+    let calls = 0
+    const tell = (input: object, about: object = {}) => {
+      const id = `s${++calls}`
+      return call(id, 'mcp__hearthside__steps', input, undefined).map((it) => ({ ...it, ...about }) as SDKMessage)
+    }
+    const list = (...steps: ReadonlyArray<string>) => tell({ steps })
+    const next = () => tell({ next: true })
+    const result = (terminal_reason?: string) =>
+      message({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: '',
+        ...(terminal_reason && { terminal_reason }),
+      })
+    /** As the line above the message box puts it. */
+    const lines = (...messages: ReadonlyArray<SDKMessage>) =>
+      items(feed(...messages)).map(({ content }) => {
+        if (content._tag !== 'Plan') return content._tag
+        const done = content.steps.filter(({ status }) => status === 'completed').length
+        const isOver = content.steps.every(({ status }) => status === 'completed')
+        return isOver ? `${done} of ${done} done` : `${done + 1} of ${content.steps.length}`
+      })
+
+    it('goes from step to step, and ticks off the last when the turn is done', () => {
+      const work = [running, ...list('Look', 'Fix', 'Test'), ...next(), ...next()]
+      const all = ['1 of 3', '2 of 3', '3 of 3', '3 of 3 done']
+      expect(lines(...work, result('completed'), idle)).toEqual(all)
+      // An older Claude doesn't say how it ended.
+      expect(lines(...work, result(), idle)).toEqual(all)
+      expect(feed(...work, result('completed'), idle).at(-1)).toMatchObject({ _tag: 'TurnEnded' })
+    })
+    it('leaves the last step as it was after a Stop, a failure or without a word on the end', () => {
+      const work = [running, ...list('Look', 'Fix'), ...next()]
+      const failed = message({ type: 'result', subtype: 'success', is_error: true, result: 'No' })
+      const ends = [[result('aborted_streaming')], [result('aborted_tools')], [result('hook_stopped')], [failed], []]
+      for (const end of ends) expect(lines(...work, ...end, idle)).toEqual(['1 of 2', '2 of 2'])
+      // A report of a subagent had it go on, and then it was stopped.
+      expect(lines(...work, result('completed'), result('aborted_tools'), idle)).toEqual(['1 of 2', '2 of 2'])
+    })
+    it('leaves the list as it was when the turn ends before the last step, and goes on with it in the next', () => {
+      const first = [running, ...list('Look', 'Fix', 'Test'), ...next(), result('completed'), idle]
+      expect(lines(...first)).toEqual(['1 of 3', '2 of 3'])
+      expect(lines(...first, running, ...next(), result('completed'), idle).slice(2)).toEqual(['3 of 3', '3 of 3 done'])
+    })
+    it('ticks off nothing in a turn that had no word of the steps', () => {
+      const first = [running, ...list('Look', 'Fix'), ...next(), result('aborted_tools'), idle]
+      expect(lines(...first, running, result('completed'), idle)).toEqual(['1 of 2', '2 of 2'])
+    })
+    it('takes a new list in place of the old', () => {
+      const other = tell({ steps: ['Look', 'Ask', 'Fix'], done: 1 })
+      expect(lines(running, ...list('Look', 'Fix'), ...other)).toEqual(['1 of 2', '2 of 3'])
+    })
+    it('shows nothing of a report without a list, a call that was stopped, or one of a subagent', () => {
+      expect(lines(running, ...next())).toEqual([])
+      const stopped = toolResult('x', 'No', { is_error: true }, 'User rejected tool use')
+      expect(lines(running, toolUse('x', 'mcp__hearthside__steps', { steps: ['Look'] }), stopped)).toEqual([])
+      const agent = toolUse('a', 'Agent', { description: 'd', prompt: 'p' })
+      const inside = [...list('Mine'), ...next()].map((it) => ({ ...it, parent_tool_use_id: 'a' }) as SDKMessage)
+      expect(lines(running, ...list('Look', 'Fix'), agent, ...inside, ...next())).toEqual([
+        '1 of 2',
+        'Subagent',
+        '2 of 2',
+      ])
+    })
+  })
   it('shows calls it can’t follow as tools', () => {
     const [failed] = items(feed(running, toolUse('t', 'TodoWrite', {}), toolResult('t', 'bad', { is_error: true })))
     expect(failed).toMatchObject({ status: 'failed', content: { _tag: 'Tool', output: 'bad' } })

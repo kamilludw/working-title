@@ -380,7 +380,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                 const [, at, text] = /^remind (\S+) ?(.*)$/s.exec(message) ?? []
                 const when = /^\d+$/.test(at ?? '') ? { minutes: Number(at) } : { at }
                 const told = Effect.promise((signal) =>
-                  callFollowUp(tools, { ...when, message: text }, signal).catch(String),
+                  callTool(tools, 'follow_up', { ...when, message: text }, signal).catch(String),
                 )
                 yield* Effect.forkIn(Effect.flatMap(told, finish), scope)
                 return
@@ -849,8 +849,13 @@ const CATALOGS: Record<Provider, Catalog> = {
   },
 }
 /** As an agent's MCP client does it. */
-export const callFollowUp = async ({ token, url }: AppAccess, input: object, signal: AbortSignal): Promise<string> => {
-  const params = { name: 'follow_up', arguments: input }
+export const callTool = async (
+  { token, url }: AppAccess,
+  name: string,
+  input: object,
+  signal: AbortSignal,
+): Promise<string> => {
+  const params = { name, arguments: input }
   const response = await fetch(url, {
     method: 'POST',
     signal,

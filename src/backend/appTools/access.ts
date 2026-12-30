@@ -1,5 +1,5 @@
 import { Context, Effect, type Scope } from 'effect'
-import type { ThreadId } from '../../shared/domain.ts'
+import type { Provider, ThreadId } from '../../shared/domain.ts'
 import type { Env } from '../LoginEnv.ts'
 import type { Client } from './mcpServer.ts'
 
@@ -37,8 +37,9 @@ export const pastProxies = (env: Env): Env => {
 /** What the tools do needs the chats, which need this. So that is told later, with `serve`. */
 export const AppTools = Context.Reference<{
   /** For as long as the session lasts. Null when the app has no tools, as in most tests, or can't offer them. */
-  readonly admit: (thread: ThreadId) => Effect.Effect<AppAccess | null, never, Scope.Scope>
-  readonly serve: (tools: Client['tools'], call: (thread: ThreadId) => Client['call']) => void
+  readonly admit: (thread: ThreadId, provider: Provider) => Effect.Effect<AppAccess | null, never, Scope.Scope>
+  /** `call` is made anew for each session. */
+  readonly serve: (tools: (provider: Provider) => Client['tools'], call: (thread: ThreadId) => Client['call']) => void
 }>('hearthside/backend/AppTools', {
   defaultValue: () => ({ admit: () => Effect.succeed(null), serve: () => {} }),
 })

@@ -1,7 +1,6 @@
 import { Effect, Layer, Scope, Semaphore } from 'effect'
-import type { ThreadId } from '../../shared/domain.ts'
 import { AppTools } from './access.ts'
-import { type Client, startMcpServer } from './mcpServer.ts'
+import { startMcpServer } from './mcpServer.ts'
 
 export const layer = (start = startMcpServer) =>
   Layer.effect(
@@ -23,16 +22,17 @@ export const layer = (start = startMcpServer) =>
               ),
             ),
       ).pipe(starting.withPermit)
-      let served: { readonly tools: Client['tools']; readonly call: (thread: ThreadId) => Client['call'] } | null = null
+      let served: Parameters<(typeof AppTools)['Service']['serve']> | null = null
       return {
         serve: (tools, call) => {
-          served = { tools, call }
+          served = [tools, call]
         },
         admit: Effect.fnUntraced(
-          function* (thread) {
+          function* (thread, provider) {
             if (served === null) return null
             const { admit, hookUrl, url } = yield* server
-            const client = { tools: served.tools, call: served.call(thread) }
+            const [tools, call] = served
+            const client = { tools: tools(provider), call: call(thread) }
             const { answerWith, token } = yield* Effect.acquireRelease(
               Effect.sync(() => admit(client)),
               ({ dismiss }) => Effect.sync(dismiss),

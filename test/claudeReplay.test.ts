@@ -236,17 +236,28 @@ describe('Claude edge cases', () => {
     }),
   )
 
-  it.effect('gives Claude its to-do list, which it no longer has by itself', () =>
+  it.effect('lets only the main agent tell its steps', () =>
     Effect.gen(function* () {
-      const { launcher } = scripted()
-      let env: Readonly<Record<string, string | undefined>> = {}
-      const spawn: Launcher['spawn'] = (options) => {
-        env = options.env
-        return launcher.spawn()
-      }
-      yield* openSession(OPTIONS, { ...launcher, spawn }, null, [])
-      assert.strictEqual(env.CLAUDE_CODE_ENABLE_TODO_TOOLS, '1')
-    }),
+      const { launcher, say, sent } = scripted()
+      yield* openSession(OPTIONS, launcher, null, [])
+      const about = { hook_event_name: 'PreToolUse', tool_name: 'mcp__hearthside__steps', tool_input: { next: true } }
+      const ask = (id: string, rest: object = {}) => ({
+        type: 'control_request',
+        request_id: id,
+        request: { subtype: 'hook_callback', callback_id: 'hook_0', input: { ...about, tool_use_id: id, ...rest } },
+      })
+      say(ask('main'), ask('sub', { agent_id: 'a' }))
+      yield* settle
+      const answers = sent.filter(({ type }) => type === 'control_response').map(({ response }) => response as Json)
+      const decided = answers.map(({ request_id, response }) => [
+        request_id,
+        (response as { hookSpecificOutput?: Json }).hookSpecificOutput?.permissionDecision,
+      ])
+      assert.deepStrictEqual(decided, [
+        ['main', undefined],
+        ['sub', 'deny'],
+      ])
+    }).pipe(Effect.scoped),
   )
 
   it.effect('tells the usage of its plan, unless Claude has no answer', () =>
@@ -1150,7 +1161,9 @@ describe('Claude edge cases', () => {
         const session = yield* openSession(OPTIONS, launcher, null, [])
         yield* session.sendTurn('one', UNSET, [], [], planning)
         const [, callback_id] =
-          /"PreToolUse":\[\{"matcher":"Bash\|Monitor","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+          /"PreToolUse":\[\{"matcher":"Bash\|Monitor[^"]*","hookCallbackIds":\["(\w+)"\]/.exec(
+            JSON.stringify(sent[0]),
+          ) ?? []
         const call = { tool_name: 'Bash', tool_use_id: 'a', cwd: '/', tool_input: { command } }
         const input = { hook_event_name: 'PreToolUse', ...call }
         say({ type: 'control_request', request_id: 'h', request: { subtype: 'hook_callback', callback_id, input } })
@@ -1182,7 +1195,8 @@ describe('Claude edge cases', () => {
       )
       const events = yield* listen(session)
       const [, callback_id] =
-        /"PreToolUse":\[\{"matcher":"Bash\|Monitor","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+        /"PreToolUse":\[\{"matcher":"Bash\|Monitor[^"]*","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ??
+        []
       const use = Effect.fnUntraced(function* (id: string, tool_name: string, more: object = {}) {
         const tool_input = { command: 'pnpm run format' }
         const input = { hook_event_name: 'PreToolUse', tool_name, tool_use_id: id, cwd: '/', tool_input, ...more }
@@ -1258,7 +1272,8 @@ describe('Claude edge cases', () => {
       const session = yield* openSession(OPTIONS, launcher, null, [])
       const events = yield* listen(session)
       const [, callback_id] =
-        /"PreToolUse":\[\{"matcher":"Bash\|Monitor","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+        /"PreToolUse":\[\{"matcher":"Bash\|Monitor[^"]*","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ??
+        []
       const hook = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'a', cwd: '/r/docs' }
       const ask = (tool_use_id: string) => ({
         type: 'control_request',

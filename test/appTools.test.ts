@@ -6,9 +6,10 @@ import { assert, it as effectIt } from '@effect/vitest'
 import { Effect, Layer, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_SERVER, AppTools, pastProxies } from '../src/backend/appTools/access.ts'
-import { distance, FOLLOW_UP, followUpTool, timeOf } from '../src/backend/appTools/followUp.ts'
+import { agentTools, distance, FOLLOW_UP, timeOf } from '../src/backend/appTools/followUp.ts'
 import { layer as appTools } from '../src/backend/appTools/layer.ts'
 import { type Client, startMcpServer, type ToolResult } from '../src/backend/appTools/mcpServer.ts'
+import { afterCall, type Steps } from '../src/backend/appTools/steps.ts'
 import { queryOptions } from '../src/backend/claude/config.ts'
 import { introFor, threadParams, withAppTools } from '../src/backend/codex/config.ts'
 import { Exec } from '../src/backend/Exec.ts'
@@ -17,7 +18,7 @@ import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { type Answer, ThreadId, type ThreadState } from '../src/shared/domain.ts'
+import { type Answer, type Provider, ThreadId, type ThreadState } from '../src/shared/domain.ts'
 import { pretending } from './agents.ts'
 
 const done = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: false })
@@ -184,10 +185,13 @@ describe('a server that can’t start', () => {
       }
       yield* Effect.gen(function* () {
         const { admit, serve } = yield* AppTools
-        serve([FOLLOW_UP], () => async (name) => done(name))
+        serve(
+          () => [FOLLOW_UP],
+          () => async (name) => done(name),
+        )
         const id = ThreadId.make('t')
-        assert.isNull(yield* admit(id))
-        const [one, two] = yield* Effect.all([admit(id), admit(id)], { concurrency: 2 })
+        assert.isNull(yield* admit(id, 'claude'))
+        const [one, two] = yield* Effect.all([admit(id, 'claude'), admit(id, 'claude')], { concurrency: 2 })
         assert.isString(one?.url)
         assert.strictEqual(one?.url, two?.url)
         assert.strictEqual(starts, 2)
@@ -208,6 +212,9 @@ describe('how agents get the tools', () => {
     expect(mcpServers).toMatchObject({ own, [APP_SERVER]: { headers: { Authorization: 'Bearer secret' } } })
     expect(settings.permissions.allow).toContain(`mcp__${APP_SERVER}`)
     expect(systemPrompt.append).toMatch(/^Be brief\.\n\n.*follow_up/)
+    expect(systemPrompt.append).toContain('mcp__hearthside__steps')
+    // Behind a search it isn't used.
+    expect(mcpServers).toMatchObject({ [APP_SERVER]: { alwaysLoad: true } })
   })
   it('gives them to Codex, and the token not to the commands that Codex runs', () => {
     const mcp = withAppTools({ config: { own: {} }, needs: [] }, tools)
@@ -218,6 +225,7 @@ describe('how agents get the tools', () => {
     expect(Object.values(mcp.env)).toEqual(['secret'])
     expect(introFor('/m', 'ask', [], tools).join()).toContain('follow_up')
     expect(introFor('/m', 'ask', [], tools).join()).toContain('`! gh auth login`')
+    expect(introFor('/m', 'ask', [], tools).join()).not.toContain('steps that')
   })
   it('keeps what they ask this computer away from the user’s proxy', () => {
     expect(pastProxies({})).toEqual({})
@@ -225,9 +233,48 @@ describe('how agents get the tools', () => {
   })
 })
 
-describe('follow_up', () => {
+describe('steps', () => {
+  /** What each call is answered, in turn. */
+  const answers = (...calls: ReadonlyArray<unknown>) => {
+    let steps: Steps | null = null
+    return calls.map((input) => {
+      const after = afterCall(steps, input)
+      steps = after.steps
+      return after.answer
+    })
+  }
+
+  it('says where the work is and what to call next', () => {
+    const next = { next: true }
+    expect(answers({ steps: ['Look', 'Fix', 'Test'] }, next, next, next, next)).toEqual([
+      'Shown: 1 of 3. With the call that begins “Fix”, send {"next": true}.',
+      'Shown: 2 of 3. With the call that begins “Test”, send {"next": true}.',
+      'Shown: 3 of 3, the last one.',
+      'Shown: all 3 done.',
+      'There is no list. Send the whole one: {"steps": [...], "done": 2}.',
+    ])
+  })
+  it('takes a new list, however much of it is done', () => {
+    const steps = ['Look', 'Fix']
+    expect(answers({ steps, done: 1 }, { steps, done: 9 }, { steps, done: -1 }).map((it) => it.slice(0, 14))).toEqual([
+      'Shown: 2 of 2,',
+      'Shown: all 2 d',
+      'Shown: 1 of 2.',
+    ])
+  })
+  it('keeps the list when a call makes no sense', () => {
+    const wrong = [{}, null, { steps: [] }, { steps: ['Look', ' '] }, { steps: 'Look' }, { next: 'yes' }]
+    for (const input of wrong) {
+      const [, said, after] = answers({ steps: ['Look', 'Fix'] }, input, { next: true })
+      expect(said).toMatch(/^Nothing changed/)
+      expect(after).toBe('Shown: 2 of 2, the last one.')
+    }
+  })
+})
+
+describe('the tools of the app', () => {
   const layerOn = (dir: string) =>
-    followUpTool.pipe(
+    agentTools.pipe(
       Layer.provideMerge(FollowUps.layer),
       Layer.provideMerge(Threads.layer),
       Layer.provideMerge(appTools()),
@@ -352,6 +399,36 @@ describe('follow_up', () => {
     }).pipe(Effect.scoped),
   )
 
+  effectIt.live('has a list of steps for each Claude, and none for Codex', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* Effect.gen(function* () {
+        const { admit } = yield* AppTools
+        const id = ThreadId.make('t')
+        const offered = Effect.fnUntraced(function* (provider: Provider) {
+          const access = yield* admit(id, provider)
+          if (!access) return assert.fail('no tools')
+          const { result } = yield* Effect.promise(async () => {
+            const headers = { authorization: `Bearer ${access.token}`, 'content-type': 'application/json' }
+            const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+            return (await fetch(access.url, { method: 'POST', headers, body })).json()
+          })
+          return result.tools.map(({ name }: { name: string }) => name)
+        })
+        assert.deepStrictEqual(yield* offered('claude'), ['follow_up', 'steps'])
+        for (const other of ['codex', 'local'] as const) assert.deepStrictEqual(yield* offered(other), ['follow_up'])
+
+        const [one, two] = [yield* admit(id, 'claude'), yield* admit(id, 'claude')]
+        if (!one || !two) return assert.fail('no tools')
+        const call = (access: typeof one, input: object) =>
+          Effect.promise((signal) => fakeDriver.callTool(access, 'steps', input, signal))
+        assert.match(yield* call(one, { steps: ['Look', 'Fix'] }), /^Shown: 1 of 2\./)
+        assert.match(yield* call(two, { next: true }), /^There is no list/)
+        assert.match(yield* call(one, { next: true }), /^Shown: 2 of 2,/)
+      }).pipe(Effect.provide(layerOn(dir)))
+    }).pipe(Effect.scoped),
+  )
+
   effectIt.live('says so when the user can’t be asked any more', () =>
     Effect.gen(function* () {
       const dir = yield* folder
@@ -359,10 +436,10 @@ describe('follow_up', () => {
         const threads = yield* Threads
         const { id: projectId } = yield* threads.addProject(dir)
         const { id } = yield* threads.createThread(projectId)
-        const access = yield* (yield* AppTools).admit(id)
+        const access = yield* (yield* AppTools).admit(id, 'claude')
         if (!access) return assert.fail('no tools')
         const answer = yield* Effect.promise((signal) =>
-          fakeDriver.callFollowUp(access, { at: '2099-12-31T09:30', message: 'Look' }, signal),
+          fakeDriver.callTool(access, 'follow_up', { at: '2099-12-31T09:30', message: 'Look' }, signal),
         )
         assert.match(answer, /^Error: the user was not asked/)
         assert.deepStrictEqual(yield* kept, [])

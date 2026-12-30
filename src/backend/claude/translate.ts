@@ -32,6 +32,7 @@ import {
 } from '../../shared/domain.ts'
 import { newestLine } from '../../shared/printed.ts'
 import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
+import { STEPS_CALL } from '../appTools/steps.ts'
 import { isFinal } from '../commandRules.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { isInside } from '../files/paths.ts'
@@ -337,6 +338,8 @@ export const makeConversation = (
   /** Messages for the running turn that Claude has yet to read. It does so even if it is idle first. */
   const steered = new Set<QueuedId>()
   let failure: Failure | null = null
+  /** Whether Claude said last that its work in this turn is done. After a Stop it doesn't, though nothing failed. */
+  let isDone = false
   /** What was wrong with the newest message of this turn. */
   let error: SDKAssistantMessage['error']
   /** Only told when it changes, so it stays for later turns. */
@@ -400,8 +403,10 @@ export const makeConversation = (
     if (active) {
       plan.forgetFinished()
       planId = null
+      isDone = false
       return [{ _tag: 'TurnStarted' }]
     }
+    const ticked = isDone && refusal === null && planId !== null && plan.finish() ? [planned(planId)] : []
     const end: ProviderEvent = { _tag: 'TurnEnded', failure: refusal === null ? failure : { reason: refusal } }
     refusal = failure = null
     error = undefined
@@ -412,7 +417,7 @@ export const makeConversation = (
     declined.clear()
     refused.clear()
     warned.clear()
-    return [end]
+    return [...ticked, end]
   }
 
   /** Claude does more in this turn, so the refusal is only news. */
@@ -444,6 +449,7 @@ export const makeConversation = (
     const item: Item = { id: ItemId.make(id), status, content }
     return { _tag: 'ItemUpdated', item } satisfies ProviderEvent
   }
+  const planned = (id: string) => updated(id, 'running', { _tag: 'Plan', steps: plan.steps() })
   const notice = (text: string): ProviderEvent => ({ _tag: 'Notice', text })
   const STARTED_OVER = { _tag: 'StartedOver', readsMemory: true } as const
 
@@ -551,7 +557,13 @@ export const makeConversation = (
     if (message.type !== 'assistant') return []
     return message.message.content.flatMap((part) => {
       const subagent = tools.get(id)
-      if (part.type !== 'tool_use' || part.name === FIND_TOOL || subagent?._tag !== 'Subagent') return []
+      if (
+        part.type !== 'tool_use' ||
+        part.name === FIND_TOOL ||
+        part.name === STEPS_CALL ||
+        subagent?._tag !== 'Subagent'
+      )
+        return []
       const next = withStep(subagent, contentOf(part.name, part.input))
       if (!next) return []
       tools.set(id, next)
@@ -574,12 +586,13 @@ export const makeConversation = (
       }
       const call = quiet.get(part.tool_use_id)
       if (call?.name === FIND_TOOL && !part.is_error) return []
+      // Such as after a Stop. It says nothing about the work.
+      if (call?.name === STEPS_CALL && part.is_error) return []
       if (call && !part.is_error && plan.read(call.name, call.input, message.tool_use_result)) {
-        const steps = plan.steps()
         // Also when it is empty now: what was shown before must go.
-        if (steps.length === 0 && planId === null) return []
+        if (plan.steps().length === 0 && planId === null) return []
         planId ??= `${part.tool_use_id}/plan`
-        return [updated(planId, 'running', { _tag: 'Plan', steps })]
+        return [planned(planId)]
       }
       const why = refused.get(part.tool_use_id)
       if (part.is_error && why !== undefined)
@@ -790,6 +803,7 @@ export const makeConversation = (
         else if (message.terminal_reason === 'hook_stopped') failure = { reason: 'A hook stopped Claude.' }
         // How the newest one ended counts.
         else past = pastFailure()
+        isDone = failure === null && (message.terminal_reason ?? 'completed') === 'completed'
         // This is all the model could take. Claude may shorten earlier, which only `sized` hears of.
         size ??= message.modelUsage?.[model]?.contextWindow ?? null
         const total = tokensOf(message)

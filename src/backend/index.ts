@@ -11,7 +11,7 @@ import { BackendRpc } from '../shared/rpc.ts'
 import { Accounts } from './Accounts.ts'
 import { AgentProcesses } from './AgentProcesses.ts'
 import * as Announcements from './Announcements.ts'
-import { followUpTool } from './appTools/followUp.ts'
+import { agentTools } from './appTools/followUp.ts'
 import { layer as appTools } from './appTools/layer.ts'
 import { attentionHandlers } from './attentionHandlers.ts'
 import { bringInHandlers } from './bringIn/handlers.ts'
@@ -211,7 +211,7 @@ const runtime = ManagedRuntime.make(
     handlers,
     Announcements.layer(process.parentPort),
     Continuations,
-    followUpTool,
+    agentTools,
     DailyBackup(join(dataDir, 'data.db')),
   ).pipe(
     Layer.provide(Schedules.layer),

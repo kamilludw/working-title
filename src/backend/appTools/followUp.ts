@@ -1,9 +1,10 @@
 import { Clock, Effect, Fiber, Layer, Option, Stream } from 'effect'
-import { isRefusal, type ThreadId } from '../../shared/domain.ts'
+import { isRefusal, type Provider, type ThreadId } from '../../shared/domain.ts'
 import { FollowUps } from '../FollowUps.ts'
 import { Threads } from '../Threads.ts'
 import { AppTools } from './access.ts'
 import type { Tool, ToolResult } from './mcpServer.ts'
+import { afterCall, STEPS, type Steps } from './steps.ts'
 
 export const FOLLOW_UP: Tool = {
   name: 'follow_up',
@@ -57,8 +58,13 @@ export const distance = (ms: number) => {
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`
 }
 
-/** Lets an agent set the follow-up of its own chat. The app asks the user itself, so that Full access doesn't skip it. */
-export const followUpTool = Layer.effectDiscard(
+const said = (text: string, isError = false): ToolResult => ({ content: [{ type: 'text', text }], isError })
+
+/**
+ * Lets an agent set the follow-up of its own chat, and Claude tell its steps. The app asks the user of the first itself,
+ * so that Full access doesn't skip it.
+ */
+export const agentTools = Layer.effectDiscard(
   Effect.gen(function* () {
     const { serve } = yield* AppTools
     const followUps = yield* FollowUps
@@ -92,25 +98,28 @@ export const followUpTool = Layer.effectDiscard(
       return `You get that message on ${localTime(time)}. Until then there is nothing to wait for.${limits}`
     })
 
-    serve([FOLLOW_UP], (threadId) => (name, input, stopped) => {
-      if (name !== FOLLOW_UP.name)
-        return Promise.resolve({ content: [{ type: 'text', text: `There is no ${name}.` }], isError: true })
-      const working = run(
-        setFollowUp(threadId, Object(input)).pipe(
-          Effect.catch(({ message }) => Effect.succeed(`Error: ${message}`)),
-          Effect.map((text): ToolResult => ({ content: [{ type: 'text', text }], isError: text.startsWith('Error:') })),
-        ),
-      )
-      stopped.addEventListener('abort', () => run(Fiber.interrupt(working)))
-      return new Promise((resolve) =>
-        working.addObserver((exit) =>
-          resolve(
-            exit._tag === 'Success'
-              ? exit.value
-              : { content: [{ type: 'text', text: 'It was stopped.' }], isError: true },
+    // Codex keeps a list of its own, which the app shows.
+    const offered = (provider: Provider) => (provider === 'claude' ? [FOLLOW_UP, STEPS] : [FOLLOW_UP])
+    serve(offered, (threadId) => {
+      let steps: Steps | null = null
+      return async (name, input, stopped) => {
+        if (name === STEPS.name) {
+          const after = afterCall(steps, input)
+          steps = after.steps
+          return said(after.answer)
+        }
+        if (name !== FOLLOW_UP.name) return said(`There is no ${name}.`, true)
+        const working = run(
+          setFollowUp(threadId, Object(input)).pipe(
+            Effect.catch(({ message }) => Effect.succeed(`Error: ${message}`)),
+            Effect.map((text) => said(text, text.startsWith('Error:'))),
           ),
-        ),
-      )
+        )
+        stopped.addEventListener('abort', () => run(Fiber.interrupt(working)))
+        return new Promise((resolve) =>
+          working.addObserver((exit) => resolve(exit._tag === 'Success' ? exit.value : said('It was stopped.', true))),
+        )
+      }
     })
   }),
 )

@@ -201,8 +201,11 @@ describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
         const app = yield* Layer.build(appTools())
         const tools = yield* Effect.gen(function* () {
           const { admit, serve } = yield* AppTools
-          serve([], () => async () => ({ content: [], isError: false }))
-          return yield* admit(ThreadId.make('t'))
+          serve(
+            () => [],
+            () => async () => ({ content: [], isError: false }),
+          )
+          return yield* admit(ThreadId.make('t'), 'local')
         }).pipe(Effect.provide(app))
         const why = 'rule: never run “pnpm format”. Instead: Leave it. Nothing in this line ran.'
         /** What became of it, and every event of the turn. */

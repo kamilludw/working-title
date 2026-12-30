@@ -18,6 +18,7 @@ import { refusal, refusedBy } from '../../shared/neverRun.ts'
 import { isSlashCommand } from '../../shared/slashCommand.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
+import { STEPS_CALL } from '../appTools/steps.ts'
 import { within } from '../awakeTime.ts'
 import { mayFillFile } from '../commandRules.ts'
 import { nestedInstructions } from '../context/nestedInstructions.ts'
@@ -170,9 +171,6 @@ export const openSession = Effect.fnUntraced(function* (
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
         // The most it takes. Without a network that is some 6 minutes, not 3.
         CLAUDE_CODE_MAX_RETRIES: '15',
-        // Claude 2.1.358 has no tools for a to-do list otherwise, so the app's line for it could never appear. They are
-        // only there to be used: asking for a list in the system prompt made no difference. Missing from the SDK's types.
-        CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
       },
       ...(resume === null ? { sessionId } : { resume }),
       spawnClaudeCodeProcess: launcher.spawn,
@@ -180,12 +178,18 @@ export const openSession = Effect.fnUntraced(function* (
         ...options.hooks,
         PreToolUse: [
           {
-            matcher: 'Bash|Monitor',
+            matcher: `Bash|Monitor|${STEPS_CALL}`,
             hooks: [
               async (told) => {
                 if (told.hook_event_name !== 'PreToolUse') return {}
-                folders.set(told.tool_use_id, told.cwd)
                 const { hook_event_name: hookEventName } = told
+                if (told.tool_name === STEPS_CALL) {
+                  // A subagent has the same token, so the tool can't tell it from the agent whose list it is.
+                  if (told.agent_id === undefined) return {}
+                  const permissionDecisionReason = 'Only the main agent tells its steps. Go on without this.'
+                  return { hookSpecificOutput: { hookEventName, permissionDecision: 'deny', permissionDecisionReason } }
+                }
+                folders.set(told.tool_use_id, told.cwd)
                 const command = String(Object(told.tool_input).command)
                 const rule = refusedBy(await Effect.runPromise(neverRules), command)
                 if (rule !== null) {
