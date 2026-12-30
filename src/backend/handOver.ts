@@ -115,16 +115,16 @@ export const saidIn = (fork: ThreadId, items: ReadonlyArray<Item>): ReadonlyArra
 
 /**
  * What to change in a chat when a fork is merged with the item `line`: its agent hears of all from there on with the next
- * message, like one that comes back. A conversation that never got a message is told everything.
+ * message, like one that comes back. One without a conversation is told everything, unless it has yet to copy one.
  */
 export const toTell = (
-  { providerThreadId, upTo: known }: ThreadRow,
+  { copyOf, providerThreadId, upTo: known }: ThreadRow,
   before: ReadonlyArray<Item>,
   line: Item,
 ): Partial<ThreadRow> => {
-  if (providerThreadId === null) return {}
+  if (providerThreadId === null && copyOf === null) return {}
   const upTo = known ?? lastKnown([...before, line])
-  return upTo === null ? { providerThreadId: null, context: null } : { upTo }
+  return upTo === null ? { providerThreadId: null, copyOf: null, context: null } : { upTo }
 }
 
 /** For the first message in a copy of a chat, which has the files that the first chat went on with. */

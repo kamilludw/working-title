@@ -428,6 +428,30 @@ describe('forks', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('are told of to an agent that has yet to copy its conversation', () =>
+    Effect.gen(function* () {
+      const app = yield* setup
+      const { answered, start, threads } = app
+      const one = yield* begin(app)
+      yield* threads.sendTurn(one, 'second')
+      yield* until(app, one, 'second')
+      yield* answered(one)
+      const message = (yield* itemsOf(app, one)).findLast(({ content }) => content._tag === 'UserMessage')
+      const { id: copy } = yield* threads.forkThread(one, message?.id ?? null)
+      const fork = yield* start.Compare({ threadId: copy, others: [SOL], message: say('aside'), alone: true })
+      yield* answered(fork)
+      yield* start.MergeFork({ threadId: fork, model: 'Sol' })
+      yield* threads.sendTurn(copy, 'then')
+      const heard = (yield* until(app, copy, 'then')).at(-1) ?? ''
+      assert.match(heard, /merged a fork.*User: aside/s)
+      // That much is in the copy. After the line about the merge, the fork's agent repeats all that it was told.
+      assert.notInclude(heard.split('merged a fork')[0], 'User: first')
+      yield* answered(copy)
+      yield* threads.sendTurn(copy, 'last')
+      assert.notInclude((yield* until(app, copy, 'last')).at(-1), 'merged a fork')
+    }).pipe(Effect.scoped),
+  )
+
   it.live('share a folder that is no repo, where only the talk is merged', () =>
     Effect.gen(function* () {
       const app = yield* setup
