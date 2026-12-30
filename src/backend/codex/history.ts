@@ -1,8 +1,9 @@
 import { Effect, Schema } from 'effect'
 import { type Item, PROVIDER_NAMES } from '../../shared/domain.ts'
-import { type Conversation, ConversationId } from '../../shared/rpc/bringIn.ts'
+import { ConversationId } from '../../shared/rpc/bringIn.ts'
+import { type Places, placeOf } from '../bringIn/places.ts'
 import { shorten } from '../bringIn/shorten.ts'
-import { ProviderError } from '../Driver.ts'
+import { type Kept, ProviderError } from '../Driver.ts'
 import type { AppServer } from './AppServer.ts'
 import type { ThreadParams } from './config.ts'
 import { each } from './each.ts'
@@ -12,13 +13,12 @@ const { NullOr, Number: Num, String: Str, Struct, Unknown, optionalKey } = Schem
 const nullable = <S extends Schema.Constraint>(schema: S) => optionalKey(NullOr(schema))
 
 const PAGE = 100
-const MOST = 500
 const MOST_ITEMS = 500
 /** How this app has called itself. What it began is either a chat already, or was deleted. */
 const OURS = ['hearthside', 'working-title']
 
 const Page = Struct({ data: Schema.Array(Unknown), nextCursor: nullable(Str) })
-const Kept = Struct({
+const Listed = Struct({
   id: ConversationId,
   preview: Str,
   name: nullable(Str),
@@ -41,27 +41,26 @@ const UserMessage = Struct({
 const withoutEditor = (text: string) =>
   text.startsWith('# Context from my IDE setup') ? (text.split(/^## My request for Codex:$/m)[1] ?? text) : text
 /** Without a name, all of the first message comes along. */
-const titleOf = ({ name, preview }: typeof Kept.Type) => (name || withoutEditor(preview)).trim().slice(0, 200)
+const titleOf = ({ name, preview }: typeof Listed.Type) => (name || withoutEditor(preview)).trim().slice(0, 200)
 
-/** The conversations in these folders, newest first, without those that the app or an agent began. */
-export const listConversations = Effect.fnUntraced(function* (server: AppServer, folders: ReadonlyArray<string>) {
-  const kept: Array<Conversation> = []
+/** The conversations in all folders, newest first, without those that the app or an agent began. */
+export const listConversations = Effect.fnUntraced(function* (server: AppServer) {
+  const kept: Array<Kept> = []
   let cursor: string | null = null
-  for (let read = 0; read < MOST; read += PAGE) {
+  do {
     const page: typeof Page.Type = yield* server.request(
       'thread/list',
-      { cwd: folders, limit: PAGE, sortKey: 'updated_at', ...(cursor !== null && { cursor }) },
+      { limit: PAGE, sortKey: 'updated_at', ...(cursor !== null && { cursor }) },
       Page,
     )
-    for (const thread of each(Kept, page.data)) {
+    for (const thread of each(Listed, page.data)) {
       const { cwd, ephemeral, id, originator, parentThreadId, updatedAt } = thread
       const title = titleOf(thread)
       if (ephemeral || parentThreadId || OURS.includes(originator ?? '') || title === '') continue
       kept.push({ id, title, cwd, at: updatedAt * 1000 })
     }
     cursor = page.nextCursor ?? null
-    if (cursor === null) break
-  }
+  } while (cursor !== null)
   return kept
 })
 
@@ -87,15 +86,12 @@ const itemsOf = ({ id: turnId, items, startedAt }: typeof Turn.Type): ReadonlyAr
   })
 
 /** What is in a conversation, which is only read. */
-export const readConversation = Effect.fnUntraced(function* (
-  server: AppServer,
-  id: ConversationId,
-  folders: ReadonlyArray<string>,
-) {
+export const readConversation = Effect.fnUntraced(function* (server: AppServer, id: ConversationId, places: Places) {
   const { thread } = yield* server
-    .request('thread/read', { threadId: id, includeTurns: false }, Struct({ thread: Kept }))
+    .request('thread/read', { threadId: id, includeTurns: false }, Struct({ thread: Listed }))
     .pipe(Effect.mapError(() => gone))
-  if (!folders.includes(thread.cwd)) return yield* gone
+  const cwd = placeOf(thread.cwd, places)
+  if (cwd === null) return yield* gone
   let items: ReadonlyArray<Item> = []
   let cursor: string | null = null
   do {
@@ -107,7 +103,7 @@ export const readConversation = Effect.fnUntraced(function* (
     items = [...each(Turn, page.data).reverse().flatMap(itemsOf), ...items]
     cursor = page.nextCursor ?? null
   } while (cursor !== null && items.length < MOST_ITEMS)
-  return { cwd: thread.cwd, title: titleOf(thread), items: shorten(items, PROVIDER_NAMES.codex, cursor !== null) }
+  return { cwd, title: titleOf(thread), items: shorten(items, PROVIDER_NAMES.codex, cursor !== null) }
 })
 const gone = new ProviderError({ message: 'Codex no longer has this conversation.' })
 

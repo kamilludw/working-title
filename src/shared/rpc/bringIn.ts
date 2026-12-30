@@ -9,11 +9,13 @@ export const ConversationId = Schema.String.check(
 ).pipe(Schema.brand('ConversationId'))
 export type ConversationId = typeof ConversationId.Type
 
-/** One that began outside the app, in the folder of a project or of its worktree `cwd`. */
+/** One that began outside the app, in the folder of a project or of its worktree, or somewhere inside these. */
 export const Conversation = Schema.Struct({
   id: ConversationId,
   title: Schema.String,
   cwd: Schema.String,
+  /** Whether that folder is gone, as after `claude -w`. */
+  removed: Schema.Boolean,
   /** When it was last used, in milliseconds. */
   at: Schema.Number,
 })

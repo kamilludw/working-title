@@ -25,7 +25,10 @@ test('go on with a conversation from a terminal', async ({ hearthside }) => {
       kept(1, 'Fix the price of the red hammer'),
       ...[4, 5, 6, 7].map((number) => kept(number, `Older ${number}`)),
     ],
-    codex: [kept(2, 'Round the prices', tree), kept(3, 'Tidy up the basket')],
+    codex: [
+      kept(2, 'Round the prices', tree),
+      kept(3, 'Tidy up the basket', join(hearthside.project, '.claude/worktrees/basket')),
+    ],
   })
   const { page } = hearthside
   await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
@@ -35,6 +38,7 @@ test('go on with a conversation from a terminal', async ({ hearthside }) => {
   await page.getByRole('button', { name: 'Show conversations' }).click()
   await expect(first).toContainText('1 h')
   await expect(page.getByRole('button', { name: /Round the prices/ })).toContainText('shop-prices')
+  await expect(page.getByRole('button', { name: /Tidy up the basket/ })).toContainText('basket · removed')
   await expect(page.getByRole('button', { name: /Older/ })).toHaveCount(2)
 
   await first.click()

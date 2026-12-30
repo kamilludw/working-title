@@ -26,6 +26,7 @@ import {
 } from '../shared/domain.ts'
 import type { Conversation, ConversationId } from '../shared/rpc/bringIn.ts'
 import type { AppAccess } from './appTools/access.ts'
+import type { Places } from './bringIn/places.ts'
 import type { Env, LoginEnv, ShellAnswer } from './LoginEnv.ts'
 
 /** `message` is shown to the user as is. */
@@ -179,9 +180,13 @@ export interface DraftRequest {
   readonly settings: Settings
 }
 
+/** A conversation as an agent tells of it. */
+export type Kept = Omit<Conversation, 'removed'>
+
 /** The agent's copy of a conversation that began outside the app. */
 export interface Adopted {
   readonly providerThreadId: string
+  /** Where it goes on. */
   readonly cwd: string
   readonly title: string
   /** What there is to show of it. */
@@ -213,17 +218,10 @@ export interface ProviderDriver {
   readonly skills: (cwd: string, home: Home) => Effect.Effect<ReadonlyArray<Skill>, ProviderError>
   /** Asks once. The agent has no tools, may do nothing, doesn't see the project, and keeps nothing. */
   readonly draft: (request: DraftRequest, home: Home) => Effect.Effect<string, ProviderError>
-  /** What the agent kept of conversations in these folders that began outside the app, newest first. */
-  readonly conversations: (
-    folders: ReadonlyArray<string>,
-    home: Home,
-  ) => Effect.Effect<ReadonlyArray<Conversation>, ProviderError>
-  /** Copies one of those to go on with. The original stays as it is, and may be in use. */
-  readonly adopt: (
-    id: ConversationId,
-    folders: ReadonlyArray<string>,
-    home: Home,
-  ) => Effect.Effect<Adopted, ProviderError>
+  /** What the agent kept of conversations that began outside the app, in any folder, newest first. */
+  readonly conversations: (home: Home) => Effect.Effect<ReadonlyArray<Kept>, ProviderError>
+  /** Copies one of those to go on with, if it is from these places. The original stays as it is, and may be in use. */
+  readonly adopt: (id: ConversationId, places: Places, home: Home) => Effect.Effect<Adopted, ProviderError>
   /** Copies what came before a cut, and gives the agent's id for the copy. Another chat may be busy with the original. */
   readonly copyUpTo: (cut: Cut, cwd: string, home: Home) => Effect.Effect<string, ProviderError>
   readonly status: (home: Home) => Effect.Effect<AccountStatus, ProviderError>

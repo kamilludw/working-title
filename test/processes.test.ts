@@ -853,7 +853,7 @@ esac; done`,
         yield* Effect.flip(claude.models(cwd, null))
         yield* Effect.flip(claude.skills(cwd, null))
         yield* Effect.scoped(codex.start({ ...config, isStrange }))
-        yield* codex.adopt(id, [cwd], null)
+        yield* codex.adopt(id, { own: [cwd], worktrees: [], others: [] }, null)
         const cut = { providerThreadId: 'a', message: ItemId.make('m') }
         assert.strictEqual(yield* codex.copyUpTo({ ...cut, reply: ItemId.make('turn-2/b') }, cwd, null), 'copy')
         yield* Effect.flip(codex.copyUpTo({ ...cut, reply: null }, cwd, null))

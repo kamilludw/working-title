@@ -831,12 +831,12 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       Effect.scoped,
       (draft, _, home) => orSignIn(home)(draft),
     ),
-    conversations: Effect.fn('CodexDriver.conversations')(function* (folders, home) {
+    conversations: Effect.fn('CodexDriver.conversations')(function* (home) {
       if (findRuntime) return []
-      return yield* listConversations(yield* RcMap.get(servers, accountKey(home)), folders)
+      return yield* listConversations(yield* RcMap.get(servers, accountKey(home)))
     }, Effect.scoped),
-    adopt: Effect.fn('CodexDriver.adopt')(function* (id, folders, home) {
-      const kept = yield* readConversation(yield* RcMap.get(servers, accountKey(home)), id, folders)
+    adopt: Effect.fn('CodexDriver.adopt')(function* (id, places, home) {
+      const kept = yield* readConversation(yield* RcMap.get(servers, accountKey(home)), id, places)
       return { ...kept, providerThreadId: yield* copyOf(id, kept.cwd, home) }
     }, Effect.scoped),
     copyUpTo: Effect.fn('CodexDriver.copyUpTo')(function* ({ providerThreadId, reply }, cwd, home) {

@@ -5,11 +5,11 @@ import { adopt, copyUpTo, listConversations } from './history.ts'
 const answer = (question: Question) => {
   switch (question._tag) {
     case 'List':
-      return listConversations(question.folders)
+      return listConversations()
     case 'Adopt':
-      return adopt(question.id, question.folders)
+      return adopt(question.id, question.places)
     case 'Copy':
-      return copyUpTo(question.cut, question.cwd)
+      return copyUpTo(question.cut)
   }
 }
 parentPort?.postMessage(await answer(workerData))

@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
-import { Effect, Fiber, Semaphore } from 'effect'
+import { Effect, Fiber, Semaphore, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 import type { AccountId, ProjectId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -7,13 +8,18 @@ import type { ConversationId } from '../../shared/rpc/bringIn.ts'
 import { Accounts } from '../Accounts.ts'
 import { Drivers, type ProviderError } from '../Driver.ts'
 import { Exec } from '../Exec.ts'
+import { isInside } from '../files/paths.ts'
 import { Threads } from '../Threads.ts'
 import { titleFrom } from '../title.ts'
 import { defaultBranch, listWorktrees } from '../worktrees/repo.ts'
+import { type Places, placeOf } from './places.ts'
 
 const rejected = ({ message }: ProviderError) => new Rejected({ message })
 /** Longer ones are somebody's first message. */
 const LONGEST_TITLE = 60
+const MOST = 500
+
+const namesOf = async (path: string) => [...new Set([path, await realpath(path).catch(() => path)])]
 
 /** Chats made of conversations that an agent had elsewhere: in a terminal, or in an app of its own. */
 export const bringInHandlers = Effect.gen(function* () {
@@ -32,17 +38,29 @@ export const bringInHandlers = Effect.gen(function* () {
     Effect.map((rows) => new Set(rows.map(({ id }) => id))),
     Effect.orDie,
   )
+  const worktreesOf = (path: string) =>
+    listWorktrees(path, []).pipe(
+      Effect.provideService(Exec, exec),
+      Effect.map((all) => all.flatMap((worktree) => (worktree.gone ? [] : [worktree.path]))),
+    )
   const find = Effect.fnUntraced(function* (projectId: ProjectId, accountId: AccountId) {
     const { path } = yield* threads.findProject(projectId)
     const account = yield* accounts.find(accountId)
-    // Agents name the folder without links.
-    const own = [...new Set([path, yield* Effect.promise(() => realpath(path).catch(() => path))])]
-    const worktrees = yield* listWorktrees(path, own).pipe(Effect.provideService(Exec, exec))
-    const others = worktrees.flatMap((worktree) =>
-      worktree.gone || own.includes(worktree.path) ? [] : [worktree.path],
+    const own = yield* Effect.promise(() => namesOf(path))
+    const [workspace] = yield* Stream.runCollect(Stream.take(threads.workspace, 1))
+    const others = yield* Effect.forEach(
+      (workspace?.projects ?? []).filter(({ id }) => id !== projectId),
+      Effect.fnUntraced(function* (project) {
+        const names = yield* Effect.promise(() => namesOf(project.path))
+        // The worktrees of one in here can be in here too.
+        const isWithin = names.some((name) => own.some((folder) => isInside(folder, name)))
+        return isWithin ? [...names, ...(yield* worktreesOf(project.path))] : names
+      }),
     )
+    const worktrees = (yield* worktreesOf(path)).filter((worktree) => !own.includes(worktree))
+    const places: Places = { own, worktrees, others: others.flat() }
     const home = yield* accounts.home(account)
-    return { path, account, own, folders: [...own, ...others], home, driver: drivers[account.provider] }
+    return { path, account, places, home, driver: drivers[account.provider] }
   })
 
   return {
@@ -50,25 +68,28 @@ export const bringInHandlers = Effect.gen(function* () {
       readonly projectId: ProjectId
       readonly accountId: AccountId
     }) {
-      const { driver, folders, home } = yield* find(of.projectId, of.accountId)
-      const all = yield* Effect.mapError(driver.conversations(folders, home), rejected)
+      const { driver, home, places } = yield* find(of.projectId, of.accountId)
+      const all = yield* Effect.mapError(driver.conversations(home), rejected)
       const known = yield* taken
-      return all.filter(({ id }) => !known.has(id))
+      return all
+        .filter(({ cwd, id }) => !known.has(id) && placeOf(cwd, places) !== null)
+        .slice(0, MOST)
+        .map((one) => ({ ...one, removed: !existsSync(one.cwd) }))
     }),
 
     BringIn: Effect.fn('BringIn')(
       function* (of: { readonly projectId: ProjectId; readonly accountId: AccountId; readonly id: ConversationId }) {
-        const { account, driver, folders, home, own, path } = yield* find(of.projectId, of.accountId)
+        const { account, driver, home, path, places } = yield* find(of.projectId, of.accountId)
         if ((yield* taken).has(of.id)) return yield* new Rejected({ message: 'This conversation is here already.' })
         const { cwd, items, providerThreadId, title } = yield* Effect.mapError(
-          driver.adopt(of.id, folders, home),
+          driver.adopt(of.id, places, home),
           rejected,
         )
         const base = defaultBranch(path).pipe(Effect.provideService(Exec, exec))
         const thread = yield* threads.adoptThread(of.projectId, account, {
           providerThreadId,
           title: title.length > LONGEST_TITLE ? titleFrom(title) : title,
-          worktree: own.includes(cwd) ? null : { path: cwd, base: yield* base },
+          worktree: places.own.includes(cwd) ? null : { path: cwd, base: yield* base },
           items,
         })
         yield* sql`INSERT INTO brought_in ${sql.insert({ threadId: thread.id, conversation: of.id })}`.pipe(

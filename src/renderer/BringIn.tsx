@@ -58,11 +58,15 @@ type State =
 const CLOSED: State = { _tag: 'Closed' }
 const stateAtom = Atom.make<State>(CLOSED).pipe(Atom.keepAlive)
 
-/** The worktree it was in, and whose it is when that isn't clear from the icon. */
-const detailOf = ({ account, cwd }: Kept, project: Project, accounts: ReadonlyArray<Account>) => {
+/** The folder it was in, and whose it is when that isn't clear from the icon. */
+const detailOf = ({ account, cwd, removed }: Kept, project: Project, accounts: ReadonlyArray<Account>) => {
   const label = accountLabel(account, accounts)
   const folder = cwd.split('/').at(-1)
-  return [folder !== project.path.split('/').at(-1) && folder, label.includes('·') && account.name]
+  return [
+    folder !== project.path.split('/').at(-1) && folder,
+    removed && 'removed',
+    label.includes('·') && account.name,
+  ]
     .filter(Boolean)
     .join(' · ')
 }

@@ -13,69 +13,68 @@ import {
 } from '@anthropic-ai/claude-agent-sdk'
 import { Schema } from 'effect'
 import { ApprovalId, type Item, ItemId } from '../../shared/domain.ts'
-import { type Conversation, ConversationId } from '../../shared/rpc/bringIn.ts'
+import { ConversationId } from '../../shared/rpc/bringIn.ts'
+import { type Places, placeOf } from '../bringIn/places.ts'
 import { shorten } from '../bringIn/shorten.ts'
-import type { Adopted, Cut } from '../Driver.ts'
+import type { Adopted, Cut, Kept } from '../Driver.ts'
 import { makeConversation, proposalOf } from './translate.ts'
 
 /** What tells the app's copies from the conversations that the user began in a terminal. */
 const TAG = 'hearthside'
-const MOST = 500
 
 const isId = Schema.is(ConversationId)
 const titleOf = ({ customTitle, summary }: SDKSessionInfo) => customTitle ?? summary
 
 /**
- * The conversations in these folders, newest first, without those that the app or another program began. Where Claude
+ * The conversations in all folders, newest first, without those that the app or another program began. Where Claude
  * keeps them is up to `CLAUDE_CONFIG_DIR` of the process.
  */
-export const listConversations = async (folders: ReadonlyArray<string>): Promise<ReadonlyArray<Conversation>> => {
-  const found = await Promise.all(
-    folders.map((dir) => listSessions({ dir, includeWorktrees: false, includeProgrammatic: false, limit: MOST })),
-  )
+export const listConversations = async (): Promise<ReadonlyArray<Kept>> => {
+  const found = await listSessions({ includeProgrammatic: false })
   const kept = new Map(
-    found.flat().flatMap((session): ReadonlyArray<[string, Conversation]> => {
+    found.flatMap((session): ReadonlyArray<[string, Kept]> => {
       const { archived, cwd, lastModified: at, sessionId: id, tag } = session
-      if (archived || tag === TAG || !cwd || !folders.includes(cwd) || !isId(id)) return []
+      if (archived || tag === TAG || !cwd || !isId(id)) return []
       return [[id, { id, title: titleOf(session), cwd, at }]]
     }),
   )
-  return [...kept.values()].toSorted((a, b) => b.at - a.at).slice(0, MOST)
+  return [...kept.values()].toSorted((a, b) => b.at - a.at)
 }
 
 /** Copies a conversation, which another Claude may be busy with, and tells what is in the copy. Null when it is gone. */
-export const adopt = async (id: ConversationId, folders: ReadonlyArray<string>): Promise<Adopted | null> => {
-  for (const dir of folders) {
-    const info = await getSessionInfo(id, { dir })
-    if (!info?.cwd || !folders.includes(info.cwd)) continue
-    const title = titleOf(info)
-    const { sessionId } = await forkSession(id, { dir: info.cwd, title })
-    await tagSession(sessionId, TAG, { dir: info.cwd })
-    const items = itemsOf(await getSessionMessages(sessionId, { dir: info.cwd }))
-    return { providerThreadId: sessionId, cwd: info.cwd, title, items: shorten(items, 'Claude') }
-  }
-  return null
+export const adopt = async (id: ConversationId, places: Places): Promise<Adopted | null> => {
+  const info = await getSessionInfo(id)
+  const cwd = info?.cwd ? placeOf(info.cwd, places) : null
+  if (!info || cwd === null) return null
+  const title = titleOf(info)
+  const { sessionId } = await forkSession(id, { title })
+  await tagSession(sessionId, TAG)
+  const items = itemsOf(await getSessionMessages(sessionId))
+  return { providerThreadId: sessionId, cwd, title, items: shorten(items, 'Claude') }
 }
 
-/** Copies what came before a message that the app sent. Null when there is nothing before it. */
-export const copyUpTo = async ({ message, providerThreadId: id }: Cut, dir: string): Promise<string | null> => {
-  const messages = await getSessionMessages(id, { dir })
+/**
+ * Copies what came before a message that the app sent. Null when there is nothing before it. Looks in all folders: one
+ * that was brought in may be kept under another than its chat's.
+ */
+export const copyUpTo = async ({ message, providerThreadId: id }: Cut): Promise<string | null> => {
+  const messages = await getSessionMessages(id)
   const at = messages.findIndex(({ uuid }) => uuid === message)
   if (at === 0) return null
   const before = messages[at - 1]
-  if (before) return copy(id, dir, before.uuid)
+  if (before) return copy(id, before.uuid)
   // Of a conversation that was summarised only what came after that is told, but what came before can be copied.
-  const more = await copy(id, dir, message)
+  const more = await copy(id, message)
   try {
-    const last = (await getSessionMessages(more, { dir })).at(-2)
-    return last ? await copy(more, dir, last.uuid) : null
+    const last = (await getSessionMessages(more)).at(-2)
+    return last ? await copy(more, last.uuid) : null
   } finally {
-    await deleteSession(more, { dir })
+    await deleteSession(more)
   }
 }
-const copy = async (id: string, dir: string, upToMessageId: string) => {
-  const { sessionId } = await forkSession(id, { dir, upToMessageId })
-  await tagSession(sessionId, TAG, { dir })
+const copy = async (id: string, upToMessageId: string) => {
+  const { sessionId } = await forkSession(id, { upToMessageId })
+  await tagSession(sessionId, TAG)
   return sessionId
 }
 

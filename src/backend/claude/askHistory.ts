@@ -1,13 +1,14 @@
 import { Worker } from 'node:worker_threads'
 import { Effect } from 'effect'
-import type { Conversation, ConversationId } from '../../shared/rpc/bringIn.ts'
-import { type Adopted, type Cut, ProviderError } from '../Driver.ts'
+import type { ConversationId } from '../../shared/rpc/bringIn.ts'
+import type { Places } from '../bringIn/places.ts'
+import { type Adopted, type Cut, type Kept, ProviderError } from '../Driver.ts'
 import type { Env } from '../LoginEnv.ts'
 
 export type Question =
-  | { readonly _tag: 'List'; readonly folders: ReadonlyArray<string> }
-  | { readonly _tag: 'Adopt'; readonly folders: ReadonlyArray<string>; readonly id: ConversationId }
-  | { readonly _tag: 'Copy'; readonly cut: Cut; readonly cwd: string }
+  | { readonly _tag: 'List' }
+  | { readonly _tag: 'Adopt'; readonly places: Places; readonly id: ConversationId }
+  | { readonly _tag: 'Copy'; readonly cut: Cut }
 
 /** The build has it beside the backend, under the same name. */
 const WORKER = new URL(import.meta.url.endsWith('.ts') ? 'historyWorker.ts' : 'historyWorker.js', import.meta.url)
@@ -32,15 +33,14 @@ const askHistory = <A>(question: Question, env: Env) =>
     }),
   )
 
-export const listConversations = (folders: ReadonlyArray<string>, env: Env) =>
-  askHistory<ReadonlyArray<Conversation>>({ _tag: 'List', folders }, env)
+export const listConversations = (env: Env) => askHistory<ReadonlyArray<Kept>>({ _tag: 'List' }, env)
 
-export const adopt = (id: ConversationId, folders: ReadonlyArray<string>, env: Env) =>
-  Effect.flatMap(askHistory<Adopted | null>({ _tag: 'Adopt', folders, id }, env), (adopted) =>
+export const adopt = (id: ConversationId, places: Places, env: Env) =>
+  Effect.flatMap(askHistory<Adopted | null>({ _tag: 'Adopt', places, id }, env), (adopted) =>
     adopted ? Effect.succeed(adopted) : new ProviderError({ message: 'Claude no longer has this conversation.' }),
   )
 
-export const copyUpTo = (cut: Cut, cwd: string, env: Env) =>
-  Effect.flatMap(askHistory<string | null>({ _tag: 'Copy', cut, cwd }, env), (copy) =>
+export const copyUpTo = (cut: Cut, env: Env) =>
+  Effect.flatMap(askHistory<string | null>({ _tag: 'Copy', cut }, env), (copy) =>
     copy === null ? new ProviderError({ message: 'There is nothing before this message.' }) : Effect.succeed(copy),
   )

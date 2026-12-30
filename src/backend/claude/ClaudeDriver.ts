@@ -565,10 +565,9 @@ export const make = (folder: string) =>
           const status = yield* readStatus(yield* locate(CLAUDE, env), envOf(env, home))
           return yield* withSignIn(CLAUDE, login, home, status)
         }).pipe(Effect.provideContext(services)),
-      conversations: (folders, home) =>
-        Effect.flatMap(login, (env) => History.listConversations(folders, envOf(env, home))),
-      adopt: (id, folders, home) => Effect.flatMap(login, (env) => History.adopt(id, folders, envOf(env, home))),
-      copyUpTo: (cut, cwd, home) => Effect.flatMap(login, (env) => History.copyUpTo(cut, cwd, envOf(env, home))),
+      conversations: (home) => Effect.flatMap(login, (env) => History.listConversations(envOf(env, home))),
+      adopt: (id, places, home) => Effect.flatMap(login, (env) => History.adopt(id, places, envOf(env, home))),
+      copyUpTo: (cut, _cwd, home) => Effect.flatMap(login, (env) => History.copyUpTo(cut, envOf(env, home))),
       signIn: (home, codes) =>
         Stream.unwrap(
           Effect.gen(function* () {

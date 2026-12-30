@@ -1,10 +1,20 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Layer, Queue, Stream } from 'effect'
 import { bringInHandlers } from '../src/backend/bringIn/handlers.ts'
+import { placeOf } from '../src/backend/bringIn/places.ts'
 import { shorten } from '../src/backend/bringIn/shorten.ts'
 import { listConversations as askForConversations } from '../src/backend/claude/askHistory.ts'
 import * as Claude from '../src/backend/claude/history.ts'
@@ -29,6 +39,23 @@ const summary = (items: ReadonlyArray<Item>) =>
     const text = 'text' in content ? content.text : 'output' in content ? content.output : ''
     return `${content._tag} ${status} ${text}`.trim()
   })
+
+const only = (folder: string) => ({ own: [folder], worktrees: [], others: [] })
+
+it('gives a conversation to the project whose folder is nearest, and to its worktree', () => {
+  const places = {
+    own: ['/code', '/private/code'],
+    worktrees: ['/code/.claude/worktrees/blue', '/code-red'],
+    others: ['/code/api', '/code/.claude/worktrees/blue', '/'],
+  }
+  const at = (cwd: string) => placeOf(cwd, places)
+  assert.strictEqual(at('/code'), '/code')
+  assert.strictEqual(at('/private/code/web'), '/private/code')
+  assert.strictEqual(at('/code/.claude/worktrees/gone/web'), '/code')
+  assert.strictEqual(at('/code/.claude/worktrees/blue/web'), '/code/.claude/worktrees/blue')
+  assert.strictEqual(at('/code-red/web'), '/code-red')
+  for (const other of ['/code/api', '/code/api/src', '/code-reddish', '/elsewhere']) assert.isNull(at(other))
+})
 
 describe('shortening', () => {
   const item = (name: string, tag: 'UserMessage' | 'AgentMessage', text = name): Item => ({
@@ -124,16 +151,29 @@ describe('Claude', () => {
       ])
       write(home, shop, 2, [user('ours'), claude(text('x'))], 'sdk-ts')
       write(home, other, 3, [user('elsewhere')])
+      const [api, gone] = [join(shop, 'packages/api'), join(shop, '.claude/worktrees/prices')]
+      write(home, api, 4, [user('In a subfolder')])
+      write(home, gone, 5, [
+        user('In a worktree that is gone'),
+        claude(text('Yes.')),
+        user('And?'),
+        claude(text('No.')),
+      ])
       yield* homeIs(home)
-      const list = Effect.promise(() => Claude.listConversations([shop]))
+      const list = Effect.promise(() => Claude.listConversations())
       const listed = yield* list
       assert.deepStrictEqual(
-        listed.map(({ cwd, id, title }) => ({ cwd, id, title })),
-        [{ cwd: shop, id: uuid(1), title: 'Fix the price' }],
+        listed.map(({ cwd, id, title }) => ({ cwd, id, title })).toSorted((a, b) => (a.id < b.id ? -1 : 1)),
+        [
+          { cwd: shop, id: uuid(1), title: 'Fix the price' },
+          { cwd: other, id: uuid(3), title: 'elsewhere' },
+          { cwd: api, id: uuid(4), title: 'In a subfolder' },
+          { cwd: gone, id: uuid(5), title: 'In a worktree that is gone' },
+        ],
       )
       const before = readFileSync(file, 'utf8')
       const { cwd, items, providerThreadId, title } =
-        (yield* Effect.promise(() => Claude.adopt(uuid(1), [other, shop]))) ?? assert.fail()
+        (yield* Effect.promise(() => Claude.adopt(uuid(1), only(shop)))) ?? assert.fail()
       assert.deepStrictEqual([cwd, title], [shop, 'Fix the price'])
       assert.notStrictEqual(providerThreadId, uuid(1))
       assert.deepStrictEqual(summary(items), [
@@ -150,10 +190,23 @@ describe('Claude', () => {
       assert.strictEqual(readFileSync(file, 'utf8'), before)
       // The copy is the app's.
       assert.include(readdirSync(join(file, '..')), `${providerThreadId}.jsonl`)
-      assert.lengthOf(yield* list, 1)
+      assert.lengthOf(yield* list, 4)
 
       // The window can't have one of another folder.
-      assert.isNull(yield* Effect.promise(() => Claude.adopt(uuid(3), [shop])))
+      assert.isNull(yield* Effect.promise(() => Claude.adopt(uuid(3), only(shop))))
+
+      // Its copy is still kept under the folder that is gone.
+      const inShop = (yield* Effect.promise(() => Claude.adopt(uuid(5), only(shop)))) ?? assert.fail()
+      assert.strictEqual(inShop.cwd, shop)
+      const message = inShop.items.find(({ content }) => 'text' in content && content.text === 'And?')?.id
+      const cut = { providerThreadId: inShop.providerThreadId, message: message ?? assert.fail(), reply: null }
+      const upTo = (yield* Effect.promise(() => Claude.copyUpTo(cut))) ?? assert.fail()
+      const { items: earlier } =
+        (yield* Effect.promise(() => Claude.adopt(ConversationId.make(upTo), only(shop)))) ?? assert.fail()
+      assert.deepStrictEqual(summary(earlier), [
+        'UserMessage completed In a worktree that is gone',
+        'AgentMessage completed Yes.',
+      ])
     }),
   )
 
@@ -171,7 +224,7 @@ describe('Claude', () => {
       const copy = (number: number, at: number) =>
         Effect.promise(async () => {
           const message = ItemId.make(uuid(number * 1000 + at))
-          const copy = await Claude.copyUpTo({ providerThreadId: uuid(number), message, reply: null }, dir)
+          const copy = await Claude.copyUpTo({ providerThreadId: uuid(number), message, reply: null })
           if (copy === null) return null
           const kept = readFileSync(join(dir, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${copy}.jsonl`), 'utf8')
           assert.include(kept, '"hearthside"')
@@ -198,7 +251,7 @@ describe('Claude', () => {
         const dir = yield* folder
         write(join(dir, 'work'), dir, 1, [user('At work')])
         const env = { PATH: process.env.PATH ?? '', HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'work') }
-        const [found] = yield* askForConversations([dir], env)
+        const [found] = yield* askForConversations(env)
         assert.strictEqual(found?.title, 'At work')
       }),
     // Here it loads everything from its sources.
@@ -216,7 +269,7 @@ describe('Claude', () => {
         claude(text('new')),
       ])
       yield* homeIs(dir)
-      const { items } = (yield* Effect.promise(() => Claude.adopt(uuid(1), [dir]))) ?? assert.fail()
+      const { items } = (yield* Effect.promise(() => Claude.adopt(uuid(1), only(dir)))) ?? assert.fail()
       assert.deepStrictEqual(summary(items), [
         'Notice completed Claude summarised the conversation before this to free up space.',
         'AgentMessage completed new',
@@ -263,14 +316,17 @@ describe('Codex', () => {
       ]
       const { sent, server } = yield* scripted({
         'thread/list': ({ cursor }) =>
-          cursor ? { data: [thread(5, { preview: EDITOR })], nextCursor: null } : { data: first, nextCursor: 'more' },
+          cursor
+            ? { data: [thread(5, { preview: EDITOR, cwd: '/shop/api' })], nextCursor: null }
+            : { data: first, nextCursor: 'more' },
       })
-      assert.deepStrictEqual(yield* Codex.listConversations(server, ['/shop', '/shop-2']), [
+      assert.deepStrictEqual(yield* Codex.listConversations(server), [
         { id: uuid(1), title: 'Prices', cwd: '/shop', at: 999_000 },
-        { id: uuid(5), title: 'Tidy up', cwd: '/shop', at: 995_000 },
+        { id: uuid(5), title: 'Tidy up', cwd: '/shop/api', at: 995_000 },
       ])
       const lists = sent.filter(({ method }) => method === 'thread/list')
-      assert.deepStrictEqual(lists[0]?.params.cwd, ['/shop', '/shop-2'])
+      // It would only give those of exactly that folder.
+      assert.isFalse(lists.some(({ params }) => 'cwd' in params))
       assert.lengthOf(lists, 2)
     }),
   )
@@ -296,11 +352,13 @@ describe('Codex', () => {
       const oldest = turn('1', said('a', [{ type: 'text', text: 'Hello' }]))
       const { sent, server } = yield* scripted({
         'thread/read': ({ threadId }) =>
-          threadId === uuid(9) ? new Error('thread not loaded') : { thread: thread(1) },
+          threadId === uuid(9)
+            ? new Error('thread not loaded')
+            : { thread: thread(1, { cwd: '/shop/.claude/worktrees/gone' }) },
         'thread/turns/list': ({ cursor }) =>
           cursor ? { data: [oldest], nextCursor: null } : { data: [newest], nextCursor: 'more' },
       })
-      const { cwd, items, title } = yield* Codex.readConversation(server, uuid(1), ['/shop'])
+      const { cwd, items, title } = yield* Codex.readConversation(server, uuid(1), only('/shop'))
       assert.deepStrictEqual([cwd, title], ['/shop', 'Question 1'])
       assert.deepStrictEqual(summary(items), [
         'UserMessage completed Hello',
@@ -313,8 +371,8 @@ describe('Codex', () => {
         [5000, 5000, 5000, 7000],
       )
       for (const asked of [
-        Codex.readConversation(server, uuid(9), ['/shop']),
-        Codex.readConversation(server, uuid(1), ['/x']),
+        Codex.readConversation(server, uuid(9), only('/shop')),
+        Codex.readConversation(server, uuid(1), only('/x')),
       ])
         assert.include((yield* Effect.flip(asked)).message, 'no longer has')
       assert.isFalse(sent.some(({ method }) => method === 'thread/fork'))
@@ -322,7 +380,7 @@ describe('Codex', () => {
   )
 })
 
-const CLAUDE = AccountId.make('claude')
+const [CLAUDE, CODEX] = [AccountId.make('claude'), AccountId.make('codex')]
 it.live(
   'makes a chat of a conversation, where it was, once',
   () =>
@@ -334,14 +392,22 @@ it.live(
       git('init', '-qb', 'main')
       git('-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-qm', 'First', '--allow-empty')
       git('worktree', 'add', '-q', tree)
+      const [api, gone, inner] = [join(tree, 'api'), join(shop, '.claude/worktrees/red'), join(shop, 'inner')]
+      for (const path of [api, inner]) mkdirSync(path)
       const long = 'Please make the price in the basket the same as the price on the page of the product'
       const kept = [
         { id: uuid(1), title: 'Prices', cwd: tree, at: 3 },
         { id: uuid(2), title: long, cwd: shop, at: 2 },
         { id: uuid(3), title: 'Another project', cwd: dir, at: 1 },
+        { id: uuid(6), title: 'One inside this one', cwd: inner, at: 0 },
+      ]
+      const elsewhere = [
+        { id: uuid(4), title: 'In a subfolder', cwd: api, at: 3 },
+        { id: uuid(5), title: 'In a worktree that is gone', cwd: gone, at: 2 },
+        { id: uuid(7), title: 'Another project', cwd: dir, at: 1 },
       ]
       const file = join(dir, 'conversations.json')
-      writeFileSync(file, JSON.stringify({ claude: kept }))
+      writeFileSync(file, JSON.stringify({ claude: kept, codex: elsewhere }))
       yield* Effect.acquireRelease(
         Effect.sync(() => (process.env.HEARTHSIDE_CONVERSATIONS = file)),
         () => Effect.sync(() => delete process.env.HEARTHSIDE_CONVERSATIONS),
@@ -358,6 +424,7 @@ it.live(
       yield* Effect.gen(function* () {
         const threads = yield* Threads
         const { BringIn, ListConversations } = yield* bringInHandlers
+        yield* threads.addProject(inner)
         const { id: projectId } = yield* threads.addProject(shop)
         const of = { projectId, accountId: CLAUDE }
         const list = Effect.map(ListConversations(of), (all) => all.map(({ id }) => id))
@@ -394,6 +461,31 @@ it.live(
         assert.strictEqual(other.title, 'make the price in the basket the same as')
         yield* threads.deleteThread(chat.id)
         assert.deepStrictEqual(yield* list, [uuid(1)])
+
+        const codex = { projectId, accountId: CODEX }
+        assert.deepStrictEqual(
+          (yield* ListConversations(codex)).map(({ id, removed }) => [id, removed]),
+          [
+            [uuid(4), false],
+            [uuid(5), true],
+          ],
+        )
+        assert.deepStrictEqual((yield* BringIn({ ...codex, id: uuid(4) })).worktree, { path: tree, base: 'main' })
+        const homeless = yield* BringIn({ ...codex, id: uuid(5) })
+        assert.isNull(homeless.worktree)
+        yield* threads.sendTurn(homeless.id, 'write here.txt')
+        yield* saying(homeless.id, 'Wrote it.')
+        assert.isTrue(existsSync(join(shop, 'here.txt')))
+        yield* threads.sendTurn(homeless.id, 'go on')
+        yield* saying(homeless.id, 'Resumed echo: go on')
+        const snapshot = yield* Stream.runHead(threads.watch(homeless.id))
+        const message = /"id":"([^"]+)"[^{}]*"content":\{"_tag":"UserMessage","text":"go on"/.exec(
+          JSON.stringify(snapshot),
+        )
+        const fork = yield* threads.forkThread(homeless.id, ItemId.make(message?.[1] ?? assert.fail()))
+        yield* threads.sendTurn(fork.id, 'and now')
+        // Its copy knows all but how the files are now.
+        yield* saying(fork.id, 'Resumed echo: <files>')
       }).pipe(Effect.provideContext(context))
     }).pipe(Effect.scoped),
   60_000,

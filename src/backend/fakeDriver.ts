@@ -17,9 +17,17 @@ import {
   type Question,
   UNSET,
 } from '../shared/domain.ts'
-import type { Conversation } from '../shared/rpc/bringIn.ts'
 import type { AppAccess } from './appTools/access.ts'
-import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
+import { placeOf } from './bringIn/places.ts'
+import {
+  Drivers,
+  type Home,
+  type Kept,
+  type ProviderDriver,
+  ProviderError,
+  type ProviderEvent,
+  type Session,
+} from './Driver.ts'
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
@@ -44,11 +52,11 @@ const untilGoOn = Effect.sleep('50 millis').pipe(
 const loginOf = (home: string) => join(home, 'login')
 const isSignedIn = (home: Home) =>
   home === null ? !existsSync(join(homedir(), 'signed-out')) : home.endsWith('local') || existsSync(loginOf(home))
-const keptBy = (provider: Provider, folders: ReadonlyArray<string>) => {
+const keptBy = (provider: Provider) => {
   const file = process.env.HEARTHSIDE_CONVERSATIONS
   if (file === undefined) return []
-  const all: Partial<Record<Provider, ReadonlyArray<Conversation>>> = JSON.parse(readFileSync(file, 'utf8'))
-  return (all[provider] ?? []).filter(({ cwd }) => folders.includes(cwd))
+  const all: Partial<Record<Provider, ReadonlyArray<Kept>>> = JSON.parse(readFileSync(file, 'utf8'))
+  return all[provider] ?? []
 }
 const partsAt = (turn: number) => [
   {
@@ -62,15 +70,16 @@ const partsAt = (turn: number) => [
   { name: 'System prompt', tokens: 15_000, inside: [] },
 ]
 const driver = (provider: Provider): ProviderDriver => ({
-  conversations: (folders, home) =>
+  conversations: (home) =>
     process.env.HEARTHSIDE_CONVERSATIONS && !isSignedIn(home)
       ? new ProviderError({ message: 'Not signed in.' })
-      : Effect.sync(() => keptBy(provider, folders)),
-  adopt: (id, folders) =>
+      : Effect.sync(() => keptBy(provider)),
+  adopt: (id, places) =>
     Effect.suspend(() => {
-      const kept = keptBy(provider, folders).find((other) => other.id === id)
-      if (!kept) return new ProviderError({ message: 'It is gone.' })
-      const { at, cwd, title } = kept
+      const kept = keptBy(provider).find((other) => other.id === id)
+      const cwd = kept ? placeOf(kept.cwd, places) : null
+      if (!kept || cwd === null) return new ProviderError({ message: 'It is gone.' })
+      const { at, title } = kept
       const item = (name: string, content: ItemContent): Item => ({
         id: ItemId.make(name),
         status: 'completed',
