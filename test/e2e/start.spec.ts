@@ -640,8 +640,10 @@ test('ask two agents the same, and keep one', async ({ hearthside }) => {
   await expect
     .poll(() => hearthside.app.evaluate(() => JSON.stringify((globalThis as { asked?: unknown }).asked) ?? ''))
     .toContain('You lose 1 changed file')
-  await expect(page.getByRole('button', { name: 'Compare' })).toBeHidden()
-  await expect(page.getByRole('button', { name: /^(Ask all|Compare models…)$/ })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Compare', exact: true })).toBeHidden()
+  // It is no longer one of several, so others can be chosen for it.
+  await expect(page.getByRole('button', { name: 'Ask all' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Compare models…' })).toBeVisible()
   await expect(hearthside.sidebar().getByText('Archived')).toBeVisible()
   const [first = '', second = ''] = folders
   await expect.poll(() => existsSync(first)).toBe(false)
