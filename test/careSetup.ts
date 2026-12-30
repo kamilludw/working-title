@@ -10,6 +10,7 @@ import { Exec } from '../src/backend/Exec.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
 import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
+import { Schedules } from '../src/backend/Schedules.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads, UndoPatience } from '../src/backend/Threads.ts'
 import { Watch } from '../src/backend/Watch.ts'
@@ -20,8 +21,8 @@ import type { Care } from '../src/shared/rpc/care.ts'
 import { pretending } from './agents.ts'
 import { FakeGh } from './fakeGh.ts'
 
-/** The app's backend with the fake agent, on a repo with a branch `basket`. */
-export const setup = Effect.gen(function* () {
+/** The app's backend with some agents, on a repo with a branch `basket`. */
+export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending) {
   const dir = yield* Effect.acquireRelease(
     Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'care-')))),
     (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
@@ -44,11 +45,12 @@ export const setup = Effect.gen(function* () {
       Layer.fresh(
         Announcements.layer(main).pipe(
           Layer.provide(FollowUps.layer),
+          Layer.provideMerge(Schedules.layer),
           Layer.provideMerge(Threads.layer),
           // Without the copy only what the agent says tells what changed, and the pretend one doesn't say what it writes.
           Layer.provide(Layer.succeed(UndoPatience, '1 day')),
           Layer.provideMerge(Preferences.layer),
-          Layer.provide(pretending(dir)),
+          Layer.provideMerge(agents(dir)),
           Layer.provideMerge(Exec.layer),
           Layer.provideMerge(Watch.layer),
           Layer.provideMerge(
@@ -73,6 +75,7 @@ export const setup = Effect.gen(function* () {
     const threads = Context.get(context, Threads)
     const ports = Context.get(context, Ports)
     const preferences = Context.get(context, Preferences)
+    const schedules = Context.get(context, Schedules)
     const care = yield* careHandlers.pipe(Effect.provide(context), Scope.provide(scope))
     const { id: projectId } = yield* threads.addProject(folder)
     const itemsOf = (id: ThreadId) =>
@@ -119,6 +122,7 @@ export const setup = Effect.gen(function* () {
         care,
         ports,
         preferences,
+        schedules,
         projectId,
         itemsOf,
         story,
@@ -137,6 +141,7 @@ export const setup = Effect.gen(function* () {
   })
   return { choosing, folder, git, gitHub, launch }
 })
+export const setup = setupWith(pretending)
 
 /** A check that takes as long as the test needs, however busy the Mac is. Not for ever, when the tests were stopped. */
 export const waitFor = (file: string) => `until [ -e '${file}' ] || [ ! -e '${dirname(file)}' ]; do sleep 0.1; done`

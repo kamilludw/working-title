@@ -4,7 +4,7 @@ import { ThreadId } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
 import { Schedule, ScheduleId } from '../schedule.ts'
 
-const { since: _, id, ...fields } = Schedule.fields
+const { since: _, last: __, id, ...fields } = Schedule.fields
 
 export const SchedulesRpc = RpcGroup.make(
   Rpc.make('WatchSchedules', { success: Schema.Array(Schedule), stream: true }),

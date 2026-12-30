@@ -6,44 +6,94 @@ import {
   Effect,
   Layer,
   Option,
+  PubSub,
   Schedule as Repeat,
   Schema,
   Semaphore,
-  type Stream,
+  Stream,
   SubscriptionRef,
 } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { type ThreadId, UNSET } from '../shared/domain.ts'
+import { ItemId, ThreadId, UNSET } from '../shared/domain.ts'
 import { LATE } from '../shared/limits.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
-import { nextRun, Schedule, ScheduleId, When } from '../shared/schedule.ts'
+import { Every, isTakenUp, LastRun, nextRun, Schedule, ScheduleId, When } from '../shared/schedule.ts'
 import { dayOf } from '../shared/usage.ts'
 import { makeSteady, missedText } from './steady.ts'
 import { Threads } from './Threads.ts'
 import { refreshTimeZone } from './timeZone.ts'
+
+/** What a run came to. */
+export const Said = Schema.Union([
+  Schema.TaggedStruct('Report', { text: Schema.String }),
+  /** `why`: what is the same for each failure of its kind. */
+  Schema.TaggedStruct('Failed', { why: Schema.String }),
+])
+export type Said = typeof Said.Type
+
+/** What the runs of a schedule left behind. */
+const Past = Schema.Struct({
+  /** The last one that the user was told of, and could be compared with. Null after a change to the schedule. */
+  told: Schema.NullOr(Schema.Struct({ threadId: ThreadId, at: Schema.Number, said: Said })),
+  /** Those that the user was told of, until they are put away. */
+  shown: Schema.Array(ThreadId),
+  /** The newest that said nothing new. */
+  quiet: Schema.NullOr(ThreadId),
+})
+const NO_PAST: typeof Past.Type = { told: null, shown: [], quiet: null }
 
 const Row = Schema.Struct({
   ...Schedule.fields,
   /** The day it last ran for: on a journey west, its time comes twice on one day. */
   ranFor: Schema.NullOr(Schema.String),
   when: Schema.fromJsonString(When),
+  /** Beside `when`, which says midnight then, as an older build can't read what it doesn't know, and would not start. */
+  every: Schema.NullOr(Every),
   on: Schema.BooleanFromBit,
   finishes: Schema.BooleanFromBit,
+  tellsEach: Schema.BooleanFromBit,
+  last: Schema.NullOr(Schema.fromJsonString(LastRun)),
+  past: Schema.NullOr(Schema.fromJsonString(Past)),
 })
-const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
-const encode = Schema.encodeEffect(Row)
+const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row))
+const encodeRow = Schema.encodeEffect(Row)
+const MIDNIGHT = '00:00'
+
+/** A schedule with what only the backend knows of it. */
+export interface Planned extends Schedule {
+  readonly ranFor: string | null
+  readonly past: typeof Past.Type
+}
+const decode = (rows: unknown) =>
+  Effect.map(decodeRows(rows), (all) =>
+    all.map(
+      ({ every, past, when, ...row }): Planned => ({
+        ...row,
+        past: past ?? NO_PAST,
+        when: every !== null && when._tag === 'Weekly' ? { _tag: 'Hourly', days: when.days, every } : when,
+      }),
+    ),
+  )
+const encode = ({ when, ...row }: Planned) =>
+  encodeRow({
+    ...row,
+    when: when._tag === 'Hourly' ? { _tag: 'Weekly', days: when.days, time: MIDNIGHT } : when,
+    every: when._tag === 'Hourly' ? when.every : null,
+  })
 
 const day = (at: number) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 
-const isSame = (a: When, b: When) =>
-  a._tag === 'Weekly'
-    ? b._tag === 'Weekly' && a.time === b.time && a.days.toSorted().join() === b.days.toSorted().join()
-    : b._tag === 'Once' && a.at === b.at
+const keyOf = (when: When) =>
+  when._tag === 'Once'
+    ? when.at
+    : [...when.days.toSorted(), when._tag === 'Weekly' ? when.time : `every ${when.every}`].join()
+const isSame = (a: When, b: When) => keyOf(a) === keyOf(b)
 
-export type NewSchedule = Omit<Schedule, 'id' | 'since' | 'finishes'> & {
+export type NewSchedule = Omit<Schedule, 'id' | 'since' | 'last' | 'finishes' | 'tellsEach'> & {
   readonly id: ScheduleId | null
   readonly finishes?: boolean
+  readonly tellsEach?: boolean
 }
 
 /** Starts chats at set times, for as long as the app runs. One missed while it didn't run starts once, soon after. */
@@ -54,6 +104,15 @@ export class Schedules extends Context.Service<
     readonly save: (schedule: NewSchedule) => Effect.Effect<void, Rejected>
     readonly remove: (id: ScheduleId) => Effect.Effect<void>
     readonly run: (id: ScheduleId) => Effect.Effect<ThreadId, Rejected>
+    /** The one whose last run is this chat, until it is known how that went. */
+    readonly goingIn: (id: ThreadId) => Planned | null
+    /** Nothing when that chat is no longer its last run. */
+    readonly note: (
+      id: ThreadId,
+      what: (schedule: Planned) => Partial<Pick<Planned, 'last' | 'past'>>,
+    ) => Effect.Effect<void>
+    /** Those whose agent got nothing, and why. */
+    readonly unstarted: Stream.Stream<{ readonly threadId: ThreadId; readonly why: string }>
   }
 >()('hearthside/backend/Schedules') {
   static readonly layer = Layer.effect(
@@ -64,7 +123,7 @@ export class Schedules extends Context.Service<
       const read = sql`SELECT * FROM schedules ORDER BY rowid`.pipe(Effect.flatMap(decode), Effect.orDie)
       const all = yield* SubscriptionRef.make(yield* read)
       const reload = Effect.flatMap(read, (rows) => SubscriptionRef.set(all, rows))
-      const write = (schedule: typeof Row.Type) =>
+      const write = (schedule: Planned) =>
         encode(schedule).pipe(
           Effect.flatMap(
             (row) =>
@@ -73,6 +132,32 @@ export class Schedules extends Context.Service<
           Effect.orDie,
           Effect.andThen(reload),
         )
+
+      /** One is changed in one step, or a run that begins meanwhile would undo what the user did. */
+      const changing = yield* Semaphore.make(1)
+      const find = (id: ScheduleId) => SubscriptionRef.getUnsafe(all).find((other) => other.id === id)
+      const lastIn = (id: ThreadId) => SubscriptionRef.getUnsafe(all).find(({ last }) => last?.threadId === id)
+      const goingIn = (id: ThreadId) => {
+        const schedule = lastIn(id)
+        return schedule?.last?.how._tag === 'Going' ? schedule : null
+      }
+      const unstarted = yield* PubSub.unbounded<{ readonly threadId: ThreadId; readonly why: string }>()
+
+      const noteStart = Effect.fnUntraced(function* (id: ScheduleId, threadId: ThreadId, byItself: boolean) {
+        const schedule = find(id)
+        if (!schedule) return
+        const { last, past, tellsEach } = schedule
+        const how = tellsEach
+          ? ({ _tag: 'Told' } as const)
+          : ({ _tag: 'Going', compares: byItself && past.told !== null } as const)
+        // One that never got to its end, say as the app was closed.
+        const shown = last?.how._tag === 'Going' ? [...past.shown, last.threadId] : past.shown
+        yield* write({
+          ...schedule,
+          last: { threadId, at: yield* Clock.currentTimeMillis, how },
+          past: { ...past, shown },
+        })
+      }, changing.withPermit)
 
       /** Nobody watches a chat that starts by itself, so that one stays to say why it couldn't. */
       const start = Effect.fnUntraced(function* (
@@ -85,6 +170,7 @@ export class Schedules extends Context.Service<
           ),
       ) {
         const { account, id } = yield* threads.createThread(schedule.projectId, { aside: 'schedule' })
+        yield* noteStart(schedule.id, id, byItself)
         yield* Effect.gen(function* () {
           yield* threads.renameThread(id, `${schedule.name} · ${day(yield* Clock.currentTimeMillis)}`)
           // Otherwise it has copied the model of the newest chat, as every new one does.
@@ -94,18 +180,24 @@ export class Schedules extends Context.Service<
         }).pipe(
           Effect.onError((cause) => {
             const { message } = Option.getOrElse(Cause.findErrorOption(cause), () => ({ message: '' }))
-            return Effect.ignore(
-              byItself ? threads.tell(id, `This schedule could not start. ${message}`) : threads.deleteThread(id),
-            )
+            if (!byItself) return Effect.ignore(threads.deleteThread(id))
+            const text = `This schedule could not start. ${message}`
+            const how = goingIn(id)?.last?.how
+            // Whoever compares it says whether that is news.
+            const say =
+              how?._tag === 'Going' && how.compares
+                ? threads.putItem(id, {
+                    id: ItemId.make(randomUUID()),
+                    status: 'failed',
+                    content: { _tag: 'Notice', text },
+                  })
+                : threads.tell(id, text)
+            return Effect.andThen(Effect.ignore(say), PubSub.publish(unstarted, { threadId: id, why: message }))
           }),
         )
         return id
         // A quit in between would lose it. This way the chat is there, and says that it was cut off.
       }, Effect.uninterruptible)
-
-      /** One is changed in one step, or a run that begins meanwhile would undo what the user did. */
-      const changing = yield* Semaphore.make(1)
-      const find = (id: ScheduleId) => SubscriptionRef.getUnsafe(all).find((other) => other.id === id)
 
       /** Notes that the time of one has come, if it has. Then `recent` is its moment, or null when that is too long ago. */
       const take = Effect.fnUntraced(function* (id: ScheduleId, now: number) {
@@ -119,10 +211,17 @@ export class Schedules extends Context.Service<
           return null
         }
         if (due > now) return null
+        if (schedule.when._tag === 'Hourly' && schedule.last) {
+          const run = yield* Effect.option(threads.findThread(schedule.last.threadId))
+          if (Option.isSome(run) && isTakenUp(run.value, now)) {
+            yield* write({ ...schedule, since: now })
+            return null
+          }
+        }
         const recent = nextRun(schedule.when, Math.max(schedule.since, now - LATE))
         const runs = recent !== null && recent <= now
-        const ranFor = runs ? dayOf(new Date(recent)) : schedule.ranFor
-        yield* write({ ...schedule, since: now, on: schedule.when._tag === 'Weekly', ranFor })
+        const ranFor = runs && schedule.when._tag !== 'Hourly' ? dayOf(new Date(recent)) : schedule.ranFor
+        yield* write({ ...schedule, since: now, on: schedule.when._tag !== 'Once', ranFor })
         // Another one comes, so nobody needs to know.
         return recent === null || runs ? { schedule, due, recent } : null
       }, changing.withPermit)
@@ -152,7 +251,7 @@ export class Schedules extends Context.Service<
 
       return Schedules.of({
         all: SubscriptionRef.changes(all),
-        save: Effect.fn('Schedules.save')(function* ({ id, finishes = false, ...schedule }) {
+        save: Effect.fn('Schedules.save')(function* ({ id, finishes = false, tellsEach = true, ...schedule }) {
           const name = yield* nameFrom(schedule.name)
           if (schedule.message.trim() === '') return yield* new Rejected({ message: 'Write a message first.' })
           yield* threads.folderOf({ projectId: schedule.projectId, threadId: null })
@@ -165,7 +264,20 @@ export class Schedules extends Context.Service<
             return yield* new Rejected({ message: 'That time has passed. Choose a later one.' })
           // Another time may be for later today, and one for a single date has no other day to run on.
           const ranFor = isSameTime && schedule.when._tag === 'Weekly' ? current.ranFor : null
-          yield* write({ ...schedule, finishes, name, id: id ?? ScheduleId.make(randomUUID()), since, ranFor })
+          const wanted = { ...schedule, finishes, tellsEach, name }
+          const { last, past } = current ?? { last: null, past: NO_PAST }
+          const isSameCheck =
+            isSameTime &&
+            (['message', 'account', 'permission', 'finishes', 'tellsEach'] as const).every(
+              (part) => current[part] === wanted[part],
+            )
+          yield* write({
+            ...wanted,
+            ...{ id: id ?? ScheduleId.make(randomUUID()), since, ranFor },
+            // What it said before is no measure for what it is to do now.
+            last: !isSameCheck && last?.how._tag === 'Going' ? { ...last, how: { _tag: 'Told' } } : last,
+            past: isSameCheck ? past : { ...past, told: null },
+          })
         }, changing.withPermit),
         remove: (id) =>
           sql`DELETE FROM schedules WHERE id = ${id}`.pipe(Effect.orDie, Effect.andThen(reload), changing.withPermit),
@@ -174,6 +286,13 @@ export class Schedules extends Context.Service<
           if (!schedule) return yield* new Rejected({ message: 'This schedule no longer exists.' })
           return yield* start(schedule, false)
         }),
+        goingIn,
+        note: (id, what) =>
+          Effect.suspend(() => {
+            const schedule = lastIn(id)
+            return schedule ? write({ ...schedule, ...what(schedule) }) : Effect.void
+          }).pipe(changing.withPermit),
+        unstarted: Stream.fromPubSub(unstarted),
       })
     }),
   )

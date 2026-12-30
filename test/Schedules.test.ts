@@ -38,6 +38,40 @@ describe('nextRun', () => {
       assert.strictEqual(new Date(now).getDate(), new Date(2027, 2, 20 + day).getDate())
     }
   })
+  it('comes every few hours from midnight, on the wanted days', () => {
+    const when: When = { _tag: 'Hourly', days: [3, 4], every: 8 }
+    const from = (text: string) => nextRun(when, at(text))
+    // A Wednesday.
+    assert.strictEqual(from('2026-12-22T09:00'), at('2026-12-23T00:00'))
+    assert.strictEqual(from('2026-12-23T00:00'), at('2026-12-23T08:00'))
+    assert.strictEqual(from('2026-12-23T16:01'), at('2026-12-24T00:00'))
+    assert.strictEqual(from('2026-12-24T16:00'), at('2026-12-30T00:00'))
+  })
+  it('comes every few hours also when the clocks change, and never twice', () => {
+    const { TZ } = process.env
+    process.env.TZ = 'Europe/London'
+    try {
+      const days = [0, 1, 2, 3, 4, 5, 6] as const
+      const hoursOf = (every: 1 | 2, day: string) => {
+        const found: Array<number> = []
+        for (let now = at(`${day}T00:00`) - 1; ; ) {
+          now = nextRun({ _tag: 'Hourly', days, every }, now) ?? 0
+          if (new Date(now).getDate() !== Number(day.slice(-2))) return found
+          found.push(new Date(now).getHours())
+        }
+      }
+      // At 1:00 it becomes 2:00.
+      assert.deepStrictEqual(hoursOf(2, '2027-03-28'), [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22])
+      assert.strictEqual(hoursOf(1, '2027-03-28').length, 23)
+      // At 2:00 it becomes 1:00.
+      assert.deepStrictEqual(hoursOf(2, '2027-10-31'), [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22])
+      assert.strictEqual(new Set(hoursOf(1, '2027-10-31')).size, 24)
+      assert.strictEqual(hoursOf(1, '2027-10-31').length, 24)
+    } finally {
+      if (TZ === undefined) delete process.env.TZ
+      else process.env.TZ = TZ
+    }
+  })
   it('runs once only once', () => {
     const once: When = { _tag: 'Once', at: '2027-01-04T09:30' }
     assert.strictEqual(nextRun(once, at('2027-01-01T00:00')), at('2027-01-04T09:30'))

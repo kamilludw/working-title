@@ -180,6 +180,8 @@ const play = Effect.fnUntraced(
       permission: 'ask',
       on: true,
       finishes: false,
+      tellsEach: true,
+      last: null,
     } as const
     for (const name of ['s1', 's2']) {
       const plan = { ...kind, id: ScheduleId.make(name), name, message: `${name}_`, when: yield* someTime }

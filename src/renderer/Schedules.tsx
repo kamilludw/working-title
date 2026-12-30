@@ -2,11 +2,12 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, useState } from 'react'
-import { type Account, accountLabel, type ProjectId } from '../shared/domain.ts'
-import { nextRun, type Schedule, type When } from '../shared/schedule.ts'
+import { type Account, accountLabel, askedAt, type ProjectId } from '../shared/domain.ts'
+import { momentOf } from '../shared/obstacleText.ts'
+import { Every, type LastRun, nextRun, type Schedule, type When } from '../shared/schedule.ts'
 import { About } from './About.tsx'
 import { dayMomentOf, localTime } from './amounts.ts'
-import { catalogsAtom, schedulesAtom } from './backend.ts'
+import { catalogsAtom, schedulesAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { submitOnKey } from './finishKey.ts'
 import { useEditing, useFormDraft, useIsAdding } from './formDraft.ts'
@@ -23,7 +24,11 @@ type Day = (typeof DAYS)[number]
 /** Any week will do. 1 November 2026 is a Sunday. */
 const dayName = (day: Day) => new Date(2026, 10, 1 + day).toLocaleDateString('en-GB', { weekday: 'short' })
 
-type Draft = Omit<Schedule, 'id' | 'since'> & { readonly id: Schedule['id'] | null }
+type Draft = Omit<Schedule, 'id' | 'since' | 'last'> & { readonly id: Schedule['id'] | null }
+
+const REPEATS = { weekly: 'Every', hourly: 'Every few hours', once: 'Once, on' } as const
+type Repeat = keyof typeof REPEATS
+const repeatOf = ({ _tag }: When): Repeat => (_tag === 'Weekly' ? 'weekly' : _tag === 'Hourly' ? 'hourly' : 'once')
 
 const ScheduleForm = (props: {
   readonly schedule: Draft
@@ -39,12 +44,13 @@ const ScheduleForm = (props: {
     finish()
     props.onClose()
   }
-  const [once, setOnce] = useState(kept ? kept.repeat === 'once' : schedule.when._tag === 'Once')
+  const [repeat, setRepeat] = useState(kept ? (kept.repeat as Repeat) : repeatOf(schedule.when))
+  const once = repeat === 'once'
   const catalogs = useAtomValue(catalogsAtom(schedule.projectId))
   const account = props.accounts.find(({ id }) => id === kept?.account)?.id ?? schedule.account
   const [days, setDays] = useState<ReadonlyArray<Day>>(() => {
     if (kept) return DAYS.filter((day) => kept.days?.includes(String(day)))
-    return schedule.when._tag === 'Weekly' ? schedule.when.days : [1, 2, 3, 4, 5]
+    return schedule.when._tag === 'Once' ? [1, 2, 3, 4, 5] : schedule.when.days
   })
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -56,7 +62,13 @@ const ScheduleForm = (props: {
       ? { _tag: 'Once', at: of('at') }
       : first === undefined
         ? null
-        : { _tag: 'Weekly', days: [first, ...others], time: of('time') }
+        : repeat === 'weekly'
+          ? { _tag: 'Weekly', days: [first, ...others], time: of('time') }
+          : {
+              _tag: 'Hourly',
+              days: [first, ...others],
+              every: Every.literals.find((it) => it === Number(of('every'))) ?? 1,
+            }
     if (!account || !when) return
     const permission = of('permission') === 'ask' ? 'ask' : 'edit'
     const saved = {
@@ -66,6 +78,7 @@ const ScheduleForm = (props: {
       account: account.id,
       permission,
       finishes: of('permission') === 'edit',
+      tellsEach: once ? schedule.tellsEach : fields.has('tellsEach'),
       when,
     } as const
     // Whoever changes it wants it to run.
@@ -97,11 +110,14 @@ const ScheduleForm = (props: {
           name="repeat"
           aria-label="Repeat"
           className={FIELD}
-          value={once ? 'once' : 'weekly'}
-          onChange={({ target }) => setOnce(target.value === 'once')}
+          value={repeat}
+          onChange={({ target }) => setRepeat(target.value as Repeat)}
         >
-          <option value="weekly">Every</option>
-          <option value="once">Once, on</option>
+          {Object.entries(REPEATS).map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
         </select>
         {once ? (
           <input
@@ -127,14 +143,29 @@ const ScheduleForm = (props: {
                 {dayName(day)}
               </button>
             ))}
-            <input
-              required
-              type="time"
-              name="time"
-              aria-label="Time"
-              defaultValue={kept?.time ?? (schedule.when._tag === 'Weekly' ? schedule.when.time : '09:30')}
-              className={FIELD}
-            />
+            {repeat === 'weekly' ? (
+              <input
+                required
+                type="time"
+                name="time"
+                aria-label="Time"
+                defaultValue={kept?.time ?? (schedule.when._tag === 'Weekly' ? schedule.when.time : '09:30')}
+                className={FIELD}
+              />
+            ) : (
+              <select
+                name="every"
+                aria-label="How often"
+                defaultValue={kept?.every ?? (schedule.when._tag === 'Hourly' ? schedule.when.every : 2)}
+                className={FIELD}
+              >
+                {Every.literals.map((hours) => (
+                  <option key={hours} value={hours}>
+                    {hours === 1 ? 'each hour' : `each ${hours} hours`}
+                  </option>
+                ))}
+              </select>
+            )}
           </>
         )}
         <select name="account" aria-label="Agent" defaultValue={account} className={FIELD}>
@@ -161,6 +192,24 @@ const ScheduleForm = (props: {
         Codex runs commands in the project, and Claude decides about them itself, with changes to a git project in a
         worktree of its own. What Claude would push, merge, publish or delete elsewhere waits for you.
       </About>
+      {!once && (
+        <>
+          <label className="flex w-fit items-center gap-2">
+            <input
+              type="checkbox"
+              name="tellsEach"
+              className="accent-accent"
+              defaultChecked={kept ? kept.tellsEach === 'on' : schedule.tellsEach}
+            />
+            Tell me each time
+          </label>
+          <About>
+            For reminders. Otherwise your agent compares each report with the last one you were told, which takes a
+            little of your plan, and only news reaches you: a run that says the same goes to the archive.
+            {repeat === 'hourly' && ' Hours count from midnight, and none starts while the last one works or waits.'}
+          </About>
+        </>
+      )}
       <div className="flex gap-2">
         <button
           type="submit"
@@ -177,6 +226,11 @@ const ScheduleForm = (props: {
   )
 }
 
+const saysOf = ({ at, how }: LastRun) => {
+  if (how._tag === 'Same') return `${momentOf(at)} nothing new since ${momentOf(how.since)}`
+  return how._tag === 'Blind' ? `${momentOf(at)} still can’t look, since ${momentOf(how.since)}` : momentOf(at)
+}
+
 const listOf = (projectId: ProjectId) => `schedule/${projectId}`
 /** Also a new one that is being written. */
 export const useHasSchedules = (projectId: ProjectId) => {
@@ -189,6 +243,8 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
   const result = useAtomValue(schedulesAtom)
   const call = useCall()
   const open = useAtomSet(openedAtom)
+  const workspace = useAtomValue(workspaceAtom)
+  const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : []
   const schedules = AsyncResult.getOrElse(result, () => []).filter((schedule) => schedule.projectId === projectId)
   const [editing, setEditing] = useEditing(
     listOf(projectId),
@@ -202,15 +258,26 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
   return (
     <div data-keep>
       <ul>
-        {schedules.map(({ since, ...schedule }) => {
+        {schedules.map(({ last, since, ...schedule }) => {
           const { id, name } = schedule
           if (editing === id) return <li key={id}>{form(schedule)}</li>
           const next = schedule.on ? nextRun(schedule.when, since) : null
+          const run = last && threads.find((thread) => thread.id === last.threadId)
           return (
             <li key={id} className="flex items-center gap-1">
               <span className="truncate">{name}</span>
+              {last && run && (
+                <button
+                  type="button"
+                  title={`Open the last run of ${name}`}
+                  className="truncate rounded px-1 text-muted hover:text-text"
+                  onClick={() => open(run.id)}
+                >
+                  {askedAt(run.state) === null ? saysOf(last) : `${momentOf(last.at)} waits for you`}
+                </button>
+              )}
               <span className="min-w-0 flex-1 truncate px-1 text-muted">
-                {next === null ? 'Off' : dayMomentOf(next)}
+                {next === null ? 'Off' : `next ${run ? momentOf(next) : dayMomentOf(next)}`}
               </span>
               <Switch
                 label=""
@@ -250,6 +317,7 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
             account: account.id,
             permission: 'edit',
             finishes: true,
+            tellsEach: false,
             when: { _tag: 'Weekly', days: [1, 2, 3, 4, 5], time: '09:30' },
             on: true,
           })

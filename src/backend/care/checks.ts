@@ -29,6 +29,7 @@ import {
 } from './fixing.ts'
 import { makeKeepGoing } from './keepGoing.ts'
 import { askLeftOut } from './leftOut.ts'
+import { makeNews } from './news.ts'
 
 const MINUTES = 15
 /** The longest that a check waits for another chat, whose agent may hang. */
@@ -347,6 +348,11 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
 
   const isRunning = (id: ThreadId) => FiberMap.hasUnsafe(running, id)
   const keepGoing = yield* makeKeepGoing(store, { hasChanged, isChecking: isRunning, itemsOf })
+  const isTended = (id: ThreadId) => {
+    const { fixingSince, going, pullRequest } = store.of(id)
+    return fixingSince !== null || going !== null || pullRequest?.since != null
+  }
+  const news = yield* makeNews({ goesOn, isTended, itemsOf })
   /** Once all that followed a turn is over. */
   const goOnOrSettle = (id: ThreadId, stopped = false, failed = false) =>
     Effect.tap(keepGoing.afterTurn(id, failed), (waits) => (waits ? Effect.void : threads.settle(id, stopped)))
@@ -388,8 +394,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         Effect.flatMap((exit) =>
           Exit.isSuccess(exit) && exit.value
             ? Effect.void
-            : Effect.tap(goOnOrSettle(finished.threadId), (waits) =>
-                waits ? Effect.void : askWhatIsLeftOut(finished.threadId),
+            : // Before anybody hears of it, as this may put the chat away.
+              news.afterTurn(finished.threadId, 'done').pipe(
+                Effect.andThen(goOnOrSettle(finished.threadId)),
+                Effect.tap((waits) => (waits ? Effect.void : askWhatIsLeftOut(finished.threadId))),
               ),
         ),
         threads.underway,
@@ -416,9 +424,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     Stream.map((finished) =>
       finished.ended === 'done'
         ? Effect.asVoid(start(finished))
-        : Effect.andThen(
-            oweLater(finished),
-            Effect.asVoid(goOnOrSettle(finished.threadId, false, finished.ended === 'failed')),
+        : oweLater(finished).pipe(
+            Effect.andThen(news.afterTurn(finished.threadId, finished.ended)),
+            Effect.andThen(goOnOrSettle(finished.threadId, false, finished.ended === 'failed')),
+            Effect.asVoid,
           ),
     ),
     // Those that are kept going wait a moment after a start.
@@ -429,7 +438,11 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   // Once somebody listens. While its agent gets what fails, only the check can tell that a thread is done.
   const isFixing: Parameters<typeof threads.decideBy>[2] = ({ id, projectId }) =>
     store.of(id).fixingSince !== null && store.commandOf(projectId) !== null
-  yield* threads.decideBy((thread) => keepGoing.decides(thread) || isFixing(thread), keepGoing.triesAgain, isFixing)
+  yield* threads.decideBy(
+    (thread) => keepGoing.decides(thread) || news.decides(thread) || isFixing(thread),
+    (thread) => keepGoing.triesAgain(thread) || news.mayBeKnown(thread),
+    isFixing,
+  )
 
   /** What was still due when the app quit. Not in the middle of a turn that has yet to go on: then it runs after that. */
   const goOn = Effect.fnUntraced(function* ({ since, threadId }: Work) {

@@ -444,6 +444,14 @@ const MIGRATIONS = {
     yield* sql`ALTER TABLE schedules ADD COLUMN finishes INTEGER NOT NULL DEFAULT 0`
     yield* sql`ALTER TABLE follow_ups ADD COLUMN finishes INTEGER NOT NULL DEFAULT 0`
   }),
+  '0071_news': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // On for those that exist: a reminder says the same each time, and is meant to be heard.
+    yield* sql`ALTER TABLE schedules ADD COLUMN tellsEach INTEGER NOT NULL DEFAULT 1`
+    yield* sql`ALTER TABLE schedules ADD COLUMN every INTEGER`
+    yield* sql`ALTER TABLE schedules ADD COLUMN last TEXT`
+    yield* sql`ALTER TABLE schedules ADD COLUMN past TEXT`
+  }),
 }
 
 /**
