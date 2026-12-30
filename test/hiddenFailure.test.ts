@@ -113,6 +113,15 @@ describe('a failure that a pipe hides', () => {
     expect(hiddenFailure(line, `${green}\n${red}\n${green}\n${green}`, 'tests')).toBe('tests')
     expect(hiddenFailure(line, `${green}\n${green}`)).toBeNull()
   })
+  it('is over when Playwright ends green after a run where all failed', () => {
+    const red = '  2 failed\n    a.spec.ts:1:47 › a ─────\n    a.spec.ts:1:102 › b ─────'
+    const line = 'npx playwright test | tail -4'
+    // The list, the line and the dot reporter.
+    for (const before of ['  ✓  2 a.spec.ts:1:102 › b (0ms)\n', '[2/2] a.spec.ts:1:102 › b', '··'])
+      expect(hiddenFailure(`${line}; ${line}`, `${red}\n${before}\n  2 passed (3.2s)`, 'tests')).toBeNull()
+    expect(hiddenFailure(line, `${red}\n  2 passed (3.2s)\n\nTo open last HTML report run:`)).toBe('tests')
+    expect(hiddenFailure(line, 'Error: no config', 'tests')).toBe('tests')
+  })
   it('is said of tests when both went wrong', () => {
     expect(hiddenFailure('make | cat', `error TS2322: x\n${RUNS.Jest?.[1]}`)).toBe('tests')
   })

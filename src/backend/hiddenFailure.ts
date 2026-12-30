@@ -16,9 +16,12 @@ const PACKAGE = /^[^\s:]+[ :][^\s:]+(?::[^\s:]+)*: /
 const ANY = /^/
 const NEVER = /(?!)/
 const FAILED = /\d+ failed/
+/** Ends a summary of Playwright, which is all indented: when every test failed, no line says how many passed. */
+const AFTER = /^(?! {2})/
 /**
  * The lines of each test runner's summary, in their order, and when each is red. One that comes again, or before those
- * that were there, begins another summary, unless it `repeats` within one. A group is what it is about, as Go has a line for each package.
+ * that were there, begins another summary, unless it `repeats` within one. A group is what it is about, as Go has a line
+ * for each package.
  */
 const RUNNERS: ReadonlyArray<ReadonlyArray<readonly [line: RegExp, red: RegExp, repeats?: true]>> = [
   // Vitest. A file that doesn't load is no failed test.
@@ -34,11 +37,11 @@ const RUNNERS: ReadonlyArray<ReadonlyArray<readonly [line: RegExp, red: RegExp, 
   ],
   // Playwright
   [
-    [/^Running \d+ tests? using /, NEVER],
     [/^ +\d+ errors? (?:was|were) not a part of any test/, ANY],
     [/^ +\d+ failed$/, ANY],
     [/^ +\d+ interrupted$/, ANY],
     [/^ +\d+ passed \(/, NEVER],
+    [AFTER, NEVER, true],
   ],
   // Mocha
   [
@@ -89,6 +92,7 @@ const outcomesIn = (output: string) => {
           if (!found) continue
           const key = [runner, of, found[1]].join('\n')
           const last = runs.get(key)
+          if (summary === AFTER && !last) continue
           const isSame = last !== undefined && (repeats ? last.at <= at : last.at < at)
           runs.set(key, { at, isRed: red.test(text) || (isSame && last.isRed) })
         }
