@@ -56,12 +56,17 @@ test('ask on the side about selected words', async ({ hearthside }) => {
   const words = hearthside.transcript().locator('.prose', { hasText: '48213' }).last()
   await expect(words).toBeVisible()
   const select = (to: number) =>
-    words.evaluate((element, to) => {
+    words.evaluate(async (element, to) => {
       const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()
       if (!text) throw new Error('There is no text.')
       const { activeElement } = document
       if (activeElement instanceof HTMLElement) activeElement.blur()
+      // The browser says so a moment later, and a key of the test could be there first.
+      const told = new Promise<void>((resolve) =>
+        document.addEventListener('selectionchange', ({ target }) => target === document && resolve()),
+      )
       document.getSelection()?.setBaseAndExtent(text, 0, text, to)
+      await told
     }, to)
   await select(5)
   await page.keyboard.press('Meta+;')
@@ -73,15 +78,28 @@ test('ask on the side about selected words', async ({ hearthside }) => {
   await select(600)
   await page.keyboard.press('Meta+;')
   await expect(field(hearthside)).toHaveValue(`“48213 ${'x'.repeat(494)}…” `)
-  // Also from the palette, whatever hides the chat.
+  const fromPalette = async () => {
+    await page.keyboard.press('Meta+k')
+    await page.keyboard.type('ask on the side')
+    await page.keyboard.press('Enter')
+    await expect(field(hearthside)).toBeFocused()
+  }
   await page.keyboard.press('Escape')
+  await select(5)
+  await fromPalette()
+  await expect(field(hearthside)).toHaveValue('“48213” ')
+  await page.keyboard.press('Escape')
+  // Not what was selected before the message box took it away.
+  await select(5)
+  await box(hearthside).click()
+  await fromPalette()
+  await expect(field(hearthside)).toHaveValue('')
+  await page.keyboard.press('Escape')
+  // Also when something hides the chat.
   await hearthside.panel('Changes')
   await page.getByRole('button', { name: 'Fill the window' }).click()
   await expect(box(hearthside)).toBeHidden()
-  await page.keyboard.press('Meta+k')
-  await page.keyboard.type('ask on the side')
-  await page.keyboard.press('Enter')
-  await expect(field(hearthside)).toBeFocused()
+  await fromPalette()
 })
 
 test('see why there is no answer, and send it as a message', async ({ hearthside }) => {

@@ -11,7 +11,8 @@ document.addEventListener('selectionchange', () => {
 /** What the user selected last, other than in a field. */
 export const lastSelection = () => selected
 /** The same, but only while it is still to be seen: a field that has the focus hides it. */
-export const selectedNow = () => (isField(document.activeElement) ? '' : selected)
+export const selectedNow = () =>
+  isField(document.activeElement) && !document.activeElement?.closest('dialog') ? '' : selected
 /** It was for one message. */
 export const forgetSelection = () => {
   selected = ''
