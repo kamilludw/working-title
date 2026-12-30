@@ -256,7 +256,7 @@ describe('a chat that is kept going', () => {
       yield* TestClock.adjust('5 seconds')
       yield* app.until(isAwake(app), (is) => !is)
       yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Idle' && !state.checking)
-      assert.lengthOf(app.told(), 1)
+      yield* app.until(Effect.sync(app.told), (all) => all.length === 1)
       yield* app.threads.setPlanning(id, false)
       yield* TestClock.adjust('20 minutes')
       yield* moment
