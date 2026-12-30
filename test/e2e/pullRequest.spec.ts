@@ -37,7 +37,7 @@ const holdChanges = (hearthside: Hearthside, path: string) => {
   hearthside.git(
     'config',
     'filter.slow.clean',
-    '[ -z "$GIT_INDEX_FILE" ] || until [ -e .git/go-on ]; do sleep 0.1; done; cat',
+    '[ -z "$GIT_INDEX_FILE" ] || until [ -e .git/go-on ] || [ ! -e .git ]; do sleep 0.1; done; cat',
   )
   hearthside.write('.git/info/attributes', `${path} filter=slow\n`)
   hearthside.write(path, 'two\n')
@@ -832,6 +832,8 @@ test('ask again by itself while checks run', async ({ gitHub, hearthside }) => {
   const withCheck = (conclusion: string | null) =>
     gitHub.set({ pullRequests: [rawPullRequest({ commits: checksOf([checkRun('unit', conclusion)]) })] })
   withCheck(null)
+  // The panel also asks once the list is there, and then waits anew.
+  holdChanges(hearthside, 'basket.ts')
   await page.clock.install()
   await page.reload()
   await hearthside.panel('Pull request')
@@ -956,8 +958,10 @@ test('go on with a reply when somebody resolves the comment meanwhile', async ({
   await reply.fill('Because of the end.')
   await reply.evaluate((box: HTMLTextAreaElement) => box.setSelectionRange(7, 7))
   threads(true)
+  const refresh = panel.getByRole('button', { name: 'Refresh' })
+  await expect(refresh).toBeEnabled()
   // As when it asks by itself, without a click that takes the focus.
-  await panel.getByRole('button', { name: 'Refresh' }).evaluate((button: HTMLElement) => button.click())
+  await refresh.evaluate((button: HTMLElement) => button.click())
   await expect(thread.getByText('resolved', { exact: true })).toBeVisible()
   await expect(panel.getByRole('listitem')).toHaveCount(2)
   await expect(reply).toBeFocused()
