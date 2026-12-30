@@ -8,6 +8,7 @@ import {
   type PlanStep,
   WRONG,
 } from './domain.ts'
+import { sleptText } from './obstacleText.ts'
 import { printed } from './printed.ts'
 import { numbered } from './transcript.ts'
 import { agentsIn, progressOf } from './workflow.ts'
@@ -98,6 +99,8 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
       return agent(`**Not in the reply**\n\n${numbered(content.lines)}`)
     case 'Notice':
       return agent(content.text.trim() && quote(content.text))
+    case 'Slept':
+      return agent(quote(sleptText(content)))
     case 'Command':
       return did(
         `Ran ${code(shorten(content.command))}${content.wrong ? ` (${WRONG[content.wrong]})` : outcome}`,

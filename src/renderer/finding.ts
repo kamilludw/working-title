@@ -1,4 +1,5 @@
 import { type Item, type ItemId, lineInstead } from '../shared/domain.ts'
+import { sleptText } from '../shared/obstacleText.ts'
 import { printed } from '../shared/printed.ts'
 import { fold, wordsIn } from '../shared/search.ts'
 import { drawnText } from './drawnText.ts'
@@ -38,6 +39,8 @@ const textOf = ({ content, status }: Item): string => {
       return content.answers.map(({ answer, question }) => `${question}\n${answer ?? ''}`).join('\n')
     case 'LeftOut':
       return content.lines.map(drawnText).join('\n')
+    case 'Slept':
+      return sleptText(content)
     case 'FilesRestored':
       return content.to ?? ''
     case 'Merged':

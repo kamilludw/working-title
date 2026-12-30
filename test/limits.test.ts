@@ -105,6 +105,13 @@ describe('what Claude says about a failed turn', () => {
     const offline = { api_error_status: null, api_error: 'connection_failed' }
     assert.deepEqual(obstacle(...failed('unknown', 'Connection refused', offline)), { _tag: 'Offline' })
   })
+  it('does not blame the service for a sleep of the Mac', () => {
+    const cutOff = { _tag: 'CutOff' } as const
+    assert.deepEqual(obstacle(...failed('server_error', 'Your computer went to sleep mid-response')), cutOff)
+    const offline = { api_error_status: null, api_error: 'connection_failed' }
+    const text = 'Connection lost while your computer was asleep'
+    assert.deepEqual(obstacle(...failed('unknown', text, offline)), cutOff)
+  })
   it('takes a refusal without a limit or a time for a busy service, unless the text names a limit', () => {
     const bare = limits({ status: 'rejected', isUsingOverage: false })
     const text = 'Server is temporarily limiting requests (not your usage limit)'

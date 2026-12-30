@@ -23,6 +23,18 @@ export const momentOf = (at: number) => {
   })
 }
 
+/** The days only when the times alone would be a riddle. */
+export const sleptText = ({ from, until }: { readonly from: number; readonly until: number }) => {
+  const [start, end] = [from, until].map((at) =>
+    new Date(at).toLocaleString('en-GB', {
+      ...(until - from >= DAY && { weekday: 'short', day: 'numeric', month: 'short' }),
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+  )
+  return `The Mac slept from ${start} to ${end}.`
+}
+
 /** For what an agent set itself. */
 export const wakesText = ({ at }: Timer) => (at === null ? 'Wakes itself later' : `Wakes itself at ${momentOf(at)}`)
 

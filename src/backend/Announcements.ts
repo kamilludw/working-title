@@ -70,6 +70,10 @@ type Chats = Pick<Workspace, 'projects' | 'threads'>
 const projectOf = ({ projects }: Pick<Chats, 'projects'>, { projectId }: Thread) =>
   projectId === SCRATCH ? null : (projects.find(({ id }) => id === projectId)?.name ?? null)
 
+/** One that asks something and goes on meanwhile is too. */
+export const isAtWork = (thread: Thread) =>
+  (['Starting', 'Running'].includes(thread.state._tag) || isChecking(thread.state)) && !needsModel(thread)
+
 export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat> => {
   const chat = (thread: Thread, needsYou: boolean): BusyChat => ({
     threadId: thread.id,
@@ -85,12 +89,7 @@ export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat>
     ...waiting.sort((a, b) => a.since - b.since).map(({ thread }) => chat(thread, true)),
     ...threads.filter(needsModel).map((thread) => chat(thread, true)),
     ...threads
-      .filter(
-        (thread) =>
-          (['Starting', 'Running'].includes(thread.state._tag) || isChecking(thread.state)) &&
-          !needsModel(thread) &&
-          askedAt(thread.state) === null,
-      )
+      .filter((thread) => isAtWork(thread) && askedAt(thread.state) === null)
       .map((thread) => chat(thread, false)),
   ]
 }

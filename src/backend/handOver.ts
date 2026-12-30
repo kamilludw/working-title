@@ -47,6 +47,7 @@ const NOT_OF_A_TURN: ReadonlyArray<Item['content']['_tag']> = [
   'Answers',
   'Subagent',
   'LeftOut',
+  'Slept',
 ]
 
 /**
@@ -91,6 +92,7 @@ export const saidIn = (fork: ThreadId, items: ReadonlyArray<Item>): ReadonlyArra
     switch (content._tag) {
       case 'Check':
       case 'FilesRestored':
+      case 'Slept':
         return []
       case 'Notice':
         return at > first && content.joined

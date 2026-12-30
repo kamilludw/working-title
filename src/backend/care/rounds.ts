@@ -97,6 +97,8 @@ const afterFailure = (going: Going, state: Thread['state'], now: number): Step =
     }
     case 'Busy':
     case 'Offline':
+    // By a sleep, or the end of an agent that had set a timer. A quit doesn't get here.
+    case 'CutOff':
       return later(now + (PAUSES[going.tries] ?? 30) * MINUTE)
     default:
       return { _tag: 'End', why: 'failed' }

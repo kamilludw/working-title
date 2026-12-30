@@ -17,14 +17,17 @@ export const makeAttention = (app: {
   readonly answer: (answer: Answer) => void
   /** How many chats wait for an answer. */
   readonly onWaiting: (count: number) => void
-  /** Whether any chat works. */
-  readonly onWorking: (working: boolean) => void
+  /** How many chats have an agent at work, and whether anything goes on by itself. */
+  readonly onWorking: (chats: number, working: boolean) => void
 }) => {
   let chats: ReadonlyArray<BusyChat> = []
   /** Also keeps them from being collected as garbage, and their clicks with them. */
   const shown = new Map<ThreadId, Notification>()
   /** The one that says that the backend stopped. */
   let stopped: Notification | null = null
+
+  /** The one that says that chats stop when the Mac sleeps. */
+  let sleepy: Notification | null = null
 
   /** Whether macOS refused the last one that it said anything about. */
   let refused = false
@@ -78,8 +81,9 @@ export const makeAttention = (app: {
 
   const setChats = (next: ReadonlyArray<BusyChat>, working: boolean) => {
     chats = next
-    app.onWaiting(chats.filter(({ needsYou }) => needsYou).length)
-    app.onWorking(working)
+    const waiting = chats.filter(({ needsYou }) => needsYou).length
+    app.onWaiting(waiting)
+    app.onWorking(chats.length - waiting, working)
   }
 
   return {
@@ -112,6 +116,20 @@ export const makeAttention = (app: {
       })
       stopped.on('click', app.showWindow)
       show(stopped)
+    },
+    /** Nothing in the window says so. */
+    tellSleepy: (chats: number) => {
+      sleepy = new Notification({
+        title: 'On battery',
+        body: `${chats === 1 ? '1 chat stops' : `${chats} chats stop`} when the Mac sleeps.`,
+        silent: true,
+      })
+      sleepy.on('click', app.showAll)
+      show(sleepy)
+    },
+    withdrawSleepy: () => {
+      sleepy?.close()
+      sleepy = null
     },
     /** The user looks at the window, which says so itself. */
     withdrawStopped,

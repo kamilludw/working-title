@@ -6,12 +6,14 @@ type Waiting = Pick<Thread, 'handed' | 'queue'>
 
 /**
  * For a message that the user writes now, with all of the chat in front of them. The end of a reply can bring a question,
- * so one that is still being written isn't seen yet.
+ * so one that is still being written isn't seen yet. A fork leaves the lines about a sleep out.
  */
 export const seenIn = (items: ReadonlyArray<Item>) => ({
   upTo:
     items.findLast(
-      ({ content, status }) => content._tag !== 'AgentMessage' || content.asks !== undefined || status !== 'running',
+      ({ content, status }) =>
+        content._tag !== 'Slept' &&
+        (content._tag !== 'AgentMessage' || content.asks !== undefined || status !== 'running'),
     )?.id ?? null,
 })
 

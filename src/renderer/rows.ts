@@ -62,6 +62,7 @@ export const replyAtEnd = (items: ReadonlyArray<Item>, from: ItemId | null = nul
     status === 'failed' ||
     (content._tag !== 'Check' &&
       content._tag !== 'LeftOut' &&
+      content._tag !== 'Slept' &&
       !(start >= 0 && content._tag === 'Notice' && content.news))
   const last = items.findLast((item) => !isSilent(item) && matters(item))
   if (!last || !isReply(last)) return null
@@ -81,6 +82,7 @@ export const afterReply = (items: ReadonlyArray<Item>, reply: string): 'more' | 
     !isSilent(item) &&
     item.content._tag !== 'Check' &&
     item.content._tag !== 'LeftOut' &&
+    item.content._tag !== 'Slept' &&
     (item.content._tag !== 'Notice' || item.status === 'failed')
   const next = at < 0 ? undefined : items.slice(at + 1).find((item) => beginsTurn(item) || isMore(item))
   return next === undefined ? null : beginsTurn(next) && !isNextRound(next) ? 'another turn' : 'more'

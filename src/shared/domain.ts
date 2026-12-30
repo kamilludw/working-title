@@ -117,7 +117,7 @@ export const Obstacle = Schema.Union([
   Schema.TaggedStruct('Offline', {}),
   /** The agent's service no longer takes the login. */
   Schema.TaggedStruct('SignedOut', {}),
-  /** The app was quit, or crashed, while the agent worked or waited for the user. */
+  /** The app was quit, or crashed, or the Mac slept, while the agent worked or waited for the user. */
   Schema.TaggedStruct('CutOff', {
     /** Only in the state of a thread: the message that it was about never reached the agent. */
     unsent: Schema.optionalKey(Schema.Literal(true)),
@@ -551,6 +551,8 @@ export const ItemContent = Schema.Union([
   }),
   /** What the agent, asked by the app after a long run, says that its reply left out. Its conversation doesn't have it. */
   Schema.TaggedStruct('LeftOut', { lines: Schema.Array(Schema.String) }),
+  /** The Mac slept while the agent was at work, in milliseconds. */
+  Schema.TaggedStruct('Slept', { from: Schema.Number, until: Schema.Number }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {
     to: Schema.NullOr(Schema.String),

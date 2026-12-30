@@ -12,6 +12,7 @@ import {
   WRONG,
 } from '../shared/domain.ts'
 import { commandsIn } from '../shared/neverRun.ts'
+import { sleptText } from '../shared/obstacleText.ts'
 import { newestLine, printed } from '../shared/printed.ts'
 import { isWaiting, numbered } from '../shared/transcript.ts'
 import { progressOf, type Workflow } from '../shared/workflow.ts'
@@ -460,6 +461,8 @@ const ItemView = ({
           {content.text}
         </p>
       )
+    case 'Slept':
+      return <p className="text-muted">{sleptText(content)}</p>
     case 'FilesRestored':
       return (
         <div className="flex flex-wrap items-center gap-1 text-muted">

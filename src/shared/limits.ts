@@ -135,7 +135,9 @@ export const mayGoOnAlone = (
   )
   const last = times.at(-1)
   if (last === undefined) return true
-  const didSomething = since.slice(last + 1).some(({ content }) => !['UserMessage', 'Notice'].includes(content._tag))
+  const didSomething = since
+    .slice(last + 1)
+    .some(({ content }) => !['UserMessage', 'Notice', 'Slept'].includes(content._tag))
   return didSomething && times.length < TIMES
 }
 

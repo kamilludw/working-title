@@ -97,6 +97,28 @@ test('keep the Mac awake while a chat works', async ({ hearthside }) => {
   await expect.poll(isHeld).toBe(false)
 })
 
+test('hear that chats stop when the Mac sleeps', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  // A minute that is over at once.
+  await app.evaluate(({ powerMonitor }) => {
+    const real = globalThis.setTimeout
+    globalThis.setTimeout = ((run: () => void, ms: number) => real(run, ms === 60_000 ? 50 : ms)) as typeof setTimeout
+    powerMonitor.isOnBatteryPower = () => true
+    powerMonitor.emit('on-battery')
+  })
+  await hearthside.send('wait')
+  await expect
+    .poll(() => notifications(hearthside))
+    .toEqual([{ title: 'On battery', body: '1 chat stops when the Mac sleeps.', silent: true, actions: [] }])
+  await app.evaluate(() => (globalThis as unknown as Shared).notifications[0]?.emit('click'))
+  await expect(page.getByRole('main').getByRole('region', { name: 'Working' })).toBeVisible()
+  await app.evaluate(({ powerMonitor }) => {
+    powerMonitor.isOnBatteryPower = () => false
+    powerMonitor.emit('on-ac')
+  })
+  await expect.poll(() => notifications(hearthside)).toEqual([])
+})
+
 test('hear about chats out of sight, and answer from outside the window', async ({ hearthside }) => {
   const { app, page } = hearthside
   await hearthside.send('approve this')

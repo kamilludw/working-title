@@ -192,8 +192,8 @@ describe('the next round', () => {
     assert.deepStrictEqual(step(HOUR, { isEmpty: true, empty: 1 }), { _tag: 'End', why: 'empty' })
     assert.deepStrictEqual(step(HOUR, { empty: 1 }), { _tag: 'Send', going: going() })
   })
-  it('comes later and later while the service has trouble', () => {
-    for (const obstacle of [{ _tag: 'Busy' }, { _tag: 'Offline' }] as const)
+  it('comes later and later while the service has trouble, or after a sleep', () => {
+    for (const obstacle of [{ _tag: 'Busy' }, { _tag: 'Offline' }, { _tag: 'CutOff' }] as const)
       for (const [tries, minutes] of [5, 10, 20, 30, 30].entries())
         assert.deepStrictEqual(step(HOUR, { chat: stoppedBy(obstacle), tries }), {
           _tag: 'Wait',

@@ -51,6 +51,7 @@ import { reportHandlers } from './report.ts'
 import { Schedules } from './Schedules.ts'
 import { hadNoRoom, Store, whyFailed } from './Store.ts'
 import { scratchHandlers } from './scratch.ts'
+import { layer as sleeps } from './sleeps.ts'
 import { startHandlers } from './start/handlers.ts'
 import { Threads } from './Threads.ts'
 import { terminalHandlers } from './terminal/terminals.ts'
@@ -212,6 +213,7 @@ const runtime = ManagedRuntime.make(
     Announcements.layer(process.parentPort),
     Continuations,
     agentTools,
+    sleeps,
     DailyBackup(join(dataDir, 'data.db')),
   ).pipe(
     Layer.provide(Schedules.layer),

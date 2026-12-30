@@ -18,6 +18,7 @@ import {
   SubscriptionRef,
 } from 'effect'
 import { TestClock } from 'effect/testing'
+import { afterEach, beforeEach, vi } from 'vitest'
 import * as Announcements from '../src/backend/Announcements.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
@@ -1723,11 +1724,13 @@ it('keeps the Mac awake while a chat works, on mains power and if the user wants
     },
     letGo: (id) => held.delete(id),
     isOnBattery: () => isOnBattery,
+    warn: () => {},
+    calm: () => {},
   })
   awake.setOn(true)
   assert.strictEqual(held.size, 0)
-  awake.setWorking(true)
-  awake.setWorking(true)
+  awake.setWorking(1, true)
+  awake.setWorking(1, true)
   assert.deepStrictEqual([...held], [1])
   isOnBattery = true
   awake.look()
@@ -1738,6 +1741,77 @@ it('keeps the Mac awake while a chat works, on mains power and if the user wants
   awake.setOn(false)
   assert.strictEqual(held.size, 0)
   awake.setOn(true)
-  awake.setWorking(false)
+  awake.setWorking(0, false)
   assert.strictEqual(held.size, 0)
+})
+
+describe('chats at work on battery', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+  const setup = () => {
+    const shown: Array<number> = []
+    let isOnBattery = false
+    const awake = makeAwake({
+      hold: () => 1,
+      letGo: () => {},
+      isOnBattery: () => isOnBattery,
+      warn: (chats) => shown.push(chats),
+      calm: () => shown.splice(0),
+    })
+    awake.setOn(true)
+    return {
+      awake,
+      shown,
+      plug: (isIn: boolean) => {
+        isOnBattery = !isIn
+        awake.look()
+      },
+    }
+  }
+
+  it('are told of once, after a minute', () => {
+    const { awake, plug, shown } = setup()
+    awake.setWorking(1, true)
+    for (let count = 0; count < 5; count++) {
+      plug(false)
+      vi.advanceTimersByTime(30_000)
+      plug(true)
+      vi.advanceTimersByTime(30_000)
+    }
+    assert.deepStrictEqual(shown, [])
+    plug(false)
+    vi.advanceTimersByTime(59_000)
+    assert.deepStrictEqual(shown, [])
+    vi.advanceTimersByTime(1_000)
+    assert.deepStrictEqual(shown, [1])
+    awake.setWorking(2, true)
+    vi.advanceTimersByTime(600_000)
+    assert.deepStrictEqual(shown, [1])
+    // Nothing works any more, and what comes next is no news.
+    awake.setWorking(0, false)
+    assert.deepStrictEqual(shown, [])
+    awake.setWorking(1, true)
+    vi.advanceTimersByTime(600_000)
+    assert.deepStrictEqual(shown, [])
+    plug(true)
+    plug(false)
+    vi.advanceTimersByTime(60_000)
+    assert.deepStrictEqual(shown, [1])
+    plug(true)
+    assert.deepStrictEqual(shown, [])
+  })
+
+  it('are not told of while they wait for the user, or with the switch off', () => {
+    const { awake, plug, shown } = setup()
+    plug(false)
+    awake.setWorking(0, true)
+    vi.advanceTimersByTime(600_000)
+    awake.setOn(false)
+    awake.setWorking(1, true)
+    vi.advanceTimersByTime(600_000)
+    assert.deepStrictEqual(shown, [])
+    awake.setOn(true)
+    vi.advanceTimersByTime(60_000)
+    assert.deepStrictEqual(shown, [1])
+  })
 })

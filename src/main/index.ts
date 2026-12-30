@@ -252,6 +252,8 @@ const awake = makeAwake({
   hold: () => powerSaveBlocker.start('prevent-app-suspension'),
   letGo: (id) => powerSaveBlocker.stop(id),
   isOnBattery: () => powerMonitor.isOnBatteryPower(),
+  warn: (chats) => attention.tellSleepy(chats),
+  calm: () => attention.withdrawSleepy(),
 })
 const attention = makeAttention({
   openThread: (id: ThreadId) => showPage('open-thread', id),

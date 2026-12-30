@@ -284,7 +284,11 @@ const obstacleOf = (
   status: number | null,
   reason: string,
   rejected: SDKRateLimitInfo | null,
+  offline: boolean,
 ): Obstacle | null => {
+  // Claude has words of its own for that, but no code.
+  if (/computer (went to sleep|was asleep)/i.test(reason)) return { _tag: 'CutOff' }
+  if (offline) return { _tag: 'Offline' }
   if (error === 'rate_limit' || status === 429) {
     // The service can also have too many requests by itself.
     if (/not your usage limit/i.test(reason)) return { _tag: 'Busy' }
@@ -821,9 +825,7 @@ export const makeConversation = (
         const reason = reasonOf(message)
         if (reason !== null) {
           const status = message.subtype === 'success' ? (message.api_error_status ?? null) : null
-          const obstacle = isOffline(message)
-            ? { _tag: 'Offline' as const }
-            : obstacleOf(error, status, reason, rejected)
+          const obstacle = obstacleOf(error, status, reason, rejected, isOffline(message))
           failure = { reason, ...(obstacle && { obstacle }) }
         }
         // For Claude that is no error, but the work isn't done.

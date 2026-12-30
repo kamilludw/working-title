@@ -41,7 +41,9 @@ export const estimateParts = (items: ReadonlyArray<Item>, used: number): Readonl
     const forgotten = items.findLastIndex((item) => isCleared(item) || isSummarised(item))
     // Without an answer it never got the message, and the agent from before may have gone on.
     const isAnswered = (at: number) =>
-      items.slice(at).find(({ content }) => !['Notice', 'Check', 'FilesRestored', 'LeftOut'].includes(content._tag))
+      items
+        .slice(at)
+        .find(({ content }) => !['Notice', 'Check', 'FilesRestored', 'LeftOut', 'Slept'].includes(content._tag))
         ?.content._tag !== 'UserMessage'
     const joined = items.findLastIndex(
       ({ content }, at) => content._tag !== 'Merged' && joinedIn(content) !== null && isAnswered(at),

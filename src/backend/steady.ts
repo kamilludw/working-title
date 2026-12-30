@@ -1,8 +1,9 @@
 import { Clock, Effect, Schedule } from 'effect'
 
 /** Everything here looks at least every 20 seconds, so after a longer gap the Mac has slept. */
-const GAP = 45_000
-const AWAKE = 60_000
+export const GAP = 45_000
+/** Shorter than that, it only woke for a moment. */
+export const AWAKE = 60_000
 
 const moment = (at: number) => new Date(at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 /** What the chat says then, with the message that the agent didn't get. */

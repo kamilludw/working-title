@@ -226,6 +226,8 @@ test('see how long a chat has been working, and when it finished', async ({ hear
   await hearthside.send('forward 12')
   const finish = log.getByText(/^(\w+ )?\d\d:\d\d, after 12 min$/)
   await expect(finish).toBeInViewport()
+  // To the app, a clock that jumps is a Mac that slept.
+  await expect(log.getByText(/^The Mac slept from \d\d:\d\d to \d\d:\d\d\.$/)).toBeVisible()
   await hearthside.send('hold')
   await expect(status).toBeVisible()
   await expect(finish).toBeHidden()

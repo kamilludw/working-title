@@ -2438,7 +2438,10 @@ export class Threads extends Context.Service<
           const index = message === null ? all.length : all.findIndex((item) => item.id === message)
           if (index < 0) return yield* gone
           const cwd = yield* Effect.orElseSucceed(folderOf({ projectId: row.projectId, threadId: id }), () => null)
-          const items = transcript.items.slice(0, index).map(withoutReplies)
+          // The Mac didn't sleep while the fork worked.
+          const items = all
+            .slice(0, index)
+            .flatMap((item) => (item.content._tag === 'Slept' ? [] : withoutReplies(item)))
           const fork: ThreadRow = {
             ...row,
             id: ThreadId.make(randomUUID()),
