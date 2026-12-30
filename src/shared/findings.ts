@@ -1,16 +1,24 @@
+import { Schema } from 'effect'
+import type { Item } from './domain.ts'
 import { legible } from './legible.ts'
 
 /** What a reviewer found wrong. All of it is from an agent: `file` can be any text. */
-export interface Finding {
-  readonly file: string
+export const Finding = Schema.Struct({
+  file: Schema.String,
   /** Counted from 1, and sometimes a few lines off. */
-  readonly line: number | null
+  line: Schema.NullOr(Schema.Number),
   /** What is on that line, often without its indentation. Empty when nobody knows. */
-  readonly code: string
-  readonly summary: string
+  code: Schema.String,
+  summary: Schema.String,
   /** What goes wrong, and when. Can be empty. */
-  readonly failure: string
-}
+  failure: Schema.String,
+  /** What Claude says became of it, and how many times it has said so. */
+  outcome: Schema.optionalKey(
+    Schema.Struct({ is: Schema.Literals(['fixed', 'skipped', 'no_change_needed']), times: Schema.Number }),
+  ),
+})
+export type Finding = typeof Finding.Type
+const isOutcome = Schema.is(Finding.fields.outcome.schema.fields.is)
 
 /** How an agent is to end a review, so that the app can show each finding at its line. */
 export const ASK_FOR_FINDINGS = `Say in a sentence or two what you think of it. Then end with your findings in a block like this, the worst first, or \`[]\` in it if there is nothing:
@@ -26,13 +34,14 @@ const cleaned = (value: unknown) =>
 
 const toFinding = (value: unknown): Finding | null => {
   if (typeof value !== 'object' || value === null) return null
-  const { code, failure_scenario, file, line, summary } = value as Record<string, unknown>
+  const { code, failure_scenario, file, line, outcome, summary } = value as Record<string, unknown>
   const finding = {
     file: cleaned(file),
     line: Number.isSafeInteger(line) && Number(line) > 0 ? Number(line) : null,
     code: typeof code === 'string' && code.length <= LONGEST ? code.replace(/\r\n?/g, '\n') : '',
     summary: cleaned(summary),
     failure: cleaned(failure_scenario),
+    ...(isOutcome(outcome) && { outcome: { is: outcome, times: 1 } }),
   }
   return finding.file === '' || finding.summary === '' ? null : finding
 }
@@ -128,4 +137,43 @@ export const withoutBlock = (text: string) => {
     text: [cut.before, cut.after].filter((part) => part !== '').join('\n\n'),
     instead: findings ? `${countOf(findings)}.` : '',
   }
+}
+
+const isSame: ReadonlyArray<(a: Finding, b: Finding) => boolean> = [
+  (a, b) => a.line === b.line && a.summary === b.summary,
+  (a, b) => a.line === b.line,
+  (a, b) => a.summary === b.summary,
+]
+/** The findings of a card after some were reported again. Null when it has none of those. */
+const withOutcomes = (card: ReadonlyArray<Finding>, again: ReadonlyArray<Finding>) => {
+  const told = new Map<number, Finding>()
+  const others: Array<Finding> = []
+  for (const it of again) {
+    const at = isSame
+      .map((isIt) => card.findIndex((one, at) => !told.has(at) && one.file === it.file && isIt(one, it)))
+      .find((at) => at >= 0)
+    if (at === undefined) others.push(it)
+    else told.set(at, it)
+  }
+  if (told.size === 0) return null
+  const after = card.map((one, at): Finding => {
+    const outcome = told.get(at)?.outcome
+    return outcome ? { ...one, outcome: { ...outcome, times: (one.outcome?.times ?? 0) + 1 } } : one
+  })
+  return [...after, ...others]
+}
+/**
+ * What an item changes in a chat. Claude reports findings again to say what became of them: that changes the newest card
+ * that has them, and stays the step that it was.
+ */
+export const reported = (items: ReadonlyArray<Item>, item: Item): ReadonlyArray<Item> => {
+  const { content } = item
+  if (content._tag !== 'Findings' || !content.findings.some(({ outcome }) => outcome)) return [item]
+  for (const card of items.toReversed()) {
+    const findings = card.content._tag === 'Findings' && withOutcomes(card.content.findings, content.findings)
+    if (!findings) continue
+    const step = items.find(({ id }) => id === item.id)
+    return [{ ...card, content: { _tag: 'Findings', findings } }, ...(step ? [{ ...step, status: item.status }] : [])]
+  }
+  return [item]
 }

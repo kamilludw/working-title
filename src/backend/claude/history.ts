@@ -13,6 +13,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk'
 import { Schema } from 'effect'
 import { ApprovalId, type Item, ItemId } from '../../shared/domain.ts'
+import { reported } from '../../shared/findings.ts'
 import { ConversationId } from '../../shared/rpc/bringIn.ts'
 import { type Places, placeOf } from '../bringIn/places.ts'
 import { shorten } from '../bringIn/shorten.ts'
@@ -116,9 +117,11 @@ export const itemsOf = (messages: ReadonlyArray<Told>): ReadonlyArray<Item> => {
   const plans = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'plans')
   const conversation = makeConversation('', [], plans, true)
   const items = new Map<ItemId, Item>()
-  const add = (item: Item, { timestamp = '' }: Told) => {
-    const at = items.get(item.id)?.at ?? Date.parse(timestamp)
-    items.set(item.id, { ...item, ...(!Number.isNaN(at) && { at }) })
+  const add = (told: Item, { timestamp = '' }: Told) => {
+    for (const item of reported([...items.values()], told)) {
+      const at = items.get(item.id)?.at ?? Date.parse(timestamp)
+      items.set(item.id, { ...item, ...(!Number.isNaN(at) && { at }) })
+    }
   }
   for (const message of messages) {
     const blocks = blocksOf(message.message)

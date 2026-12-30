@@ -6,16 +6,22 @@ export type Decision = 'fix' | 'dismissed'
 /** By `keyOf`, for one card. */
 export type Decisions = Readonly<Record<string, Decision>>
 
-/** What a decision is kept by. */
-export const keyOf = (at: number) => `${at}`
+const keyAfter = (at: number, times: number) => (times === 0 ? `${at}` : `${at} ${times}`)
+/** What a decision is kept by. Another one each time that Claude says what became of the finding. */
+export const keyOf = (findings: ReadonlyArray<Finding>, at: number) => keyAfter(at, findings[at]?.outcome?.times ?? 0)
 
 const STATES = { fix: 'to fix', dismissed: 'dismissed' } as const
-export const stateOf = (_findings: ReadonlyArray<Finding>, decisions: Decisions, at: number) => {
-  const decision = decisions[keyOf(at)]
-  return decision ? STATES[decision] : 'open'
+const OUTCOMES = { fixed: 'fixed', no_change_needed: 'needs no change' } as const
+export const stateOf = (findings: ReadonlyArray<Finding>, decisions: Decisions, at: number) => {
+  const decision = decisions[keyOf(findings, at)]
+  if (decision) return STATES[decision]
+  const { is, times } = findings[at]?.outcome ?? { is: 'skipped', times: 0 }
+  if (is !== 'skipped') return OUTCOMES[is]
+  const before = Array.from({ length: times }, (_, times) => decisions[keyAfter(at, times)])
+  return before.findLast((it) => it !== undefined) === 'dismissed' ? 'dismissed' : 'open'
 }
 export type State = ReturnType<typeof stateOf>
-const ORDER: ReadonlyArray<State> = ['to fix', 'dismissed', 'open']
+const ORDER: ReadonlyArray<State> = ['fixed', 'needs no change', 'to fix', 'dismissed', 'open']
 
 /** The places of those that wait for a decision. */
 export const openIn = (findings: ReadonlyArray<Finding>, decisions: Decisions) =>
@@ -29,7 +35,7 @@ export const titleOf = (findings: ReadonlyArray<Finding>, decisions: Decisions) 
   if (states.every((state) => state === 'open')) return countOf(findings)
   return ORDER.flatMap((state) => {
     const count = states.filter((it) => it === state).length
-    return count > 0 ? [`${count} ${state}`] : []
+    return count > 0 ? [`${count} ${count > 1 ? state.replace('needs', 'need') : state}`] : []
   }).join(', ')
 }
 

@@ -75,6 +75,7 @@ import {
   type Workspace,
   type Worktree,
 } from '../shared/domain.ts'
+import { reported } from '../shared/findings.ts'
 import { goesAlone, SET_BY_AGENT } from '../shared/followUp.ts'
 import { legible } from '../shared/legible.ts'
 import {
@@ -130,6 +131,7 @@ import {
 import { Images } from './Images.ts'
 import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
 import { answeredItem, lineFor, refusedItem } from './questions.ts'
+import { quoted } from './quoted.ts'
 import { holdBack, takeReplies, withoutReplies } from './replies.ts'
 import { Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
@@ -1036,6 +1038,14 @@ export class Threads extends Context.Service<
         for (const old of all.slice(-MOST_SEEN - kept.length, -MOST_SEEN)) yield* images.remove(id, old)
         return { ...item, content: { ...item.content, images: kept } }
       })
+      const withQuotes = Effect.fnUntraced(function* (thread: Live, item: Item) {
+        const { content } = item
+        if (content._tag !== 'Findings') return item
+        const cwd = yield* Effect.option(folderOf({ projectId: thread.row.projectId, threadId: thread.row.id }))
+        if (Option.isNone(cwd)) return item
+        const findings = yield* Effect.promise(() => quoted(cwd.value, content.findings))
+        return { ...item, content: { ...content, findings } }
+      })
       /** A quit saves what was streamed so far, but a crash or a power cut gives no time for that. */
       const saveGrown = Effect.suspend(() =>
         Effect.forEach(
@@ -1533,7 +1543,8 @@ export class Threads extends Context.Service<
               const { replies } = takeReplies(event.item.content.text)
               thread.offered = replies.length > 0 ? { by: item.id, replies } : null
             }
-            yield* putItem(thread, event.seen ? yield* withImages(thread, item, event.seen) : item)
+            const whole = yield* withQuotes(thread, event.seen ? yield* withImages(thread, item, event.seen) : item)
+            for (const it of reported(thread.transcript.items, whole)) yield* putItem(thread, it)
             if (event.item.content._tag === 'AgentMessage' && event.item.content.asks) yield* refreshRunning(thread)
             // It went on after its turn, which `finishTurn` calls completed. Claude hears of the end, and wakes for it.
             const { content, status } = event.item

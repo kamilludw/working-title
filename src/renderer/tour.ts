@@ -93,7 +93,7 @@ export const useTourSteps = (tour: Tour) => {
   }
   /** `comment` is what is said of it when it is to be fixed. */
   const decide = (decision: Decision, comment: Omit<ReviewComment, 'id'>) => {
-    const [key, id] = [keyOf(at), commentId(card, at)]
+    const [key, id] = [keyOf(findings, at), commentId(card, at)]
     const decisions = { ...registry.get(decisionsAtom(card)), [key]: decision }
     registry.set(decisionsAtom(card), decisions)
     registry.update(reviewAtom(chat), (now) =>
@@ -154,7 +154,7 @@ export const useFindings = (threadId: ThreadId, card: string, findings: Readonly
             const path = paths.find((it) => listed.has(it)) ?? paths[0] ?? finding.file
             // Its lines were not looked for: the agent gets them as the reviewer wrote them.
             const comment = commentOf(finding, { path, spot: null, isListed: false })
-            const key = keyOf(at)
+            const key = keyOf(findings, at)
             comments = upsert(comments, { ...comment, id: commentId(card, at), found: { by, card, key } })
             decisions[key] = 'fix'
           }

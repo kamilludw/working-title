@@ -103,6 +103,10 @@ export const settingsFor = (isStrange: boolean) => (isStrange ? { settingSources
 const OUTPUT_IS_SEEN =
   'The user sees the newest line that a running command prints. So a loop that waits prints what it sees each round, and a long command in the background is not cut with tail, head or grep: its output does not reach you anyway.'
 
+/** Issue 84 measured it: without this a subagent's review stays a long text, also with `CLAUDE_CODE_REPORT_FINDINGS`. */
+const FINDINGS_ARE_SHOWN =
+  'When you give the user the findings of a code review, also those that a subagent or a workflow brought back, hand them over with the ReportFindings tool instead of listing them in your reply.'
+
 export const queryOptions = (input: {
   readonly cwd: string
   readonly context: SharedContext
@@ -141,6 +145,7 @@ export const queryOptions = (input: {
         input.tools && STEPS_INTRO,
         REPLIES_INTRO,
         OUTPUT_IS_SEEN,
+        FINDINGS_ARE_SHOWN,
       ]
         .filter(Boolean)
         .join('\n\n'),

@@ -1,5 +1,5 @@
 import { type Item, type ItemId, lineInstead } from '../shared/domain.ts'
-import { findingsIn, placeOf } from '../shared/findings.ts'
+import { type Finding, findingsIn, placeOf } from '../shared/findings.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { printed } from '../shared/printed.ts'
 import { fold, wordsIn } from '../shared/search.ts'
@@ -11,6 +11,10 @@ import { partsOf } from './ownText.ts'
 /** What Markdown writes differently from how it looks. Without it, the same text is found in both. */
 const LEFT_OUT = /[\s*_`~#]/
 const lettersOf = (text: string) => fold(text).replace(/[\s*_`~#]+/g, '')
+
+/** What the card has of them, in its order. */
+const rowsOf = (findings: ReadonlyArray<Finding>) =>
+  findings.map((it) => `${placeOf({ ...it, file: nameOf(it.file) })} ${it.summary}`).join('\n')
 
 const textOf = ({ content, status }: Item): string => {
   switch (content._tag) {
@@ -40,6 +44,8 @@ const textOf = ({ content, status }: Item): string => {
       ].join('\n')
     case 'Answers':
       return content.answers.map(({ answer, question }) => `${question}\n${answer ?? ''}`).join('\n')
+    case 'Findings':
+      return rowsOf(content.findings)
     case 'LeftOut':
       return content.lines.map(drawnText).join('\n')
     case 'Slept':
@@ -58,11 +64,9 @@ const textOf = ({ content, status }: Item): string => {
             .join('\n')
         : printed(content.text)
     case 'AgentMessage': {
-      // What the card has of them, in its order.
       const told = findingsIn(content.text)
       if (!told?.findings) return drawnText(content.text)
-      const rows = told.findings.map((it) => `${placeOf({ ...it, file: nameOf(it.file) })} ${it.summary}`)
-      return [drawnText(told.before), ...rows, drawnText(told.after)].join('\n')
+      return [drawnText(told.before), rowsOf(told.findings), drawnText(told.after)].join('\n')
     }
     case 'Proposal':
     case 'Reasoning':

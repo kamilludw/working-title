@@ -25,6 +25,9 @@ const FINDINGS = [
     failure_scenario: 'In cents.',
   },
 ]
+/** As Claude's tool has them: without the line itself. */
+const REPORT = FINDINGS.map(({ code: _, ...finding }) => finding)
+const report = (findings: unknown) => `report ${JSON.stringify(findings)}`
 /** A chat with changes, and one with a review of them that said `text`. */
 const review = async (hearthside: Hearthside, text: string) => {
   const { page } = hearthside
@@ -195,6 +198,61 @@ test('findings are a list where they are passed on, and a card for each model th
   await expect(side.getByRole('region', { name: 'Findings' })).toContainText('1 finding')
   await side.getByRole('button', { name: 'Go to it' }).click()
   await expect(page.getByRole('region', { name: 'Finding 1 of 1' })).toContainText('Claude · 1 of 1')
+
+  await hearthside.newThread()
+  await hearthside.compare(report(REPORT.slice(0, 2)))
+  await expect(hearthside.side(OPUS).getByRole('region', { name: 'Findings' })).toContainText('2 findings')
+})
+
+test('Claude’s own review is a card in its chat, which then says what became of them', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('src/cart.ts', cart([]))
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Cart')
+  hearthside.write('src/cart.ts', cart([20, 150]))
+  await hearthside.send(
+    report([
+      { ...REPORT[0], line: 150 },
+      REPORT[1],
+      { file: 'src/cart.ts', summary: 'Too long', failure_scenario: '' },
+    ]),
+  )
+  await expect(card(page)).toContainText('3 findings')
+  await expect(hearthside.transcript()).toContainText('That is all.')
+  await hearthside.app.close()
+  await hearthside.launch()
+  await expect(card(hearthside.page)).toContainText('3 findings')
+
+  // Lines came above it since.
+  hearthside.write('src/cart.ts', `// One\n// Two\n// Three\n${cart([20, 150])}`)
+  await card(hearthside.page).getByRole('button', { name: 'Go through them' }).click()
+  const box = hearthside.page.getByRole('region', { name: /^Finding \d of 3$/ })
+  await expect(box).toContainText('Claude · 1 of 3')
+  await expect(box.getByRole('button', { name: 'Fix' })).toBeFocused()
+  await hearthside.page.keyboard.press('Enter')
+  await expect(box).toContainText('Claude · 2 of 3')
+  await hearthside.page.keyboard.press('d')
+  // Without a line it is below the list, not in the file.
+  await expect(box).toContainText('Too long')
+  await expect(hearthside.page.getByLabel('Diff of src/cart.ts').getByRole('region', { name: /^Finding/ })).toHaveCount(
+    0,
+  )
+  await hearthside.page.keyboard.press('Escape')
+  await expect(card(hearthside.page)).toContainText('1 to fix, 1 dismissed, 1 open')
+  await hearthside.page.getByRole('button', { name: 'Send to chat' }).click()
+  await expect(hearthside.page.getByLabel('Message', { exact: true })).toHaveValue(/cart\.ts:153/)
+  await hearthside.page.getByLabel('Message', { exact: true }).fill('')
+
+  await hearthside.send(
+    report([
+      { ...REPORT[0], line: 150, outcome: 'fixed' },
+      { ...REPORT[1], outcome: 'no_change_needed' },
+      { file: 'src/cart.ts', summary: 'Too long', failure_scenario: '', outcome: 'skipped' },
+    ]),
+  )
+  await expect(card(hearthside.page)).toHaveCount(1)
+  await expect(card(hearthside.page)).toContainText('1 fixed, 1 needs no change, 1 open')
+  await expect(card(hearthside.page).getByRole('button', { name: 'Go to it' })).toBeVisible()
 })
 
 test('findings look right', async ({ hearthside }) => {
@@ -223,4 +281,13 @@ test('findings look right', async ({ hearthside }) => {
   await page.keyboard.press('d')
   await expect(page.getByRole('region', { name: 'Finding 3 of 3' })).toBeInViewport()
   await shoot('outside')
+  await page.keyboard.press('Escape')
+  await hearthside.newThread()
+  await hearthside.send(report(REPORT))
+  await expect(card(page)).toBeVisible()
+  await hearthside.send(
+    report(REPORT.slice(0, 2).map((it, at) => ({ ...it, outcome: at === 0 ? 'fixed' : 'no_change_needed' }))),
+  )
+  await expect(card(page)).toContainText('1 fixed')
+  await shoot('reported')
 })

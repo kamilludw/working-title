@@ -66,6 +66,7 @@ describe('finished work', () => {
       item('it', { _tag: 'AgentMessage', text: 'Go on?', replies: ['Yes'] }),
       says('it', undefined, 'x'.repeat(600)),
       says('it', undefined, 'Fine.\n```findings\n[]\n```'),
+      item('it', { _tag: 'Findings', findings: [] }),
       item('it', { _tag: 'Proposal', text: 'x' }),
       item('it', { _tag: 'Answers', answers: [] }),
       item('it', { _tag: 'Notice', text: 'x' }),

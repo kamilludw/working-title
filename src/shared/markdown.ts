@@ -8,7 +8,7 @@ import {
   type PlanStep,
   WRONG,
 } from './domain.ts'
-import { readable } from './findings.ts'
+import { listOf, readable } from './findings.ts'
 import { sleptText } from './obstacleText.ts'
 import { printed } from './printed.ts'
 import { numbered, thrownAwayText } from './transcript.ts'
@@ -96,6 +96,8 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
           .map(({ answer, question }) => `**${question}**\n\n${quote(answer ?? '*Skipped*')}`)
           .join('\n\n'),
       )
+    case 'Findings':
+      return agent(listOf(content.findings))
     case 'LeftOut':
       return agent(`**Not in the reply**\n\n${numbered(content.lines)}`)
     case 'Notice':

@@ -11,7 +11,7 @@ import {
   Provider,
   type ThreadEvent,
 } from './domain.ts'
-import { readable } from './findings.ts'
+import { listOf, readable } from './findings.ts'
 import { printed } from './printed.ts'
 import { progressOf } from './workflow.ts'
 
@@ -49,6 +49,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Subagent':
     case 'Workflow':
     case 'LeftOut':
+    case 'Findings':
     case 'Slept':
       return content
   }
@@ -271,6 +272,8 @@ const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArr
       return content.answers
         .map(({ answer, question }) => `${agent} asked: ${question}\nUser: ${answer ?? '(skipped)'}`)
         .join('\n')
+    case 'Findings':
+      return `${agent} found:\n${listOf(content.findings)}`
     case 'LeftOut':
       return `${agent} had left out of its reply:\n${numbered(content.lines)}`
     case 'Reasoning':

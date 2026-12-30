@@ -181,6 +181,25 @@ describe('Claude turns', () => {
     conversation.receive(message({ type: 'system', subtype: 'init', mcp_servers: [], session_id: 'next' }))
     expect(conversation.sessionId()).toBe('next')
   })
+  it('hands over the findings of a review once the call for that went well', () => {
+    const findings = [{ file: 'a.ts', line: 2, summary: 'Wrong', failure_scenario: 'Always.' }]
+    const call = toolUse('r', 'ReportFindings', { findings })
+    const last = (...messages: ReadonlyArray<SDKMessage>) => items(feed(init, call, ...messages)).at(-1)
+    expect(last()).toMatchObject({ status: 'running', content: { _tag: 'Tool' } })
+    expect(last(toolResult('r', 'Reported.'))).toMatchObject({
+      status: 'completed',
+      content: {
+        _tag: 'Findings',
+        findings: [{ file: 'a.ts', line: 2, code: '', summary: 'Wrong', failure: 'Always.' }],
+      },
+    })
+    expect(last(toolResult('r', 'No.', { is_error: true }))).toMatchObject({
+      status: 'failed',
+      content: { _tag: 'Tool' },
+    })
+    const broken = toolUse('r', 'ReportFindings', { findings: [{ file: 'a.ts' }] })
+    expect(items(feed(init, broken, toolResult('r', 'Reported.'))).at(-1)?.content._tag).toBe('Tool')
+  })
   it('names only our own MCP servers when they fail, and only once', () => {
     const conversation = makeConversation('s', ['ours'], '/home/plans')
     const failing = ['ours', 'theirs'].map((name) => ({ name, status: 'failed' }))
@@ -1303,7 +1322,7 @@ describe('Claude set-up', () => {
       systemPrompt: {
         preset: 'claude_code',
         append: expect.stringMatching(
-          /^Be brief\.\n\nWhen your message ends with a question.*\n\nThe user sees the newest line/,
+          /^Be brief\.\n\nWhen your message ends with a question.*\n\nThe user sees the newest line.*\n\nWhen you give the user the findings/,
         ),
       },
       settings: {

@@ -1052,11 +1052,12 @@ const TourHere = (props: {
   const folder = useAtomValue(folderAtom(place))
   const opened = useAtomValue(openFilesAtom(place))
   const { isRead, lists, show } = useLists(place, scope)
-  const { file } = tour.findings[tour.at] as Finding
+  const { code, file, line } = tour.findings[tour.at] as Finding
+  const isWhole = line === null && code.trim() === ''
   const { where } = tour
   useEffect(() => {
     // One that seems to be outside may only be in a list that is a moment old.
-    if (where !== null && where.key !== null) return
+    if (where !== null && (isWhole || where.key !== null)) return
     const paths = pathsFor(file, prefix, folder)
     // What was reviewed is most likely what is shown. The lines of the files as they are count, not of what is staged.
     const found = [lists.filter((list) => list.scope === scope), lists].flatMap((lists) =>
@@ -1066,8 +1067,8 @@ const TourHere = (props: {
       }),
     )[0]
     if (!found && (where !== null || !isRead)) return
-    if (found) show(found)
-    setTour({ ...tour, where: { key: found?.key ?? null, path: found?.path ?? paths[0] ?? file } })
+    if (found && !isWhole) show(found)
+    setTour({ ...tour, where: { key: isWhole ? null : (found?.key ?? null), path: found?.path ?? paths[0] ?? file } })
   })
   if (where === null || (where.key !== null && hasKey(shown, where.key) && opened.has(where.key))) return null
   const id = commentId(tour.card, tour.at)

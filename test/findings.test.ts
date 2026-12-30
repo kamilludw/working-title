@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { commentOf, nextOpen, pathsFor, spotOf, stateOf, titleOf } from '../src/renderer/reviewFindings.ts'
+import { commentOf, keyOf, nextOpen, pathsFor, spotOf, stateOf, titleOf } from '../src/renderer/reviewFindings.ts'
 import { type Item, ItemId } from '../src/shared/domain.ts'
-import { type Finding, findingsIn, readable, withoutBlock } from '../src/shared/findings.ts'
+import { type Finding, findingsIn, readable, reported, toFindings, withoutBlock } from '../src/shared/findings.ts'
 import { toMarkdown } from '../src/shared/markdown.ts'
 
 const block = (json: string) => `Mostly fine.\n\n\`\`\`findings\n${json}\n\`\`\``
@@ -53,6 +53,64 @@ describe('findings in a reply', () => {
   })
 })
 
+const card = (id: string, findings: ReadonlyArray<Finding>): Item => ({
+  id: ItemId.make(id),
+  status: 'completed',
+  content: { _tag: 'Findings', findings },
+})
+const step: Item = {
+  id: ItemId.make('b'),
+  status: 'running',
+  content: { _tag: 'Tool', name: 'ReportFindings', input: '{}', output: '' },
+}
+const outcome = (is: 'fixed' | 'skipped' | 'no_change_needed', times = 1) => ({ outcome: { is, times } })
+
+describe('findings that Claude reports', () => {
+  it('say what became of them', () => {
+    expect(toFindings([{ ...one, outcome: 'fixed' }])).toEqual([finding(outcome('fixed'))])
+    expect(toFindings([{ ...one, outcome: 'eaten' }])).toEqual([finding()])
+  })
+  it('change the newest card that has them, and are only a step then', () => {
+    const [a, b] = [finding({ summary: 'A' }), finding({ summary: 'B', line: 3 })]
+    const items = [card('old', [a]), card('new', [a, b]), step]
+    // It doesn't quote the line, and may put it in other words.
+    const again = card('b', [
+      finding({ summary: 'b', line: 3, code: '', ...outcome('no_change_needed') }),
+      finding({ summary: 'C', line: 9, ...outcome('fixed') }),
+    ])
+    expect(reported(items, again)).toEqual([
+      card('new', [
+        a,
+        { ...b, ...outcome('no_change_needed') },
+        finding({ summary: 'C', line: 9, ...outcome('fixed') }),
+      ]),
+      { ...step, status: 'completed' },
+    ])
+  })
+  it('are told apart by their words on one line, and found by them when the line moved', () => {
+    const [a, b] = [finding({ summary: 'A' }), finding({ summary: 'B' })]
+    const after = (...findings: ReadonlyArray<Finding>) =>
+      reported([card('a', [a, b]), step], card('b', findings)).flatMap(({ content }) =>
+        content._tag === 'Findings' ? [content.findings] : [],
+      )
+    expect(after(finding({ summary: 'B', ...outcome('fixed') }))).toEqual([[a, { ...b, ...outcome('fixed') }]])
+    expect(after(finding({ summary: 'A', line: 40, ...outcome('fixed') }))).toEqual([
+      [{ ...a, ...outcome('fixed') }, b],
+    ])
+  })
+  it('make a card of their own without an outcome, or when no card has them', () => {
+    const items = [card('a', [finding()]), step]
+    for (const it of [card('b', [finding()]), card('b', [finding({ file: 'z', ...outcome('fixed') })]), card('b', [])])
+      expect(reported(items, it)).toEqual([it])
+  })
+  it('count each time', () => {
+    const items = [card('a', [finding(outcome('skipped'))]), step]
+    expect(reported(items, card('b', [finding(outcome('fixed'))]))[0]).toEqual(
+      card('a', [finding(outcome('fixed', 2))]),
+    )
+  })
+})
+
 describe('a finding', () => {
   const after = ['a', '  return 1', 'b', '  return 1', 'c'].join('\n')
   it('lands on its line, also two lines off and without indentation', () => {
@@ -86,6 +144,25 @@ describe('a finding', () => {
     expect(at({}, true)).toEqual({ line: 12, quote: 'return 1', changed: true })
     expect(at({ line: null, code: '' }, true)).toEqual({ line: 1, quote: '', whole: true })
     expect(commentOf(finding({ failure: '' }), { path: 'a', spot: null, isListed: true }).text).toBe('Wrong')
+  })
+  it('is still found after lines were added above it', () => {
+    expect(spotOf(finding({ line: 2 }), null, `new\n\n\n${after}`)).toEqual({ line: 5, quote: '  return 1' })
+  })
+  it('is as its agent says, until the user decides about it again', () => {
+    const findings = [
+      finding(outcome('fixed')),
+      finding(outcome('fixed')),
+      finding(outcome('no_change_needed')),
+      finding(outcome('skipped')),
+    ]
+    expect(titleOf(findings, {})).toBe('2 fixed, 1 needs no change, 1 open')
+    expect(titleOf(Array(2).fill(finding(outcome('no_change_needed'))), {})).toBe('2 need no change')
+    // What it was asked to fix and left is open again, but not what the user dismissed.
+    expect(titleOf(findings, { 0: 'fix', 3: 'fix' })).toBe('2 fixed, 1 needs no change, 1 open')
+    expect(stateOf(findings, { 3: 'dismissed' }, 3)).toBe('dismissed')
+    const again = { [keyOf(findings, 0)]: 'fix' as const }
+    expect(stateOf(findings, again, 0)).toBe('to fix')
+    expect(stateOf([finding(outcome('fixed', 2))], again, 0)).toBe('fixed')
   })
   it('is open until somebody decides, and the card counts them', () => {
     const findings = [finding(), finding(), finding(), finding()]

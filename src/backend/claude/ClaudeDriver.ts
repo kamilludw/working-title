@@ -208,6 +208,8 @@ export const openSession = Effect.fnUntraced(function* (
         ...options.env,
         // Makes Claude say when it is busy and idle.
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+        // Makes its own `/code-review` hand over what it found with a tool. It isn't documented.
+        CLAUDE_CODE_REPORT_FINDINGS: '1',
         // The most it takes. Without a network that is some 6 minutes, not 3.
         CLAUDE_CODE_MAX_RETRIES: '15',
         // Otherwise it ends a dev server after 30 minutes. Without the second it cuts the first to two hours.

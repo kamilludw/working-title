@@ -18,6 +18,7 @@ import {
   type Question,
   UNSET,
 } from '../shared/domain.ts'
+import { toFindings } from '../shared/findings.ts'
 import { refusal, refusedBy } from '../shared/neverRun.ts'
 import type { Workflow } from '../shared/workflow.ts'
 import { APP_SERVER, type AppAccess } from './appTools/access.ts'
@@ -672,6 +673,15 @@ const driver = (provider: Provider): ProviderDriver => ({
                   yield* emit({ _tag: 'ItemUpdated', item: { id: id('made'), status: 'completed', content } })
                 }
                 return yield* finish('Here I am.')
+              }
+              case 'report': {
+                const report = (status: Item['status'], content: Item['content']) =>
+                  emit({ _tag: 'ItemUpdated', item: { id: id('report'), status, content } })
+                const input = message.slice(7)
+                yield* report('running', { _tag: 'Tool', name: 'ReportFindings', input, output: '' })
+                const findings = toFindings(JSON.parse(input)) ?? []
+                yield* report('completed', { _tag: 'Findings', findings })
+                return yield* finish('That is all.')
               }
               case 'print': {
                 const content = {

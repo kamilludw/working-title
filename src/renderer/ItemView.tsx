@@ -18,7 +18,7 @@ import { sleptText } from '../shared/obstacleText.ts'
 import { newestLine, printed } from '../shared/printed.ts'
 import { isWaiting, numbered, thrownAwayText } from '../shared/transcript.ts'
 import { progressOf } from '../shared/workflow.ts'
-import { AgentText } from './AgentText.tsx'
+import { AgentText, FindingsCard } from './AgentText.tsx'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
@@ -449,6 +449,8 @@ const ItemView = ({
           ))}
         </dl>
       )
+    case 'Findings':
+      return <FindingsCard threadId={threadId} itemId={item.id} findings={content.findings} />
     case 'LeftOut':
       return (
         <div className="space-y-1">

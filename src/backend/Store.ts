@@ -145,6 +145,9 @@ const searchable = (json: string) => `CASE ${json} ->> '$.content._tag'
   WHEN 'Command' THEN ${json} ->> '$.content.command'
   WHEN 'FileChange' THEN
     (SELECT group_concat(value ->> '$.path', char(10)) FROM json_each(${json}, '$.content.changes'))
+  WHEN 'Findings' THEN
+    (SELECT group_concat((value ->> '$.file') || char(10) || (value ->> '$.summary'), char(10))
+      FROM json_each(${json}, '$.content.findings'))
   WHEN 'Answers' THEN
     (SELECT group_concat((value ->> '$.question') || char(10) || coalesce(value ->> '$.answer', ''), char(10))
       FROM json_each(${json}, '$.content.answers'))
@@ -451,6 +454,13 @@ const MIGRATIONS = {
     yield* sql`ALTER TABLE schedules ADD COLUMN every INTEGER`
     yield* sql`ALTER TABLE schedules ADD COLUMN last TEXT`
     yield* sql`ALTER TABLE schedules ADD COLUMN past TEXT`
+  }),
+  '0073_search_findings': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`DROP VIEW item_texts`
+    yield* sql`DROP TRIGGER items_added`
+    yield* sql`DROP TRIGGER items_changed`
+    yield* followItems
   }),
 }
 

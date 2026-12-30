@@ -30,6 +30,7 @@ import {
   type Retry,
   type TokenUse,
 } from '../../shared/domain.ts'
+import { toFindings } from '../../shared/findings.ts'
 import { newestLine } from '../../shared/printed.ts'
 import { ended as endedSubagent } from '../../shared/subagent.ts'
 import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
@@ -158,6 +159,14 @@ const ASK = 'AskUserQuestion'
 const PROPOSE = 'ExitPlanMode'
 /** Claude loads most of its own tools only when it needs them. That says nothing about the work. */
 const FIND_TOOL = 'ToolSearch'
+
+const REPORT_TOOL = 'ReportFindings'
+/** Null for any other step, and when they can't be read: then the step has them as they are. */
+const findingsOf = (tool: ItemContent): ItemContent | null => {
+  if (tool._tag !== 'Tool' || tool.name !== REPORT_TOOL) return null
+  const findings = toFindings((JSON.parse(tool.input) as { readonly findings?: unknown }).findings)
+  return findings && { _tag: 'Findings', findings }
+}
 
 const contentOf = (name: string, raw: unknown): ItemContent => {
   const command = name === 'Bash' ? bashInput(raw) : null
@@ -619,11 +628,13 @@ export const makeConversation = (
       if (part.is_error && declined.has(part.tool_use_id)) return [updated(part.tool_use_id, 'declined', tool)]
       if (part.is_error && message.tool_use_result === REJECTED)
         return [updated(part.tool_use_id, 'interrupted', tool._tag === 'Subagent' ? endedSubagent(tool) : tool)]
+      const found = part.is_error ? null : findingsOf(tool)
+      if (found) return [updated(part.tool_use_id, 'completed', found)]
       const result = withResult(tool, toText(part.content), message.tool_use_result, end)
       const isOver = !part.is_error && !leftRunning(message.tool_use_result)
-      const found = noticed(message.tool_use_result)?.hiddenRunFailure
+      const failure = noticed(message.tool_use_result)?.hiddenRunFailure
       const ended = isOver
-        ? judged(result, found === 'other' ? 'errors' : found)
+        ? judged(result, failure === 'other' ? 'errors' : failure)
         : { status: part.is_error ? ('failed' as const) : ('completed' as const), content: result }
       const event = updated(part.tool_use_id, ended.status, ended.content)
       const seen = imagesIn(part.content)

@@ -1,4 +1,5 @@
 import { Schema } from 'effect'
+import { Finding } from './findings.ts'
 
 export const ProjectId = Schema.String.pipe(Schema.brand('ProjectId'))
 export type ProjectId = typeof ProjectId.Type
@@ -571,6 +572,8 @@ export const ItemContent = Schema.Union([
     /** Whoever does something from here on. Older notices only say so. */
     joined: Schema.optionalKey(Joined),
   }),
+  /** What a review found, handed over by a tool. A block of them in a message is part of that. */
+  Schema.TaggedStruct('Findings', { findings: Schema.Array(Finding) }),
   /** What the agent, asked by the app after a long run, says that its reply left out. Its conversation doesn't have it. */
   Schema.TaggedStruct('LeftOut', { lines: Schema.Array(Schema.String) }),
   /** The Mac slept while the agent was at work, in milliseconds. */
