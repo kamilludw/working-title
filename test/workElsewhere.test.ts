@@ -370,8 +370,11 @@ exec '${git}' "$@"
       renameSync(till, there)
       yield* app.threads.moveProject((yield* thread(app, refusing)).projectId, shop)
       yield* app.threads.moveProject(other, there)
-      yield* app.threads.sendTurn(refusing, `elsewhere ${there} second`)
-      yield* app.idle(refusing)
+      // The first one only hands over. Then twice, as the steps from before name a folder that is gone.
+      for (const text of ['say hello', `elsewhere ${there} second`, `elsewhere ${there} third`]) {
+        yield* app.threads.sendTurn(refusing, text)
+        yield* app.idle(refusing)
+      }
       assert.isNull((yield* thread(app, refusing)).moveLine)
       yield* app.threads.deleteThread(id)
       yield* app
