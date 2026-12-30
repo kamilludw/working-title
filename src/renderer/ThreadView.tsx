@@ -60,7 +60,7 @@ import { once } from './once.ts'
 import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
-import { QuestionCard, useChosen, useForgetChoices, useStay } from './QuestionCard.tsx'
+import { QuestionCard, rewritesAtom, useChosen, useForgetChoices, useStay } from './QuestionCard.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SecondAnswerLine } from './SecondAnswer.tsx'
 import { SideQuestion, useSideQuestions } from './SideQuestion.tsx'
@@ -135,31 +135,50 @@ const DeclineWhy = (props: {
   )
 }
 
+/** A text without its long gaps. */
+const Gapless = ({ children }: { readonly children: string }) =>
+  withoutGaps(children).map((part, at) => (
+    <span key={at} className={`block ${typeof part === 'number' ? 'text-muted' : ''}`}>
+      {typeof part === 'number' ? `${part} blank lines` : part}
+    </span>
+  ))
+
 const ApprovalCard = (props: {
+  readonly threadId: ThreadId
   readonly approval: Extract<Approval, { _tag: 'Action' }>
   readonly boxOf: Pick<Thread, 'id' | 'provider'> | undefined
   readonly onDecide: (answer: Answer) => Promise<boolean>
 }) => {
   const { approval } = props
-  const { changes = [], detail } = approval
+  const { changes = [], id, message } = approval
+  const detail = message ? message.about : approval.detail
   // A long change leaves the others out of sight.
   const names = changes.length > 1 && changes.map(({ kind, path }) => `${kind} ${path}`).join('\n')
   const [busy, setBusy] = useState(false)
+  const card = useRef<HTMLElement>(null)
+  const [{ [id]: rewrite }, setRewrites] = useAtom(rewritesAtom(props.threadId))
+  const change = (text?: string) =>
+    setRewrites(({ [id]: _, ...others }) => (text === undefined ? others : { ...others, [id]: text }))
   const decide = async (answer: Answer) => {
     setBusy(true)
     const done = await props.onDecide(answer)
     if (!done) setBusy(false)
     return done
   }
+  const sendRewrite = () => {
+    if (busy || rewrite === undefined || rewrite.trim() === '') return
+    void decide(rewrite === message?.text ? 'accept' : { _tag: 'Rewritten', text: rewrite })
+  }
   return (
     <section
+      ref={card}
       aria-label={approval.title}
       data-waiting={approval.id}
       tabIndex={-1}
       className="space-y-2 rounded-lg border border-warn p-3 wrap-anywhere"
     >
       <h3 className="font-semibold">{approval.title}</h3>
-      {(detail || changes.length > 0) && (
+      {(detail || message || changes.length > 0) && (
         <MoreBelow>
           {names && (
             <pre className="font-mono whitespace-pre-wrap">
@@ -169,28 +188,57 @@ const ApprovalCard = (props: {
           {/* As it is: a shorter path in a command is another command. */}
           {detail && (
             <pre className="font-mono whitespace-pre-wrap">
-              {withoutGaps(detail).map((part, at) => (
-                <span key={at} className={`block ${typeof part === 'number' ? 'text-muted' : ''}`}>
-                  {typeof part === 'number' ? `${part} blank lines` : part}
-                </span>
-              ))}
+              <Gapless>{detail}</Gapless>
             </pre>
+          )}
+          {/* Not drawn as Markdown, in which a link says something else than where it leads. */}
+          {message && rewrite === undefined && (
+            <div className="border-l-2 border-line pl-3 text-sm whitespace-pre-wrap">
+              <Gapless>{message.text}</Gapless>
+            </div>
           )}
           {changes.map((change, at) => (
             <FileDiff key={at} change={change} className="" />
           ))}
         </MoreBelow>
       )}
+      {rewrite !== undefined && (
+        <textarea
+          // biome-ignore lint/a11y/noAutofocus: only when the user has just asked for it.
+          autoFocus
+          aria-label="Text to send"
+          readOnly={busy}
+          className="field-sizing-content max-h-96 min-h-16 w-full resize-none rounded-lg border border-line bg-panel px-3 py-2"
+          value={rewrite}
+          onChange={({ target }) => change(target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || !event.metaKey) return
+            event.preventDefault()
+            sendRewrite()
+          }}
+        />
+      )}
       {approval.by && <p className="text-muted">{askedBy(approval.by)}</p>}
       {approval.says && <p className="text-muted">{approval.says}</p>}
       {approval.reason && <p className="text-muted">{approval.reason}</p>}
-      {approval.covers && (
+      {approval.covers && rewrite === undefined && (
         <p className="text-muted">
           “{DECISIONS.acceptForSession}” covers: {approval.covers}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        {approval.options.map((option) => (
+        {rewrite !== undefined && (
+          <button
+            type="button"
+            disabled={busy || rewrite.trim() === ''}
+            className={CARD_BUTTON}
+            title="⌘⏎"
+            onClick={once(sendRewrite)}
+          >
+            Send this
+          </button>
+        )}
+        {(rewrite === undefined ? approval.options : (['decline'] as const)).map((option) => (
           <button
             key={option}
             type="button"
@@ -205,6 +253,19 @@ const ApprovalCard = (props: {
             )}
           </button>
         ))}
+        {message?.canChange && (
+          <button
+            type="button"
+            disabled={busy}
+            className={CARD_BUTTON}
+            onClick={once(() => {
+              if (rewrite !== undefined) card.current?.focus()
+              change(rewrite === undefined ? message.text : undefined)
+            })}
+          >
+            {rewrite === undefined ? 'Change' : 'Back to Claude’s'}
+          </button>
+        )}
         {props.boxOf && <DeclineWhy thread={props.boxOf} busy={busy} onDecide={decide} />}
       </div>
     </section>
@@ -222,7 +283,7 @@ export const ApprovalView = (props: {
   props.approval._tag === 'Questions' ? (
     <QuestionCard threadId={props.threadId} approval={props.approval} onAnswer={props.onAnswer} />
   ) : (
-    <ApprovalCard approval={props.approval} boxOf={props.boxOf} onDecide={props.onAnswer} />
+    <ApprovalCard threadId={props.threadId} approval={props.approval} boxOf={props.boxOf} onDecide={props.onAnswer} />
   )
 
 /** The card of what the agent asks while it goes on. */

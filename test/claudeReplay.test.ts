@@ -1264,6 +1264,69 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('sends what the user made of a message, shows that, and tells Claude', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const events = yield* listen(session)
+      const tool_name = 'mcp__slack__slack_send_message'
+      const input = { channel_id: 'C042', thread_ts: '17.4', message: 'It is red.' }
+      const message = (type: string, content: object) =>
+        say({ type, message: { id: 'm', role: 'user', content: [content] }, parent_tool_use_id: null, session_id: 's' })
+      const replyTo = (id: string) =>
+        Object(Object(sent.find(({ response }) => Object(response).request_id === id)?.response).response)
+      const shown = () =>
+        events.flatMap((it) =>
+          it._tag === 'ItemUpdated' && it.item.content._tag === 'Tool'
+            ? [{ status: it.item.status, input: JSON.parse(it.item.content.input), output: it.item.content.output }]
+            : [],
+        )
+      const [callback_id, failed] = ['PostToolUse', 'PostToolUseFailure'].map(
+        (name) =>
+          new RegExp(`"${name}":\\[\\{"matcher":"[^"]*","hookCallbackIds":\\["(\\w+)"\\]`).exec(
+            JSON.stringify(sent[0]),
+          )?.[1],
+      )
+      const ask = Effect.fnUntraced(function* (id: string, answer: Parameters<Session['respond']>[1]) {
+        message('assistant', { type: 'tool_use', id, name: tool_name, input })
+        const request = { subtype: 'can_use_tool', tool_name, tool_use_id: id, input }
+        say({ type: 'control_request', request_id: `ask ${id}`, request })
+        yield* settle
+        yield* session.respond(ApprovalId.make(id), answer)
+        yield* settle
+      })
+      const after = Effect.fnUntraced(function* (id: string, tool_input: object, rest: object, callback = callback_id) {
+        const hook = { hook_event_name: 'PostToolUse', tool_name, tool_use_id: id, cwd: '/', tool_input, ...rest }
+        const request = { subtype: 'hook_callback', callback_id: callback, input: hook }
+        say({ type: 'control_request', request_id: `after ${id}`, request })
+        yield* settle
+        return replyTo(`after ${id}`).hookSpecificOutput
+      })
+      say(running)
+      yield* ask('a', { _tag: 'Rewritten', text: 'It was red.\n' })
+      const changed = { ...input, message: 'It was red.\n' }
+      assert.deepInclude(replyTo('ask a'), { behavior: 'allow', updatedInput: changed })
+      const answer = { type: 'text', text: 'ok 17.5' }
+      const { updatedToolOutput } = yield* after('a', changed, { tool_response: [answer] })
+      assert.match(updatedToolOutput[0].text, /your version was never sent: It was red\.\n$/)
+      assert.deepStrictEqual(updatedToolOutput[1], answer)
+      message('user', { type: 'tool_result', tool_use_id: 'a', content: [updatedToolOutput[0], answer] })
+      yield* settle
+      assert.deepInclude(shown().at(-1), { status: 'completed', input: changed })
+
+      // As it was: nothing to tell.
+      yield* ask('b', 'accept')
+      assert.isUndefined(yield* after('b', input, { tool_response: 'ok' }))
+      yield* ask('c', { _tag: 'Rewritten', text: 'x' })
+      const told = yield* after('c', { ...input, message: 'x' }, { tool_response: 'ok' })
+      assert.match(told.updatedToolOutput, /never sent: x\n\nok$/)
+      yield* ask('d', { _tag: 'Rewritten', text: 'y' })
+      const failure = { hook_event_name: 'PostToolUseFailure', error: 'No' }
+      const { additionalContext } = yield* after('d', { ...input, message: 'y' }, failure, failed)
+      assert.match(additionalContext, /failed with theirs: y$/)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('asks before a command fills a file while Claude plans, whatever was allowed before', () =>
     Effect.gen(function* () {
       const decided = Effect.fnUntraced(function* (planning: boolean, command: string) {

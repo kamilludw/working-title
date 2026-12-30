@@ -636,12 +636,16 @@ export const isRefusal = Schema.is(Refusal)
 export const Words = Schema.TaggedStruct('Words', { text: Schema.String })
 export type Words = typeof Words.Type
 export const isWords = Schema.is(Words)
+/** Yes, but with this in place of the text of a message to others. Only Claude takes it. */
+export const Rewritten = Schema.TaggedStruct('Rewritten', { text: Schema.String })
+export type Rewritten = typeof Rewritten.Type
+export const isRewritten = Schema.is(Rewritten)
 /** For questions, anything but answers and words means that the user skips them. */
-export const Answer = Schema.Union([Decision, Refusal, Words, Answers])
+export const Answer = Schema.Union([Decision, Refusal, Words, Rewritten, Answers])
 export type Answer = typeof Answer.Type
 /** What was given to each question. Null when they were skipped, or answered in words. */
 export const answersIn = (answer: Answer): Answers | null =>
-  typeof answer === 'string' || isRefusal(answer) || isWords(answer) ? null : answer
+  typeof answer === 'string' || isRefusal(answer) || isWords(answer) || isRewritten(answer) ? null : answer
 
 /** The subagent that asks, by its task. Without it, it is the agent itself or not known. */
 const by = Schema.optionalKey(Schema.String)
@@ -654,6 +658,15 @@ export const Approval = Schema.Union([
     detail: Schema.String,
     /** What it would change in files. */
     changes: Schema.optionalKey(Schema.Array(FileChange)),
+    /** What it would send to others, and all else that the call says. `detail` has both too. */
+    message: Schema.optionalKey(
+      Schema.Struct({
+        about: Schema.String,
+        text: Schema.String,
+        /** Set when the user can send another text instead. */
+        canChange: Schema.optionalKey(Schema.Literal(true)),
+      }),
+    ),
     reason: Schema.NullOr(Schema.String),
     /** What the agent itself says that it is for, which may be wrong. */
     says: Schema.optionalKey(Schema.String),

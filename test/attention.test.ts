@@ -565,6 +565,39 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it('can allow a message to others only when all that the call says is in sight', () => {
+    const about = 'to: a@x.y\nbcc: b@x.y'
+    const told = (text: string) =>
+      Announcements.notification(
+        {
+          id: ThreadId.make('t'),
+          title: 't',
+          state: { _tag: 'AwaitingApproval', since: 1, approvalId: ApprovalId.make('a') },
+        } as Thread,
+        null,
+        {
+          items: [],
+          approvals: [
+            {
+              _tag: 'Action',
+              id: ApprovalId.make('a'),
+              title: 'Send this message?',
+              detail: `${about}\n\n${text}`,
+              message: { about, text },
+              reason: null,
+              options: ['accept', 'decline'],
+            },
+          ],
+        },
+        false,
+      )
+    assert.deepInclude(told('Hello'), {
+      body: `Send this message?\n${about}\nHello`,
+      approvalId: ApprovalId.make('a'),
+    })
+    assert.isNull(told('Hello. '.repeat(100)).approvalId)
+  })
+
   it('takes a reply only when it shows the agent’s own last words', () => {
     const item = (content: Item['content'], status: Item['status'] = 'completed'): Item => ({
       id: ItemId.make('i'),

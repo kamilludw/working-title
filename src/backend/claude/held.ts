@@ -11,8 +11,8 @@ const GRAVE =
   /^(push|merge|publish|unpublish|deploy|release|upload|submit|yank|delete|destroy|drop|purge|prune|terminate|apply|rm|rmi)$/i
 /** Only makes what a release takes, or puts it where only this Mac finds it. */
 const BUILDS_RELEASE = /(build|[aA]ssemble|[bB]undle)[:_-]?[rR]elease(?![a-z])|publish\w*ToMavenLocal/
-const partsOf = (name: string) => name.split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])/)
-const isGrave = (name: string) => partsOf(name.replace(BUILDS_RELEASE, '')).some((part) => GRAVE.test(part))
+export const partsOf = (name: string) => name.split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])/)
+export const isGrave = (name: string) => partsOf(name.replace(BUILDS_RELEASE, '')).some((part) => GRAVE.test(part))
 /** Such as `test_delete`, which `cargo test` takes, or `check-release`. */
 const IS_TEST =
   /[._-](test|spec)\.\w+$|(^|\/)test_(?!and_)\w+(\.py)?$|(^|\/)(check|lint|verify|validate)[:_-][a-z]+(\.\w+)?$/
@@ -490,23 +490,4 @@ export const heldIn = async (told: string, at: string | null, folder: string): P
     }
   }
   return null
-}
-
-/** What others get in the user's name. */
-const SPEAKS = /^(send|post|reply|respond|comment|invite|share|forward|notify|email|tweet)$/i
-const READS = /^(get|list|read|search|find|fetch|view|show|describe)$/i
-/** The same as a push, a pull request or a review of `gh`, or a message by another name. */
-const WRITES_THERE = /(create|open|update)_?(pull|merge)_?request|create_or_update_file|review_write|add_?message$/i
-/** The same for a tool of an MCP server, whose own name isn't about what it does. */
-export const isHeldTool = (name: string) => {
-  const [, tool] = /^mcp__.+?__(.+)$/.exec(name) ?? []
-  if (tool === undefined) return false
-  const parts = partsOf(tool)
-  const [first = ''] = parts.filter((part) => READS.test(part) || GRAVE.test(part))
-  if (READS.test(first) && !parts.includes('and')) return false
-  return (
-    isGrave(tool) ||
-    WRITES_THERE.test(tool) ||
-    (parts.some((part) => SPEAKS.test(part)) && !parts.some((part) => READS.test(part)))
-  )
 }

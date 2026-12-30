@@ -23,6 +23,7 @@ import {
   ItemId,
   type ItemStatus,
   isRefusal,
+  isRewritten,
   isWords,
   type Obstacle,
   type Printed,
@@ -37,6 +38,7 @@ import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
 import { ended as endedWorkflow } from '../../shared/workflow.ts'
 import { STEPS_CALL } from '../appTools/steps.ts'
 import { isFinal } from '../commandRules.ts'
+import { claudesMessageIn } from '../connectors.ts'
 import { HELD_BACK, type ProviderEvent, type ShellCommand } from '../Driver.ts'
 import { isInside } from '../files/paths.ts'
 import { judged } from '../hiddenFailure.ts'
@@ -936,6 +938,14 @@ export const makeConversation = (
       if (!refused.has(id)) held.set(id, what)
     },
     startedIn: (id: string, cwd: string) => void startedIn.set(id, cwd),
+    /** What a call was given in the end, as Claude only tells what it had asked for. */
+    given: (id: string, input: unknown): ReadonlyArray<ProviderEvent> => {
+      const tool = tools.get(id)
+      if (tool?._tag !== 'Tool') return []
+      const next = { ...tool, input: JSON.stringify(input, null, 2) }
+      tools.set(id, next)
+      return [updated(id, 'running', next)]
+    },
   }
 }
 
@@ -1038,6 +1048,7 @@ export const translateAction = (
   ahead: FileChange | null = null,
 ) => {
   const content = contentOf(name, input)
+  const message = claudesMessageIn(name, input)
   const grant = sessionGrant(cwd, content, options)
   const ask = (title: string, ...detail: ReadonlyArray<string | undefined | false>): Action => ({
     _tag: 'Action',
@@ -1056,6 +1067,10 @@ export const translateAction = (
     options: grant ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline'],
   })
   const describe = (): Action => {
+    if (message) {
+      const { about, text, title } = message
+      return { ...ask(title, about, text), message: { about, text, canChange: true } }
+    }
     switch (content._tag) {
       case 'Command':
         return {
@@ -1105,15 +1120,17 @@ export const translateAction = (
   return {
     command: content._tag === 'Command' && isOrdinary ? { line: content.command, cwd: shellAt } : null,
     approval: describe(),
-    answer: (answer: Answer): PermissionResult =>
-      answer !== 'accept' && answer !== 'acceptForSession'
+    answer: (answer: Answer): PermissionResult => {
+      if (message && isRewritten(answer)) return { behavior: 'allow', updatedInput: message.withText(answer.text) }
+      return answer !== 'accept' && answer !== 'acceptForSession'
         ? {
             behavior: 'deny',
             message: isRefusal(answer)
               ? `The user declined this and said: ${answer.because}`
               : 'The user declined this.',
           }
-        : { behavior: 'allow', ...(answer === 'acceptForSession' && grant && { updatedPermissions: grant.updates }) },
+        : { behavior: 'allow', ...(answer === 'acceptForSession' && grant && { updatedPermissions: grant.updates }) }
+    },
   }
 }
 

@@ -17,8 +17,8 @@ export const askedIn = ({ changes = [], detail }: Pick<Action, 'changes' | 'deta
 
 const short = (text: string) => (text.length > 200 ? `${text.slice(0, 200).toWellFormed()}…` : text)
 /** Which one it is, in a line: a whole diff would say no more there. The input of a tool starts with a lone brace. */
-export const lineFor = (action: Pick<Action, 'changes' | 'detail' | 'title'>) => {
-  const all = askedIn(action)
+export const lineFor = (action: Pick<Action, 'changes' | 'detail' | 'message' | 'title'>) => {
+  const all = action.message?.text.trim() ?? askedIn(action)
   const what = all.startsWith('{\n') ? all.split('\n\n', 1)[0]?.replace(/\n\s*/g, ' ') : all.split('\n', 1)[0]
   return `${action.title} ${short(what ?? '')}`.trim()
 }

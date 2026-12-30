@@ -7,6 +7,8 @@ import {
   type Options,
   type PermissionMode,
   type PermissionResult,
+  type PostToolUseFailureHookInput,
+  type PostToolUseHookInput,
   type Query,
   query,
   type SDKMessage,
@@ -15,7 +17,15 @@ import {
 } from '@anthropic-ai/claude-agent-sdk/core'
 import { Clock, Context, Effect, Queue, Schedule, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
-import { type ApprovalId, type ContextFill, type ItemId, isRefusal, type Timer, UNSET } from '../../shared/domain.ts'
+import {
+  type ApprovalId,
+  type ContextFill,
+  type ItemId,
+  isRefusal,
+  isRewritten,
+  type Timer,
+  UNSET,
+} from '../../shared/domain.ts'
 import { refusal, refusedBy } from '../../shared/neverRun.ts'
 import { isSlashCommand } from '../../shared/slashCommand.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
@@ -23,6 +33,7 @@ import { pastProxies } from '../appTools/access.ts'
 import { STEPS_CALL } from '../appTools/steps.ts'
 import { within } from '../awakeTime.ts'
 import { mayFillFile } from '../commandRules.ts'
+import { claudesMessageIn, isHeldTool } from '../connectors.ts'
 import { nestedInstructions } from '../context/nestedInstructions.ts'
 import {
   type AroundCommand,
@@ -52,7 +63,7 @@ import { changeAhead } from './changeAhead.ts'
 import { AUTO, DAY, editsIn, instructHelper, queryOptions, remind, resolveServers, settingsFor } from './config.ts'
 import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
-import { heldIn, isHeldTool } from './held.ts'
+import { heldIn } from './held.ts'
 import { endOfOutput } from './longOutput.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
@@ -132,6 +143,21 @@ const messageFrom = (
  */
 const afterPath = (text: string) => (/^\s*\//.test(text) ? ['(This begins with a path, not a command.)'] : [])
 
+/** Before the tool's own answer: told beside it, Haiku wasn't sure which text had gone out. */
+const tellRewritten = (told: PostToolUseHookInput | PostToolUseFailureHookInput, text: string) => {
+  const { hook_event_name: hookEventName } = told
+  if (hookEventName === 'PostToolUseFailure') {
+    const additionalContext = `The user had replaced your text on the approval card, and the call failed with theirs: ${text}`
+    return { hookSpecificOutput: { hookEventName, additionalContext } }
+  }
+  const { tool_response: answer } = told
+  const note = `Before it went out, the user replaced your text on the approval card. The tool sent this, and your version was never sent: ${text}`
+  const updatedToolOutput = Array.isArray(answer)
+    ? [{ type: 'text', text: note }, ...answer]
+    : [note, typeof answer === 'string' ? answer : JSON.stringify(answer)].join('\n\n')
+  return { hookSpecificOutput: { hookEventName, updatedToolOutput } }
+}
+
 /** Opens one conversation, which has a Claude process of its own. */
 export const openSession = Effect.fnUntraced(function* (
   options: Options & { readonly cwd: string },
@@ -200,6 +226,19 @@ export const openSession = Effect.fnUntraced(function* (
     conversation.refused(id, 'Held back until you say so. Nothing in this line ran.')
     const permissionDecisionReason = `The user isn’t there, and this waits for them: ${what}. The app tells them. Nothing in this call ran, so run the rest of it without that part, and finish what else there is to do. Don’t try to do this in another way.`
     return { permissionDecision: 'deny' as const, permissionDecisionReason }
+  }
+  /** Calls whose message the user changed on the card. Claude has to hear of that, or it says that its own was sent. */
+  const rewritten = new Set<string>()
+  const onRewritten = {
+    matcher: 'mcp__.*',
+    hooks: [
+      async (told: HookInput) => {
+        if (told.hook_event_name !== 'PostToolUse' && told.hook_event_name !== 'PostToolUseFailure') return {}
+        if (!rewritten.delete(told.tool_use_id)) return {}
+        emit(conversation.given(told.tool_use_id, told.tool_input))
+        return tellRewritten(told, claudesMessageIn(told.tool_name, told.tool_input)?.text ?? '')
+      },
+    ],
   }
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly resolve: (result: PermissionResult) => void }>()
   const input = yield* Queue.make<SDKUserMessage>()
@@ -271,7 +310,6 @@ export const openSession = Effect.fnUntraced(function* (
             ],
           },
         ],
-        ...(aroundCommand && { PostToolUse: [onOver], PostToolUseFailure: [onOver] }),
         Stop: [
           {
             hooks: [
@@ -286,6 +324,8 @@ export const openSession = Effect.fnUntraced(function* (
             ],
           },
         ],
+        PostToolUse: [...(aroundCommand ? [onOver] : []), onRewritten],
+        PostToolUseFailure: [...(aroundCommand ? [onOver] : []), onRewritten],
       },
       onElicitation: async ({ message, serverName }) => {
         const asked = message.replace(/\s+/g, ' ').trim()
@@ -549,6 +589,7 @@ export const openSession = Effect.fnUntraced(function* (
         if (!waiting) return
         asks.delete(id)
         if (answer === 'decline' || isRefusal(answer)) afters.delete(id)
+        if (isRewritten(answer)) rewritten.add(id)
         waiting.resolve(waiting.ask.answer(answer))
         if (answer === 'decline' || isRefusal(answer)) conversation.declined(id)
         emit([{ _tag: 'ApprovalResolved', id }])

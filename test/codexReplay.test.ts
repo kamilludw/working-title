@@ -342,6 +342,28 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it('shows a message to others as text, which only Claude can change', () => {
+    const ask = (message: string, meta: object = {}) => {
+      const tool_params = { channel_id: 'C042', message: 'It is\ngreen.' }
+      const params = {
+        ...{ threadId: 't', mode: 'form', serverName: 'slack', message },
+        requestedSchema: { type: 'object', properties: {} },
+        _meta: { codex_approval_kind: 'mcp_tool_call', tool_params, ...meta },
+      }
+      const method = 'mcpServer/elicitation/request'
+      const asked = translateRequest({ _tag: 'Request', id: 1, method, params, subagent: false }, new Map())
+      return asked._tag === 'Ask' && asked.approval._tag === 'Action' ? asked.approval : assert.fail(asked._tag)
+    }
+    const question = 'Allow slack to run tool "slack_send_message"?'
+    const about = `${question}\n\nchannel_id: C042`
+    for (const approval of [ask(question), ask(question, { tool_name: 'slack_send_message' })]) {
+      assert.strictEqual(approval.title, 'Send this Slack message?')
+      assert.deepStrictEqual(approval.message, { about, text: 'It is\ngreen.' })
+      assert.strictEqual(approval.detail, `${about}\n\nIt is\ngreen.`)
+    }
+    assert.isUndefined(ask('Allow slack to run tool "other"?').message)
+  })
+
   it('allows an MCP tool for the session only where Codex can remember just that', () => {
     const ask = (meta: object) => {
       const params = {

@@ -876,7 +876,9 @@ describe('Threads', () => {
         by: 'Look\u202e',
       }
       const changes = [{ path: 'a\u202egnp.sh', kind: 'add', diff: 'make # \u2067 ; rm -rf work' }] as const
-      const approval = { _tag: 'Action', id: ApprovalId.make('1'), ...hidden, changes, options: ['accept'] } as const
+      const message = { about: 'to: b\u202ea', text: 'Hi\u200b', canChange: true } as const
+      const what = { ...hidden, changes, message, options: ['accept' as const] }
+      const approval = { _tag: 'Action', id: ApprovalId.make('1'), ...what } as const
       yield* emit({ _tag: 'ApprovalRequested', approval })
       yield* stateIs(threads, id, 'AwaitingApproval')
       assert.deepInclude((yield* snapshot(threads, id)).approvals[0], {
@@ -885,7 +887,12 @@ describe('Threads', () => {
         reason: 'why\\u{1b}[0m',
         by: 'Look\\u{202e}',
         changes: [{ path: 'a\\u{202e}gnp.sh', kind: 'add', diff: 'make # \\u{2067} ; rm -rf work' }],
+        // Nor is it offered to change what has more in it than the box would show.
+        message: { about: 'to: b\\u{202e}a', text: 'Hi\\u{200b}' },
       })
+      const rewritten = { _tag: 'Rewritten', text: 'Hi' } as const
+      const { message: said } = yield* Effect.flip(threads.respond(id, approval.id, rewritten))
+      assert.strictEqual(said, 'This can’t be sent with another text.')
     }),
   )
 

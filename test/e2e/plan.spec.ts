@@ -153,3 +153,49 @@ test('the icons of a reply stay beside it', async ({ hearthside }) => {
   const proposal = page.getByRole('region', { name: 'Proposed plan' })
   await inside(proposal.getByRole('button', { name: 'Pass on to another chat' }), proposal, 12)
 })
+
+test('a message to others is read as text, and goes as the user made it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const card = page.getByRole('region', { name: 'Send this Slack message?' })
+  const main = page.getByRole('main')
+  const text = 'It is [green](https://evil.example) again.\n\n- Nothing to do for you'
+  // The box would take ⏎ for a send.
+  await hearthside.send(`post ${text}`)
+  await expect(card).toContainText('channel_id: C042ABCDE')
+  await expect(card).toContainText('thread_ts: 1735.4')
+  await expect(card).toContainText('It is [green](https://evil.example) again.')
+  await expect(card.getByRole('link')).toHaveCount(0)
+
+  const box = card.getByRole('textbox', { name: 'Text to send' })
+  await card.getByRole('button', { name: 'Change' }).click()
+  await expect(box).toBeFocused()
+  await expect(box).toHaveValue(text)
+  await expect(card).toContainText('thread_ts: 1735.4')
+  await expect(card.getByRole('button', { name: 'Allow once' })).toBeHidden()
+  await box.fill(' ')
+  await expect(card.getByRole('button', { name: 'Send this' })).toBeDisabled()
+  await box.fill('It is green.')
+  await page.keyboard.press('Meta+n')
+  await expect(card).toBeHidden()
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /post It is/ })
+    .first()
+    .click()
+  await expect(box).toHaveValue('It is green.')
+  await card.getByRole('button', { name: 'Back to Claude’s' }).click()
+  await expect(box).toBeHidden()
+  await expect(card).toBeFocused()
+  await card.getByRole('button', { name: 'Change' }).click()
+  await expect(box).toHaveValue(text)
+  await box.fill('It is green now.')
+  await box.press('Meta+Enter')
+  await expect(main).toContainText('You said {"_tag":"Rewritten","text":"It is green now."}')
+
+  // Unchanged, it is a plain yes, and the next one doesn't begin with the last one's text.
+  await hearthside.send('post Again')
+  await card.getByRole('button', { name: 'Change' }).click()
+  await expect(box).toHaveValue('Again')
+  await card.getByRole('button', { name: 'Send this' }).click()
+  await expect(main).toContainText('You said "accept"')
+})

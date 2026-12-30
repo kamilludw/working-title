@@ -44,6 +44,7 @@ import {
   isChecking,
   isRefusal,
   isRestoring,
+  isRewritten,
   isWords,
   type Message,
   type MoveAnswer,
@@ -264,7 +265,8 @@ const asLegible = (approval: Approval): Approval => {
     }))
     return { ...approval, ...by, questions }
   }
-  const { changes, covers, detail, reason, says, title } = approval
+  const { changes, covers, detail, message, reason, says, title } = approval
+  const text = message && legible(message.text)
   return {
     ...approval,
     ...by,
@@ -273,6 +275,15 @@ const asLegible = (approval: Approval): Approval => {
     reason: reason && legible(reason),
     ...(says && { says: legible(says) }),
     ...(covers !== undefined && { covers: legible(covers) }),
+    ...(message &&
+      text !== undefined && {
+        message: {
+          about: legible(message.about),
+          text,
+          // What is hidden in it would go along unseen.
+          ...(message.canChange && text === message.text && { canChange: true }),
+        },
+      }),
     ...(changes && {
       changes: changes.map(({ diff, kind, path }) => ({ kind, path: legible(path), diff: legible(diff) })),
     }),
@@ -2549,6 +2560,8 @@ export class Threads extends Context.Service<
           // The user is there.
           if (thread.turn) thread.turn.asksUntil = null
         }
+        if (isRewritten(answer) && !(approval._tag === 'Action' && approval.message?.canChange))
+          return yield* new Rejected({ message: 'This can’t be sent with another text.' })
         const asked = thread.asking.get(approvalId)
         // Codex takes no reason, so it gets that as a message.
         const message = isRefusal(answer) && !asked && thread.row.provider !== 'claude' ? answer.because : null

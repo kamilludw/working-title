@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { heldIn, isHeldTool } from '../src/backend/claude/held.ts'
+import { heldIn } from '../src/backend/claude/held.ts'
+import { isHeldTool } from '../src/backend/connectors.ts'
 
 let root: string
 let shop: string
@@ -435,6 +436,7 @@ describe('what waits for the user while nobody is there', () => {
     // In the user's name.
     for (const name of [
       'mcp__slack__slack_send_message',
+      'mcp__slack__slack_schedule_message',
       'mcp__slack__chat.postMessage',
       'mcp__mail__reply_to_thread',
       'mcp__jira__addCommentToJiraIssue',

@@ -1,7 +1,7 @@
 import { RegistryContext, useAtom, useAtomSet } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
 import { Fragment, useContext, useEffect, useState } from 'react'
-import { type Answer, type Approval, askedBy, type Question, type ThreadId } from '../shared/domain.ts'
+import { type Answer, type Approval, type ApprovalId, askedBy, type Question, type ThreadId } from '../shared/domain.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import { answersAsText } from '../shared/openQuestions.ts'
 import { useCall } from './call.ts'
@@ -23,15 +23,21 @@ const NONE: Choices = {}
 const choicesAtom = Atom.family((threadId: ThreadId) => saved(`answers-${threadId}`, NONE))
 /** The same for passwords, which are never written to the disk. */
 const secretsAtom = Atom.family((_: ThreadId) => Atom.make(NONE).pipe(Atom.keepAlive))
+/** What the user has yet to send in place of an agent's text to others, by request. Those have ids of their own. */
+export const rewritesAtom = Atom.family((threadId: ThreadId) =>
+  saved<Readonly<Partial<Record<ApprovalId, string>>>>(`rewrites-${threadId}`, {}),
+)
 /** For when nothing is asked any more: an agent that stops takes its questions along. */
 export const useForgetChoices = (threadId: ThreadId, asksNothing: boolean) => {
   const setChoices = useAtomSet(choicesAtom(threadId))
   const setSecrets = useAtomSet(secretsAtom(threadId))
+  const setRewrites = useAtomSet(rewritesAtom(threadId))
   useEffect(() => {
     if (!asksNothing) return
+    setRewrites({})
     setChoices(NONE)
     setSecrets(NONE)
-  }, [asksNothing, setChoices, setSecrets])
+  }, [asksNothing, setChoices, setRewrites, setSecrets])
 }
 
 type Card = Extract<Approval, { _tag: 'Questions' }>

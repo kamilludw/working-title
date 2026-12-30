@@ -678,6 +678,24 @@ const driver = (provider: Provider): ProviderDriver => ({
                 }
                 return
               }
+              case 'post': {
+                const text = message.slice(5)
+                const about = 'channel_id: C042ABCDE\nthread_ts: 1735.4\nconnector: slack'
+                yield* emit({
+                  _tag: 'ApprovalRequested',
+                  approval: {
+                    _tag: 'Action',
+                    id: ApprovalId.make(`post-${turn}`),
+                    title: 'Send this Slack message?',
+                    detail: `${about}\n\n${text}`,
+                    message: { about, text, canChange: true },
+                    reason: null,
+                    covers: 'slack · slack_send_message',
+                    options: ['accept', 'acceptForSession', 'decline'],
+                  },
+                })
+                return
+              }
               case 'enter': {
                 const [, path = '', made] = message.split(' ')
                 yield* emit({ _tag: 'Moved', path })

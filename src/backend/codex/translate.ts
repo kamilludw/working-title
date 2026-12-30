@@ -12,6 +12,7 @@ import {
   type TokenUse,
 } from '../../shared/domain.ts'
 import { SUMMARISED } from '../../shared/transcript.ts'
+import { messageIn } from '../connectors.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { judged } from '../hiddenFailure.ts'
 import { saysOf } from '../legible.ts'
@@ -549,10 +550,14 @@ const Elicitation = Struct({
 const ToolCall = Struct({
   codex_approval_kind: Literal('mcp_tool_call'),
   tool_params: Schema.Unknown,
+  tool_name: optionalKey(Schema.Unknown),
   /** How long Codex can remember a yes, in one word or several. `always` would save it outside the app. */
   persist: optionalKey(Schema.Unknown),
 })
 const isToolCall = Schema.is(ToolCall)
+/** Not every Codex names the tool apart from its question. */
+const toolOf = ({ tool_name: name }: typeof ToolCall.Type, question: string) =>
+  typeof name === 'string' ? name : (/ to run tool "([^"]+)"\?$/.exec(question)?.[1] ?? '')
 
 const UserInput = Struct({
   questions: Schema.Array(
@@ -600,7 +605,7 @@ export const translateRequest = (
   changes: ReadonlyMap<ItemId, FileChanges>,
 ): Ask | Refuse => {
   const ask = (
-    approval: Pick<Action, 'title' | 'detail' | 'changes' | 'covers' | 'says' | 'item'>,
+    approval: Pick<Action, 'title' | 'detail' | 'changes' | 'message' | 'covers' | 'says' | 'item'>,
     answer: (decision: Decision) => Reply,
     options: Action['options'] = ['accept', 'acceptForSession', 'decline'],
   ): Ask => ({
@@ -675,10 +680,16 @@ export const translateRequest = (
         Option.map((e) => {
           const call = isToolCall(e._meta) ? e._meta : null
           const canLast = [call?.persist].flat().includes('session')
+          const message = call && messageIn(toolOf(call, e.message), call.tool_params)
+          const about = message && lines(e.message, message.about)
           return ask(
             {
-              title: `Allow ${e.serverName}?`,
-              detail: lines(e.message, call && JSON.stringify(call.tool_params, null, 2)),
+              ...(message && about !== null
+                ? { title: message.title, detail: lines(about, message.text), message: { about, text: message.text } }
+                : {
+                    title: `Allow ${e.serverName}?`,
+                    detail: lines(e.message, call && JSON.stringify(call.tool_params, null, 2)),
+                  }),
               ...(canLast && { covers: `this tool of ${e.serverName}, whatever it is given` }),
             },
             (decision) => {

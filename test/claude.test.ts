@@ -1234,6 +1234,20 @@ describe('Claude requests', () => {
     const mcp = ask('mcp__docs__find', { q: 1 })
     expect(mcp.approval).toMatchObject({ title: 'Allow docs · find?', detail: '{\n  "q": 1\n}' })
   })
+  it('shows a message to others as text, and takes another one for it', () => {
+    const input = { channel_id: 'C042', thread_ts: '17.4', message: 'It is\ngreen.' }
+    const { answer, approval } = ask('mcp__slack__slack_send_message', input)
+    const about = 'channel_id: C042\nthread_ts: 17.4\nconnector: slack'
+    expect(approval).toMatchObject({
+      title: 'Send this Slack message?',
+      detail: `${about}\n\nIt is\ngreen.`,
+      message: { about, text: 'It is\ngreen.', canChange: true },
+    })
+    const updatedInput = { ...input, message: 'It was.' }
+    expect(answer({ _tag: 'Rewritten', text: 'It was.' })).toEqual({ behavior: 'allow', updatedInput })
+    expect(answer('accept')).toEqual({ behavior: 'allow' })
+    expect(ask('mcp__docs__find', { q: 1 }).answer({ _tag: 'Rewritten', text: 'x' }).behavior).toBe('deny')
+  })
 })
 
 describe('a change that Claude asks for', () => {
