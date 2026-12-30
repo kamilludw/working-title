@@ -416,7 +416,12 @@ export const ItemContent = Schema.Union([
     asks: Schema.optionalKey(Schema.Array(Question)),
   }),
   Schema.TaggedStruct('Reasoning', { text: Schema.String }),
-  Schema.TaggedStruct('Command', { command: Schema.String, output: Schema.String }),
+  Schema.TaggedStruct('Command', {
+    command: Schema.String,
+    /** What the agent says it is for. Codex and older steps have none. */
+    says: Schema.optionalKey(Schema.String),
+    output: Schema.String,
+  }),
   /** The project's check command, which the app ran after a turn. `completed` when it passed. */
   Schema.TaggedStruct('Check', { command: Schema.String, output: Schema.String }),
   Schema.TaggedStruct('FileChange', { changes: Schema.Array(FileChange) }),

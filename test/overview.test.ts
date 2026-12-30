@@ -82,6 +82,8 @@ describe('what a chat does right now', () => {
     assert.strictEqual(lineOf(running, asked(), said('Done.'), asked()), '')
     const subagent = { _tag: 'Subagent', name: 'Count', prompt: '', steps: ['ls', 'wc'], result: '' } as const
     assert.strictEqual(lineOf(running, asked(), item(subagent, 'running')), 'Count: wc')
+    const told = { _tag: 'Command', command: 'cd /w && make test', says: 'Run the tests', output: '' } as const
+    assert.strictEqual(lineOf(running, asked(), item(told, 'running')), 'Run the tests')
     const change = { _tag: 'FileChange', changes: [{ path: 'a.ts', kind: 'update', diff: '' }] } as const
     assert.strictEqual(lineOf(running, asked(), item(change, 'running')), 'Change a.ts')
     assert.strictEqual(lineOf(running, asked(), item(change)), 'Changed a.ts')

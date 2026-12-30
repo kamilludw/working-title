@@ -19,7 +19,7 @@ const textOf = ({ content, status }: Item): string => {
     case 'Check':
       return oneLine(checkFailed(content.command))
     case 'Command':
-      return oneLine(content.command)
+      return oneLine(content.says ?? content.command)
     case 'Tool':
       return oneLine(content.name)
     case 'FileChange':

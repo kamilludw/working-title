@@ -91,7 +91,12 @@ const Code = ({ children, repeated }: { readonly children: ReactNode; readonly r
 
 const StepLine = ({ content }: { readonly content: Extract<Item['content'], { _tag: 'Command' | 'Tool' }> }) =>
   content._tag === 'Command' ? (
-    <Code repeated>{content.command}</Code>
+    // What the agent says of it looks other than the command itself, and is nowhere in what it opens.
+    content.says ? (
+      <span className="flex-1 truncate">{content.says}</span>
+    ) : (
+      <Code repeated>{content.command}</Code>
+    )
   ) : (
     <Code>
       <ShortPaths>{content.name}</ShortPaths>

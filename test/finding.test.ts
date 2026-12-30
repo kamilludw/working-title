@@ -14,8 +14,8 @@ vi.mock('../src/renderer/MessageActions.tsx', () => ({ MessageActions: () => nul
 
 const registry = AtomRegistry.make()
 /** An opened item. */
-const htmlOf = (item: Item) => {
-  const row = { key: item.id, items: [item] } as const
+const htmlOf = (item: Item, ...others: ReadonlyArray<Item>) => {
+  const row = { key: item.id, items: [item, ...others] } as const
   const props = { row, threadId: ThreadId.make('t'), working: false, revealed: item.id, keep: () => {} }
   return renderToStaticMarkup(createElement(RegistryContext, { value: registry }, createElement(RowView, props)))
 }
@@ -40,6 +40,8 @@ it.each<[word: string, count: number, status: ItemStatus, content: ItemContent]>
   ['declined', 1, 'declined', command],
   ['running', 1, 'running', command],
   ['make', 1, 'completed', command],
+  ['passed', 2, 'completed', { ...command, says: 'See what passed', output: '1 passed' }],
+  ['make', 2, 'completed', { ...command, says: 'Make it' }],
   ['failed', 1, 'failed', { _tag: 'FileChange', changes: [change] }],
   ['change', 1, 'completed', { _tag: 'FileChange', changes: [change] }],
   ['check', 1, 'completed', check],
@@ -67,6 +69,26 @@ it.each<[word: string, count: number, status: ItemStatus, content: ItemContent]>
   const item: Item = { id: ItemId.make('a'), status, content }
   expect(finderFor(word).lookIn([item]).count).toBe(count)
   expect(pageOf(item).split(word).length - 1).toBe(count)
+})
+
+it.each<ItemStatus>(['running', 'completed', 'failed', 'declined'])(
+  'says what a command is for instead of its text (%s)',
+  (status) => {
+    const summary = (content: ItemContent) =>
+      /<summary.*?<\/summary>/.exec(htmlOf({ id: ItemId.make('a'), status, content }))?.[0]
+    expect(summary({ ...command, says: 'Build it' })).toContain('>Build it</span>')
+    expect(summary({ ...command, says: 'Build it' })).not.toContain('make')
+    expect(summary(command)).toContain('>make</code>')
+  },
+)
+
+it('says it too among several that are open', () => {
+  const [one, other] = ['a', 'b'].map((id): Item => {
+    return { id: ItemId.make(id), status: 'completed', content: { ...command, says: `Build ${id}` } }
+  })
+  if (!one || !other) throw new Error('Not there')
+  const html = htmlOf(one, other)
+  for (const text of ['Ran 2 commands', '>Build a</span>', '>Build b</span>']) expect(html).toContain(text)
 })
 
 it('keeps the lines and formulas of a thought', () => {

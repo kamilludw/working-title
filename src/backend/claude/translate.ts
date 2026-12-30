@@ -31,7 +31,7 @@ import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
 import { isFinal } from '../commandRules.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { isInside } from '../files/paths.ts'
-import { saysOf } from '../legible.ts'
+import { purposeOf, saysOf } from '../legible.ts'
 import { signInNotice } from '../SharedContext.ts'
 import { withStep } from '../subagents.ts'
 import { editsIn } from './config.ts'
@@ -45,7 +45,7 @@ const decode =
   (value: unknown) =>
     Schema.decodeUnknownOption(schema)(value).pipe(Option.getOrNull)
 
-const bashInput = decode(Struct({ command: Str }))
+const bashInput = decode(Struct({ command: Str, description: optionalKey(Schema.Unknown) }))
 export const editInput = decode(
   Struct({ file_path: Str, old_string: Str, new_string: Str, replace_all: optionalKey(Schema.Boolean) }),
 )
@@ -125,7 +125,10 @@ const FIND_TOOL = 'ToolSearch'
 
 const contentOf = (name: string, raw: unknown): ItemContent => {
   const command = name === 'Bash' ? bashInput(raw) : null
-  if (command) return { _tag: 'Command', command: command.command, output: '' }
+  if (command) {
+    const says = purposeOf(command.description)
+    return { _tag: 'Command', command: command.command, ...(says && { says }), output: '' }
+  }
   const edit = name === 'Edit' ? editInput(raw) : null
   const write = name === 'Write' ? writeInput(raw) : null
   // Whether a write creates the file is only known from its result.

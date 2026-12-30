@@ -695,3 +695,25 @@ test('what you copy has its form, but nothing of how the app looks', async ({ he
   expect(own.text).toContain('one\ntwo\nthree')
   expect(own.text).not.toMatch(/\d\d:\d\d/)
 })
+
+test('a step says what its command is for, and find marks that and the output', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('print 1\nThe report\n3')
+  const log = hearthside.transcript()
+  await expect(log).toContainText('It ran.')
+  const step = log.locator('summary', { hasText: 'Make the report' })
+  await expect(step).not.toContainText('make -s all')
+  await page.keyboard.press('Meta+f')
+  await page.keyboard.type('report')
+  const now = () =>
+    page.evaluate(() => {
+      const [range] = CSS.highlights.get('find-now') ?? []
+      return range instanceof Range && range.startContainer.parentElement?.closest('pre, summary')?.localName
+    })
+  await expect(page.getByRole('search')).toContainText('3 of 3')
+  await expect.poll(now).toBe('pre')
+  await expect(log.getByText('$ make -s all')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('search')).toContainText('2 of 3')
+  await expect.poll(now).toBe('summary')
+})

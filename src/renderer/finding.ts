@@ -11,6 +11,7 @@ const lettersOf = (text: string) => fold(text).replace(/[\s*_`~#]+/g, '')
 const textOf = ({ content }: Item): string => {
   switch (content._tag) {
     case 'Command':
+      return [content.says ?? '', printed(`${content.command}\n${content.output}`)].join('\n')
     case 'Check':
       return printed(`${content.command}\n${content.output}`)
     case 'Tool':

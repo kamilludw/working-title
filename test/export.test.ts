@@ -20,7 +20,7 @@ const CHAT: ReadonlyArray<Item> = [
   item({ _tag: 'AgentMessage', text: 'I look **first**.' }),
   item({ _tag: 'Command', command: 'cat /code/shop/a.ts', output: 'one\n```\ntwo\n' }),
   item({ _tag: 'Tool', name: 'Grep `price`', input: '{}', output: '' }),
-  item({ _tag: 'Command', command: 'make test', output: '' }, 'failed'),
+  item({ _tag: 'Command', command: 'make test', says: 'Run the tests', output: '' }, 'failed'),
   item({
     _tag: 'FileChange',
     changes: [

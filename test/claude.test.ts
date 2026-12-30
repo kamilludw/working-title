@@ -802,6 +802,15 @@ describe('Claude requests', () => {
     for (const nothing of [undefined, '', ' \n', 1]) expect(says(nothing), String(nothing)).not.toHaveProperty('says')
     expect(says('Builds x', 'Skill')).not.toHaveProperty('says')
   })
+  it('keeps what a command is for with its step, also once it has ended', () => {
+    const step = (description: unknown) =>
+      items(feed(toolUse('a', 'Bash', { command: 'make x', description }), toolResult('a', 'made'))).map(
+        ({ content }) => content,
+      )
+    const command = { _tag: 'Command', command: 'make x', output: 'made' }
+    expect(step(' Builds\n x ').at(-1)).toEqual({ ...command, says: 'Builds x' })
+    for (const nothing of [undefined, '', ' \n', 1]) expect(step(nothing).at(-1), String(nothing)).toEqual(command)
+  })
   it('leaves a command to the user when a part of it has another reason than that nobody allowed it', () => {
     const suggestions = [
       { ...edits, type: 'addRules' as const, behavior: 'allow' as const, rules: [{ toolName: 'Bash' }] },
