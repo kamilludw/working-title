@@ -300,6 +300,33 @@ describe('earlier_chats', () => {
     ),
   )
 
+  it.live('never finds a fork of the other side of a comparison, but one of its own', () =>
+    running(
+      Effect.fnUntraced(function* (dir) {
+        const threads = yield* Threads
+        const { id: projectId } = yield* threads.addProject(dir)
+        const before = [user('q0', 'An old walrus'), agent('a0', 'Yes.')]
+        const here = yield* chat(projectId, 'claude', 'Mine', [...before, user('q1', 'my worker')])
+        const rival = yield* chat(projectId, 'codex', 'Theirs', [...before, ...answer])
+        const sql = yield* SqlClient.SqlClient
+        for (const [position, threadId] of [here, rival].entries())
+          yield* sql`INSERT INTO compared ${sql.insert({ threadId, groupId: 'g', position })}`
+        const theirs = yield* threads.forkThread(rival, null)
+        const second = yield* threads.forkThread(theirs.id, null)
+        const own = yield* threads.forkThread(here, null)
+
+        const found = yield* ask(here, { words: 'worker' })
+        assert.include(found, own.id)
+        for (const { id } of [theirs, second]) {
+          assert.notInclude(found, id)
+          assert.strictEqual(yield* ask(here, { place: `${id}#a` }), NO_PLACE)
+        }
+        const other = yield* chat(projectId, 'claude', 'Apart')
+        assert.include(yield* ask(other, { words: 'zips' }), theirs.id)
+      }),
+    ),
+  )
+
   it.live('finds in its own chat only what it has no longer', () =>
     running(
       Effect.fnUntraced(function* (dir) {

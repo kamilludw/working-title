@@ -41,11 +41,18 @@ export const makeEarlierChats = Effect.gen(function* () {
       Effect.map((rows) => new Set(rows.map(({ id }) => id))),
       Effect.orDie,
     )
-  /** The two halves of a comparison are to work it out by themselves. */
+  /** The sides of a comparison are to work it out by themselves. A fork has its messages with the ids that they had. */
   const readOthers = Effect.fnUntraced(function* ({ id, projectId, provider }: Thread) {
-    const rows = yield* sql<{ id: ThreadId }>`SELECT id FROM threads
-      WHERE projectId = ${projectId} AND id <> ${id} AND id NOT IN (
-        SELECT threadId FROM compared WHERE groupId = (SELECT groupId FROM compared WHERE threadId = ${id})
+    const rows = yield* sql<{ id: ThreadId }>`WITH others AS (
+        SELECT threadId AS id FROM compared
+        WHERE groupId = (SELECT groupId FROM compared WHERE threadId = ${id}) AND threadId <> ${id}
+      ), said AS MATERIALIZED (
+        SELECT id FROM items WHERE threadId IN (SELECT id FROM others) AND json ->> '$.content._tag' = 'UserMessage'
+          AND id NOT IN (SELECT id FROM items WHERE threadId = ${id})
+      )
+      SELECT id FROM threads
+      WHERE projectId = ${projectId} AND id <> ${id} AND id NOT IN (SELECT id FROM others) AND NOT EXISTS (
+        SELECT 1 FROM said JOIN items ON items.threadId = threads.id AND items.id = said.id
       ) AND ${
         provider === 'local'
           ? sql`TRUE`
