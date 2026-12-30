@@ -85,6 +85,11 @@ describe('a check that failed', () => {
     }
     assert.isFalse(isForPullRequest([said('pullRequest'), said('followUp'), failed('a')]))
   })
+  it('still belongs to it after a command that the user ran for the agent', () => {
+    const ran = item({ _tag: 'UserMessage', text: 'It succeeded.', ran: { command: 'gh auth login', code: 0 } })
+    assert.isTrue(isForPullRequest([said('pullRequest'), ran, failed('a')]))
+    assert.isFalse(isForPullRequest([said('pullRequest'), said(), ran, failed('a')]))
+  })
   it('counts on over a limit, unless the user made the agent go on', () => {
     const after = (goOn: Item) => [
       said(),

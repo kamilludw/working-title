@@ -55,9 +55,11 @@ export const wasFixing = (items: ReadonlyArray<Item>) => {
   return last !== undefined && isSent(last)
 }
 
-/** Whether it all began with news of a pull request, sent by the app or by the user with Fix or Address. Going on is about what was asked before, also by a click. */
+/** Whether it all began with news of a pull request, sent by the app or by the user with Fix or Address. Going on is about what was asked before, also by a click, and so is how a command of the user's ended. */
 export const isForPullRequest = (items: ReadonlyArray<Item>) => {
-  const request = items.map(messageIn).findLast((message) => message && message.by !== 'check' && !isGoingOn(message))
+  const request = items
+    .map(messageIn)
+    .findLast((message) => message && message.by !== 'check' && !message.ran && !isGoingOn(message))
   if (!request) return false
   return request.by === 'pullRequest' || (request.by === undefined && placesOf(request.text, PUSH_IT).length > 0)
 }
