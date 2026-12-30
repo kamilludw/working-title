@@ -1437,14 +1437,20 @@ describe('Codex edge cases', () => {
       const window = (usedPercent: number, windowDurationMins: number) => ({ usedPercent, windowDurationMins })
       const own = { limitName: null, primary: window(26, 300), secondary: { ...window(40, 10_080), resetsAt: 9 } }
       const spark = { limitName: 'Spark', primary: window(5, 1440), secondary: null }
-      const { server } = yield* scripted({
-        'account/rateLimits/read': { rateLimits: own, rateLimitsByLimitId: { codex: own, spark } },
+      const limits = { rateLimits: own, rateLimitsByLimitId: { codex: own, spark } }
+      const { server } = yield* scripted({ 'account/rateLimits/read': limits })
+      assert.deepStrictEqual(yield* readUsage(server), {
+        limits: [
+          { period: '5 hours', model: null, percent: 26, resetsAt: null },
+          { period: 'Week', model: null, percent: 40, resetsAt: 9000 },
+          { period: '1 day', model: 'Spark', percent: 5, resetsAt: null },
+        ],
+        allowed: false,
       })
-      assert.deepStrictEqual(yield* readUsage(server), [
-        { period: '5 hours', model: null, percent: 26, resetsAt: null },
-        { period: 'Week', model: null, percent: 40, resetsAt: 9000 },
-        { period: '1 day', model: 'Spark', percent: 5, resetsAt: null },
-      ])
+      for (const said of [true, false, null]) {
+        const { server } = yield* scripted({ 'account/rateLimits/read': { ...limits, ordinaryUsageAllowed: said } })
+        assert.strictEqual((yield* readUsage(server)).allowed, said === true)
+      }
     }),
   )
 

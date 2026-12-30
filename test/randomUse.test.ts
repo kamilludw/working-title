@@ -105,7 +105,7 @@ const play = Effect.fnUntraced(
       ({
         status: () => Effect.succeed({ _tag: 'SignedIn', as: 'me' }),
         skills: () => Effect.succeed([]),
-        usage: () => Effect.succeed([]),
+        usage: () => Effect.succeed({ limits: [], allowed: true }),
         copyUpTo: ({ message, providerThreadId }) =>
           Effect.suspend(() => {
             const log = conversations.get(providerThreadId)?.log ?? []

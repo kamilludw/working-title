@@ -47,13 +47,13 @@ import {
   isActive,
   isRestoring,
   type Permission,
+  type PlanUse,
   SCRATCH,
   type Settings,
   type ThreadEvent,
   type ThreadId,
   type ThreadState,
   UNSET,
-  type UsageLimit,
   type Worktree,
 } from '../src/shared/domain.ts'
 import { SET_BY_AGENT } from '../src/shared/followUp.ts'
@@ -115,7 +115,7 @@ const setup = Effect.gen(function* () {
   /** What the agent does with the next message, once it does. */
   const taking = { slow: null as Deferred.Deferred<void, ProviderError> | null }
   /** What a running agent says of its plan. Null for one that can't. */
-  const plan = { told: null as Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError> | null }
+  const plan = { told: null as Effect.Effect<PlanUse, ProviderError> | null }
   /** Whether the agent left something running, and what it takes to find that out. */
   const leftRunning = { is: false, looking: Effect.void }
   const conversation = { id: 'provider-1', closing: null as Duration.Duration | null }
@@ -179,7 +179,7 @@ const setup = Effect.gen(function* () {
     usage: (home) =>
       Effect.sync(() => {
         calls.push(`${name}${folderOf(home)}usage`)
-        return []
+        return { limits: [], allowed: true }
       }),
     start: ({ env, grants, home, isStrange, permission, reminder, resume }) =>
       Effect.gen(function* () {
@@ -4399,7 +4399,7 @@ describe('Accounts', () => {
       calls.length = 0
 
       const limit = { period: 'Week', model: null, percent: 12, resetsAt: null }
-      let answer: Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError> = Effect.succeed([limit])
+      let answer: Effect.Effect<PlanUse, ProviderError> = Effect.succeed({ limits: [limit], allowed: true })
       plan.told = Effect.suspend(() => answer)
       const id = yield* newThread(threads, dir)
       yield* threads.configureThread(id, CLAUDE, UNSET)
@@ -4413,11 +4413,11 @@ describe('Accounts', () => {
       answer = Effect.fail(new ProviderError({ message: 'no' }))
       assert.deepStrictEqual(yield* threads.usage(CLAUDE), [])
       assert.deepStrictEqual(asked(), ['usage', 'claude usage'])
-      answer = Effect.succeed([limit])
+      answer = Effect.succeed({ limits: [limit], allowed: true })
 
       // The one that used it last, as only that one is sure to know.
       const other = { ...limit, percent: 13 }
-      plan.told = Effect.succeed([other])
+      plan.told = Effect.succeed({ limits: [other], allowed: true })
       const { projectId } = (yield* threadOf(threads, id)) ?? assert.fail()
       const second = yield* threads.createThread(projectId)
       yield* threads.sendTurn(second.id, 'b')

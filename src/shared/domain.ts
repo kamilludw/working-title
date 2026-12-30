@@ -103,6 +103,12 @@ export const UsageLimit = Schema.Struct({
   resetsAt: Schema.NullOr(Schema.Number),
 })
 export type UsageLimit = typeof UsageLimit.Type
+/** How much of its plan an account has used. */
+export interface PlanUse {
+  readonly limits: ReadonlyArray<UsageLimit>
+  /** False unless the agent is sure, if it can tell, that the plan may be used, whatever the limits say. */
+  readonly allowed: boolean
+}
 
 /** What stopped a turn but is no reason not to go on, now or later. */
 export const Obstacle = Schema.Union([

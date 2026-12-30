@@ -53,6 +53,7 @@ import {
   type PathChange,
   type Permission,
   type Place,
+  type PlanUse,
   PROVIDER_NAMES,
   type Project,
   ProjectId,
@@ -81,6 +82,8 @@ import {
   GO_ON,
   idleOf,
   isAhead,
+  isLifted,
+  liftedIn,
   limitReached,
   obstacleIn,
   restingAs,
@@ -537,6 +540,8 @@ export class Threads extends Context.Service<
     readonly finished: Stream.Stream<Finished>
     /** Every thread that a plan's limit stops, unless the user had stopped it, or something before that. */
     readonly limited: Stream.Stream<ThreadId>
+    /** Every thread whose limit turned out to be over before its time. */
+    readonly lifted: Stream.Stream<ThreadId>
     /** Every thread that the user stops, before its turn has ended. */
     readonly interrupted: Stream.Stream<ThreadId>
     /** What the last quit or a crash cut off. */
@@ -651,6 +656,7 @@ export class Threads extends Context.Service<
       const touched = yield* PubSub.unbounded<ThreadId>()
       const finished = yield* PubSub.unbounded<Finished>()
       const limited = yield* PubSub.unbounded<ThreadId>()
+      const lifted = yield* PubSub.unbounded<ThreadId>()
       const refilled = yield* PubSub.unbounded<ThreadId>()
       const interrupted = yield* PubSub.unbounded<ThreadId>()
       const userLeft = yield* PubSub.unbounded<number>()
@@ -1074,6 +1080,7 @@ export class Threads extends Context.Service<
         const { obstacle, reason } = failure
         if (obstacle?._tag !== 'Limit' || obstacle.resetsAt !== null) return failure
         const limits = yield* usageOf(thread.row.account, thread).pipe(
+          Effect.map(({ limits }) => limits),
           Effect.timeout('10 seconds'),
           Effect.catchCause(() => Effect.succeed([])),
         )
@@ -1082,6 +1089,19 @@ export class Threads extends Context.Service<
         const { model, period, resetsAt } = reached
         return { reason, obstacle: { _tag: 'Limit', limit: { period, model }, resetsAt } } satisfies Failure
       })
+
+      /** Lets a chat go on when its limit was lifted early, by what its account had used at `since`. */
+      const lift = Effect.fnUntraced(function* (id: ThreadId, use: PlanUse, since: number) {
+        const thread = yield* open(id)
+        const state = stateOf(id)
+        const item = liftedIn(thread.transcript.items, since)
+        if (!item || state._tag !== 'Failed' || !isLifted({ ...thread.row, state }, use, since)) return
+        yield* setState(id, { ...state, obstacle: item.content.obstacle })
+        const queue = thread.row.queue.map((next) => (next.at === undefined ? next : { ...next, at: since }))
+        yield* update(thread, { queue })
+        yield* putItem(thread, item)
+        yield* PubSub.publish(lifted, id)
+      }, Effect.uninterruptible)
 
       /** Whether the user has to be told of what happens in a thread. */
       const isMissed = ({ row }: Live) => {
@@ -2974,6 +2994,7 @@ export class Threads extends Context.Service<
         touched: Stream.fromPubSub(touched),
         finished: Stream.fromPubSub(finished),
         limited: Stream.fromPubSub(limited),
+        lifted: Stream.fromPubSub(lifted),
         interrupted: Stream.fromPubSub(interrupted),
         cutOff: crashed.map(({ id }) => id),
         unfinished: working.flatMap((it) => (typeof it === 'string' ? [] : [{ threadId: it[0], since: it[1] }])),
@@ -3043,7 +3064,14 @@ export class Threads extends Context.Service<
 
         usage: Effect.fn('Threads.usage')(function* (id) {
           yield* waitUntilFree(id)
-          return yield* usageOf(id)
+          const since = yield* Clock.currentTimeMillis
+          const use = yield* usageOf(id)
+          for (const thread of SubscriptionRef.getUnsafe(workspace).threads)
+            if (thread.account === id && !thread.archived && isLifted(thread, use, since))
+              yield* lift(thread.id, use, since).pipe(
+                Effect.catchCause((cause) => Effect.logWarning('a limit still seems to last', cause)),
+              )
+          return use.limits
         }),
 
         watch: (id) =>

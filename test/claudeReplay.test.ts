@@ -305,7 +305,8 @@ describe('Claude edge cases', () => {
       let answer: object = { rate_limits_available: true, rate_limits: { five_hour } }
       const { launcher } = scripted(undefined, '', { get_usage: () => answer })
       const { usage } = yield* openSession(OPTIONS, launcher, null, [])
-      assert.deepStrictEqual(yield* usage, [{ period: '5 hours', model: null, percent: 12, resetsAt: null }])
+      const limits = [{ period: '5 hours', model: null, percent: 12, resetsAt: null }]
+      assert.deepStrictEqual(yield* usage, { limits, allowed: true })
       answer = { rate_limits_available: true }
       assert.include((yield* Effect.flip(usage)).message, 'no answer')
     }),
@@ -965,13 +966,13 @@ describe('Claude edge cases', () => {
         model_scoped: [{ display_name: 'Fable', utilization: 3, resets_at: null }],
       }
       const { launcher, sent } = scripted(undefined, '', { get_usage: () => ({ rate_limits: limits }) })
-      assert.deepStrictEqual(yield* readUsage(options, launcher), [
+      assert.deepStrictEqual((yield* readUsage(options, launcher)).limits, [
         { period: 'Week', model: null, percent: 27, resetsAt: Date.UTC(2026, 11, 28, 12) },
         { period: 'Week', model: 'Fable', percent: 3, resetsAt: null },
       ])
       assert.isEmpty(sent.filter(({ type }) => type === 'user'))
       const withKey = scripted(undefined, '', { get_usage: () => ({ rate_limits: null }) })
-      assert.deepStrictEqual(yield* readUsage(options, withKey.launcher), [])
+      assert.deepStrictEqual((yield* readUsage(options, withKey.launcher)).limits, [])
       const down = scripted(undefined, '', { get_usage: () => ({ rate_limits_available: true, rate_limits: null }) })
       assert.include((yield* Effect.flip(readUsage(options, down.launcher))).message, 'did not tell its usage')
     }),

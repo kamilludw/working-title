@@ -11,6 +11,7 @@ import {
   type ThreadId,
   type Workspace,
 } from '../shared/domain.ts'
+import { limitOf } from '../shared/limits.ts'
 import { goToArea, keepFocus, offerFocus, useLostRows } from './areas.ts'
 import { walkRows } from './arrows.ts'
 import { BackendStopped } from './BackendStopped.tsx'
@@ -400,6 +401,12 @@ export const App = () => {
           key={account.id}
           account={account}
           working={threads.filter((thread) => thread.account === account.id && isActive(thread.state)).length}
+          limitedUntil={Math.max(
+            0,
+            ...threads.map((thread) =>
+              thread.account === account.id && !thread.archived ? (limitOf(thread)?.resetsAt ?? 0) : 0,
+            ),
+          )}
         />
       ))}
       {settings !== null ? (

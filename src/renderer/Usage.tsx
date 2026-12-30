@@ -23,10 +23,14 @@ const useUsage = (account: Account) => {
 
 /**
  * Shows nothing. Asks again after each of the account's turns, wherever the user is by then. `working` is how many
- * threads have one.
+ * threads have one, and `limitedUntil` when the last limit that stops one resets, if any.
  */
-export const UsageRefresh = (props: { readonly account: Account; readonly working: number }) => {
-  const { account, working } = props
+export const UsageRefresh = (props: {
+  readonly account: Account
+  readonly working: number
+  readonly limitedUntil: number
+}) => {
+  const { account, limitedUntil, working } = props
   const refresh = useAtomRefresh(usageAtom(account.id))
   const asked = useRef(Date.now())
   const worked = useRef(0)
@@ -37,11 +41,12 @@ export const UsageRefresh = (props: { readonly account: Account; readonly workin
     }
     if (working < worked.current) ask()
     worked.current = working
-    // The account may be in use elsewhere too. Not at every focus: it can take a new process each time.
-    const onFocus = () => Date.now() - asked.current > 5 * MINUTE && ask()
+    // The account may be in use elsewhere too. Not at every focus, as it can take a new process each time, unless a
+    // chat waits for a limit: that may be over early.
+    const onFocus = () => (limitedUntil > Date.now() || Date.now() - asked.current > 5 * MINUTE) && ask()
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
-  }, [working, refresh])
+  }, [limitedUntil, working, refresh])
 
   return null
 }

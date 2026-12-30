@@ -57,7 +57,7 @@ const play = Effect.fnUntraced(
     /** What agents got. */
     const got: Array<string> = []
     const driver = {
-      usage: () => Effect.succeed([]),
+      usage: () => Effect.succeed({ limits: [], allowed: true }),
       start: ({ title }: SessionConfig) =>
         Effect.map(Queue.make<ProviderEvent, ProviderError>(), (events) => ({
           providerThreadId: title,

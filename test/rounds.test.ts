@@ -1,9 +1,11 @@
-import { writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
+import { vi } from 'vitest'
 import { AccountId, type Approval, askedAt, isResting, type ThreadId, UNSET } from '../src/shared/domain.ts'
 import { setup } from './careSetup.ts'
 
@@ -354,6 +356,32 @@ describe('a chat that is kept going', () => {
       yield* app.lastly(id, 'Kept going until')
       const late = yield* begin(app, 'todo limit 2026-12-30T01:10')
       yield* app.lastly(late, '0 rounds. The plan limit lasts too long.')
+      yield* app.quit
+    }))
+
+  test('goes on at once when its limit turns out to be over early', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo limit 2026-12-29T01:10, write b.txt')
+      yield* app.until(app.state, ({ threads }) => threads[id]?.going?.goesOnBy != null)
+      yield* TestClock.adjust('10 minutes')
+      yield* app.threads.usage(AccountId.make('claude'))
+      yield* TestClock.adjust('10 seconds')
+      yield* moment
+      assert.strictEqual(yield* rounds(app, id), 0)
+      const home = mkdtempSync(join(tmpdir(), 'home-'))
+      writeFileSync(join(home, 'plan-reset'), '')
+      vi.stubEnv('HOME', home)
+      yield* app.threads.usage(AccountId.make('claude')).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            vi.unstubAllEnvs()
+            rmSync(home, { recursive: true })
+          }),
+        ),
+      )
+      yield* app.until(Effect.andThen(TestClock.adjust('1 second'), rounds(app, id)), (count) => count > 0)
+      yield* app.lastly(id, 'Kept going until 23:20')
       yield* app.quit
     }))
 

@@ -14,6 +14,8 @@ const Limits = Schema.Struct({
   secondary: nullable(Window),
 })
 const RateLimits = Schema.Struct({
+  /** Codex forbids to tell from the percentages that a limit is over. Null when it doesn't know. */
+  ordinaryUsageAllowed: nullable(Schema.Boolean),
   rateLimits: Limits,
   /** The same one again, and those of single models. */
   rateLimitsByLimitId: nullable(Schema.Record(Schema.String, Limits)),
@@ -29,9 +31,13 @@ const periodOf = (minutes: number | null | undefined) => {
 }
 
 export const readUsage = Effect.fnUntraced(function* (server: AppServer) {
-  const { rateLimits, rateLimitsByLimitId } = yield* server.request('account/rateLimits/read', undefined, RateLimits)
+  const { ordinaryUsageAllowed, rateLimits, rateLimitsByLimitId } = yield* server.request(
+    'account/rateLimits/read',
+    undefined,
+    RateLimits,
+  )
   const others = Object.values(rateLimitsByLimitId ?? {}).filter(({ limitName }) => limitName)
-  return [{ ...rateLimits, limitName: null }, ...others].flatMap(({ limitName, primary, secondary }) =>
+  const limits = [{ ...rateLimits, limitName: null }, ...others].flatMap(({ limitName, primary, secondary }) =>
     [primary, secondary].flatMap(
       (window): ReadonlyArray<UsageLimit> =>
         window
@@ -46,4 +52,5 @@ export const readUsage = Effect.fnUntraced(function* (server: AppServer) {
           : [],
     ),
   )
+  return { limits, allowed: ordinaryUsageAllowed === true }
 })

@@ -925,7 +925,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       return yield* Effect.provideContext(withSignIn(CODEX, login, home, status), services)
     }, Effect.scoped),
     usage: Effect.fn('CodexDriver.usage')(function* (home) {
-      if (findRuntime) return []
+      if (findRuntime) return { limits: [], allowed: true }
       return yield* readUsage(yield* RcMap.get(servers, accountKey(home)))
     }, Effect.scoped),
     // Not on a running server: that one would keep the login it started with.

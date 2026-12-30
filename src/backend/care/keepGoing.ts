@@ -169,6 +169,20 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
   // Often, because a timer for the exact moment would be late after the computer slept.
   yield* Effect.forkScoped(Effect.repeat(lookAll, Schedule.spaced('5 seconds')))
 
+  // The same moment as that of a “Continue at …”.
+  yield* threads.lifted.pipe(
+    Stream.runForEach((id) =>
+      Effect.gen(function* () {
+        const going = goingOf(id)
+        if (going?.next._tag !== 'At') return
+        yield* store.save(id, { going: { ...going, next: { _tag: 'At', at: yield* Clock.currentTimeMillis } } })
+      }).pipe(
+        acting.withPermit,
+        Effect.catchCause((cause) => Effect.logWarning('a chat waits for a limit that is over', cause)),
+      ),
+    ),
+    Effect.forkScoped({ startImmediately: true }),
+  )
   yield* threads.interrupted.pipe(Stream.runForEach(endQuietly), Effect.forkScoped({ startImmediately: true }))
   yield* threads.workspace.pipe(
     Stream.runForEach((workspace) =>

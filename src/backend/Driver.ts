@@ -14,6 +14,7 @@ import {
   ItemId,
   type ItemStatus,
   type Permission,
+  type PlanUse,
   type Printed,
   type Provider,
   type QueuedId,
@@ -24,7 +25,6 @@ import {
   type Skill,
   type Timer,
   type TokenUse,
-  type UsageLimit,
 } from '../shared/domain.ts'
 import type { Conversation, ConversationId } from '../shared/rpc/bringIn.ts'
 import type { NeverRule } from '../shared/rpc/neverRun.ts'
@@ -170,7 +170,7 @@ export interface Session {
    */
   readonly isAwaiting?: Effect.Effect<boolean>
   /** As the driver's, for an agent that would have to be started for that one. */
-  readonly usage?: Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError>
+  readonly usage?: Effect.Effect<PlanUse, ProviderError>
 }
 
 /** The folder where an added account's agent keeps its login, settings and conversations. Null: the user's own. */
@@ -251,8 +251,8 @@ export interface ProviderDriver {
   /** Copies what came before a cut, and gives the agent's id for the copy. Another chat may be busy with the original. */
   readonly copyUpTo: (cut: Cut, cwd: string, home: Home) => Effect.Effect<string, ProviderError>
   readonly status: (home: Home) => Effect.Effect<AccountStatus, ProviderError>
-  /** Empty when the account has no plan with limits. Costs nothing, but may have to start the agent. */
-  readonly usage: (home: Home) => Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError>
+  /** Without limits when the account has no plan with any. Costs nothing, but may have to start the agent. */
+  readonly usage: (home: Home) => Effect.Effect<PlanUse, ProviderError>
   /**
    * Runs the agent's own sign-in, which opens the browser, until the agent is done with it. Never with the user's own
    * home: Codex starts by signing out. `codes` are what the browser may tell the user to paste.

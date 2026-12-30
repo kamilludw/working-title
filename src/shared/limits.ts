@@ -7,6 +7,7 @@ import {
   isChecking,
   type Message,
   type Obstacle,
+  type PlanUse,
   type Thread,
   type ThreadState,
   type Timer,
@@ -15,7 +16,8 @@ import {
 import { isCleared, toHandOver } from './transcript.ts'
 
 /** The agent's clock may be a little behind, and too early would only fail again. */
-export const continuesAt = (resetsAt: number) => resetsAt + 60_000
+const AFTER = 60_000
+export const continuesAt = (resetsAt: number) => resetsAt + AFTER
 
 /** Whether a limit was reset since it was read, so that nobody knows how much of it is used now. */
 export const isOver = ({ resetsAt }: Pick<UsageLimit, 'resetsAt'>, now: number) => resetsAt !== null && resetsAt <= now
@@ -59,13 +61,14 @@ export const isAhead = (timer: Timer | null, now: number) => timer !== null && (
 export const waitingIn = ({ archived, queue, state }: Pick<Thread, 'archived' | 'queue' | 'state'>) =>
   archived || isActive(state) || queue[0]?.at !== undefined ? [] : queue
 
-/** Why the last turn failed. Null once there is a newer message. */
-const failureIn = (items: ReadonlyArray<Item>) => {
+/** What says why the last turn failed. Null once there is a newer message. */
+const failedItemIn = (items: ReadonlyArray<Item>) => {
   const last = items.findLast(
     ({ content, status }) => content._tag === 'UserMessage' || (content._tag === 'Notice' && status === 'failed'),
   )
-  return last?.content._tag === 'Notice' ? last.content : null
+  return last?.content._tag === 'Notice' ? { ...last, content: last.content } : null
 }
+const failureIn = (items: ReadonlyArray<Item>) => failedItemIn(items)?.content ?? null
 
 /** What keeps a thread from going on. */
 export const obstacleIn = (items: ReadonlyArray<Item>): Obstacle | null => failureIn(items)?.obstacle ?? null
@@ -111,6 +114,27 @@ export const limitOf = (thread: Owner & Pick<Thread, 'state'>) => {
   if (obstacle?._tag !== 'Limit' || obstacle.resetsAt === null) return null
   const { resetsAt } = obstacle
   return { ...obstacle, resetsAt, key: `${thread.account} ${Math.round(resetsAt / 60_000)}` }
+}
+
+/** An agent may answer with what was so a minute ago, when the limit had yet to be reached. */
+const STALE = 60_000
+
+/**
+ * Whether the limit that stopped a thread was lifted before its time, by what its account has used. In doubt it wasn't:
+ * a model's own limit can go by the name of the general one, so none may be nearly used up.
+ */
+export const isLifted = (thread: Owner & Pick<Thread, 'state'>, { allowed, limits }: PlanUse, now: number) => {
+  const stop = limitOf(thread)
+  if (!stop?.limit || isOver(stop, now) || !allowed || limits.some(({ percent }) => percent > 90)) return false
+  const { model, period } = stop.limit
+  return limits.some((limit) => limit.model === model && limit.period === period)
+}
+/** What a chat then says about it: that it was over by `now`, when the account was asked. Null if that was too soon after the stop. */
+export const liftedIn = (items: ReadonlyArray<Item>, now: number) => {
+  const item = failedItemIn(items)
+  if (item?.content.obstacle?._tag !== 'Limit' || (item.at ?? now) + STALE > now) return null
+  const obstacle: Obstacle = { ...item.content.obstacle, resetsAt: now - AFTER }
+  return { ...item, content: { ...item.content, obstacle } }
 }
 
 /** How often a thread goes on by itself before the user says something. */

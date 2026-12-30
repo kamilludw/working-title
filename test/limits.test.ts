@@ -4,8 +4,9 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk/core'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
+import { Clock, Deferred, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
+import { Accounts } from '../src/backend/Accounts.ts'
 import { Continuations } from '../src/backend/Continuations.ts'
 import { makeConversation } from '../src/backend/claude/translate.ts'
 import { tokensUsed, translateNotification } from '../src/backend/codex/translate.ts'
@@ -21,6 +22,7 @@ import {
   type Item,
   type ItemContent,
   ItemId,
+  type PlanUse,
   ProjectId,
   QueuedId,
   type Retry,
@@ -33,7 +35,9 @@ import {
 import {
   continuesAt,
   GO_ON,
+  isLifted,
   isOver,
+  liftedIn,
   limitNear,
   limitReached,
   mayGoOnAlone,
@@ -384,11 +388,15 @@ describe('usage', () => {
   })
 })
 
-const layerOn = (dir: string, store = Store.layer(join(dir, 'data.db'))) =>
+const layerOn = (
+  dir: string,
+  store = Store.layer(join(dir, 'data.db')),
+  changed = (agents: ReturnType<typeof pretending>) => agents,
+) =>
   Continuations.pipe(
     Layer.provideMerge(Threads.layer),
     Layer.provideMerge(Preferences.layer),
-    Layer.provide(pretending(dir)),
+    Layer.provide(changed(pretending(dir))),
     Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
     Layer.provideMerge(store),
     Layer.fresh,
@@ -890,6 +898,98 @@ describe('going on after a limit', () => {
         assert.strictEqual((yield* threadOf(id))?.queue.length, 0)
         assert.match((yield* Effect.flip(threads.continueAfterLimit(id))).message, /not known/)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+})
+
+describe('a limit that ends early', () => {
+  const account = AccountId.make('claude')
+  const used = (percent: number, fable = 5): PlanUse => ({
+    limits: [limit(percent), limit(1, { period: '5 hours' }), limit(fable, { model: 'Fable' })],
+    allowed: true,
+  })
+  const stopped = (resetsAt: number | null, named: { period: string; model: string | null } | null = limit(0)) =>
+    ({
+      ...{ account, providerThreadOf: account },
+      state: { _tag: 'Failed', reason: 'x', obstacle: { _tag: 'Limit', limit: named, resetsAt } },
+    }) as Thread
+
+  it('is known by a reading that has it, with room in every limit', () => {
+    const now = 10 * HOUR
+    const chat = stopped(50 * HOUR)
+    assert.isTrue(isLifted(chat, used(0), now))
+    assert.isTrue(isLifted(chat, used(90), now))
+    assert.isFalse(isLifted(chat, used(91), now))
+    // The name of its limit can be that of all models, though it was that of one.
+    assert.isFalse(isLifted(chat, used(50, 100), now))
+    assert.isFalse(isLifted(chat, { ...used(0), allowed: false }, now))
+    assert.isFalse(isLifted(chat, { limits: [], allowed: true }, now))
+    assert.isFalse(isLifted(stopped(50 * HOUR, { period: 'Week', model: 'Opus' }), used(0), now))
+    assert.isFalse(isLifted(stopped(50 * HOUR, null), used(0), now))
+    // Nobody knows when it ends, or it is over anyway.
+    assert.isFalse(isLifted(stopped(null), used(0), now))
+    assert.isFalse(isLifted(stopped(now), used(0), now))
+    // Of another account by now.
+    assert.isFalse(isLifted({ ...chat, providerThreadOf: AccountId.make('codex') }, used(0), now))
+  })
+
+  it('is not told by a reading from before the stop, or right after it', () => {
+    const notice = (at?: number): Item => ({
+      ...item({ _tag: 'Notice', text: 'x', obstacle: { _tag: 'Limit', limit: null, resetsAt: 50 * HOUR } }, 'failed'),
+      ...(at !== undefined && { at }),
+    })
+    for (const at of [HOUR + 1, HOUR, HOUR - 30_000, undefined]) assert.isNull(liftedIn([notice(at)], HOUR))
+    const said = liftedIn([notice(HOUR - 60_000)], HOUR)
+    assert.deepInclude(said?.content.obstacle, { resetsAt: HOUR - 60_000 })
+    assert.isNull(liftedIn([notice(0), item({ _tag: 'UserMessage', text: 'more' })], HOUR))
+  })
+
+  it.effect('sends what waited for it, and lets the others go on with a click, also after a restart', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      yield* TestClock.setTime(Date.now())
+      let use: PlanUse = { limits: [limit(100, { period: '5 hours' })], allowed: true }
+      const accounts = Layer.effect(
+        Accounts,
+        Effect.map(Accounts, (all) => Accounts.of({ ...all, usage: () => Effect.sync(() => use) })),
+      )
+      const layer = layerOn(dir, undefined, (agents) => accounts.pipe(Layer.provideMerge(agents)))
+      const resetsAtOf = (id: ThreadId) =>
+        Effect.map(threadOf(id), (thread) =>
+          thread?.state._tag === 'Failed' && thread.state.obstacle?._tag === 'Limit'
+            ? thread.state.obstacle.resetsAt
+            : null,
+        )
+      const [other, over] = yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const [queued, other, away] = yield* Effect.all([
+          start(dir, 'limit 360000'),
+          start(dir, 'limit 360000'),
+          start(dir, 'limit 360000'),
+        ])
+        for (const id of [queued, other, away]) yield* until(id, 'Failed')
+        yield* threads.continueAfterLimit(queued)
+        yield* threads.archive(away, true)
+        const [before, beforeAway] = [yield* resetsAtOf(other), yield* resetsAtOf(away)]
+        yield* TestClock.adjust('10 minutes')
+        yield* threads.usage(account)
+        yield* TestClock.adjust('10 seconds')
+        assert.strictEqual((yield* threads.findThread(queued)).queue.length, 1)
+        assert.strictEqual(yield* resetsAtOf(other), before)
+
+        use = { ...use, limits: [limit(0, { period: '5 hours' })] }
+        const now = yield* Clock.currentTimeMillis
+        assert.deepStrictEqual(yield* threads.usage(account), use.limits)
+        assert.strictEqual(yield* resetsAtOf(other), now - 60_000)
+        assert.strictEqual(yield* resetsAtOf(away), beforeAway)
+        yield* TestClock.adjust('10 seconds')
+        yield* until(queued, 'Idle')
+        assert.deepStrictEqual((yield* threads.findThread(queued)).queue, [])
+        return [other, now - 60_000] as const
+      }).pipe(Effect.provide(layer), Effect.scoped)
+      yield* Effect.gen(function* () {
+        assert.strictEqual(yield* resetsAtOf(other), over)
+      }).pipe(Effect.provide(layer), Effect.scoped)
     }),
   )
 })

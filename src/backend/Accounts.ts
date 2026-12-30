@@ -7,8 +7,8 @@ import {
   AccountId,
   type AccountStatus,
   type HostedProvider,
+  type PlanUse,
   type SignInStep,
-  type UsageLimit,
 } from '../shared/domain.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
@@ -32,7 +32,7 @@ export class Accounts extends Context.Service<
     readonly add: (provider: HostedProvider) => Effect.Effect<Account, Rejected>
     readonly rename: (id: AccountId, name: string) => Effect.Effect<void, Rejected>
     readonly status: (id: AccountId) => Effect.Effect<AccountStatus, Rejected>
-    readonly usage: (id: AccountId) => Effect.Effect<ReadonlyArray<UsageLimit>, Rejected>
+    readonly usage: (id: AccountId) => Effect.Effect<PlanUse, Rejected>
     /** Nothing happens before the stream runs. Another sign-in has to wait until the scope closes. */
     readonly signIn: (id: AccountId) => Effect.Effect<Stream.Stream<SignInStep, Rejected>, Rejected, Scope.Scope>
     readonly submitCode: (id: AccountId, code: string) => Effect.Effect<void, Rejected>

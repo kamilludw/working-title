@@ -73,6 +73,49 @@ test('go on by itself after a limit once that is switched on, and take it back w
   await expect(hearthside.sidebar()).not.toContainText('Goes on at')
 })
 
+test('go on once a limit turns out to be over early', async ({ hearthside }) => {
+  const stopped = () => hearthside.page.getByRole('main').getByRole('region', { name: 'Stopped' })
+  const { page } = hearthside
+  // To the minute, as all that one limit stopped go on together.
+  const at = new Date(Date.now() + 40 * 3_600_000)
+  const resetsAt = new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+  for (const nth of [1, 2, 3]) {
+    if (nth > 1) await hearthside.newThread()
+    await hearthside.send(`limit ${resetsAt} ${nth}`)
+    await expect(card(page)).toContainText('Resets')
+  }
+  await card(page)
+    .getByRole('button', { name: /^Continue at/ })
+    .click()
+  await expect(queue(page)).toContainText('Go on where you stopped.')
+  await page.keyboard.press('Meta+Shift+d')
+  await expect(stopped().getByRole('button', { name: /^Continue 2 on Claude at/ })).toBeVisible()
+
+  // What is read right after the stop may be old.
+  const comeBack = () => hearthside.page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  writeFileSync(join(hearthside.home, 'plan-reset'), '')
+  await comeBack()
+  await expect(page.getByRole('button', { name: 'Usage of Claude' })).toHaveAttribute('title', /5 hours: 0% used/)
+  await expect(stopped().getByRole('button', { name: /^Continue 2 on Claude at/ })).toBeVisible()
+
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  db.exec("UPDATE items SET json = json_set(json, '$.at', (json ->> '$.at') - 120000)")
+  db.close()
+  await hearthside.launch()
+  await hearthside.page.keyboard.press('Meta+Shift+d')
+  await comeBack()
+  await expect(stopped().getByRole('button', { name: 'Continue 2 on Claude', exact: true })).toBeVisible()
+  // The one that had its message waiting goes on by itself.
+  await expect(stopped().getByRole('listitem')).toHaveCount(2)
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /^Claude limit .* 2 / })
+    .click()
+  await expect(card(hearthside.page)).toContainText('It was reset at')
+  await expect(card(hearthside.page).getByRole('button', { name: 'Continue', exact: true })).toBeVisible()
+})
+
 test('a used-up plan still looks like one after a restart', async ({ hearthside }) => {
   await hearthside.send('limit 3600')
   await expect(hearthside.sidebar()).toContainText('Plan limit reached')
