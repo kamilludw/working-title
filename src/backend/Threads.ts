@@ -77,6 +77,7 @@ import {
   isAhead,
   limitReached,
   obstacleIn,
+  restingAs,
   stateAtStart,
   unsentIn,
 } from '../shared/limits.ts'
@@ -2101,7 +2102,8 @@ export class Threads extends Context.Service<
           if (!(yield* claim(id, RESTORING))) return yield* new Rejected({ message: 'This chat is still working.' })
           // Its check has ended with this, so nothing else would settle it.
           const putBack = Effect.suspend(() => {
-            const { restoring } = thread
+            // It may have been put away or brought back meanwhile, which a question has to know.
+            const restoring = thread.restoring && restingAs(thread.restoring, thread.row)
             thread.restoring = null
             // The agent may have woken, and then the state is that turn's.
             return restoring && isRestoring(stateOf(id))
@@ -2298,10 +2300,7 @@ export class Threads extends Context.Service<
           const thread = yield* open(id)
           const patch = { archived: on !== false, unread: null, unreadFrom: null }
           /** A question needs nobody while it is put away, and is still there afterwards. */
-          const putState = Effect.suspend(() => {
-            const state = stateOf(id)
-            return state._tag === 'Idle' && !isChecking(state) ? setState(id, idleOf(thread.row)) : Effect.void
-          })
+          const putState = Effect.suspend(() => setState(id, restingAs(stateOf(id), thread.row)))
           if (on === false) {
             const { archived, queue } = thread.row
             if (!archived || undoable.has(id)) return yield* Effect.andThen(update(thread, patch, choose), putState)

@@ -3,6 +3,7 @@ import {
   formerly,
   type Item,
   isActive,
+  isChecking,
   type Message,
   type Obstacle,
   type Thread,
@@ -143,6 +144,10 @@ export const idleOf = ({ archived, asks }: Asked): ThreadState => ({
   _tag: 'Idle',
   ...(!archived && asks !== null && { asks }),
 })
+
+/** The same state, with the question that is open now if it is idle. */
+export const restingAs = (state: ThreadState, thread: Asked) =>
+  state._tag === 'Idle' && !isChecking(state) ? idleOf(thread) : state
 
 /** How a thread starts with the app: idle, unless something still keeps it from going on. */
 export const stateAtStart = (thread: Owner & Asked, items: ReadonlyArray<Item>): ThreadState => {

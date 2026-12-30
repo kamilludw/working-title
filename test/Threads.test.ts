@@ -37,6 +37,7 @@ import {
   AccountId,
   type AccountStatus,
   ApprovalId,
+  askedAt,
   type Grant,
   type ImageId,
   type Item,
@@ -307,6 +308,20 @@ const setup = Effect.gen(function* () {
     crash: () => Queue.fail(events, new ProviderError({ message: 'gone' })),
   }
 })
+
+/** A question that the agent goes on without. */
+const ASKS: ProviderEvent = {
+  _tag: 'ItemUpdated',
+  item: {
+    id: ItemId.make('asks'),
+    status: 'completed',
+    content: {
+      _tag: 'AgentMessage',
+      text: 'Which database?',
+      asks: [{ id: 'db', text: 'Which database?', options: [], many: false, open: true, secret: false }],
+    },
+  },
+}
 
 type Service = Threads['Service']
 const stateIs = (threads: Service, id: ThreadId, tag: ThreadState['_tag']) =>
@@ -3605,6 +3620,45 @@ describe('going back', () => {
         ['waits'],
       )
       assert.notInclude(calls.join(), 'waits')
+    }),
+  )
+
+  it.live('needs nobody for a question once it was put away while its files are put back', () =>
+    Effect.gen(function* () {
+      const { dir: home, emit, launch, ready, tools } = yield* setup
+      const dir = join(home, 'repo')
+      mkdirSync(dir)
+      yield* Deferred.succeed(ready, undefined)
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+      git('init', '-q')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'one')
+      yield* stateIs(threads, id, 'Running')
+      writeFileSync(join(dir, 'a.txt'), 'one')
+      yield* emit(ASKS)
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      const [message] = (yield* snapshot(threads, id)).items
+      if (!message) return assert.fail('no message')
+      const { state: asking } = yield* threads.findThread(id)
+      assert.isNumber(askedAt(asking))
+      const stateAfter = Effect.fnUntraced(function* (archived: boolean) {
+        const { changes } = yield* threads.previewRestore(id, message.id)
+        const held = yield* Deferred.make<void>()
+        tools.held = held
+        const restoring = yield* Effect.forkChild(threads.restoreFiles(id, message.id, changes))
+        yield* stateIs(threads, id, 'Starting')
+        yield* threads.archive(id, archived)
+        tools.held = null
+        yield* Deferred.succeed(held, undefined)
+        yield* Fiber.join(restoring)
+        return (yield* threads.findThread(id)).state
+      })
+      assert.deepStrictEqual(yield* stateAfter(true), { _tag: 'Idle' })
+      writeFileSync(join(dir, 'a.txt'), 'two')
+      assert.deepStrictEqual(yield* stateAfter(false), asking)
     }),
   )
 
