@@ -1,40 +1,16 @@
-import { useAtomValue } from '@effect/atom-react'
 import { memo, type ReactNode, useContext, useMemo } from 'react'
-import Markdown, { type Components, type Options } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import Markdown, { type Components } from 'react-markdown'
 import { Boundary } from './Boundary.tsx'
 import { blocksOf } from './blocks.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { Diagram } from './Diagram.tsx'
 import { Formula } from './Formula.tsx'
 import { FileLink, InLink } from './files/FileLink.tsx'
-import { FORMULA, markFormulas } from './formulas.ts'
-import { keepLines } from './keepLines.ts'
-import { limitMarkdown } from './limitMarkdown.ts'
-import { lineBreaks } from './lineBreaks.ts'
-import { linkTickets } from './linkTickets.ts'
-import { loneDefinitions } from './loneDefinitions.ts'
+import { FORMULA } from './formulas.ts'
+import { hasLongParagraph, lateAddresses, mended, type Plugins, pluginsFor } from './parsing.ts'
 import { RunLink } from './RunLink.tsx'
-import { markSpacedPaths } from './spacedPaths.ts'
-import { ticketAddressesAtom } from './TicketLink.tsx'
-import { placeAtom } from './ui.ts'
-import { wholeRows } from './wholeRows.ts'
-import { widenFences } from './widenFences.ts'
+import { useTicketAddress } from './TicketLink.tsx'
 
-// The others go through all that is left.
-const plugins = [remarkGfm, limitMarkdown, wholeRows, lineBreaks]
-/**
- * The parser looks back at each word for a `[` that is still open, which takes seconds in a long paragraph, such as JSON
- * without a fence. Without that, addresses are only made links once it is parsed: `_` in one can then be Markdown.
- */
-const LONG = 20_000
-const hasLongParagraph = (text: string) =>
-  text.length > LONG && text.split(/\n\s*\n/).some(({ length }) => length > LONG)
-function lateAddresses(this: { readonly data: () => object }) {
-  const data: { micromarkExtensions?: Array<object> } = this.data()
-  data.micromarkExtensions ??= []
-  data.micromarkExtensions.push({ disable: { null: ['wwwAutolink', 'protocolAutolink', 'emailAutolink'] } })
-}
 /** The path in a link, without `#a-heading`. GitHub's `#L12` is a line. */
 const decoded = (href: string) => {
   const path = href.replace(/#L(\d+).*$/, ':$1').replace(/#.*$/, '')
@@ -109,25 +85,16 @@ export const Prose = (props: {
   readonly text: string
   /** For an agent's words: it writes a paragraph on one line, so another line is meant as one. Files are often wrapped. */
   readonly keepsLines?: boolean
-  readonly plugins?: NonNullable<Options['remarkPlugins']>
+  readonly plugins?: Plugins
 }) => {
-  const addresses = useAtomValue(ticketAddressesAtom)
-  const address = addresses[useAtomValue(placeAtom)?.projectId ?? '']
+  const address = useTicketAddress()
   const all = useMemo(
-    (): Options['remarkPlugins'] => [
-      ...plugins,
-      ...(props.keepsLines ? [loneDefinitions, keepLines] : []),
-      ...(props.plugins ?? []),
-      ...(address === undefined ? [] : [[linkTickets, address] as [typeof linkTickets, string]]),
-    ],
+    () => pluginsFor({ keepsLines: props.keepsLines === true, plugins: props.plugins, ticketAddress: address }),
     [props.keepsLines, props.plugins, address],
   )
-  const forLong = useMemo((): Options['remarkPlugins'] => [...(all ?? []), lateAddresses], [all])
+  const forLong = useMemo(() => [...all, lateAddresses], [all])
   // Other plugins may need the whole text, and that one doesn't grow.
-  const blocks = props.plugins
-    ? [props.text]
-    : // Formulas first: they are code then, and no path is looked for in one.
-      blocksOf(props.keepsLines ? markSpacedPaths(markFormulas(widenFences(props.text))) : props.text)
+  const blocks = props.plugins ? [props.text] : blocksOf(props.keepsLines ? mended(props.text) : props.text)
   return (
     <div className="prose">
       {blocks.map((block, at) => (

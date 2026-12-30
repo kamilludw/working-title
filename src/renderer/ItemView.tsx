@@ -34,6 +34,7 @@ import { Prose } from './Prose.tsx'
 import { ReplyContext } from './RunLink.tsx'
 import { lineOf, onlyStep, type Row, summaryOf } from './rows.ts'
 import { StayContext } from './stay.ts'
+import { useTicketAddress } from './TicketLink.tsx'
 import { useIsOver } from './useIsOver.ts'
 import { WorkflowBody } from './WorkflowBody.tsx'
 
@@ -210,6 +211,10 @@ const Time = ({ at, late }: { readonly at: number; readonly late: boolean }) => 
   </time>
 )
 
+const CopyReply = (props: { readonly text: string }) => (
+  <CopyButton label="Copy text" text={props.text} formatting={{ ticketAddress: useTicketAddress() }} />
+)
+
 /** Something that was said, with when that was while the pointer is on it. `reply` can be copied, and passed on to another chat. */
 const Said = (props: {
   readonly item: Item
@@ -221,7 +226,7 @@ const Said = (props: {
     {/* At the end of the first line, with the text around it. */}
     {props.reply && props.reply.text !== '' && (
       <span className="float-right -my-0.5 ml-2 flex opacity-75 hover:opacity-100 has-focus-visible:opacity-100">
-        <CopyButton label="Copy text" text={props.reply.text} />
+        <CopyReply text={props.reply.text} />
         <PassOn {...props.reply} />
       </span>
     )}

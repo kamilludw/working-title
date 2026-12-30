@@ -31,6 +31,10 @@ const start = async (hearthside: Hearthside, line: string) => {
   await expect(dialog).toBeHidden()
 }
 
+/** What the last copy gave apps that take text formatted. */
+const copiedHtml = (hearthside: Hearthside) =>
+  hearthside.app.evaluate(() => (globalThis as { copiedHtml?: string | null }).copiedHtml)
+
 test('keys of tickets are links once the project knows where they are', async ({ hearthside }) => {
   const gitHub = new FakeGh(join(hearthside.home, 'bin'))
   await hearthside.app.close()
@@ -189,6 +193,10 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
     `**shop**\n- [IT-3](${ADDRESS}IT-3): Round to whole cents; Round prices ([#12](https://github.com/acme/shop/pull/12) opened)\n- Fix the till\n`,
   )
 
+  const html = await copiedHtml(hearthside)
+  expect(html).toContain(`<strong>shop</strong>`)
+  expect(html).toContain(`<li><a href="${ADDRESS}IT-3">IT-3</a>: Round to whole cents;`)
+
   // Nor may a time sheet lack some without saying so.
   const missing = 'shop: GitHub has more pull requests than could be read. Some may be missing.'
   await expect(sheet).toContainText(missing)
@@ -303,4 +311,50 @@ test('web and mail links open outside the app, and nothing else does', async ({ 
   await expect
     .poll(() => opened(hearthside))
     .toEqual(['https://example.com/a', 'mailto:team@example.com?subject=Hi', 'mailto:me@example.com'])
+})
+
+test('a copied answer is Markdown for editors, and formatted for other apps', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  const address = page.getByLabel('Ticket address')
+  await openProject(hearthside)
+  await address.fill(`${ADDRESS}{{TICKET}}`)
+  await address.press('Enter')
+  await hearthside.newThread()
+  const answer = [
+    '**Fixed** in [#412](https://example.com/pull/412), see SHOP-12 and [cart.ts](src/cart.ts:3).',
+    '- [x] Tests pass',
+    '',
+    '| File | Lines |',
+    '|---|---|',
+    '| `cart.ts` | 3 |',
+    '',
+    '```md',
+    '**For the PR**, SHOP-12',
+    '```',
+    '',
+    '```ts',
+    'const a = 1',
+    '```',
+  ].join('\n')
+  await hearthside.send(`say ${answer}`)
+  await expect(log.getByRole('cell', { name: 'cart.ts' }).last()).toBeVisible()
+  const text = () => hearthside.app.evaluate(({ clipboard }) => clipboard.readText())
+  await log.getByRole('button', { name: 'Copy text' }).last().click()
+  await expect(log.getByRole('button', { name: 'Copied' })).toBeVisible()
+  expect(await text()).toBe(answer)
+  const html = await copiedHtml(hearthside)
+  expect(html).toContain(
+    `<p><strong>Fixed</strong> in <a href="https://example.com/pull/412">#412</a>, see <a href="${ADDRESS}SHOP-12">SHOP-12</a> and cart.ts.</p>`,
+  )
+  expect(html).toContain('☑ Tests pass')
+  expect(html).toContain('<table data-paste-markdown-skip="">')
+
+  const reply = log.locator('[data-item]').last()
+  await reply.getByRole('button', { name: 'Copy code' }).first().click()
+  await expect.poll(text).toBe('**For the PR**, SHOP-12')
+  expect(await copiedHtml(hearthside)).toBe('<meta charset="utf-8"><p><strong>For the PR</strong>, SHOP-12</p>')
+  await reply.getByRole('button', { name: 'Copy code' }).last().click()
+  await expect.poll(text).toBe('const a = 1')
+  expect(await copiedHtml(hearthside)).toBeNull()
 })

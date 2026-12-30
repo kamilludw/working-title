@@ -8,7 +8,7 @@ import { Backend, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
 import { folderAtom } from './files/state.ts'
-import { openedThreadAtom, placeOf, saved } from './ui.ts'
+import { openedThreadAtom, placeAtom, placeOf, saved } from './ui.ts'
 import { SavedInput } from './WorktreeList.tsx'
 import { headAtom } from './worktrees.ts'
 
@@ -18,6 +18,9 @@ const watchedAtom = Backend.runtime
 const NONE: Readonly<Record<string, string>> = {}
 /** By project, where its tickets are. */
 export const ticketAddressesAtom = Atom.make((get) => AsyncResult.getOrElse(get(watchedAtom), () => NONE))
+/** Where the tickets of the project are that is open. */
+export const useTicketAddress = (): string | undefined =>
+  useAtomValue(ticketAddressesAtom)[useAtomValue(placeAtom)?.projectId ?? '']
 /** The address that the ones used in a project have in common, for the user to take. */
 const suggestedAtom = Atom.family((projectId: ProjectId) => saved<string | null>(`ticket-address-${projectId}`, null))
 export const suggestAddressAtom = Atom.writable(

@@ -122,7 +122,8 @@ const bridge = {
   showLog: (): Promise<void> => ipcRenderer.invoke('show-log'),
   /** Puts the page's localStorage on the disk now. */
   flushStorage: (): void => ipcRenderer.send('flush-storage'),
-  copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
+  /** With `html`, apps that take text formatted get that. */
+  copy: (text: string, html: string | null = null): Promise<void> => ipcRenderer.invoke('copy', text, html),
   /** Where a dropped file is. Empty when it is not on the disk. */
   pathOf: (file: File): string => webUtils.getPathForFile(file),
   /** Asks where, and resolves to whether it was saved. */

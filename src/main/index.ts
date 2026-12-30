@@ -6,6 +6,7 @@ import {
   app,
   BrowserWindow,
   type BrowserWindowConstructorOptions,
+  ClipboardItem,
   clipboard,
   dialog,
   type IpcMainEvent,
@@ -716,8 +717,11 @@ ipcMain.on('flush-storage', (event) => {
   if (isOurs(event) || quickAsk.isOurs(event)) session.defaultSession.flushStorageData()
 })
 
-ipcMain.handle('copy', (event, text: string) => {
-  if (isOurs(event)) clipboard.writeText(text)
+ipcMain.handle('copy', async (event, text: string, html: string | null) => {
+  if (!isOurs(event)) return
+  if (html === null) await clipboard.writeText(text)
+  // Some apps would take it for Latin-1 without being told.
+  else await clipboard.write([new ClipboardItem({ 'text/plain': text, 'text/html': `<meta charset="utf-8">${html}` })])
 })
 
 ipcMain.handle('save-markdown', async (event, name: string, text: string) => {

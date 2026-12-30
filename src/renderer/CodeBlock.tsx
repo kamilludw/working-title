@@ -57,7 +57,7 @@ export const CodeBlock = (props: {
       )}
       {/* Beside the code, or it would cover the end of a long line. */}
       <span className="flex p-1.5">
-        <CopyButton label="Copy code" text={props.code} />
+        <CopyButton label="Copy code" text={props.code} formatting={WRAPPED.has(language) && {}} />
       </span>
     </div>
   )

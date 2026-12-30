@@ -855,6 +855,7 @@ test('read what the agent did', async ({ hearthside }) => {
   await reply.getByRole('button', { name: 'Copy code' }).click()
   await expect(reply.getByRole('button', { name: 'Copied' })).toBeVisible()
   expect(await copied()).toBe('const price = "10" // euro')
+  expect(await hearthside.app.evaluate(() => (globalThis as { copiedHtml?: string | null }).copiedHtml)).toBeNull()
   await log.getByRole('button', { name: 'Copy text' }).last().click()
   await expect.poll(copied).toContain('Echo: some code')
   await reply.getByText('and a bold').hover()

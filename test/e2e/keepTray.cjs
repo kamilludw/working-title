@@ -12,8 +12,16 @@ Tray.prototype.popUpContextMenu = (menu) => {
 
 // The real one belongs to whoever uses this computer.
 let copied = ''
+/** What the last copy gave apps that take text formatted. */
+globalThis.copiedHtml = null
 clipboard.writeText = async (text) => {
   copied = text
+  globalThis.copiedHtml = null
+}
+clipboard.write = async ([item]) => {
+  const [text, html] = await Promise.all(['text/plain', 'text/html'].map((type) => item.getType(type)))
+  copied = await text.text()
+  globalThis.copiedHtml = await html.text()
 }
 clipboard.readText = async () => copied
 
