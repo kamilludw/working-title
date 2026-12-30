@@ -1314,6 +1314,9 @@ describe('Claude edge cases', () => {
       yield* settle
       assert.deepInclude(shown().at(-1), { status: 'completed', input: changed })
 
+      const calls = events.flatMap((event) => (event._tag === 'CallEnded' ? [event.call] : []))
+      assert.deepStrictEqual(calls, [{ _tag: 'Tool', tool: 'slack_send_message', input: changed, output: 'ok 17.5' }])
+
       // As it was: nothing to tell.
       yield* ask('b', 'accept')
       assert.isUndefined(yield* after('b', input, { tool_response: 'ok' }))
@@ -1325,6 +1328,33 @@ describe('Claude edge cases', () => {
       const { additionalContext } = yield* after('d', { ...input, message: 'y' }, failure, failed)
       assert.match(additionalContext, /failed with theirs: y$/)
     }).pipe(Effect.scoped),
+  )
+
+  it.effect(
+    'tells of every command that is over, also of a workflow’s agent and a failed one, but of no failed tool',
+    () =>
+      Effect.gen(function* () {
+        const { launcher, say } = scripted()
+        const session = yield* openSession(OPTIONS, launcher, null, [])
+        const events = yield* listen(session)
+        const over = Effect.fnUntraced(function* (hook: object, callback_id = 'hook_3') {
+          const input = { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'x', tool_input: {}, ...hook }
+          say({ type: 'control_request', request_id: 'r', request: { subtype: 'hook_callback', callback_id, input } })
+          yield* settle
+        })
+        const failed = { hook_event_name: 'PostToolUseFailure' }
+        const before = Date.now()
+        yield* over({ agent_id: 'a', duration_ms: 60_000, tool_response: { stdout: 'one', stderr: 'two' } })
+        yield* over({ ...failed, error: 'Exit code 1\nthree' }, 'hook_4')
+        yield* over({ ...failed, tool_name: 'mcp__slack__slack_send_message', error: 'no' }, 'hook_4')
+        const calls = events.flatMap((event) => (event._tag === 'CallEnded' ? [event.call] : []))
+        assert.deepStrictEqual(
+          calls.map((call) => call.output),
+          ['one\ntwo', 'Exit code 1\nthree'],
+        )
+        const [first] = calls
+        assert.approximately(first?._tag === 'Command' ? first.since : 0, before - 60_000, 2_000)
+      }).pipe(Effect.scoped),
   )
 
   it.effect('asks before a command fills a file while Claude plans, whatever was allowed before', () =>

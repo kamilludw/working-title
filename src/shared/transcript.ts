@@ -13,6 +13,7 @@ import {
 } from './domain.ts'
 import { listOf, readable } from './findings.ts'
 import { printed } from './printed.ts'
+import { labelOf } from './sent.ts'
 import { progressOf } from './workflow.ts'
 
 export interface Transcript {
@@ -41,6 +42,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Tool':
       return { ...content, output: clip(content.output + delta) }
     case 'FileChange':
+    case 'Sent':
     case 'ThrownAway':
     case 'FilesRestored':
     case 'Merged':
@@ -261,6 +263,8 @@ const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArr
       return `${agent} had a subagent do${outcome}: ${content.name}${content.result && `\nIt said: ${content.result}`}`
     case 'Workflow':
       return `${agent} ran a workflow${outcome}: ${content.name}, ${progressOf(content, status)}${content.error ? `\nIts script broke: ${content.error}` : ''}`
+    case 'Sent':
+      return `${agent} gave others: ${labelOf(content)}\n${[content.title, content.text, content.url].filter(Boolean).join('\n')}`
     case 'ThrownAway':
       return `${thrownAwayText(content)}. With: ${content.command}`
     case 'FilesRestored':

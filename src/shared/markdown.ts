@@ -11,6 +11,7 @@ import {
 import { listOf, readable } from './findings.ts'
 import { sleptText } from './obstacleText.ts'
 import { printed } from './printed.ts'
+import { firstWords, labelOf } from './sent.ts'
 import { numbered, thrownAwayText } from './transcript.ts'
 import { agentsIn, progressOf } from './workflow.ts'
 
@@ -148,6 +149,8 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
         ),
       )
     }
+    case 'Sent':
+      return did(`${labelOf(content)}: ${code(firstWords(content))}`, quote(content.text), content.url ?? '')
     case 'ThrownAway':
       return agent(quote(thrownAwayText(content)))
     case 'FilesRestored':

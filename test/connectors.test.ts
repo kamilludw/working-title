@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claudesMessageIn, messageIn } from '../src/backend/connectors.ts'
+import { claudesMessageIn, messageIn, sentBy } from '../src/backend/connectors.ts'
 
 describe('a message that a connector sends', () => {
   it('has its text apart from all else that the call says', () => {
@@ -54,5 +54,60 @@ describe('a message that a connector sends', () => {
     ] as const)
       expect(messageIn(tool, input), `${tool} ${JSON.stringify(input)}`).toBeNull()
     expect(claudesMessageIn('slack_send_message', { message: 'x' })).toBeNull()
+  })
+})
+
+describe('what a call gave to other people', () => {
+  const address = 'https://acme.atlassian.net/browse/{{TICKET}}'
+  const sent = (tool: string, input: unknown, output = '', at: string | null = address) =>
+    sentBy(tool, input, output, at)
+
+  it('is a Slack message', () => {
+    const input = { channel_id: 'C', message: 'It is\u200b fixed.' }
+    expect(sent('slack_send_message', input)).toEqual({ _tag: 'Sent', what: 'message', text: 'It is\\u{200b} fixed.' })
+    expect(sent('slack_schedule_message', input)).toMatchObject({ how: 'scheduled' })
+    const url = 'https://acme.slack.com/archives/C042/p1735'
+    expect(sent('slack_send_message', input, `{"message_link":"${url}"}`)).toMatchObject({ url })
+    // One that the text names leads elsewhere.
+    expect(sent('slack_send_message', { message: `See ${url}` }, `{"text":"See ${url}"}`)).not.toHaveProperty('url')
+    expect(sent('slack_send_message', input, `${url} ${url}6`)).not.toHaveProperty('url')
+    expect(sent('slack_send_message_draft', input)).toBeNull()
+    expect(sent('slack_send_message', { channel_id: 'C' })).toBeNull()
+  })
+
+  it('is a comment on a ticket, or a ticket', () => {
+    const on = { on: 'AB-1', url: 'https://acme.atlassian.net/browse/AB-1' }
+    const comment = { issueIdOrKey: 'AB-1', commentBody: 'Done.' }
+    for (const tool of ['addOrEditJiraIssueComment', 'addCommentToJiraIssue'])
+      expect(sent(tool, comment)).toEqual({ _tag: 'Sent', what: 'comment', ...on, text: 'Done.' })
+    const edited = { ...comment, issueIdOrKey: 'https://acme.atlassian.net/browse/AB-1', commentId: '7' }
+    expect(sent('addOrEditJiraIssueComment', edited)).toMatchObject({ how: 'edited', ...on })
+    expect(sent('addCommentToJiraIssue', comment, '', null)).toEqual({
+      ...{ _tag: 'Sent', what: 'comment', on: 'AB-1', text: 'Done.' },
+    })
+
+    const paragraph = (...texts: ReadonlyArray<string>) => ({
+      type: 'paragraph',
+      content: texts.map((text) => ({ type: 'text', text })),
+    })
+    const description = { type: 'doc', content: [paragraph('One ', 'line.'), paragraph('Two.')] }
+    const answer = '{"id": "1", "key": "AB-1", "parent": {"key": "AB-0"}}'
+    expect(sent('createJiraIssue', { projectKey: 'AB', summary: 'Export', description }, answer)).toEqual({
+      ...{ _tag: 'Sent', what: 'ticket', ...on, title: 'Export', text: 'One line.\nTwo.' },
+    })
+  })
+
+  it('is no label or state of a ticket', () => {
+    const edit = (fields: unknown) => sent('editJiraIssue', { issueIdOrKey: 'AB-1', fields })
+    expect(edit({ labels: ['bug'] })).toBeNull()
+    expect(edit([{ name: 'labels', value: ['bug'] }])).toBeNull()
+    const text = { what: 'ticket', how: 'edited', title: 'Export', text: 'x' }
+    expect(edit({ summary: 'Export', description: 'x' })).toMatchObject(text)
+    const list = [
+      { name: 'summary', value: 'Export' },
+      { name: 'description', value: 'x' },
+    ]
+    expect(edit(list)).toMatchObject(text)
+    expect(sent('transitionJiraIssue', { issueIdOrKey: 'AB-1' })).toBeNull()
   })
 })

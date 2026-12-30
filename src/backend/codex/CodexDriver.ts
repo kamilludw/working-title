@@ -56,6 +56,7 @@ import { listSkills, messageInput, refusedSkills, withoutRepos } from './skills.
 import { makeSubagents } from './subagents.ts'
 import {
   type Ask,
+  endedCall,
   type FileChanges,
   GOAL_CHANGED,
   isActiveGoal,
@@ -574,6 +575,11 @@ export const openSession = Effect.fnUntraced(function* (
                 ? readable(tokensUsed(message.method, message.params, resume !== null && !message.subagent), false)
                 : Effect.succeed(null),
               Effect.sync(() => (message.subagent ? [] : halfBefore(message.method, message.params))),
+              // Before a subagent's are cut to a line.
+              Effect.sync(() => {
+                const call = message.method === 'item/completed' ? endedCall(message.params) : null
+                return call && ({ _tag: 'CallEnded', call } as const)
+              }),
               translate(message),
               Effect.sync(() => {
                 if (message.method !== 'item/completed' || message.subagent || !isCompaction(message.params))

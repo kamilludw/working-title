@@ -90,6 +90,9 @@ it('opens an unread chat at its last reply, unless something came after it', () 
   const leftOut = item('leftOut', { _tag: 'LeftOut', lines: ['x'] })
   expect(replyAtEnd([asked, said, leftOut])?.id).toBe('said')
   expect(replyAtEnd([asked, said, leftOut], asked.id)?.id).toBe('said')
+  const sent = item('sent', { _tag: 'Sent', what: 'message', text: 'x' })
+  expect(replyAtEnd([asked, said, sent])?.id).toBe('said')
+  expect(afterReply([asked, said, sent], 'said')).toBeNull()
 
   // Of the first message whose reply was missed. One sent into its turn is no turn of its own.
   const during = item('during', { _tag: 'UserMessage', text: 'x', during: true })

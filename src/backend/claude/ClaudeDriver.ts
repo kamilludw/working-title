@@ -33,12 +33,13 @@ import { pastProxies } from '../appTools/access.ts'
 import { STEPS_CALL } from '../appTools/steps.ts'
 import { within } from '../awakeTime.ts'
 import { mayFillFile } from '../commandRules.ts'
-import { claudesMessageIn, isHeldTool } from '../connectors.ts'
+import { claudesMessageIn, isHeldTool, partsIn } from '../connectors.ts'
 import { nestedInstructions } from '../context/nestedInstructions.ts'
 import {
   type AroundCommand,
   COMPACT,
   type DraftRequest,
+  type EndedCall,
   type Home,
   missingFrom,
   type NeverRules,
@@ -143,6 +144,21 @@ const messageFrom = (
  */
 const afterPath = (text: string) => (/^\s*\//.test(text) ? ['(This begins with a path, not a command.)'] : [])
 
+/** What only a hook tells of a workflow's agents. Of a tool that failed, nothing reached anybody. */
+const callIn = (told: PostToolUseHookInput | PostToolUseFailureHookInput): EndedCall | null => {
+  const answer = told.hook_event_name === 'PostToolUse' ? told.tool_response : null
+  if (told.tool_name === 'Bash') {
+    const { stderr = '', stdout = '' } = Object(answer)
+    const output = told.hook_event_name === 'PostToolUse' ? `${stdout}\n${stderr}` : told.error
+    return { _tag: 'Command', output, since: Date.now() - (told.duration_ms ?? 0) }
+  }
+  const tool = partsIn(told.tool_name)?.tool
+  if (tool === undefined || answer === null) return null
+  const blocks = Array.isArray(answer) ? answer.map((block) => Object(block).text ?? '') : [answer]
+  const output = blocks.map((it) => (typeof it === 'string' ? it : JSON.stringify(it))).join('\n')
+  return { _tag: 'Tool', tool, input: told.tool_input, output }
+}
+
 /** Before the tool's own answer: told beside it, Haiku wasn't sure which text had gone out. */
 const tellRewritten = (told: PostToolUseHookInput | PostToolUseFailureHookInput, text: string) => {
   const { hook_event_name: hookEventName } = told
@@ -229,11 +245,13 @@ export const openSession = Effect.fnUntraced(function* (
   }
   /** Calls whose message the user changed on the card. Claude has to hear of that, or it says that its own was sent. */
   const rewritten = new Set<string>()
-  const onRewritten = {
-    matcher: 'mcp__.*',
+  const onCalled = {
+    matcher: '^(Bash|mcp__.*)$',
     hooks: [
       async (told: HookInput) => {
         if (told.hook_event_name !== 'PostToolUse' && told.hook_event_name !== 'PostToolUseFailure') return {}
+        const call = callIn(told)
+        if (call) emit([{ _tag: 'CallEnded', call }])
         if (!rewritten.delete(told.tool_use_id)) return {}
         emit(conversation.given(told.tool_use_id, told.tool_input))
         return tellRewritten(told, claudesMessageIn(told.tool_name, told.tool_input)?.text ?? '')
@@ -324,8 +342,8 @@ export const openSession = Effect.fnUntraced(function* (
             ],
           },
         ],
-        PostToolUse: [...(aroundCommand ? [onOver] : []), onRewritten],
-        PostToolUseFailure: [...(aroundCommand ? [onOver] : []), onRewritten],
+        PostToolUse: [...(aroundCommand ? [onOver] : []), onCalled],
+        PostToolUseFailure: [...(aroundCommand ? [onOver] : []), onCalled],
       },
       onElicitation: async ({ message, serverName }) => {
         const asked = message.replace(/\s+/g, ' ').trim()

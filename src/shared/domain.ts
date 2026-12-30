@@ -601,6 +601,17 @@ export const ItemContent = Schema.Union([
   Schema.TaggedStruct('Slept', { from: Schema.Number, until: Schema.Number }),
   /** A git command of the agent's threw away changes that were in no commit. `paths` can be put back. */
   Schema.TaggedStruct('ThrownAway', { command: Schema.String, paths: Schema.Array(Schema.String) }),
+  /** A text that other people got in the user's name, as it is there. */
+  Schema.TaggedStruct('Sent', {
+    what: Schema.Literals(['issue', 'pull request', 'comment', 'message', 'ticket']),
+    /** Not there for a new one. */
+    how: Schema.optionalKey(Schema.Literals(['edited', 'scheduled'])),
+    /** Such as `shop#412`, or the key of a ticket. */
+    on: Schema.optionalKey(Schema.String),
+    title: Schema.optionalKey(Schema.String),
+    text: Schema.String,
+    url: Schema.optionalKey(Schema.String),
+  }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {
     to: Schema.NullOr(Schema.String),

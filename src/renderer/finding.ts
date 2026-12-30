@@ -50,6 +50,8 @@ const textOf = ({ content, status }: Item): string => {
       return content.lines.map(drawnText).join('\n')
     case 'Slept':
       return sleptText(content)
+    case 'Sent':
+      return [content.on, content.title, content.text, content.url].filter(Boolean).join('\n')
     case 'ThrownAway':
       return thrownAwayText(content)
     case 'FilesRestored':

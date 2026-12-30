@@ -106,6 +106,7 @@ import { Accounts } from './Accounts.ts'
 import { AppTools } from './appTools/access.ts'
 import { within } from './awakeTime.ts'
 import { foldersOf, isStillRule, missingRules } from './commandRules.ts'
+import { sentBy } from './connectors.ts'
 import { CLEAR, Drivers, isClearing, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import {
@@ -119,6 +120,7 @@ import {
 } from './git/checkpoints.ts'
 import { mergeFork } from './git/forks.ts'
 import { keepLost, lostSince, mayThrowAway, seeUncommitted } from './git/thrownAway.ts'
+import { findWritten, unseen } from './github/written.ts'
 import {
   BACK_IN_PROJECT,
   cutAt,
@@ -1719,6 +1721,22 @@ export class Threads extends Context.Service<
             if (item?.content._tag !== 'Command' || item.status === 'running') return
             const output = [item.content.output, event.said].filter(Boolean).join('\n')
             return yield* putItem(thread, { ...item, status: event.status, content: { ...item.content, output } })
+          }
+          case 'CallEnded': {
+            const { call } = event
+            if (call._tag === 'Tool') {
+              const sent = sentBy(call.tool, call.input, call.output, yield* store.ticketAddress(thread.row.projectId))
+              return sent && (yield* addItem(thread, sent))
+            }
+            // Without an answer from GitHub nobody knows what arrived.
+            const written = Effect.orElseSucceed(findWritten(call.output, call.since), () => [])
+            const show = Effect.fnUntraced(function* () {
+              for (const it of yield* written) {
+                const sent = unseen(thread.transcript.items, it)
+                if (sent) yield* addItem(thread, sent)
+              }
+            })
+            return yield* Effect.forkIn(Effect.provideService(show(), Exec, exec), thread.scope)
           }
           case 'CommandChanged': {
             const began = thread.transcript.items.findLast(({ id }) => id === event.command)?.at ?? thread.startedAt

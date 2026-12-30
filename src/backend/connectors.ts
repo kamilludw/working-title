@@ -1,7 +1,10 @@
+import { legible } from '../shared/legible.ts'
+import type { Sent } from '../shared/sent.ts'
+import { ticketIn, ticketUrl } from '../shared/ticket.ts'
 import { isGrave, partsOf } from './claude/held.ts'
 
 /** The server of a connector's tool, and its own name there. Null for a tool of Claude's. */
-const partsIn = (name: string) => {
+export const partsIn = (name: string) => {
   const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) ?? []
   return server !== undefined && tool !== undefined ? { server, tool } : null
 }
@@ -56,6 +59,79 @@ export const claudesMessageIn = (name: string, input: unknown): OutgoingMessage 
   const parts = partsIn(name)
   const message = parts && messageIn(parts.tool, input)
   return message && { ...message, about: [message.about, `connector: ${parts.server}`].filter(Boolean).join('\n') }
+}
+
+/** Of Jira's own format, only the words. */
+const wordsIn = (value: unknown): string => {
+  if (typeof value === 'string') return value
+  if (!isRecord(value)) return ''
+  if (typeof value.text === 'string') return value.text
+  const parts = Array.isArray(value.content) ? value.content.map(wordsIn) : []
+  return parts.join(value.type === 'paragraph' || value.type === 'heading' ? '' : '\n')
+}
+/** What a ticket's fields are set to: by name, or as a list. */
+const fieldsIn = (fields: unknown): Readonly<Record<string, unknown>> => {
+  if (!Array.isArray(fields)) return isRecord(fields) ? fields : {}
+  return Object.fromEntries(fields.filter(isRecord).map(({ name, value }) => [String(name), value]))
+}
+
+type Input = Readonly<Record<string, unknown>>
+type Text = Pick<Sent, 'what'> & { readonly how?: Sent['how']; readonly title?: unknown; readonly text: unknown }
+const comment = (input: Input): Text => ({
+  what: 'comment',
+  ...(input.commentId != null && { how: 'edited' as const }),
+  text: input.commentBody,
+})
+/** The text that a call gave to others, by tool. */
+const TEXTS = new Map<string, (input: Input) => Text>([
+  ['slack_send_message', ({ message }) => ({ what: 'message', text: message })],
+  ['slack_schedule_message', ({ message }) => ({ what: 'message', how: 'scheduled', text: message })],
+  ['addOrEditJiraIssueComment', comment],
+  ['addCommentToJiraIssue', comment],
+  ['createJiraIssue', ({ description, summary }) => ({ what: 'ticket', title: summary, text: description })],
+  [
+    'editJiraIssue',
+    (input) => {
+      const { description, summary } = fieldsIn(input.fields)
+      return { what: 'ticket', how: 'edited', title: summary, text: description }
+    },
+  ],
+])
+
+/** Where Slack says that a message is. Null when it could be one that the text itself names. */
+const slackUrl = (output: string, text: string) => {
+  const [url, other] = new Set(
+    output.match(/https:\/\/[\w-]+(?:\.[\w-]+)*\.slack\.com\/archives\/[\w/]+(?:\?[\w=&.-]+)?/g),
+  )
+  return url === undefined || other !== undefined || text.includes(url) ? null : url
+}
+
+/** What a call that went well gave to other people. `ticketAddress`: where the project's tickets are. */
+export const sentBy = (tool: string, input: unknown, output: string, ticketAddress: string | null): Sent | null => {
+  const textOf = TEXTS.get(tool)
+  if (!textOf || !isRecord(input)) return null
+  const { how, what, ...rest } = textOf(input)
+  const [title, text] = [rest.title, rest.text].map((it) => legible(wordsIn(it).replaceAll('\r\n', '\n')))
+  // Such as a new label.
+  if (!title?.trim() && !text?.trim()) return null
+  // A new ticket has none before.
+  const named = typeof input.issueIdOrKey === 'string' ? input.issueIdOrKey : /"key"\s*:\s*"([^"]+)"/.exec(output)?.[1]
+  const key = what === 'message' ? null : ticketIn(named ?? '')
+  const url =
+    what === 'message'
+      ? slackUrl(output, text ?? '')
+      : key !== null && ticketAddress !== null
+        ? ticketUrl(ticketAddress, key)
+        : null
+  return {
+    _tag: 'Sent',
+    what,
+    ...(how && { how }),
+    ...(key !== null && { on: key }),
+    ...(title?.trim() && { title }),
+    text: text ?? '',
+    ...(url !== null && { url }),
+  }
 }
 
 /** What others get in the user's name. */

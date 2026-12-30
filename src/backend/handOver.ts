@@ -44,6 +44,7 @@ const NOT_OF_A_TURN: ReadonlyArray<Item['content']['_tag']> = [
   'UserMessage',
   'Notice',
   'Check',
+  'Sent',
   'ThrownAway',
   'FilesRestored',
   'Merged',

@@ -1,5 +1,6 @@
 import { type Item, type ItemId, type ItemStatus, lineInstead } from '../shared/domain.ts'
 import { isLookBack } from '../shared/earlierChats.ts'
+import { type Sent, wroteOf } from '../shared/sent.ts'
 import { beginsTurn } from '../shared/transcript.ts'
 
 /** What the transcript shows as one thing: an item, or several commands, tools and thoughts in a row. */
@@ -16,21 +17,40 @@ const isSilent = ({ content }: Item) =>
 const isFoldable = ({ content, status }: Item) =>
   status === 'completed' && ['Command', 'Tool', 'Reasoning'].includes(content._tag)
 
+/** What can come after the last words of a turn, and be of it. */
+const TOLD_LATER: ReadonlyArray<Item['content']['_tag']> = ['LeftOut', 'Sent']
+
 export const toRows = (items: ReadonlyArray<Item>): ReadonlyArray<Row> => {
   const rows: Array<{ readonly key: string; readonly items: [Item, ...Array<Item>] }> = []
   for (const item of items) {
     if (isSilent(item)) continue
     const last = rows.at(-1)
+    if (item.content._tag === 'Sent') {
+      // Steps between two of them go above, so that they are one line.
+      const between = last && isFoldable(last.items[0]) ? last : null
+      const at = rows.length - (between ? 2 : 1)
+      const before = rows[at]
+      if (before?.items[0].content._tag === 'Sent') {
+        before.items.push(item)
+        if (!between) continue
+        rows.pop()
+        const above = rows[at - 1]
+        if (above && isFoldable(above.items[0])) above.items.push(...between.items)
+        else rows.splice(at, 0, between)
+        continue
+      }
+    }
     if (last && isFoldable(item) && isFoldable(last.items[0])) last.items.push(item)
     else rows.push({ key: item.id, items: [item] })
   }
   return rows
 }
 
-/** The row that a turn which ended at `to` ended with. What its reply left out is told a moment later. */
+/** The row that a turn which ended at `to` ended with. What its reply left out, or what it gave others, is told a moment later. */
 export const endOfTurn = (rows: ReadonlyArray<Row>, to: number) => {
   const last = rows.findLastIndex(({ items: [{ at = 0 }] }) => at <= to)
-  return last >= 0 && rows[last + 1]?.items[0].content._tag === 'LeftOut' ? last + 1 : last
+  const next = rows.findIndex(({ items: [{ content }] }, at) => at > last && !TOLD_LATER.includes(content._tag))
+  return last < 0 ? last : (next < 0 ? rows.length : next) - 1
 }
 
 const LONG_AFTER = 3_600_000
@@ -62,7 +82,7 @@ export const replyAtEnd = (items: ReadonlyArray<Item>, from: ItemId | null = nul
   const matters = ({ content, status }: Item) =>
     status === 'failed' ||
     (content._tag !== 'Check' &&
-      content._tag !== 'LeftOut' &&
+      !TOLD_LATER.includes(content._tag) &&
       content._tag !== 'Slept' &&
       !(start >= 0 && content._tag === 'Notice' && content.news))
   const last = items.findLast((item) => !isSilent(item) && matters(item))
@@ -82,7 +102,7 @@ export const afterReply = (items: ReadonlyArray<Item>, reply: string): 'more' | 
   const isMore = (item: Item) =>
     !isSilent(item) &&
     item.content._tag !== 'Check' &&
-    item.content._tag !== 'LeftOut' &&
+    !TOLD_LATER.includes(item.content._tag) &&
     item.content._tag !== 'Slept' &&
     (item.content._tag !== 'Notice' || item.status === 'failed')
   const next = at < 0 ? undefined : items.slice(at + 1).find((item) => beginsTurn(item) || isMore(item))
@@ -118,6 +138,7 @@ export const summaryOf = (items: ReadonlyArray<Item>) => {
   let [commands, searches, subagents, looks, others] = [0, 0, 0, 0, 0]
   const read = new Set<string>()
   const changed = new Set<string>()
+  const sent: Array<Sent> = []
   for (const { content, status } of items)
     switch (content._tag) {
       case 'Command':
@@ -125,6 +146,9 @@ export const summaryOf = (items: ReadonlyArray<Item>) => {
         break
       case 'FileChange':
         if (status === 'completed') for (const { path } of content.changes) changed.add(path)
+        break
+      case 'Sent':
+        sent.push(content)
         break
       case 'Subagent':
         subagents++
@@ -152,6 +176,7 @@ export const summaryOf = (items: ReadonlyArray<Item>) => {
     looks > 0 && 'looked in earlier chats',
     others > 0 && `used ${count(others, 'tool', 'tools')}`,
     subagents > 0 && `started ${count(subagents, 'subagent', 'subagents')}`,
+    wroteOf(sent),
   ]
     .filter(Boolean)
     .join(', ')

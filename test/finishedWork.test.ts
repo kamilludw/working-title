@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { foldWork, isWork, keyOf, piecesOf } from '../src/renderer/finishedWork.ts'
-import { type Row, summaryOf, toRows } from '../src/renderer/rows.ts'
+import { endOfTurn, type Row, summaryOf, toRows } from '../src/renderer/rows.ts'
 import { type Item, type ItemContent, ItemId } from '../src/shared/domain.ts'
 
 const MINUTE = 60_000
@@ -185,5 +185,42 @@ describe('finished work', () => {
       hidden.map(({ id }) => id),
     )
     expect(opened.filter((row) => !isWork(row))).toEqual(toRows(items))
+  })
+})
+
+describe('what others got', () => {
+  const gives = (id: string, what: 'comment' | 'issue', more: object = {}, at?: number) =>
+    item(id, { _tag: 'Sent', what, on: 'shop#1', text: id, ...more }, at)
+
+  it('is one line with what comes right after, below the steps between them', () => {
+    const rows = toRows([
+      runs('a'),
+      gives('1', 'issue'),
+      runs('b'),
+      gives('2', 'issue'),
+      gives('3', 'comment'),
+      runs('c'),
+    ])
+    expect(told(rows)).toEqual(['a b', '1 2 3', 'c'])
+    expect(told(toRows([says('x'), gives('1', 'issue'), runs('b'), gives('2', 'issue')]))).toEqual(['x', 'b', '1 2'])
+    expect(told(toRows([gives('1', 'issue'), fails('b'), gives('2', 'issue')]))).toEqual(['1', 'b', '2'])
+    expect(told(toRows([gives('1', 'issue'), runs('b'), says('x')]))).toEqual(['1', 'b', 'x'])
+  })
+
+  it('stays in sight when the work is folded', () => {
+    const items = [asks('ask'), ...STEPS, gives('1', 'issue'), runs('d'), says('e'), fails('f'), says('reply'), next]
+    expect(told(fold(items))).toEqual(['ask', '[a b c]', '1', '[d e f]', 'reply', 'next'])
+  })
+
+  it('is counted by what it is', () => {
+    const issues = ['1', '2', '3'].map((id) => gives(id, 'issue'))
+    expect(summaryOf(issues)).toBe('Wrote 3 issues')
+    expect(summaryOf([...issues, gives('4', 'comment')])).toBe('Wrote 3 issues, 1 comment')
+    expect(summaryOf([gives('4', 'comment', { how: 'edited' })])).toBe('Edited 1 comment')
+  })
+
+  it('belongs to the turn that ended just before', () => {
+    const rows = toRows([says('reply', 1), gives('1', 'comment', {}, 5), says('later', 9)])
+    expect(endOfTurn(rows, 2)).toBe(1)
   })
 })

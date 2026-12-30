@@ -1533,15 +1533,20 @@ describe('search', () => {
           .prepare("SELECT sql FROM sqlite_master WHERE name IN ('item_texts', 'items_added', 'items_changed')")
           .all()
         old.exec(`DROP TRIGGER items_added; DROP TRIGGER items_changed; DROP VIEW item_texts;
-        ${made.map(({ sql }) => `${String(sql).replaceAll(/WHEN '(Workflow|Findings)'/g, "WHEN 'Later'")};`).join('\n')}
-        DELETE FROM effect_sql_migrations WHERE migration_id IN (50, 73)`)
+        ${made.map(({ sql }) => `${String(sql).replaceAll(/WHEN '(Workflow|Findings|Sent)'/g, "WHEN 'Later'")};`).join('\n')}
+        DELETE FROM effect_sql_migrations WHERE migration_id IN (50, 73, 79)`)
         old.close()
         const { store } = yield* launch
         const content = { _tag: 'Workflow', name: 'review-changes', phases: [], error: 'No such file' } as const
         yield* store.saveItems(id, [item('w', content), item('x', { ...content, name: 'other', error: 'Else' })])
         const finding = { file: 'src/a.ts', line: 1, code: 'secret', summary: 'Always zero', failure: '' }
         yield* store.saveItems(id, [item('f', { _tag: 'Findings', findings: [finding] })])
+        const url = 'https://github.com/acme/shop/issues/412#issuecomment-80893'
+        const sent = { _tag: 'Sent', what: 'comment', on: 'shop#412', text: 'Last row lost', url } as const
+        yield* store.saveItems(id, [item('s', sent)])
         for (const [word, found] of [
+          [url, ['s']],
+          ['row lost', ['s']],
           ['review-ch', ['w']],
           ['such file', ['w']],
           ['always z', ['f']],

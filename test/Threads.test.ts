@@ -136,7 +136,11 @@ const setup = Effect.gen(function* () {
   /** Whether the agent can copy a conversation. */
   const copying = { fails: false }
   /** Keeps tools such as git waiting. */
-  const tools = { held: null as Deferred.Deferred<void> | null }
+  const tools = {
+    held: null as Deferred.Deferred<void> | null,
+    /** What GitHub answers. */
+    gh: null as ((input: string) => unknown) | null,
+  }
   /** What more is installed for the agents. */
   const installed: Array<string> = []
   const ready = yield* Deferred.make<void, ProviderError>()
@@ -285,7 +289,11 @@ const setup = Effect.gen(function* () {
               Effect.map(Exec, ({ run }) => ({
                 run: (...asked: Parameters<typeof run>) =>
                   Effect.suspend(() =>
-                    tools.held ? Effect.andThen(Deferred.await(tools.held), run(...asked)) : run(...asked),
+                    asked[0] === 'gh' && tools.gh
+                      ? Effect.succeed({ code: 0, stdout: JSON.stringify(tools.gh(asked[2].input ?? '')), stderr: '' })
+                      : tools.held
+                        ? Effect.andThen(Deferred.await(tools.held), run(...asked))
+                        : run(...asked),
                   ),
               })),
             ).pipe(
@@ -860,6 +868,71 @@ describe('Threads', () => {
         assert.deepStrictEqual((yield* threads.findThread(id)).queue, [])
       }),
     )
+
+  it.live('keeps a line for each issue that a loop made, once', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready, tools } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const since = Date.now()
+      const wrote = {
+        viewerDidAuthor: true,
+        createdAt: new Date(since).toISOString(),
+        lastEditedAt: null,
+        editor: null,
+      }
+      tools.gh = (input) => {
+        const urls = Object.entries(JSON.parse(input).variables)
+        const issues = urls.map(([name, url]) => {
+          const title = `Bug ${String(url).split('/').at(-1)}`
+          return [name, { __typename: 'Issue', url, title, body: 'From a file.', ...wrote }]
+        })
+        return { data: { viewer: { login: 'me' }, ...Object.fromEntries(issues) } }
+      }
+      const url = 'https://github.com/acme/shop/issues'
+      const call = { _tag: 'Command', output: `${url}/1\n${url}/2\n${url}/3\n`, since } as const
+      const titles = Effect.map(snapshot(threads, id), ({ items }) =>
+        items.flatMap(({ content }) => (content._tag === 'Sent' ? [content.title] : [])),
+      )
+      yield* emit({ _tag: 'CallEnded', call })
+      yield* Effect.sleep('200 millis')
+      assert.deepStrictEqual(yield* titles, ['Bug 1', 'Bug 2', 'Bug 3'])
+      // Such as `gh issue view 3` right after.
+      yield* emit({ _tag: 'CallEnded', call: { ...call, output: `${url}/3` } })
+      yield* Effect.sleep('200 millis')
+      assert.lengthOf(yield* titles, 3)
+    }),
+  )
+
+  it.live('keeps a line of what others got, with where a ticket is', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      db.exec("UPDATE projects SET ticketAddress = 'https://acme.atlassian.net/browse/{{TICKET}}'")
+      db.close()
+      const input = { issueIdOrKey: 'AB-1', commentBody: 'Done.' }
+      yield* emit({
+        _tag: 'CallEnded',
+        call: { _tag: 'Tool', tool: 'addCommentToJiraIssue', input, output: '' },
+      })
+      yield* emit({ _tag: 'CallEnded', call: { _tag: 'Tool', tool: 'getJiraIssue', input, output: '' } })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      const sent = (yield* snapshot(threads, id)).items.filter(({ content }) => content._tag === 'Sent')
+      assert.deepStrictEqual(
+        sent.map(({ content }) => content),
+        [{ _tag: 'Sent', what: 'comment', on: 'AB-1', text: 'Done.', url: 'https://acme.atlassian.net/browse/AB-1' }],
+      )
+    }),
+  )
 
   it.live('asks with nothing in the text that can’t be seen', () =>
     Effect.gen(function* () {

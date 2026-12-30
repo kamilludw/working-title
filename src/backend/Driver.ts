@@ -62,6 +62,11 @@ export interface ShellCommand {
   readonly cwd: string | null
 }
 
+/** What a command printed, or what a connector's tool was given and answered. */
+export type EndedCall =
+  | { readonly _tag: 'Command'; readonly output: string; readonly since: number }
+  | { readonly _tag: 'Tool'; readonly tool: string; readonly input: unknown; readonly output: string }
+
 export type ProviderEvent =
   | { readonly _tag: 'TurnStarted' }
   | {
@@ -86,6 +91,8 @@ export type ProviderEvent =
       /** What its output doesn't tell. */
       readonly said: string
     }
+  /** It may have written to other people. Also told of those of subagents and workflows, which have no step of their own. */
+  | { readonly _tag: 'CallEnded'; readonly call: EndedCall }
   /** The files in the folder that are no longer as they were when a command began, whoever changed them. */
   | {
       readonly _tag: 'CommandChanged'

@@ -170,6 +170,8 @@ const searchable = (json: string) => `CASE ${json} ->> '$.content._tag'
   WHEN 'Answers' THEN
     (SELECT group_concat((value ->> '$.question') || char(10) || coalesce(value ->> '$.answer', ''), char(10))
       FROM json_each(${json}, '$.content.answers'))
+  WHEN 'Sent' THEN concat_ws(char(10), ${json} ->> '$.content.on', ${json} ->> '$.content.title',
+    ${json} ->> '$.content.text', ${json} ->> '$.content.url')
   END`
 
 /** The setting that is there for as long as the index lacks items from before it was made again. */
@@ -499,6 +501,13 @@ const MIGRATIONS = {
       question TEXT NOT NULL, answer TEXT NOT NULL, isAnswered INTEGER NOT NULL DEFAULT 0
     )`
   }),
+  '0079_search_sent': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`DROP VIEW item_texts`
+    yield* sql`DROP TRIGGER items_added`
+    yield* sql`DROP TRIGGER items_changed`
+    yield* followItems
+  }),
 }
 
 /**
@@ -569,6 +578,8 @@ export class Store extends Context.Service<
     readonly lastWord: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
     /** The newest message and why it got no further, of every thread that a plan limit, a quit or a crash stopped. */
     readonly stopped: Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<Item>>>
+    /** Where its tickets are. Null when the user hasn't said. */
+    readonly ticketAddress: (id: ProjectId) => Effect.Effect<string | null>
     readonly addProject: (project: Project) => Effect.Effect<void>
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void>
     /** The agents' conversations in its folder stay behind. */
@@ -674,7 +685,7 @@ export class Store extends Context.Service<
             ),
             ranked AS (
               SELECT chats.*, seq, row_number() OVER (PARTITION BY threadId ORDER BY
-                json ->> '$.content._tag' IN ('UserMessage', 'AgentMessage', 'Proposal', 'Answers') DESC,
+                json ->> '$.content._tag' IN ('UserMessage', 'AgentMessage', 'Proposal', 'Answers', 'Sent') DESC,
                 hits.at DESC, seq DESC
               ) AS nth
               FROM chats JOIN hits USING (threadId) JOIN items USING (threadId, seq)
@@ -817,6 +828,11 @@ export class Store extends Context.Service<
         items: (threadId) =>
           sql<{ json: string }>`SELECT json FROM items WHERE threadId = ${threadId} ORDER BY seq`.pipe(
             Effect.flatMap(Effect.forEach((row) => decodeItem(row.json))),
+            Effect.orDie,
+          ),
+        ticketAddress: (id) =>
+          sql<{ address: string | null }>`SELECT ticketAddress AS address FROM projects WHERE id = ${id}`.pipe(
+            Effect.map(([row]) => row?.address ?? null),
             Effect.orDie,
           ),
         lastWord: (threadId) =>

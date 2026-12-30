@@ -13,7 +13,7 @@ import {
 } from '../../shared/domain.ts'
 import { SUMMARISED } from '../../shared/transcript.ts'
 import { messageIn } from '../connectors.ts'
-import type { ProviderEvent, ShellCommand } from '../Driver.ts'
+import type { EndedCall, ProviderEvent, ShellCommand } from '../Driver.ts'
 import { judged } from '../hiddenFailure.ts'
 import { saysOf } from '../legible.ts'
 import { signInNotice } from '../SharedContext.ts'
@@ -42,6 +42,7 @@ const CodexItem = Schema.Union([
     cwd: nullable(Str),
     status: Str,
     aggregatedOutput: nullable(Str),
+    durationMs: optionalKey(Schema.Unknown),
   }),
   Struct({
     type: Literal('fileChange'),
@@ -377,6 +378,17 @@ export const REROUTED = 'model/rerouted'
 export const MCP_STATUS = 'mcpServer/startupStatus/updated'
 /** Part of its error when an MCP server needs a sign-in. */
 export const SIGNED_OUT = 'not logged in'
+
+/** A command that ran, or a connector's tool that went well, once it is over. */
+export const endedCall = (params: unknown): EndedCall | null => {
+  const item = Option.getOrNull(Schema.decodeUnknownOption(ItemEvent)(params))?.item
+  if (item?.type === 'commandExecution' && item.status !== 'declined') {
+    const took = typeof item.durationMs === 'number' ? item.durationMs : 0
+    return { _tag: 'Command', output: item.aggregatedOutput ?? '', since: Date.now() - took }
+  }
+  if (item?.type !== 'mcpToolCall' || item.status !== 'completed' || item.error) return null
+  return { _tag: 'Tool', tool: item.tool, input: item.arguments, output: blocksToText(item.result?.content ?? []) }
+}
 
 /** Null for anything this app has no use for. `folder`: where Codex works. */
 export const translateNotification = (

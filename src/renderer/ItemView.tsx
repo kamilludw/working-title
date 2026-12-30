@@ -16,6 +16,7 @@ import { readable } from '../shared/findings.ts'
 import { commandsIn } from '../shared/neverRun.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { newestLine, printed } from '../shared/printed.ts'
+import { firstWords, kindOf, labelOf, type Sent } from '../shared/sent.ts'
 import { isWaiting, numbered, thrownAwayText } from '../shared/transcript.ts'
 import { progressOf } from '../shared/workflow.ts'
 import { AgentText, FindingsCard } from './AgentText.tsx'
@@ -294,6 +295,43 @@ const CheckView = (props: {
   )
 }
 
+/** What other people got in the user's name. As plain text: a link in it could say something else than where it leads. */
+const SentView = (props: { readonly id: ItemId; readonly sent: Sent; readonly revealed: boolean }) => {
+  const { id, revealed, sent } = props
+  const { on, text, title, url } = sent
+  return (
+    <div className="flex items-start gap-2">
+      <div className="min-w-0 flex-1">
+        <Details
+          of={[id]}
+          revealed={revealed}
+          className="space-y-2 px-3 py-2 wrap-anywhere"
+          summary={
+            <>
+              <span className="max-w-1/2 shrink-0 truncate text-muted">
+                <span data-repeated>{kindOf(sent)}</span> {on}
+              </span>
+              <span data-repeated={title === undefined} className="flex-1 truncate">
+                {firstWords(sent)}
+              </span>
+            </>
+          }
+        >
+          {text !== '' && <p className="whitespace-pre-wrap">{text}</p>}
+          {url !== undefined && (
+            <a className="block text-xs text-accent" href={url} target="_blank" rel="noreferrer">
+              {url}
+            </a>
+          )}
+        </Details>
+      </div>
+      {url !== undefined && (
+        <IconButton icon="external" label={`Open: ${labelOf(sent)}`} onClick={() => window.open(url)} />
+      )}
+    </div>
+  )
+}
+
 /** What the agent has started, with a Stop of its own: the chat's would end the reply too. */
 const WithStop = (props: {
   readonly threadId: ThreadId
@@ -470,6 +508,8 @@ const ItemView = ({
     }
     case 'Slept':
       return <p className="text-muted">{sleptText(content)}</p>
+    case 'Sent':
+      return <SentView id={item.id} sent={content} revealed={revealed} />
     case 'ThrownAway':
       return (
         <div className="flex flex-wrap items-center gap-1 text-muted">

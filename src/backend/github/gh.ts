@@ -105,7 +105,7 @@ const parseJson = (text: string): unknown => {
 /** Asks GitHub's GraphQL API. */
 export const graphql = <A>(schema: Schema.Decoder<A>) =>
   Effect.fnUntraced(function* (
-    { host }: Repo,
+    { host }: Pick<Repo, 'host'>,
     query: string,
     variables: Readonly<Record<string, unknown>>,
     options: ExecOptions,

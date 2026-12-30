@@ -205,3 +205,47 @@ test('an open line of a thousand rows only draws those near what is in sight', a
   await expect(log.locator(':scope > [data-key]')).toHaveCount(1_007)
   expect(await log.locator('details').count()).toBeLessThan(150)
 })
+
+test('what others got stays in sight, is found by its address, and leaves the last reply in place', async ({
+  hearthside,
+}) => {
+  const shop = 'https://github.com/acme/shop/issues'
+  const comment = `${shop}/412#issuecomment-80893`
+  const text = 'The export drops the last row.\n\nSee [here](https://evil.example).'
+  await store(hearthside, [
+    [{ _tag: 'UserMessage', text: 'File them' }],
+    [{ _tag: 'Command', command: 'gh issue create -F a.md', output: '' }],
+    [{ _tag: 'Sent', what: 'issue', on: 'shop#7', title: 'Export is slow', text: 'A minute.', url: `${shop}/7` }],
+    [{ _tag: 'Command', command: 'gh issue create -F b.md', output: '' }],
+    [{ _tag: 'Sent', what: 'issue', on: 'shop#8', title: 'No header', text: '', url: `${shop}/8` }],
+    [{ _tag: 'AgentMessage', text: `First line.\n\n${'More.\n\n'.repeat(100)}Last line.` }],
+    [{ _tag: 'Sent', what: 'comment', on: 'shop#412', text, url: comment }],
+  ])
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  db.exec('UPDATE threads SET unread = 1')
+  db.close()
+  await hearthside.launch()
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  await hearthside.sidebar().getByRole('button', { name: 'Claude hello' }).click()
+  await expect(log.getByText('First line.')).toBeInViewport()
+
+  const step = (hasText: string) => log.locator('summary').filter({ hasText })
+  await step('Wrote 2 issues').click()
+  await step('Export is slow').click()
+  await expect(log.getByText('A minute.')).toBeVisible()
+  await expect(step('Ran 2 commands')).toBeVisible()
+
+  await page.keyboard.press('Meta+Shift+k')
+  await page.keyboard.type(comment)
+  await page.getByRole('option').filter({ hasText: 'hello' }).first().click()
+  await expect(log.getByText('The export drops the last row.').last()).toBeInViewport()
+  await expect(log.getByText('[here](https://evil.example)')).toBeVisible()
+  await expect(log.getByRole('link', { name: comment })).toHaveAttribute('href', comment)
+  await hearthside.app.evaluate(({ shell }) => {
+    shell.openExternal = async (url) => void Object.assign(globalThis, { opened: url })
+  })
+  await log.getByRole('button', { name: 'Open: Comment on shop#412' }).click()
+  await expect.poll(() => hearthside.app.evaluate(() => (globalThis as { opened?: string }).opened)).toBe(comment)
+})

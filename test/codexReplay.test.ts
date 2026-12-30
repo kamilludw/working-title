@@ -125,6 +125,7 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^codex-.*-turns/.test
         assert.deepStrictEqual(summary(turns.accepted), [
           'TurnStarted',
           ...approval,
+          'CallEnded',
           'Command completed from-command',
           'FileChange running',
           'FileChange completed',
@@ -1181,6 +1182,22 @@ describe('Codex edge cases', () => {
         result: '2 words',
       }
       assert.deepStrictEqual(shown().at(-1), { id: ItemId.make('one'), status: 'completed', content: subagent })
+      const calls = () => events.flatMap((event) => (event._tag === 'CallEnded' ? [event.call] : []))
+      assert.deepStrictEqual(
+        calls().map(({ output }) => output),
+        [''],
+      )
+      const slack = { type: 'mcpToolCall', id: 's', server: 'slack', tool: 'slack_send_message' }
+      const input = { channel_id: 'C', message: 'Hi' }
+      yield* of(
+        'one',
+        'item/completed',
+        item({ ...slack, status: 'failed', arguments: input, error: { message: 'no' } }),
+      )
+      const result = { content: [{ type: 'text', text: 'ok' }] }
+      yield* of('one', 'item/completed', item({ ...slack, status: 'completed', arguments: input, result }))
+      yield* settle
+      assert.deepStrictEqual(calls().slice(1), [{ _tag: 'Tool', tool: 'slack_send_message', input, output: 'ok' }])
 
       // More work for it later, which didn't take as long as it was idle.
       const again = Date.now()
