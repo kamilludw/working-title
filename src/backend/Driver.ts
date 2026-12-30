@@ -128,6 +128,9 @@ export type ProviderEvent =
   | { readonly _tag: 'Moved'; readonly path: string }
   | { readonly _tag: 'Notice'; readonly text: string }
 
+/** Begins the line with what waits for the user after a turn without them. */
+export const HELD_BACK = 'Held back: '
+
 /** For what an agent says in a way that the app doesn't know yet. Agents update themselves, often before the app does. */
 export const missingFrom = (name: string) =>
   `Some of what ${name} said is missing here: this version of Hearthside can’t read it.`

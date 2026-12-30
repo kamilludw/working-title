@@ -11,6 +11,7 @@ import {
   type ThreadId,
 } from '../../shared/domain.ts'
 import type { Rejected } from '../../shared/rejected.ts'
+import { HELD_BACK } from '../Driver.ts'
 import { compareRequest, verdictIn } from '../draft/prompt.ts'
 import { makeWriter } from '../draft/write.ts'
 import { type Planned, type Said, Schedules } from '../Schedules.ts'
@@ -28,12 +29,17 @@ const saidIn = ({ state }: Thread, items: Items, ended: Finished['ended']): Said
     : null
 }
 
-/** Whether a run did no more than look, so that its report is all there is to know. */
-const isOnlyReport = (items: Items) =>
+/** Whether a run did no more than look, so that its report is all there is to know. `known`: the run they were told of. */
+const isOnlyReport = (items: Items, known: Items) =>
   items.filter(({ content }) => content._tag === 'UserMessage').length <= 1 &&
   !items.some(({ content, status }) => {
-    // Why it failed is compared itself.
-    if (content._tag === 'Notice') return status !== 'failed'
+    if (content._tag === 'Notice') {
+      // Why it failed is compared itself.
+      if (status === 'failed') return false
+      if (content.news || content.text.startsWith(HELD_BACK)) return true
+      // Such as a connector that needs a sign-in, which every run says.
+      return !known.some((item) => item.content._tag === 'Notice' && item.content.text === content.text)
+    }
     if (content._tag === 'AgentMessage') return content.asks !== undefined || content.replies !== undefined
     if (content._tag === 'FileChange') return status === 'completed'
     if (content._tag === 'Check') return status !== 'completed'
@@ -141,8 +147,9 @@ export const makeNews = Effect.fnUntraced(function* ({
     const items = yield* itemsOf(id)
     const said = saidOf(thread, items)
     const run = comparing(id)
+    const known = run ? yield* Effect.orElseSucceed(itemsOf(run.told.threadId), () => []) : []
     const verdict =
-      run && said && isOnlyReport(items) && askedAt(thread.state) === null && !(yield* isKept(thread))
+      run && said && isOnlyReport(items, known) && askedAt(thread.state) === null && !(yield* isKept(thread))
         ? yield* compare(id, said, run).pipe(
             Effect.raceFirst(Effect.as(goesOn(id), 'news' as const)),
             Effect.catch((error) => Effect.as(Effect.logWarning('a report was not compared', error), 'news' as const)),

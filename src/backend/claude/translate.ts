@@ -36,7 +36,7 @@ import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
 import { ended as endedWorkflow } from '../../shared/workflow.ts'
 import { STEPS_CALL } from '../appTools/steps.ts'
 import { isFinal } from '../commandRules.ts'
-import type { ProviderEvent, ShellCommand } from '../Driver.ts'
+import { HELD_BACK, type ProviderEvent, type ShellCommand } from '../Driver.ts'
 import { isInside } from '../files/paths.ts'
 import { judged } from '../hiddenFailure.ts'
 import { purposeOf, saysOf } from '../legible.ts'
@@ -441,7 +441,7 @@ export const makeConversation = (
     refused.clear()
     held.clear()
     warned.clear()
-    return [...ticked, ...(waits.length > 0 ? [notice(`Held back: ${waits.join('; ')}`)] : []), end]
+    return [...ticked, ...(waits.length > 0 ? [notice(`${HELD_BACK}${waits.join('; ')}`)] : []), end]
   }
 
   /** Claude does more in this turn, so the refusal is only news. */

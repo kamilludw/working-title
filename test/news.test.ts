@@ -399,6 +399,23 @@ describe('a schedule that only tells what is new', () => {
     }),
   )
   run(
+    'tells once of a notice that each run gets, but always of what was held back',
+    Effect.gen(function* () {
+      const { agent, app, until, wanted } = yield* play
+      const says = (text: string) => ({ says: FINE, before: [{ _tag: 'Notice', text } as const] })
+      yield* app().schedules.save(wanted)
+      agent.next = says('MCP server "mail" failed to start.')
+      yield* until('2026-12-23T10:01')
+      assert.strictEqual(app().told().length, 1)
+      agent.next = says('MCP server "wiki" failed to start.')
+      yield* until('2026-12-23T12:01')
+      assert.strictEqual(app().told().length, 2)
+      agent.next = says('Held back: git push')
+      yield* until('2026-12-23T14:01')
+      assert.strictEqual(app().told().length, 4)
+    }),
+  )
+  run(
     'starts none while the last one waits, and only one after a night asleep',
     Effect.gen(function* () {
       const { agent, app, chats, settle, sleep, until, wanted } = yield* play
