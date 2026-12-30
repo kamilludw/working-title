@@ -4,7 +4,7 @@ import { isInside } from '../files/paths.ts'
 export interface Places {
   /** Its own folder, by each of its names. */
   readonly own: ReadonlyArray<string>
-  /** Those of its worktrees that are there. */
+  /** Those of its worktrees that are there, but for those that are projects themselves. */
   readonly worktrees: ReadonlyArray<string>
   /** What belongs to other projects, which may be inside these. */
   readonly others: ReadonlyArray<string>

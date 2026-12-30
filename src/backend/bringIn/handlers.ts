@@ -54,13 +54,19 @@ export const bringInHandlers = Effect.gen(function* () {
         const names = yield* Effect.promise(() => namesOf(project.path))
         // The worktrees of one in here can be in here too.
         const isWithin = names.some((name) => own.some((folder) => isInside(folder, name)))
-        if (!isWithin) return names
+        if (!isWithin) return { names, worktrees: [] }
         // Its folder may be gone, which is no reason to find nothing here.
-        return [...names, ...(yield* Effect.orElseSucceed(worktreesOf(project.path), () => []))]
+        return { names, worktrees: yield* Effect.orElseSucceed(worktreesOf(project.path), () => []) }
       }),
     )
-    const worktrees = (yield* worktreesOf(path)).filter((worktree) => !own.includes(worktree))
-    const places: Places = { own, worktrees, others: others.flat() }
+    // Of a project in a subfolder, the repo's main folder is one too, which may be a project of its own.
+    const projects = [...own, ...others.flatMap(({ names }) => names)]
+    const worktrees = (yield* worktreesOf(path)).filter((worktree) => !projects.includes(worktree))
+    const places: Places = {
+      own,
+      worktrees,
+      others: others.flatMap(({ names, worktrees }) => [...names, ...worktrees]),
+    }
     const home = yield* accounts.home(account)
     return { path, account, places, home, driver: drivers[account.provider] }
   })

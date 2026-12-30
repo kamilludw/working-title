@@ -424,7 +424,7 @@ it.live(
       yield* Effect.gen(function* () {
         const threads = yield* Threads
         const { BringIn, ListConversations } = yield* bringInHandlers
-        yield* threads.addProject(inner)
+        const { id: innerId } = yield* threads.addProject(inner)
         const old = join(shop, 'old')
         mkdirSync(old)
         yield* threads.addProject(old)
@@ -440,6 +440,12 @@ it.live(
             Effect.timeout('30 seconds'),
           )
         assert.deepStrictEqual(yield* list, [uuid(1), uuid(2)])
+        // Git lists the repo's main folder there too, but that is the other project's.
+        const inInner = yield* ListConversations({ projectId: innerId, accountId: CLAUDE })
+        assert.deepStrictEqual(
+          inInner.map(({ id }) => id),
+          [uuid(1), uuid(6)],
+        )
 
         const chat = yield* BringIn({ ...of, id: uuid(1) })
         assert.deepInclude(chat, {
