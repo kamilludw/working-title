@@ -93,6 +93,15 @@ const hooked = decode(
 /** What becomes of a message with an id. Missing from the SDK's types. */
 const lifecycle = decode(Struct({ type: Schema.Literal('command_lifecycle'), command_uuid: Str, state: Str }))
 
+const narration = decode(Struct({ narration_block_indexes: Schema.Array(Schema.Number) }))
+/**
+ * Whether Claude wrote it for the user to follow the work: that comes as a thought too. The types don't have the mark,
+ * and a conversation that Claude kept only has it in the signature.
+ */
+const isTold = (message: SDKAssistantMessage, index: number, signature: string | undefined) =>
+  narration(message)?.narration_block_indexes.includes(index) ||
+  Buffer.from((signature ?? '').slice(0, 64), 'base64').includes('narration')
+
 const prefixed = (prefix: string, text: string) =>
   text === ''
     ? []
@@ -454,10 +463,11 @@ export const makeConversation = (
     }
   }
 
-  const finishBlock = (tag: 'AgentMessage' | 'Reasoning', text: string, fallbackId: string) => {
-    const id = block?.tag === tag ? block.id : fallbackId
+  /** `tag` is what it was while Claude wrote it. */
+  const finishBlock = (tag: Writing['tag'], content: Extract<ItemContent, { _tag: Writing['tag'] }>, other: string) => {
+    const id = block?.tag === tag ? block.id : other
     block = null
-    return updated(id, 'completed', { _tag: tag, text })
+    return updated(id, 'completed', content)
   }
 
   const onAssistant = (message: SDKAssistantMessage): ReadonlyArray<ProviderEvent> => {
@@ -467,9 +477,13 @@ export const makeConversation = (
     return message.message.content.flatMap((part, index): ReadonlyArray<ProviderEvent> => {
       switch (part.type) {
         case 'text':
-          return [finishBlock('AgentMessage', part.text, `${message.uuid}/${index}`)]
-        case 'thinking':
-          return [finishBlock('Reasoning', part.thinking, `${message.uuid}/${index}`)]
+          return [finishBlock('AgentMessage', { _tag: 'AgentMessage', text: part.text }, `${message.uuid}/${index}`)]
+        case 'thinking': {
+          const content = isTold(message, index, part.signature)
+            ? { _tag: 'AgentMessage' as const, text: part.thinking.trimEnd() }
+            : { _tag: 'Reasoning' as const, text: part.thinking }
+          return [finishBlock('Reasoning', content, `${message.uuid}/${index}`)]
+        }
         case 'tool_use': {
           if (part.name === ASK || part.name === PROPOSE) return []
           const content = contentOf(part.name, part.input)

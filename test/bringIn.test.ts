@@ -147,6 +147,7 @@ describe('Claude', () => {
         claude({ type: 'tool_use', id: 't3', name: 'ExitPlanMode', input: { plan: 'Do it' } }),
         user([text('[Request interrupted by user]')]),
         user([text('look'), { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aaaa' } }]),
+        claude({ type: 'thinking', thinking: 'Slow.', signature: btoa('\x12\x20xnarrationx') }),
         claude(bash('t4', 'sleep 9')),
       ])
       write(home, shop, 2, [user('ours'), claude(text('x'))], 'sdk-ts')
@@ -184,6 +185,7 @@ describe('Claude', () => {
         'UserMessage completed /review 12',
         'Proposal completed Do it',
         'UserMessage completed look\n\n[image]',
+        'AgentMessage completed Slow.',
         'Command running',
       ])
       assert.strictEqual(items[0]?.at, 1e12)

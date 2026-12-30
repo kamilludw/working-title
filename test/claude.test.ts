@@ -20,7 +20,9 @@ import { askedOnlyInClaude, askedOnlyInCodex, findClaudeSkills, linkSkills } fro
 import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { signInNotice } from '../src/backend/SharedContext.ts'
+import { toRows } from '../src/renderer/rows.ts'
 import { ApprovalId, type FileChange, Item, type Permission, QueuedId } from '../src/shared/domain.ts'
+import { apply, empty, handOver } from '../src/shared/transcript.ts'
 
 const message = (value: object) =>
   ({ parent_tool_use_id: null, session_id: 's', uuid: 'u', ...value }) as unknown as SDKMessage
@@ -221,6 +223,50 @@ describe('Claude items', () => {
     expect(started).toMatchObject({ item: { id: 'm1/1', status: 'running' } })
     expect(delta).toEqual({ _tag: 'ItemDelta', itemId: 'm1/1', text: 'Hi' })
     expect(done).toMatchObject({ item: { id: 'm1/1', status: 'completed', content: { text: 'Hi' } } })
+  })
+  it('takes a thought that Claude marks as told to the user for a message, and no other', () => {
+    const signed = (kind: string) => Buffer.from(`\x12\x20id${kind}${'x'.repeat(90)}`).toString('base64')
+    const think = (thinking: string, block: object, more: object = {}) => [
+      stream({ type: 'message_start', message: { id: 'm1' } }),
+      stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+      stream({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking } }),
+      message({
+        type: 'assistant',
+        message: { id: 'm1', content: [{ type: 'thinking', thinking, ...block }] },
+        ...more,
+      }),
+    ]
+    const ran = [toolUse('t', 'Bash', { command: 'ls' }), toolResult('t', 'a')]
+    const chat = (block: object, more?: object) =>
+      feed(running, ...ran, ...think('Two fail.\n', block, more)).reduce(
+        (state, event) =>
+          event._tag === 'ItemUpdated'
+            ? apply(state, { _tag: 'ItemUpserted', item: event.item })
+            : event._tag === 'ItemDelta'
+              ? apply(state, event)
+              : state,
+        empty,
+      ).items
+    const told = { id: 'm1/0', status: 'completed', content: { _tag: 'AgentMessage', text: 'Two fail.' } }
+    for (const [block, more] of [
+      [{ signature: signed('narration') }],
+      [{ signature: 'x' }, { narration_block_indexes: [0] }],
+    ] as ReadonlyArray<[object, object?]>) {
+      const items = chat(block, more)
+      expect(items.slice(1)).toEqual([told])
+      // In sight, below the line that folds the work before it.
+      expect(toRows(items).map(({ items }) => items.length)).toEqual([1, 1])
+      const handed = handOver([...items, told as Item], { from: 'claude', to: 'codex', since: null })?.text
+      expect(handed).toContain('Claude: Two fail.')
+    }
+    const thought = { ...told, content: { _tag: 'Reasoning', text: 'Two fail.\n' } }
+    for (const [block, more] of [
+      [{ signature: signed('thinking') }],
+      [{}],
+      [{ signature: 'x' }, { narration_block_indexes: [1] }],
+      [{ signature: 'x' }, { narration_block_indexes: 'all' }],
+    ] as ReadonlyArray<[object, object?]>)
+      expect(chat(block, more).slice(1)).toEqual([thought])
   })
   it('empties what it had begun to say when that is said anew, and keeps it when it is not', () => {
     const begin = (id: string, type: 'text' | 'thinking', said: string) => [
