@@ -258,7 +258,7 @@ const setup = Effect.fnUntraced(function* (
     threads: [{ id: PLACE.threadId }],
   } as unknown as Workspace)
   /** What the agent heard of how commands ended. */
-  const told: Array<{ readonly id: ThreadId; readonly message: Message; readonly wasHalted: boolean }> = []
+  const told: Array<{ readonly id: ThreadId; readonly message: Message; readonly haltsBefore: number }> = []
   const preparing = { now: false }
   const threads = {
     workspace: SubscriptionRef.changes(workspace),
@@ -270,9 +270,9 @@ const setup = Effect.fnUntraced(function* (
         return thread ? Effect.succeed(thread) : Effect.fail('gone')
       }),
     workIn: <A, E>(_: string, work: Effect.Effect<A, E>) => work,
-    isHalted: () => Effect.succeed(false),
-    tellRan: (id: ThreadId, message: Message, wasHalted: boolean) =>
-      Effect.sync(() => told.push({ id, message, wasHalted })),
+    haltsOf: () => Effect.succeed(3),
+    tellRan: (id: ThreadId, message: Message, haltsBefore: number) =>
+      Effect.sync(() => told.push({ id, message, haltsBefore })),
   }
   const scope = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
   const env = { PATH: `${root}/bin:/usr/bin:/bin`, HOME: root, SHELL, PS1: '$ ' }
@@ -337,6 +337,7 @@ describe('a command from the message box', () => {
       yield* open(lineOf('greet $((40 + 2)); false'))
       const [first] = yield* until(() => told.length === 1 && told)
       assert.deepStrictEqual(first?.message.ran, { command: 'greet $((40 + 2)); false', code: 1 })
+      assert.strictEqual(first?.haltsBefore, 3)
       assert.include(first?.message.text, 'It failed with code 1.')
       assert.include(first?.message.text, '\n```\nhello 42\n```')
       yield* until(() => list().length === 0)

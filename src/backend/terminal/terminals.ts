@@ -335,7 +335,7 @@ export const terminalHandlers = Effect.gen(function* () {
     const { threadId } = place
     if (threadId === null) return yield* new Rejected({ message: 'Only a chat can hear how it ends.' })
     const [file, env] = [yield* shell, yield* login]
-    const wasHalted = yield* threads.isHalted(threadId)
+    const haltsBefore = yield* threads.haltsOf(threadId)
     const tell = Effect.fnUntraced(function* ({ calledOff, id, log }: Open, code: number) {
       // Whoever closed it, or quits, wants no more of it.
       if (!open.has(id)) return
@@ -343,7 +343,7 @@ export const terminalHandlers = Effect.gen(function* () {
       if (calledOff) return
       const ran = { command: command.line, code }
       const message = { text: ranAsText(ran, log.text()), images: [], ran }
-      yield* Effect.ignore(threads.tellRan(threadId, message, wasHalted), { log: 'Error' })
+      yield* Effect.ignore(threads.tellRan(threadId, message, haltsBefore), { log: 'Error' })
     })
     const args = ['-l', '-i', '-c', `${NO_PAGER}\n${command.line}`]
     return yield* start({ place, command }, { file, args, cwd: root }, size, env, tell).pipe(

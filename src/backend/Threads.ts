@@ -549,6 +549,8 @@ export class Threads extends Context.Service<
      * a turn that got no further, and they have sent nothing since.
      */
     readonly isHalted: (id: ThreadId) => Effect.Effect<boolean>
+    /** Goes up each time that `isHalted` becomes true, or would if it weren't. */
+    readonly haltsOf: (id: ThreadId) => Effect.Effect<number>
     /** The user says so without a message. */
     readonly letGoOn: (id: ThreadId) => Effect.Effect<void>
     /** Adds something that no agent did to a thread, or replaces it. */
@@ -592,9 +594,9 @@ export class Threads extends Context.Service<
     readonly queueMessage: (id: ThreadId, message: Message, when: 'afterTurn' | 'now') => Effect.Effect<void, Rejected>
     /**
      * Tells the agent how a command of the user's ended, like a message of theirs. It only waits in the queue when they
-     * put the chat away, or stopped it since: `wasHalted` is what `isHalted` said when the command started.
+     * put the chat away, or stopped it since: `haltsBefore` is what `haltsOf` said when the command started.
      */
-    readonly tellRan: (id: ThreadId, message: Message, wasHalted: boolean) => Effect.Effect<void, Rejected>
+    readonly tellRan: (id: ThreadId, message: Message, haltsBefore: number) => Effect.Effect<void, Rejected>
     readonly unqueueMessage: (id: ThreadId, message: QueuedId) => Effect.Effect<void, Rejected>
     /** Sends the first queued message. The others follow. `by` when it isn't the user who sends it. */
     readonly sendQueued: (id: ThreadId, by?: 'limit') => Effect.Effect<void, Rejected>
@@ -765,7 +767,15 @@ export class Threads extends Context.Service<
           else all.delete(id)
           return Effect.ignoreCause(store.saveSetting(name, JSON.stringify([...all])), { log: 'Error' })
         })
-      const setHalted = setIn(halted, HALTED)
+      const saveHalted = setIn(halted, HALTED)
+      /** How often each was halted since the app started, also when it was already. */
+      const halts = new Map<ThreadId, number>()
+      const haltsOf = (id: ThreadId) => halts.get(id) ?? 0
+      const setHalted = (id: ThreadId, is: boolean) =>
+        Effect.suspend(() => {
+          if (is) halts.set(id, haltsOf(id) + 1)
+          return saveHalted(id, is)
+        })
       const setUndoable = setIn(undoable, LEAVING)
       const working: ReadonlyArray<Working> = settingOf(WORKING)
       const lost = working.flatMap((it) => (typeof it === 'string' ? [it] : it[2] === 'quit' ? [] : [it[0]]))
@@ -2203,10 +2213,10 @@ export class Threads extends Context.Service<
         yield* canJoin && thread.session ? steer(thread, thread.session.api, queued) : makeRoom(thread)
       })
 
-      const tellRan = Effect.fn('Threads.tellRan')(function* (id: ThreadId, message: Message, wasHalted: boolean) {
+      const tellRan = Effect.fn('Threads.tellRan')(function* (id: ThreadId, message: Message, haltsBefore: number) {
         const { row } = yield* open(id)
         const wait = queueMessage(id, message, 'waits')
-        if (row.archived || (halted.has(id) && !wasHalted)) return yield* wait
+        if (row.archived || (halted.has(id) && haltsOf(id) !== haltsBefore)) return yield* wait
         // What keeps it from going now, such as a sign-in, mustn't lose it.
         yield* Effect.catch(queueMessage(id, message, 'afterTurn'), () => wait)
       })
@@ -2935,6 +2945,7 @@ export class Threads extends Context.Service<
         unfinished: working.flatMap((it) => (typeof it === 'string' ? [] : [{ threadId: it[0], since: it[1] }])),
         isLeaving: (id) => Effect.sync(() => undoable.has(id)),
         isHalted: (id) => Effect.sync(() => halted.has(id)),
+        haltsOf: (id) => Effect.sync(() => haltsOf(id)),
         letGoOn: Effect.fnUntraced(function* (id) {
           yield* setHalted(id, false)
           // As after a restart: a failure would halt it again with the next message that goes by itself.
