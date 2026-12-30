@@ -1,6 +1,6 @@
 import { type Item, type ItemContent, ItemId, ThreadId } from './domain.ts'
 import { toMarkdown } from './markdown.ts'
-import { isCleared, isSummarised, joinedIn } from './transcript.ts'
+import { FORKED_FROM, isCleared, isSummarised, joinedIn } from './transcript.ts'
 
 /** What an agent finds, and gives back to read it. Without an item only the name of the chat was found. */
 export interface FoundPlace {
@@ -37,8 +37,12 @@ export const lookIn = (
 /** What the agent of a chat no longer has of it, but may have: not what the user had it forget. */
 export const lostToAgent = (items: ReadonlyArray<Item>) => {
   const start = items.findLastIndex(isCleared) + 1
-  const end = items.findLastIndex((it) => isSummarised(it) || (it.content._tag === 'Notice' && !!joinedIn(it.content)))
-  return items.slice(start, Math.max(start, end))
+  const joined = items.findLastIndex(
+    ({ content }) => content._tag === 'Notice' && joinedIn(content) !== null && !content.text.startsWith(FORKED_FROM),
+  )
+  // An agent comes with a message, which the notice is below.
+  const message = items.slice(0, Math.max(0, joined)).findLastIndex(({ content }) => content._tag === 'UserMessage')
+  return items.slice(start, Math.max(start, message, items.findLastIndex(isSummarised)))
 }
 
 /** All that an agent reads at once, in characters. */

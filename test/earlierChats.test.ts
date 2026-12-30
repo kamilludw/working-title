@@ -26,7 +26,7 @@ import {
   UNSET,
 } from '../src/shared/domain.ts'
 import { lookIn, lostToAgent, MOST_READ, placeIn, placeText, readingOf } from '../src/shared/earlierChats.ts'
-import { clearedBy, SUMMARISED } from '../src/shared/transcript.ts'
+import { clearedBy, FORKED_FROM, SUMMARISED } from '../src/shared/transcript.ts'
 import { pretending } from './agents.ts'
 
 const LAST_WEEK = new Date(2026, 11, 19, 12).getTime()
@@ -141,7 +141,10 @@ describe('what an agent reads of an earlier chat', () => {
     assert.deepStrictEqual(idsOf(lostToAgent([...items, notice('f', clearedBy('claude'))])), [])
     const joined = { from: 'claude', to: 'codex', since: null } as const
     const taken = item('g', { _tag: 'Notice', text: 'Codex takes over.', joined })
-    assert.deepStrictEqual(idsOf(lostToAgent([...items, taken, user('h', '4')])), ['c', 'd', 'e'])
+    assert.deepStrictEqual(idsOf(lostToAgent([...items, taken, user('h', '4')])), ['c', 'd'])
+    // A fork by itself takes nothing from its agent, which can go on from a copy.
+    const forked = item('i', { _tag: 'Notice', text: `${FORKED_FROM}“x”.`, joined: { ...joined, from: 'codex' } })
+    assert.deepStrictEqual(idsOf(lostToAgent([user('a', '1'), agent('b', '2'), forked, user('c', '3')])), [])
   })
   it('is told by what the agent asked for', () => {
     const step = (input: string, name = 'hearthside · earlier_chats') =>
