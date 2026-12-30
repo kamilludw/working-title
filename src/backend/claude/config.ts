@@ -42,7 +42,7 @@ export const resolveServers = (servers: SharedContext['mcpServers'], env: Env) =
 export const editsIn = (folder: string) =>
   /\?| (\/|$)/.test(folder) ? null : `/${folder.replace(/[\\*[\]]/g, '\\$&')}/**`
 
-const DAY = 24 * 60 * 60_000
+export const DAY = 24 * 60 * 60_000
 
 /** Like all of these, it reaches Claude over stdin. */
 const appServer = ({ token, url }: AppAccess): McpServerConfig => ({

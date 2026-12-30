@@ -46,7 +46,7 @@ import { seemsStrange } from '../worktrees/repo.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
 import { changeAhead } from './changeAhead.ts'
-import { instructHelper, queryOptions, resolveServers, settingsFor } from './config.ts'
+import { DAY, instructHelper, queryOptions, resolveServers, settingsFor } from './config.ts'
 import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
 import { endOfOutput } from './longOutput.ts'
@@ -171,6 +171,9 @@ export const openSession = Effect.fnUntraced(function* (
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
         // The most it takes. Without a network that is some 6 minutes, not 3.
         CLAUDE_CODE_MAX_RETRIES: '15',
+        // Otherwise it ends a dev server after 30 minutes. Without the second it cuts the first to two hours.
+        BASH_DEFAULT_BACKGROUND_TIMEOUT_MS: `${DAY}`,
+        BASH_MAX_TIMEOUT_MS: `${DAY}`,
       },
       ...(resume === null ? { sessionId } : { resume }),
       spawnClaudeCodeProcess: launcher.spawn,

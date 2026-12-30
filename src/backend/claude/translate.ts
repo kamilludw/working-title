@@ -720,8 +720,9 @@ export const makeConversation = (
           return [updated(id, status, { ...endedWorkflow(tool), ...(error && { error }) })]
         }
         if (tool && reporting.delete(id)) return [updated(id, status, withResult(tool, message.summary, undefined))]
-        // For one that was stopped, the summary is only its description.
-        const said = message.status === 'stopped' ? '' : message.summary
+        // For one that was stopped, the summary is only its description, unless Claude's time limit did it.
+        const isBare = message.status === 'stopped' && !message.summary.includes('background time limit')
+        const said = isBare ? '' : message.summary
         return [{ _tag: 'CommandEnded', itemId: ItemId.make(id), status, said }]
       }
       case 'status':

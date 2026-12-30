@@ -261,6 +261,20 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('lets a command in the background run for a day', () =>
+    Effect.gen(function* () {
+      const { launcher } = scripted()
+      let env: Record<string, string | undefined> = {}
+      const spawn: Launcher['spawn'] = (options) => {
+        env = options.env
+        return launcher.spawn()
+      }
+      yield* openSession(OPTIONS, { ...launcher, spawn }, null, [])
+      const { BASH_DEFAULT_BACKGROUND_TIMEOUT_MS: unasked, BASH_MAX_TIMEOUT_MS: most } = env
+      assert.deepStrictEqual([unasked, most], ['86400000', '86400000'])
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('lets only the main agent tell its steps', () =>
     Effect.gen(function* () {
       const { launcher, say, sent } = scripted()

@@ -550,6 +550,7 @@ describe('Claude items', () => {
   it('tells how a command in the background ended, also when its turn is long over', () => {
     const about = (subtype: string, value: object) => message({ type: 'system', subtype, tool_use_id: 't', ...value })
     const left = (stdout: string) => ({ stdout, stderr: '', backgroundTaskId: 'b' })
+    const timeLimit = 'Background command "Run the tests" was stopped after reaching its background time limit'
     const events = feed(
       running,
       toolUse('t', 'Bash', { command: 'npm test' }),
@@ -558,14 +559,16 @@ describe('Claude items', () => {
       idle,
       about('task_notification', { status: 'failed', summary: 'It failed with exit code 3' }),
       about('task_notification', { status: 'stopped', summary: 'Run the tests' }),
+      about('task_notification', { status: 'stopped', summary: timeLimit }),
     )
     expect(items(events).at(-1)).toMatchObject({
       status: 'completed',
       content: { output: 'Started in the background.' },
     })
-    expect(events.slice(-2)).toEqual([
+    expect(events.slice(-3)).toEqual([
       { _tag: 'CommandEnded', itemId: 't', status: 'failed', said: 'It failed with exit code 3' },
       { _tag: 'CommandEnded', itemId: 't', status: 'interrupted', said: '' },
+      { _tag: 'CommandEnded', itemId: 't', status: 'interrupted', said: timeLimit },
     ])
     const [, timedOut] = items(
       feed(toolUse('t', 'Bash', { command: 'make' }), toolResult('t', 'early\nIt was moved', {}, left('early'))),
