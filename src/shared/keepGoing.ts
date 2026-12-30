@@ -3,8 +3,8 @@ import { momentOf } from './obstacleText.ts'
 /** How long an agent is kept going when the user gave no time. */
 export const NIGHT = 12 * 3_600_000
 
-/** What isn't the user's own request: code, and what somebody else said. */
-const NOT_SAID = /```[\s\S]*?(?:```|$(?![\s\S]))|`[^`\n]*`|“[^”]*”|"[^"\n]*"|^\s*>.*$/gm
+/** What isn't the user's own request: a question on the side, code, and what somebody else said. */
+const NOT_SAID = /(?<![\s\S])\s*\/btw\s[\s\S]*|```[\s\S]*?(?:```|$(?![\s\S]))|`[^`\n]*`|“[^”]*”|"[^"\n]*"|^\s*>.*$/gm
 /** Where a request begins. In “the spinner should keep going” it is about something else. */
 const START = String.raw`(?:^|[.,;:!?()–—\n-]\s*|\b(?:and|then|but|please|just|so|now|also|you to|you (?:should|can|must|may|could))\s+)`
 const REQUEST = new RegExp(

@@ -2738,8 +2738,11 @@ export class Threads extends Context.Service<
           const { row, session } = yield* open(id)
           if (row.provider === 'local')
             return yield* new Rejected({ message: 'A local model can’t answer on the side.' })
-          if (!session)
-            return yield* new Rejected({ message: `${PROVIDER_NAMES[row.provider]} isn’t running in this chat now.` })
+          if (!session) {
+            const isSoon = stateOf(id)._tag === 'Starting'
+            const why = isSoon ? 'is still starting. Ask again in a moment.' : 'isn’t running in this chat now.'
+            return yield* new Rejected({ message: `${PROVIDER_NAMES[row.provider]} ${why}` })
+          }
           return yield* session.api
             .askSide(question, earlier)
             .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))

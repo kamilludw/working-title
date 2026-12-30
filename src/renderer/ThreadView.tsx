@@ -31,7 +31,7 @@ import { askForFocus } from './areas.ts'
 import { type Call, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
 import { CareSwitches, NewsButton, useAskedToKeepGoing } from './Care.tsx'
-import { Composer, renameCommand } from './Composer.tsx'
+import { Composer, renameCommand, sideCommand } from './Composer.tsx'
 import { type Chosen, stillWaiting } from './chosen.ts'
 import { FileDiff } from './Diff.tsx'
 import { FollowUpLine } from './FollowUp.tsx'
@@ -46,6 +46,7 @@ import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { QuestionCard, useForgetChoices } from './QuestionCard.tsx'
 import { RenameInput } from './RenameInput.tsx'
+import { SideQuestion, useSideQuestions } from './SideQuestion.tsx'
 import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { ThreadTicket } from './TicketLink.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
@@ -281,6 +282,7 @@ export const ThreadView = ({
   const steps = transcript?.items.findLast(({ content }) => content._tag === 'Plan')
   useEffect(() => input.current?.focus(), [])
   useAnswering(threadId, transcript !== null)
+  const questions = useSideQuestions(threadId)
 
   const save = (choice: Chosen, request: Call) => {
     before.current = saved
@@ -321,6 +323,11 @@ export const ThreadView = ({
       return true
     }
     if (title !== null) return call((client) => client('RenameThread', { threadId, title }))
+    const aside = sideCommand(message)
+    if (aside) {
+      questions.ask(aside)
+      return true
+    }
     markSent()
     if (!(await saving.current)) return false
     controls.current?.follow()
@@ -344,7 +351,7 @@ export const ThreadView = ({
     return call((client) => client('SendAgain', { threadId }))
   }
   const askBoth = async (message: Message) => {
-    if (renameCommand(message) !== null) return send(message, false)
+    if (renameCommand(message) !== null || sideCommand(message)) return send(message, false)
     markSent()
     if (!(await saving.current) || !(await call((client) => client('AskBoth', { threadId, message })))) return false
     compare(threadId)
@@ -558,6 +565,12 @@ export const ThreadView = ({
         </div>
       )}
       <FollowUpLine active={active} threadId={threadId} />
+      <SideQuestion
+        provider={thread.provider}
+        questions={questions}
+        onSend={(message) => send(message, false)}
+        onClosed={() => input.current?.focus()}
+      />
       <Composer
         input={input}
         thread={thread}

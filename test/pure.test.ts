@@ -874,7 +874,7 @@ describe('/ menu', () => {
       ({ name }) => name,
     )
   it('lists the app’s own commands first, and everything once', () => {
-    expect(names('')).toEqual(['rename', 'Names', 'pdf:pdf', 'tidy-names'])
+    expect(names('')).toEqual(['rename', 'btw', 'Names', 'pdf:pdf', 'tidy-names'])
   })
   it('puts what starts with the text before what only contains it', () => {
     expect(names('name')).toEqual(['Names', 'rename', 'tidy-names'])

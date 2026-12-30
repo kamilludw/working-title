@@ -2,7 +2,10 @@ import type { Skill } from '../shared/domain.ts'
 import type { Template } from '../shared/rpc/start.ts'
 
 /** The app's own commands. They win from a skill with the same name. */
-const OWN: ReadonlyArray<Skill> = [{ name: 'rename', description: 'Rename this chat' }]
+const OWN: ReadonlyArray<Skill> = [
+  { name: 'rename', description: 'Rename this chat' },
+  { name: 'btw', description: 'Ask something on the side, while the agent works on' },
+]
 
 /** The commands that contain `query`, those that start with it first. */
 export const matching = (skills: ReadonlyArray<Skill>, query: string) => {

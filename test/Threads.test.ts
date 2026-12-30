@@ -2323,14 +2323,18 @@ describe('Threads', () => {
   it.live('asks an agent something on the side, also at work, and leaves nothing of it in the chat', () =>
     Effect.gen(function* () {
       const { calls, dir, emit, launch, ready } = yield* setup
-      yield* Deferred.succeed(ready, undefined)
       const { quit, threads } = yield* launch
       const id = yield* newThread(threads, dir)
       const why = (question: string) =>
         Effect.map(Effect.flip(threads.askSide(id, question, [])), ({ message }) => message)
       assert.strictEqual(yield* why('Why?'), 'Codex isn’t running in this chat now.')
       assert.deepStrictEqual(calls, [])
-      yield* threads.sendTurn(id, 'one')
+      const sending = yield* Effect.forkChild(threads.sendTurn(id, 'one'))
+      yield* callIs(calls, 'start null')
+      assert.strictEqual(yield* why('Why?'), 'Codex is still starting. Ask again in a moment.')
+      yield* Deferred.succeed(ready, undefined)
+      yield* Fiber.join(sending)
+      yield* callIs(calls, 'turn one')
       yield* emit({ _tag: 'TurnStarted' })
       yield* stateIs(threads, id, 'Running')
       const before = yield* snapshot(threads, id)

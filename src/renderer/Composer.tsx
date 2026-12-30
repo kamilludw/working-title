@@ -53,6 +53,12 @@ export const renameCommand = ({ images, text }: Message) => {
   return command === '/rename' && images.length === 0 ? rest.join(' ') : null
 }
 
+/** What is asked in `/btw why?`, empty without a question. Null for any other message. */
+export const sideCommand = ({ images, text }: Message): Message | null => {
+  const [command, rest = ''] = /^\/btw(?:\s+(.*))?$/s.exec(text.trim()) ?? []
+  return command === undefined ? null : { text: rest, images }
+}
+
 /** How soon a second Escape has to follow, in milliseconds. */
 const TWICE = 1_000
 
