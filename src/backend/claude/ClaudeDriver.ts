@@ -347,7 +347,7 @@ export const openSession = Effect.fnUntraced(function* (
       return conversation.sessionId()
     },
     events: Stream.fromQueue(events),
-    sendTurn: (text, settings, before, images = [], planning = false, id?: ItemId) =>
+    sendTurn: (text, settings, before, images = [], planning = false, id?: ItemId, isOwn = false) =>
       Effect.gen(function* () {
         const flags = flagSettings(settings)
         if (JSON.stringify(flags) !== applied) {
@@ -378,6 +378,8 @@ export const openSession = Effect.fnUntraced(function* (
           message: messageFrom(pictures, before, text),
           parent_tool_use_id: null,
           ...(id && { uuid: id as string as UUID }),
+          // Only then does “ultracode” in it start a workflow.
+          ...(isOwn && { origin: { kind: 'human' } }),
         })
       }),
     steer: (id, text, images) =>

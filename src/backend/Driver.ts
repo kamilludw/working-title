@@ -138,6 +138,8 @@ export interface Session {
     planning?: boolean,
     /** What a `Cut` can name the message by later. */
     id?: ItemId,
+    /** Whether the user wrote and sent it, so that a word in it can ask for something. Not what goes by itself. */
+    isOwn?: boolean,
   ) => Effect.Effect<void, ProviderError>
   /** Gives a message to the turn that runs, which goes on. Fails when the agent can't take it now, and then never gets it. */
   readonly steer: (id: QueuedId, text: string, images: ReadonlyArray<string>) => Effect.Effect<void, ProviderError>

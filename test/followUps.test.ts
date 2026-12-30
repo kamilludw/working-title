@@ -278,16 +278,19 @@ describe('FollowUps', () => {
     Effect.gen(function* () {
       const dir = yield* folder
       const sending = yield* Deferred.make<void>()
+      const by: Array<string | undefined> = []
       const slow = Layer.effect(
         Threads,
         Effect.map(Threads, (threads) =>
           Threads.of({
             ...threads,
-            sendTurn: (...message) =>
-              Deferred.succeed(sending, undefined).pipe(
+            sendTurn: (...message) => {
+              by.push(message[3])
+              return Deferred.succeed(sending, undefined).pipe(
                 Effect.andThen(Effect.promise(() => new Promise((done) => setTimeout(done, 50)))),
                 Effect.andThen(threads.sendTurn(...message)),
-              ),
+              )
+            },
           }),
         ),
       ).pipe(Layer.provideMerge(Threads.layer))
@@ -298,6 +301,8 @@ describe('FollowUps', () => {
         yield* (yield* FollowUps).save({ threadId: id, text: 'and now?', at: at('2026-12-23T08:10') })
         yield* TestClock.adjust('11 minutes')
         yield* Deferred.await(sending)
+        // Not as a message that the user sends.
+        assert.deepStrictEqual(by, ['later'])
         return id
       }).pipe(Effect.provide(yield* Layer.buildWithScope(layerOn(dir, slow), app)))
       yield* Scope.close(app, Exit.void)

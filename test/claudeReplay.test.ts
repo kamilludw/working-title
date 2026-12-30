@@ -280,6 +280,21 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('says which message is the user’s own, as only there a word can start a workflow', () =>
+    Effect.gen(function* () {
+      const { launcher, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      yield* session.sendTurn('ultracode: look', UNSET, [], [], false, undefined, true)
+      yield* session.sendTurn('ultracode: look', UNSET, [])
+      yield* settle
+      const messages = sent.filter(({ type }) => type === 'user')
+      assert.deepStrictEqual(
+        messages.map(({ origin }) => origin),
+        [{ kind: 'human' }, undefined],
+      )
+    }),
+  )
+
   it.effect('goes on past messages it can’t read, and says so once', () =>
     Effect.gen(function* () {
       const { launcher, say } = scripted()

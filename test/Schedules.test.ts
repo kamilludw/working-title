@@ -321,11 +321,16 @@ describe('Schedules', () => {
         (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
       )
       const [starting, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+      const by: Array<string | undefined> = []
       const slow = Layer.effect(
         Threads,
         Effect.map(Threads, (threads) =>
           Threads.of({
             ...threads,
+            sendTurn: (...message) => {
+              by.push(message[3])
+              return threads.sendTurn(...message)
+            },
             renameThread: (id, title) =>
               Deferred.succeed(starting, undefined).pipe(
                 Effect.andThen(Deferred.await(go)),
@@ -350,6 +355,8 @@ describe('Schedules', () => {
         yield* Deferred.succeed(go, undefined)
         yield* untilTitles((all) => all.some((title) => title.startsWith('Last')))
         assert.deepStrictEqual((yield* titles)?.map((title) => title.split(' ')[0]).toSorted(), ['First', 'Last'])
+        // Not as messages that the user sends.
+        assert.deepStrictEqual(by, ['later', 'later'])
         const [all] = yield* Stream.runCollect(Stream.take(schedules.all, 1))
         assert.deepStrictEqual(
           all?.map(({ name, on }) => [name, on]),

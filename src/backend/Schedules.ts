@@ -74,7 +74,8 @@ export class Schedules extends Context.Service<
       const start = Effect.fnUntraced(function* (
         schedule: Schedule,
         byItself: boolean,
-        begin: (id: ThreadId) => Effect.Effect<void, Rejected> = (id) => threads.sendTurn(id, schedule.message),
+        begin: (id: ThreadId) => Effect.Effect<void, Rejected> = (id) =>
+          threads.sendTurn(id, schedule.message, [], 'later'),
       ) {
         const { account, id } = yield* threads.createThread(schedule.projectId, { aside: true })
         yield* Effect.gen(function* () {

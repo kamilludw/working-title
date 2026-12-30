@@ -83,6 +83,8 @@ const setup = Effect.gen(function* () {
   )
   const calls: Array<string> = []
   const sentWith: Array<Settings> = []
+  /** Of each message, whether the agent was told that the user sent it. */
+  const own: Array<boolean> = []
   const permissions: Array<Permission> = []
   const granted: Array<ReadonlyArray<Grant>> = []
   /** Whether each agent was started for a stranger's code. */
@@ -193,10 +195,11 @@ const setup = Effect.gen(function* () {
             return conversation.id
           },
           events: Stream.fromQueue(events),
-          sendTurn: (text, settings, before, images = [], planning = false) =>
+          sendTurn: (text, settings, before, images = [], planning = false, _id, isOwn = false) =>
             Effect.suspend(() => {
               calls.push(`${planning ? 'plan ' : ''}turn ${[...before, text, ...images].join(' ')}`)
               sentWith.push(settings)
+              own.push(isOwn)
               const { slow } = taking
               taking.slow = null
               return slow ? Deferred.await(slow) : Effect.void
@@ -280,6 +283,7 @@ const setup = Effect.gen(function* () {
     dir,
     calls,
     sentWith,
+    own,
     permissions,
     granted,
     strange,
@@ -1706,6 +1710,34 @@ describe('Threads', () => {
     yield* stateIs(threads, id, 'Idle')
   })
   const FAST: Settings = { model: 'm', effort: 'max', speed: 'fast', ultracode: true }
+
+  it.live('tells the agent which messages the user sent, and not of those that go by themselves', () =>
+    Effect.gen(function* () {
+      const { dir, launch, own, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* rest.emit({ _tag: 'TurnStarted' })
+      yield* threads.queueMessage(id, { text: 'b', images: [] }, 'afterTurn')
+      yield* rest.emit({ _tag: 'TurnEnded', failure: null })
+      yield* callIs(rest.calls, 'turn b')
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual(own, [true, true])
+      yield* rest.emit({ _tag: 'TurnStarted' })
+      yield* rest.emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      for (const by of ['later', 'followUp', 'check', 'pullRequest', 'limit'] as const) {
+        yield* threads.sendTurn(id, by, [], by)
+        yield* stateIs(threads, id, 'Running')
+        yield* rest.emit({ _tag: 'TurnStarted' })
+        yield* rest.emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      }
+      assert.deepStrictEqual(own.slice(2), [false, false, false, false, false])
+    }),
+  )
 
   it.live('sends each turn with the settings of its thread, also after a restart', () =>
     Effect.gen(function* () {

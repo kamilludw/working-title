@@ -1578,7 +1578,7 @@ export class Threads extends Context.Service<
       })
 
       const startTurn = Effect.fnUntraced(
-        function* (thread: Live, sent: Message, turn: Turn) {
+        function* (thread: Live, sent: Message, turn: Turn, by: Unattended | undefined) {
           const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: thread.row.id })
           if (yield* clears(thread, sent.text, cwd)) return yield* clear(thread, sent, turn, cwd)
           const { images: added, text } = sent
@@ -1693,7 +1693,7 @@ export class Threads extends Context.Service<
             images.pathOf(row.id, image),
           )
           turn.at = 'sent'
-          yield* session.sendTurn(text, settings, told, files, thread.row.planning, message?.id)
+          yield* session.sendTurn(text, settings, told, files, thread.row.planning, message?.id, by === undefined)
           // The agent may have started over meanwhile, and forgotten what came before this.
           if (thread.row.sharedSeen === seenBefore) yield* saveRow(thread, { sharedSeen: seen })
           if (thread.turn !== turn) return
@@ -1784,7 +1784,7 @@ export class Threads extends Context.Service<
         // The thread goes on now, so nothing has to do that later.
         const untimed = thread.row.queue.filter(({ at }) => at === undefined)
         if (untimed.length < thread.row.queue.length) yield* update(thread, { queue: untimed })
-        yield* Effect.forkIn(startTurn(thread, message, turn), thread.scope)
+        yield* Effect.forkIn(startTurn(thread, message, turn, by), thread.scope)
       })
       const beginQueued = (thread: Live, message: QueuedMessage, by?: 'limit'): Effect.Effect<void> =>
         // Taken from the queue last, so that a quit in between never loses it.
