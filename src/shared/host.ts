@@ -9,6 +9,8 @@ export interface BusyChat {
   readonly needsYou: boolean
   /** Not for one that ended with a question. */
   readonly hasTurn: boolean
+  /** Whether anything is done in it now, or before long, rather than waited for. */
+  readonly works: boolean
 }
 
 export const shorten = (text: string, length: number) => (text.length > length ? `${text.slice(0, length)}…` : text)
@@ -23,13 +25,15 @@ export const DISK_FULL = 28
 export type ToMain =
   /**
    * All chats that work or need the user, those that need them first. `working`: the Mac should stay awake on mains
-   * power. `onBattery`: on battery too, as something is done and not only waited for.
+   * power. `onBattery`: on battery too, as something is done and not only waited for. `goesOnAt`: when the next chat goes
+   * on by itself, in milliseconds, if that is before long.
    */
   | {
       readonly _tag: 'BusyChats'
       readonly chats: ReadonlyArray<BusyChat>
       readonly working: boolean
       readonly onBattery: boolean
+      readonly goesOnAt: number | null
     }
   /** Replaces the chat's last notification. */
   | ({

@@ -7,7 +7,14 @@ beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
 
 const chats = (...titles: ReadonlyArray<string>): ReadonlyArray<BusyChat> =>
-  titles.map((title) => ({ threadId: ThreadId.make(title), title, project: 'shop', needsYou: false, hasTurn: true }))
+  titles.map((title) => ({
+    threadId: ThreadId.make(title),
+    title,
+    project: 'shop',
+    needsYou: false,
+    hasTurn: true,
+    works: true,
+  }))
 
 const setup = () => {
   const happened: Array<string> = []

@@ -23,7 +23,7 @@ it('knows whether macOS refused the last notification', () => {
     showAll: nothing,
     showWindow: nothing,
     answer: nothing,
-    onWaiting: nothing,
+    onTray: nothing,
     onToDo: nothing,
     onTurns: nothing,
   })

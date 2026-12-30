@@ -8,6 +8,17 @@ Tray.prototype.on = function (...args) {
   globalThis.tray = this
   return on.apply(this, args)
 }
+// Electron can't read them back.
+for (const [method, name] of [
+  ['setImage', 'trayImage'],
+  ['setToolTip', 'trayTip'],
+]) {
+  const set = Tray.prototype[method]
+  Tray.prototype[method] = function (value) {
+    globalThis[name] = value
+    return set.call(this, value)
+  }
+}
 Tray.prototype.popUpContextMenu = (menu) => {
   globalThis.trayMenu = menu
 }

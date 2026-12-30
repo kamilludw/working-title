@@ -5,7 +5,7 @@ import { type Item, ItemId, isActive, type ProjectId, type ThreadId } from '../.
 import { failureAsText } from '../../shared/failure.ts'
 import { LATE } from '../../shared/limits.ts'
 import { WAITING, WAITING_FOR_CHAT } from '../../shared/transcript.ts'
-import { isWorking } from '../Announcements.ts'
+import { works } from '../Announcements.ts'
 import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
 import { findRoot, isStill, type SeenFiles, seeFiles } from '../git/checkpoints.ts'
@@ -203,7 +203,9 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     })
     // Or the agent would be sent after what another one is in the middle of.
     const untilAlone = threads.workspace.pipe(
-      Stream.map((workspace) => workspace.threads.filter((other) => other.id !== threadId && isWorking([other]))),
+      Stream.map((workspace) =>
+        workspace.threads.filter((other) => other.id !== threadId && isActive(other.state) && works(other)),
+      ),
       Stream.changesWith((a, b) => a.map((one) => one.id).join() === b.map((one) => one.id).join()),
       Stream.mapEffect((atWork) => threads.findBeside(cwd, atWork)),
       Stream.takeWhile((other) => other !== null),

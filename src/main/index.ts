@@ -47,8 +47,11 @@ import icon from './icon.png?asset'
 import { makeQuickAsk } from './quickAsk.ts'
 import { makeQuit } from './quit.ts'
 import { type Clicked, isOutside, textMenuOf } from './textMenu.ts'
+import { trayOf } from './tray.ts'
 import trayIcon from './trayIcon.png?asset'
 import trayIconDot from './trayIconDot.png?asset'
+import trayIconWork from './trayIconWork.png?asset'
+import trayIconWorkDot from './trayIconWorkDot.png?asset'
 import { makeWindowState } from './windowState.ts'
 
 const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
@@ -222,7 +225,7 @@ const showWindow = () => {
     if (isHidden()) return
     // Hiding the Dock icon may have brought Electron's own back.
     app.dock?.setIcon(icon)
-    showWaiting()
+    showState()
     app.focus({ steal: true })
     window?.focus()
   })
@@ -244,11 +247,12 @@ const settingsItem = (): MenuItemConstructorOptions => {
   return { label: 'Settings…', click: showSettings, ...(accelerator !== null && { accelerator }) }
 }
 
-let waiting = 0
+let trayState = trayOf([], null)
 /** On the Dock icon and the one in the menu bar. */
-const showWaiting = () => {
-  app.dock?.setBadge(waiting === 0 ? '' : String(waiting))
+const showState = () => {
+  app.dock?.setBadge(trayState.waiting === 0 ? '' : String(trayState.waiting))
   tray?.setImage(trayImage())
+  tray?.setToolTip(trayState.tip)
 }
 const awake = makeAwake({
   // The screen still turns off.
@@ -269,9 +273,9 @@ const attention = makeAttention({
   showAll: () => showPage('open-overview'),
   showWindow: () => showWindow(),
   answer: (answer) => backend?.postMessage(answer),
-  onWaiting: (count) => {
-    waiting = count
-    showWaiting()
+  onTray: (next) => {
+    trayState = next
+    showState()
   },
   onToDo: awake.setToDo,
   onTurns: (chats) => quit.setChats(chats),
@@ -321,14 +325,15 @@ const quickAsk = makeQuickAsk({
 })
 
 const trayImage = () => {
-  const image = nativeImage.createFromBuffer(readFileSync(waiting === 0 ? trayIcon : trayIconDot), { scaleFactor: 2 })
+  const [plain, dot] = trayState.burns ? [trayIconWork, trayIconWorkDot] : [trayIcon, trayIconDot]
+  const image = nativeImage.createFromBuffer(readFileSync(trayState.waiting === 0 ? plain : dot), { scaleFactor: 2 })
   // Black or white, as the menu bar needs.
   image.setTemplateImage(true)
   return image
 }
 const addTray = () => {
   tray = new Tray(trayImage())
-  tray.setToolTip('Hearthside')
+  tray.setToolTip(trayState.tip)
   tray.on('click', showWindow)
   tray.on('right-click', () => {
     const waitsFor = quit.waitsFor()

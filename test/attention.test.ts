@@ -454,16 +454,19 @@ describe('what the user hears about', () => {
       })
       assert.deepStrictEqual(busy(), {
         _tag: 'BusyChats',
-        chats: [{ threadId, title: 'approve this', project: basename(dir), needsYou: true, hasTurn: true }],
+        chats: [
+          { threadId, title: 'approve this', project: basename(dir), needsYou: true, hasTurn: true, works: false },
+        ],
         working: false,
         onBattery: false,
+        goesOnAt: null,
       })
       if (asked?._tag !== 'Notify' || asked.approvalId === null) return assert.fail('no answers')
       answer({ _tag: 'Answer', threadId, approvalId: asked.approvalId, decision: 'decline' })
       yield* until(() => news().length === 3)
       assert.deepStrictEqual(news()[1], { _tag: 'Withdraw', threadId })
       assert.deepInclude(news()[2], { body: 'You chose decline' })
-      assert.deepStrictEqual(busy(), { _tag: 'BusyChats', chats: [], working: false, onBattery: false })
+      assert.deepStrictEqual(busy(), { _tag: 'BusyChats', chats: [], working: false, onBattery: false, goesOnAt: null })
       // Too late.
       answer({ _tag: 'Answer', threadId, approvalId: asked.approvalId, decision: 'accept' })
       yield* threads.deleteThread(threadId)
@@ -1616,7 +1619,7 @@ it('lists the chats that need the user first, in the order they began to wait', 
 
 it('counts a chat as working unless it waits for the user or for the plan', () => {
   const isWorking = (...states: ReadonlyArray<Thread['state']>) =>
-    Announcements.isWorking(states.map((state) => ({ state }) as Thread))
+    states.some((state) => Announcements.works({ state } as Thread))
   const running = (retry: Retry): Thread['state'] => ({ _tag: 'Running', retry })
   const quiet: ReadonlyArray<Thread['state']> = [
     { _tag: 'Idle' },
@@ -1627,7 +1630,7 @@ it('counts a chat as working unless it waits for the user or for the plan', () =
   assert.isFalse(isWorking(...quiet))
   const offline = running({ _tag: 'Offline' })
   assert.isTrue(isWorking(offline))
-  assert.isFalse(Announcements.isWorking([{ state: offline, provider: 'local' } as Thread]))
+  assert.isFalse(Announcements.works({ state: offline, provider: 'local' } as Thread))
   const busy = running({ _tag: 'Busy', attempt: 1, of: 9 })
   for (const state of [{ _tag: 'Starting' }, { _tag: 'Running' }, busy] as const)
     assert.isTrue(isWorking(...quiet, state))
@@ -1639,7 +1642,7 @@ it('expects a chat to go on when it is due within 12 hours, and for a moment aft
     ({ state: { _tag: 'Idle' }, queue: [], timer: null, archived: false, ...over }) as Thread
   const queued = (at?: number) => [{ id: QueuedId.make('q'), text: 'x', images: [], ...(at !== undefined && { at }) }]
   const followUp = (at: number) => ({ threadId: ThreadId.make('t'), text: 'x', at })
-  const isExpected = (...threads: ReadonlyArray<Thread>) => Announcements.isExpected(threads, [], now)
+  const isExpected = (...threads: ReadonlyArray<Thread>) => Announcements.goesOnAt(threads, [], now) !== null
   assert.isFalse(isExpected(chat({}), chat({ queue: queued() })))
   for (const [at, is] of [
     [now + 11 * hour, true],
@@ -1649,7 +1652,7 @@ it('expects a chat to go on when it is due within 12 hours, and for a moment aft
     [now - 180_000, false],
   ] as const) {
     assert.strictEqual(isExpected(chat({ queue: queued(at) })), is)
-    assert.strictEqual(Announcements.isExpected([], [followUp(at)], now), is)
+    assert.strictEqual(Announcements.goesOnAt([], [followUp(at)], now), is ? at : null)
     assert.strictEqual(isExpected(chat({ state: { _tag: 'Running', retry: { _tag: 'Limit', resetsAt: at } } })), is)
     assert.strictEqual(isExpected(chat({ timer: { at } })), is)
   }
@@ -1657,6 +1660,9 @@ it('expects a chat to go on when it is due within 12 hours, and for a moment aft
   assert.isFalse(isExpected(chat({ timer: { at: null } })), 'nobody knows when')
   const asks = { _tag: 'AwaitingApproval', since: 1, approvalId: ApprovalId.make('a') } as const
   assert.isFalse(isExpected(chat({ state: asks, timer: { at: now + hour } })), 'it waits for the user first')
+  const soonest = [chat({ queue: queued(now + 3 * hour) }), chat({ timer: { at: now + 2 * hour } })]
+  assert.strictEqual(Announcements.goesOnAt(soonest, [followUp(now + hour)], now), now + hour)
+  assert.strictEqual(Announcements.goesOnAt(soonest, [], now), now + 2 * hour)
 })
 
 it.effect('says that the Mac should stay awake once a follow-up is near, and no longer when it is gone', () =>
@@ -1696,6 +1702,20 @@ it.effect('says that the Mac should stay awake once a follow-up is near, and no 
     yield* SubscriptionRef.set(all, [])
     assert.isFalse(yield* isWorking)
   }),
+)
+
+it.live('keeps the Mac awake for a pull request’s checks, but shows no chat at work for them', () =>
+  Effect.gen(function* () {
+    const { busy, newThread, quit, threads, until } = yield* (yield* setup).launch
+    yield* newThread
+    yield* Effect.forkChild(threads.awaited(Effect.never))
+    yield* until(() => {
+      const message = busy()
+      return message?._tag === 'BusyChats' && message.working
+    })
+    assert.deepInclude(busy(), { chats: [], onBattery: false, goesOnAt: null })
+    yield* quit
+  }).pipe(Effect.scoped),
 )
 
 it.live('counts a worktree that is being made as work, also while no chat works', () =>

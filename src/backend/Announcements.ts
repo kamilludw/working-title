@@ -74,6 +74,12 @@ const projectOf = ({ projects }: Pick<Chats, 'projects'>, { projectId }: Thread)
 /** One that asks something and goes on meanwhile is too. */
 export const isAtWork = (thread: Thread) =>
   (['Starting', 'Running'].includes(thread.state._tag) || mayGoOn(thread.state)) && !needsModel(thread)
+/**
+ * Whether it also gets on now. One that waits for the user or for its plan may do so for days, and so may one whose
+ * local model is gone: only the user starts that again.
+ */
+export const works = (thread: Thread) =>
+  isAtWork(thread) && !(thread.state._tag === 'Running' && thread.state.retry?._tag === 'Limit')
 
 export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat> => {
   const chat = (thread: Thread, needsYou: boolean): BusyChat => ({
@@ -82,6 +88,7 @@ export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat>
     project: projectOf({ projects }, thread),
     needsYou,
     hasTurn: isActive(thread.state) || mayGoOn(thread.state),
+    works: works(thread),
   })
   const waiting = threads.flatMap((thread) => {
     const since = askedAt(thread.state)
@@ -96,24 +103,16 @@ export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat>
   ]
 }
 
-/**
- * Whether any gets on by itself. One that waits for the user or for its plan may do so for days, and so may one whose
- * local model is gone: only the user starts that again.
- */
-export const isWorking = (threads: ReadonlyArray<Thread>) =>
-  threads.some((thread) => {
-    const { state } = thread
-    if ((state._tag === 'Running' && state.retry?._tag === 'Limit') || needsModel(thread)) return false
-    return state._tag === 'Starting' || state._tag === 'Running'
-  })
-
 /** What is due later than that doesn't keep the Mac awake until then. */
 const AHEAD = 12 * 3_600_000
 /** What is due goes a little later, as nothing looks all the time, and a follow-up lets others go first. */
 const GRACE = 2 * 60_000
 
-/** Whether any goes on by itself before long: after a limit, when the agent wakes itself, or with a follow-up, also one in the archive. */
-export const isExpected = (threads: ReadonlyArray<Thread>, followUps: ReadonlyArray<FollowUp>, now: number) => {
+/**
+ * When the next one goes on by itself, if that is before long: after a limit, when the agent wakes itself, or with a
+ * follow-up, also one in the archive.
+ */
+export const goesOnAt = (threads: ReadonlyArray<Thread>, followUps: ReadonlyArray<FollowUp>, now: number) => {
   const continuing = threads.flatMap(({ archived, queue: [next], state, timer }) => {
     if (archived) return []
     // Claude itself waits then.
@@ -121,7 +120,8 @@ export const isExpected = (threads: ReadonlyArray<Thread>, followUps: ReadonlyAr
     // It can't wake Claude during a turn, which may wait for the user.
     return [next?.at, isActive(state) ? null : timer?.at].filter((at) => typeof at === 'number')
   })
-  return [...continuing, ...followUps.map(({ at }) => at)].some((at) => at - now <= AHEAD && now - at < GRACE)
+  const near = [...continuing, ...followUps.map(({ at }) => at)].filter((at) => at - now <= AHEAD && now - at < GRACE)
+  return near.length === 0 ? null : Math.min(...near)
 }
 
 /** The last thing in a transcript that is worth telling. */
@@ -239,16 +239,19 @@ export const layer = (main: MainPort) =>
       let expected: ReadonlyArray<FollowUp> = []
 
       const tellBusy = Effect.map(Clock.currentTimeMillis, (now) => {
-        const isDoing = isWorking(all.threads)
+        const chats = busyChats(all)
+        const isDoing = chats.some(({ works }) => works)
+        const next = goesOnAt(all.threads, expected, now)
         const message = {
           _tag: 'BusyChats',
-          chats: busyChats(all),
-          working: isUnderway || isDoing || isExpected(all.threads, expected, now),
-          onBattery: isBusy || isDoing || all.threads.some(({ state }) => mayGoOn(state)),
+          chats,
+          working: isUnderway || isDoing || next !== null,
+          onBattery: isBusy || isDoing,
+          goesOnAt: next,
         } as const
-        const next = JSON.stringify(message)
-        if (next !== busy) main.postMessage(message)
-        busy = next
+        const text = JSON.stringify(message)
+        if (text !== busy) main.postMessage(message)
+        busy = text
       })
 
       /** Unless something keeps quiet about it. Whatever isn't sure to be known already is told. */

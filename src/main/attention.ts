@@ -2,6 +2,7 @@ import { type MenuItemConstructorOptions, Notification, powerMonitor } from 'ele
 import type { ThreadId } from '../shared/domain.ts'
 import { type Answer, type BusyChat, fullTitle, shorten, type ToMain } from '../shared/host.ts'
 import type { ToDo } from './awake.ts'
+import { type TrayState, trayOf } from './tray.ts'
 
 /** More would push the rest of the menu out of sight. */
 export const IN_MENU = 8
@@ -16,8 +17,7 @@ export const makeAttention = (app: {
   readonly showAll: () => void
   readonly showWindow: () => void
   readonly answer: (answer: Answer) => void
-  /** How many chats wait for an answer. */
-  readonly onWaiting: (count: number) => void
+  readonly onTray: (tray: TrayState) => void
   readonly onToDo: (toDo: ToDo) => void
   /** The chats that a quit would cut off. */
   readonly onTurns: (chats: ReadonlyArray<BusyChat>) => void
@@ -81,11 +81,11 @@ export const makeAttention = (app: {
     show(notification)
   }
 
-  const setChats = (next: ReadonlyArray<BusyChat>, toDo: Omit<ToDo, 'chats'>) => {
+  const setChats = (next: ReadonlyArray<BusyChat>, toDo: Omit<ToDo, 'chats'>, goesOnAt: number | null) => {
     chats = next
-    const waiting = chats.filter(({ needsYou }) => needsYou).length
-    app.onWaiting(waiting)
-    app.onToDo({ ...toDo, chats: chats.length - waiting })
+    const tray = trayOf(chats, goesOnAt)
+    app.onTray(tray)
+    app.onToDo({ ...toDo, chats: chats.length - tray.waiting })
     app.onTurns(chats.filter(({ hasTurn }) => hasTurn))
   }
 
@@ -94,7 +94,7 @@ export const makeAttention = (app: {
     receive: (message: ToMain) => {
       switch (message._tag) {
         case 'BusyChats':
-          return setChats(message.chats, { working: message.working, onBattery: message.onBattery })
+          return setChats(message.chats, { working: message.working, onBattery: message.onBattery }, message.goesOnAt)
         case 'Notify':
           return notify(message)
         case 'Withdraw':
@@ -105,7 +105,7 @@ export const makeAttention = (app: {
     reset: () => {
       for (const id of [...shown.keys()]) withdraw(id)
       withdrawStopped()
-      setChats([], { working: false, onBattery: false })
+      setChats([], { working: false, onBattery: false }, null)
     },
     /** For who can't see that the window says so. Silent, as only the backend knows whether the user wants a sound. */
     tellStopped: (diskFull: boolean) => {

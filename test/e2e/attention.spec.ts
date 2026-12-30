@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
@@ -761,6 +762,41 @@ test('the shortcut for the next chat that waits lands on what it asks', async ({
       await expect(questions).toBeVisible()
     }
   }
+})
+
+test('the menu bar shows a flame while agents work, and says the rest when pointed at', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const pictures = ['trayIcon', 'trayIconDot', 'trayIconWork', 'trayIconWorkDot'].map((name) => ({
+    name,
+    png: readFileSync(join(import.meta.dirname, `../../src/main/${name}.png`)).toString('base64'),
+  }))
+  const shown = () =>
+    app.evaluate(({ nativeImage }, pictures) => {
+      const { trayImage, trayTip } = globalThis as unknown as { trayImage: Electron.NativeImage; trayTip: string }
+      const same = pictures.find(({ png }) => {
+        const image = nativeImage.createFromBuffer(Buffer.from(png, 'base64'), { scaleFactor: 2 })
+        return image.toBitmap({ scaleFactor: 2 }).equals(trayImage.toBitmap({ scaleFactor: 2 }))
+      })
+      return [same?.name, trayTip]
+    }, pictures)
+  await expect.poll(shown).toEqual(['trayIcon', 'Hearthside'])
+  await hearthside.send('hold')
+  await expect.poll(shown).toEqual(['trayIconWork', '1 working'])
+  await hearthside.newThread()
+  await hearthside.send('ask aside')
+  await expect.poll(shown).toEqual(['trayIconWorkDot', '1 needs you · 1 working'])
+  hearthside.goOn()
+  // It works itself, and counts once.
+  await expect.poll(shown).toEqual(['trayIconWorkDot', '1 needs you'])
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect.poll(shown).toEqual(['trayIconDot', '1 needs you'])
+  await hearthside.newThread()
+  await hearthside.send('timer 60')
+  await expect.poll(shown).toEqual(['trayIconDot', '1 needs you'])
+  await row(hearthside, 'ask aside').click()
+  await page.getByRole('button', { name: 'Skip' }).click()
+  await expect.poll(async () => (await shown())[0]).toBe('trayIcon')
+  expect((await shown())[1]).toMatch(/^Goes on at \d\d:\d\d$/)
 })
 
 test('the menu bar says how many more chats there are, and leads to them', async ({ hearthside }) => {
