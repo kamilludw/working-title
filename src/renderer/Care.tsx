@@ -144,6 +144,9 @@ export const useLookedAfter = (threadId: ThreadId | null) => {
 const ABOUT_BOTS =
   'Sends the agent what this bot says of the code, once it has been quiet for 2 minutes. The agent is told that a bot may be wrong, and resolves what it has fixed and pushed. For all chats of this project, but never with the code of a fork'
 
+/** The bots switched off since the app started: they stay in the list, so that a slip can be put right. */
+const switchedOffAtom = Atom.family((_: ProjectId) => Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive))
+
 /** Lets the agent of a thread look after the pull request of its branch. `bots` began a discussion in its code. */
 export const LookAfter = (props: {
   readonly number: number
@@ -156,6 +159,11 @@ export const LookAfter = (props: {
   const { bots } = useAtomValue(careAtom)
   const isOn = useLookedAfter(threadId) === number
   const heard = bots[projectId] ?? []
+  const [switchedOff, setSwitchedOff] = useAtom(switchedOffAtom(projectId))
+  const hear = (bot: string, on: boolean) => {
+    if (!on) setSwitchedOff([...switchedOff, bot])
+    void call((client) => client('HearBot', { projectId, bot, on }))
+  }
   return (
     <div className="space-y-1 pt-1 text-xs text-muted">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -172,14 +180,14 @@ export const LookAfter = (props: {
       </div>
       {isOn &&
         // Those that may speak can be seen, also before they do.
-        [...new Set([...props.bots, ...heard])].sort().map((bot) => (
+        [...new Set([...props.bots, ...heard, ...switchedOff])].sort().map((bot) => (
           <div key={bot} className="flex">
             <Switch
               label={`Also comments by ${bot}`}
               title={ABOUT_BOTS}
               checked={heard.includes(bot)}
               disabled={false}
-              onChange={(on) => void call((client) => client('HearBot', { projectId, bot, on }))}
+              onChange={(on) => hear(bot, on)}
             />
           </div>
         ))}

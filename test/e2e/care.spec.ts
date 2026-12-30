@@ -241,6 +241,17 @@ test('the agent gets the comments of a bot only with your yes', async ({ hearths
   await expect(box).toHaveValue(/Don’t commit or push yet\./)
   expect(await box.inputValue()).not.toContain('push this branch')
   expect(gitHub.changes()).toEqual([])
+
+  // A bot that says nothing here can be switched off and on again too.
+  gitHub.set({ pullRequests: [rawPullRequest()] })
+  await panel.getByRole('button', { name: 'Refresh' }).click()
+  await expect(address).toBeHidden()
+  await lookAfter.click()
+  await bot.press('Space')
+  await expect(bot).not.toBeChecked()
+  await expect(bot).toBeFocused()
+  await bot.press('Space')
+  await expect(bot).toBeChecked()
 })
 
 test('the agent gets the news after a stopped turn with one click', async ({ hearthside }) => {
