@@ -73,14 +73,6 @@ export const unsentAtom = Atom.family((threadId: ThreadId) =>
 )
 /** Chats that a message went off in. The workspace only shows a moment later that they are used. */
 export const sentAtom = Atom.make<ReadonlySet<ThreadId>>(new Set<ThreadId>()).pipe(Atom.keepAlive)
-/** Sets the draft of any thread. */
-export const draftsAtom = Atom.writable(
-  () => null,
-  (ctx, { id, message }: { readonly id: ThreadId; readonly message: Message }) => {
-    ctx.set(draftAtom(id), message.text)
-    ctx.set(draftImagesAtom(id), message.images)
-  },
-)
 
 type Unsent = Pick<Message, 'images' | 'text'>
 const NOTHING: ReadonlyArray<Unsent> = []
@@ -89,20 +81,26 @@ export const setAsideAtom = Atom.family((threadId: ThreadId) => saved(`set-aside
 /** The command that a click put in the box. As long as it is unchanged, nobody misses it. */
 const offeredAtom = Atom.family((_: ThreadId) => Atom.make('').pipe(Atom.keepAlive))
 /** Puts text in the box instead of what is there, which is kept unless it was only offered. */
-const replaceBox = (ctx: Atom.WriteContext<null>, id: ThreadId, text: string) => {
+const replaceBox = (ctx: Atom.WriteContext<null>, id: ThreadId, { images, text }: Unsent) => {
   const before = { text: ctx.get(draftAtom(id)), images: ctx.get(draftImagesAtom(id)) }
   if (before.images.length > 0 || (before.text !== '' && before.text !== ctx.get(offeredAtom(id))))
     ctx.set(setAsideAtom(id), [...ctx.get(setAsideAtom(id)), before])
   ctx.set(draftAtom(id), text)
-  ctx.set(draftImagesAtom(id), NO_IMAGES)
+  ctx.set(draftImagesAtom(id), images)
 }
+/** Sets the draft of any thread. */
+export const draftsAtom = Atom.writable(
+  () => null,
+  (ctx, { id, message }: { readonly id: ThreadId; readonly message: Message }) => replaceBox(ctx, id, message),
+)
 /** Puts something for the agent in the message box of a chat, as `addToDraft` does. */
 export const addToDraftAtom = Atom.writable(
   () => null,
   (ctx, { end, id, text }: { readonly id: ThreadId; readonly text: string; readonly end?: string }) => {
     const draft = ctx.get(draftAtom(id))
     // Or Enter would run it as part of the command.
-    if (lineCommand({ text: draft }) !== null) replaceBox(ctx, id, addToDraft('', text, end))
+    if (lineCommand({ text: draft }) !== null)
+      replaceBox(ctx, id, { text: addToDraft('', text, end), images: NO_IMAGES })
     else ctx.set(draftAtom(id), addToDraft(draft, text, end))
   },
 )
@@ -112,7 +110,7 @@ export const commandInBoxAtom = Atom.writable(
   (ctx, command: { readonly id: ThreadId; readonly line: string; readonly isOffered: boolean }) => {
     const { id, isOffered, line } = command
     const text = `! ${line}`
-    replaceBox(ctx, id, text)
+    replaceBox(ctx, id, { text, images: NO_IMAGES })
     ctx.set(offeredAtom(id), isOffered ? text : '')
   },
 )

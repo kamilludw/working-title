@@ -44,7 +44,15 @@ import { QueuedMessages } from './QueuedMessages.tsx'
 import { RunningLines } from './RunLine.tsx'
 import { forgetSelection, lastSelection } from './selection.ts'
 import { templatesAtom } from './startAtoms.ts'
-import { commandInBoxAtom, draftAtom, draftImagesAtom, openedProjectAtom, placeOf, setAsideAtom } from './ui.ts'
+import {
+  commandInBoxAtom,
+  draftAtom,
+  draftImagesAtom,
+  draftsAtom,
+  openedProjectAtom,
+  placeOf,
+  setAsideAtom,
+} from './ui.ts'
 import { useCommands } from './useCommands.ts'
 import { useFiles } from './useFiles.ts'
 import { useIsOver } from './useIsOver.ts'
@@ -323,8 +331,12 @@ export const Composer = (props: {
     void addImages(files.filter(isPicture))
     putPaths(files.filter((file) => !isPicture(file)).map(window.bridge.pathOf))
   }
-  /** Adds an earlier message to what is in the box by then, if anything. */
+  /** Adds an earlier message to what is in the box by then, if anything. A command there gives way to it. */
   const edit = (message: Message) => {
+    if (line !== null) {
+      registry.set(draftsAtom, { id: threadId, message })
+      return input.current?.focus()
+    }
     setImages((added) => [...message.images, ...added])
     input.current?.focus()
     if (message.text === '') return

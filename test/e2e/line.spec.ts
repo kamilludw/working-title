@@ -165,3 +165,23 @@ test('how a command ended waits in the queue while the agent works, and after St
   await queue.getByRole('button', { name: 'Send queued' }).click()
   await expect(hearthside.transcript()).toContainText('Echo: I ran this in a terminal of this chat')
 })
+
+test('a command in the message box is neither a reason to decline nor part of a queued message', async ({
+  hearthside,
+}) => {
+  const { page } = hearthside
+  const why = page.getByRole('button', { name: 'Decline and say why' })
+  await hearthside.send('approve this')
+  await expect(page.getByRole('button', { name: 'Allow once' })).toBeVisible()
+  await box(hearthside).fill('not like that')
+  await expect(why).toBeVisible()
+  await box(hearthside).fill('! npm login')
+  await expect(why).toBeHidden()
+
+  await hearthside.send('queued')
+  await box(hearthside).fill('! npm login')
+  await page.getByRole('button', { name: 'Edit queued' }).click()
+  await expect(box(hearthside)).toHaveValue('queued')
+  await box(hearthside).fill('')
+  await expect(box(hearthside)).toHaveValue('! npm login')
+})

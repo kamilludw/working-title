@@ -111,7 +111,7 @@ const DeclineWhy = (props: {
   const { id, provider } = props.thread
   const [text, setText] = useAtom(draftAtom(id))
   const images = useAtomValue(draftImagesAtom(id))
-  if (text.trim() === '' || images.length > 0) return null
+  if (text.trim() === '' || images.length > 0 || lineCommand({ text }) !== null) return null
   const decline = async () => {
     // At once, or what is typed next would go too.
     setText('')
