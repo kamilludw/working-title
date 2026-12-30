@@ -8,6 +8,7 @@ import {
   type PlanStep,
   WRONG,
 } from './domain.ts'
+import { readable } from './findings.ts'
 import { sleptText } from './obstacleText.ts'
 import { printed } from './printed.ts'
 import { numbered, thrownAwayText } from './transcript.ts'
@@ -81,7 +82,7 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
       return { by: 'You', text: [closed(content.text.trim()), images].filter(Boolean).join('\n\n') }
     }
     case 'AgentMessage':
-      return agent(closed(content.text.trim()))
+      return agent(closed(readable(content.text).trim()))
     case 'Proposal':
       return agent(content.text.trim() && `**Plan**\n\n${closed(content.text.trim())}`)
     case 'Reasoning':

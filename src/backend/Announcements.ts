@@ -13,6 +13,7 @@ import {
   type ThreadId,
   type Workspace,
 } from '../shared/domain.ts'
+import { withoutBlock } from '../shared/findings.ts'
 import type { FollowUp } from '../shared/followUp.ts'
 import { type Answer, type BusyChat, fullTitle, PAGE_GONE, type ToMain } from '../shared/host.ts'
 import { limitOf } from '../shared/limits.ts'
@@ -36,6 +37,10 @@ const MOST_LINES = 4
 
 /** The end of a reply as plain text: that is where agents say how it went, or what they want to know. */
 export const lastWords = (markdown: string) => {
+  const { instead, text } = withoutBlock(markdown)
+  return [lastParagraph(text), instead].filter((part) => part !== '').join(' ')
+}
+const lastParagraph = (markdown: string) => {
   const paragraphs = markdown.split(/\n\s*\n/).filter((paragraph) => /[\p{L}\p{N}]/u.test(paragraph))
   const text = (paragraphs.at(-1) ?? '')
     .replace(/^\s*```.*$/gm, '')

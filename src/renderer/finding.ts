@@ -1,9 +1,11 @@
 import { type Item, type ItemId, lineInstead } from '../shared/domain.ts'
+import { findingsIn, placeOf } from '../shared/findings.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { printed } from '../shared/printed.ts'
 import { fold, wordsIn } from '../shared/search.ts'
 import { thrownAwayText } from '../shared/transcript.ts'
 import { drawnText } from './drawnText.ts'
+import { nameOf } from './files/tabs.ts'
 import { partsOf } from './ownText.ts'
 
 /** What Markdown writes differently from how it looks. Without it, the same text is found in both. */
@@ -55,7 +57,13 @@ const textOf = ({ content, status }: Item): string => {
             .map((part) => (part._tag === 'Text' ? part.text : part.code))
             .join('\n')
         : printed(content.text)
-    case 'AgentMessage':
+    case 'AgentMessage': {
+      // What the card has of them, in its order.
+      const told = findingsIn(content.text)
+      if (!told?.findings) return drawnText(content.text)
+      const rows = told.findings.map((it) => `${placeOf({ ...it, file: nameOf(it.file) })} ${it.summary}`)
+      return [drawnText(told.before), ...rows, drawnText(told.after)].join('\n')
+    }
     case 'Proposal':
     case 'Reasoning':
       return drawnText(content.text)

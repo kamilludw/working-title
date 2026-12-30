@@ -1278,6 +1278,14 @@ describe('what the user hears about', () => {
     assert.match(long, /^…word .* end\?$/)
     assert.isAtMost(long.length, 181)
     assert.strictEqual(Announcements.lastWords(''), '')
+    const review = (json: string) => `Two sentences.\n\n\`\`\`findings\n${json}\n\`\`\``
+    assert.strictEqual(
+      Announcements.lastWords(review('[{"file": "a.ts", "line": 1, "summary": "Wrong"}]')),
+      'Two sentences. 1 finding.',
+    )
+    assert.strictEqual(Announcements.lastWords(review('[]')), 'Two sentences. No findings.')
+    assert.strictEqual(Announcements.lastWords(review('[{"fi')), 'Two sentences.')
+    assert.strictEqual(Announcements.lastWords(review('').slice(0, -4)), 'Two sentences.')
   })
 })
 

@@ -1,4 +1,5 @@
 import type { Item, ItemId } from '../shared/domain.ts'
+import { findingsIn } from '../shared/findings.ts'
 import { beginsTurn } from '../shared/transcript.ts'
 import { isReply, type Row } from './rows.ts'
 
@@ -37,7 +38,7 @@ const isStep = (item: Item) => {
     case 'UserMessage':
       return goesOn(item) && status === 'completed'
     case 'AgentMessage':
-      return content.text.length < LONG_TEXT && !content.asks && !content.replies
+      return content.text.length < LONG_TEXT && !content.asks && !content.replies && !findingsIn(content.text)
     // Between the rounds of a run it only says that they could go on.
     case 'Check':
       return status === 'completed'

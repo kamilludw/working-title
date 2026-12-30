@@ -12,11 +12,13 @@ import {
   WRONG,
 } from '../shared/domain.ts'
 import { lookIn } from '../shared/earlierChats.ts'
+import { readable } from '../shared/findings.ts'
 import { commandsIn } from '../shared/neverRun.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { newestLine, printed } from '../shared/printed.ts'
 import { isWaiting, numbered, thrownAwayText } from '../shared/transcript.ts'
 import { progressOf } from '../shared/workflow.ts'
+import { AgentText } from './AgentText.tsx'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
@@ -400,9 +402,9 @@ const ItemView = ({
       )
     case 'AgentMessage':
       return (
-        <Said item={item} reply={{ text: content.text, from: threadId }}>
+        <Said item={item} reply={{ text: readable(content.text), from: threadId }}>
           <ReplyContext value={threadId}>
-            <Prose keepsLines text={content.text} />
+            <AgentText threadId={threadId} itemId={item.id} status={status} text={content.text} />
           </ReplyContext>
         </Said>
       )

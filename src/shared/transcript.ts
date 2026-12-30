@@ -11,6 +11,7 @@ import {
   Provider,
   type ThreadEvent,
 } from './domain.ts'
+import { readable } from './findings.ts'
 import { printed } from './printed.ts'
 import { progressOf } from './workflow.ts'
 
@@ -243,7 +244,7 @@ const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArr
     case 'UserMessage':
       return `${content.by === undefined ? 'User' : 'The app'}: ${[content.text, content.images && imageLine(content.images, attached)].filter(Boolean).join('\n')}`
     case 'AgentMessage':
-      return content.text && `${agent}: ${content.text}`
+      return content.text && `${agent}: ${readable(content.text)}`
     case 'Command':
       return `${agent} ran${outcome}: ${content.command}`
     case 'Check':

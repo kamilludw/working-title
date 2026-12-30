@@ -14,6 +14,7 @@ import {
 } from '../shared/domain.ts'
 import { transcriptAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
+import { reviewedAtom } from './tour.ts'
 import { draftsAtom, openedAtom, revealAtom } from './ui.ts'
 
 /** The other of the two agents, as it was used last. Null without one. A local model is no match for either. */
@@ -50,6 +51,7 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null) => {
         const { id } = yield* client('CreateThread', { projectId, path: worktree?.path ?? null, aside: true })
         if (title !== null) yield* client('RenameThread', { threadId: id, title })
         yield* client('ConfigureThread', { threadId: id, accountId: account.id, settings })
+        registry.set(reviewedAtom(id), thread.id)
         registry.set(draftsAtom, { id, message: { text, images: [] } })
         registry.set(openedAtom, id)
         registry.set(revealAtom, undefined)

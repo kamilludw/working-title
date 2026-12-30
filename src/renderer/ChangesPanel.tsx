@@ -14,6 +14,7 @@ import {
 } from 'react'
 import { isActive, type Place, type ThreadId } from '../shared/domain.ts'
 import { failureAsText } from '../shared/failure.ts'
+import type { Finding } from '../shared/findings.ts'
 import {
   type ChangedFile,
   Commit,
@@ -72,9 +73,10 @@ import {
 import { isUnused, sharing } from './chats.ts'
 import { isCommand, useAppCommands } from './commands.ts'
 import { shownConflictAtom } from './conflicts.ts'
-import { DiffView, type Review } from './DiffView.tsx'
+import { DiffView, type Note as Noted, type Review } from './DiffView.tsx'
 import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { commitDraftAtom } from './drafts.ts'
+import { FindingBox } from './FindingBox.tsx'
 import { folderAtom, placeInAtom, theirsAtom, unsavedInAtom } from './files/state.ts'
 import { within } from './files/tabs.ts'
 import { useBuffers } from './files/useBuffers.ts'
@@ -85,11 +87,13 @@ import { commitAtom, type ShownCommit, shownCommitAtom, stashesAtom } from './hi
 import { Icon, IconButton } from './Icon.tsx'
 import { openFile } from './openFile.ts'
 import { isWritten, type ReviewComment, toMessage, whereIn } from './review.ts'
+import { type FoundAt, pathsFor } from './reviewFindings.ts'
 import { Squash, SquashButton } from './Squash.tsx'
 import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
 import { useSecondOpinion } from './secondOpinion.ts'
 import { useSeen, useVersions } from './seenFiles.ts'
 import type { Step } from './steps.ts'
+import { commentId, type Tour, tourAtom, useDropComment, useTour } from './tour.ts'
 import { openedAtom, panelAtom } from './ui.ts'
 import { isSame, useGit, useHandToChat, useRunning, useSlowAction } from './useGit.ts'
 import { usePartActions } from './usePartActions.ts'
@@ -149,11 +153,6 @@ const Note = ({ children }: { readonly children: ReactNode }) => (
   <p className="px-3 py-2 text-xs text-muted">{children}</p>
 )
 
-const without = (comments: ReadonlyArray<ReviewComment>, id: string) => {
-  const others = comments.filter((it) => it.id !== id)
-  return others.length === 0 ? NO_COMMENTS : others
-}
-
 const useReview = (
   threadId: ThreadId | null,
   path: string,
@@ -163,9 +162,13 @@ const useReview = (
   // Null for the files as they are.
   const commit = comparison._tag === 'InCommit' ? comparison.commit : null
   const [all, setAll] = useAtom(commentsAtom(threadId))
+  const drop = useDropComment(threadId)
+  const tour = useTour(threadId)
   if (threadId === null) return null
+  // Its own box says the same.
+  const shown = tour && commentId(tour.card, tour.at)
   return {
-    comments: all.filter((it) => it.path === path && (it.commit ?? null) === commit),
+    comments: all.filter((it) => it.path === path && (it.commit ?? null) === commit && it.id !== shown),
     file: ids?.after ?? null,
     base: comparison._tag === 'SinceBase' ? (ids?.before ?? null) : null,
     // From what is there by then: several may change before the next render.
@@ -183,8 +186,20 @@ const useReview = (
         },
       ]),
     change: (id, change) => setAll((now) => now.map((it) => (it.id === id ? { ...it, ...change } : it))),
-    remove: (id) => setAll((now) => without(now, id)),
+    remove: drop,
   }
+}
+
+/** The finding that the user is at, when it is in this file. */
+const useNote = (threadId: ThreadId | null, path: string, comparison: Comparison): Noted | null => {
+  const tour = useTour(threadId)
+  const finding = tour?.findings[tour.at]
+  if (!tour || !finding || tour.where?.key !== openKey(comparison, path)) return null
+  const id = commentId(tour.card, tour.at)
+  const draw = (spot: FoundAt | null) => (
+    <FindingBox key={id} tour={tour} path={path} spot={spot} madeOn={comparison._tag} />
+  )
+  return { id, about: finding, draw }
 }
 
 /** Only after a moment, so that what is there at once doesn't flicker. */
@@ -266,6 +281,7 @@ const FileDiff = ({
   useFresh(place, useAtomRefresh(atom))
   const diff = Option.getOrNull(AsyncResult.value(result))
   const review = useReview(place.threadId, path, comparison, diff?._tag === 'Text' ? diff.ids : null)
+  const note = useNote(place.threadId, path, comparison)
   const { actions, ref } = usePartActions(place, comparison, file, diff)
   const key = openKey(comparison, path)
   const leave = useContext(Stepping)
@@ -282,6 +298,7 @@ const FileDiff = ({
       <>
         {diff && problem}
         {instead}
+        {note && !AsyncResult.isInitial(result) && note.draw(null)}
       </>
     )
   const { after, before } = diff
@@ -297,6 +314,7 @@ const FileDiff = ({
         actions={actions}
         // What is staged can have other lines than the file.
         onOpen={local === null ? null : (line) => openFile(place, local, endsInFiles(comparison) ? line : undefined)}
+        note={note}
         steps={{ entering, onEntered: () => setWanted(null), onLeave: (step) => leave(key, step) }}
       />
     </div>
@@ -880,6 +898,33 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   )
 }
 
+/** What each list of changes has, that of `scope` first, and what shows a file in one of them. */
+const useLists = (place: Place, scope: ChangesScope) => {
+  const results = [
+    [scope, useAtomValue(useChangesAtom(place, scope))],
+    ['uncommitted', useAtomValue(useChangesAtom(place, 'uncommitted'))],
+    ['branch', useAtomValue(useChangesAtom(place, 'branch'))],
+  ] as const
+  const lists = results.flatMap(([scope, result]) => {
+    const value = Option.getOrNull(AsyncResult.value(result))
+    return scope !== 'history' && value?._tag === 'Repository' ? [{ scope, groups: listed(value, scope) }] : []
+  })
+  const setOpen = useAtomSet(openFilesAtom(place))
+  const setShown = useAtomSet(shownCommitAtom(place))
+  const setConflict = useAtomSet(shownConflictAtom(place))
+  const setScope = useAtomSet(scopeAtom)
+  const [filters, setFilters] = useAtom(filtersAtom(place))
+  const show = (at: { readonly scope: ChangesScope; readonly key: string; readonly shown?: ShownCommit }) => {
+    setOpen((now) => new Set(now).add(at.key))
+    setShown(at.shown ?? null)
+    setConflict(null)
+    setScope(at.scope)
+    const groups = lists.find(({ scope }) => scope === at.scope)?.groups ?? []
+    if (!hasKey(matching(groups, filters[at.scope] ?? ''), at.key)) setFilters({ ...filters, [at.scope]: '' })
+  }
+  return { lists, isRead: results.every(([, result]) => !AsyncResult.isInitial(result)), show }
+}
+
 /** The comments, each with where it is shown, also when its file is in no list any more. */
 const WaitingComments = ({
   place,
@@ -892,22 +937,9 @@ const WaitingComments = ({
   readonly comments: ReadonlyArray<ReviewComment>
   readonly onRemove: (id: string) => void
 }) => {
-  const results = [
-    [scope, useAtomValue(useChangesAtom(place, scope))],
-    ['uncommitted', useAtomValue(useChangesAtom(place, 'uncommitted'))],
-    ['branch', useAtomValue(useChangesAtom(place, 'branch'))],
-  ] as const
-  const lists = results.flatMap(([scope, result]) => {
-    const value = Option.getOrNull(AsyncResult.value(result))
-    return scope !== 'history' && value?._tag === 'Repository' ? [{ scope, groups: listed(value, scope) }] : []
-  })
+  const { lists, show } = useLists(place, scope)
   const stashes = Option.getOrNull(AsyncResult.value(useAtomValue(stashesAtom(place)))) ?? []
-  const setOpen = useAtomSet(openFilesAtom(place))
-  const setShown = useAtomSet(shownCommitAtom(place))
-  const setConflict = useAtomSet(shownConflictAtom(place))
-  const setScope = useAtomSet(scopeAtom)
   const setAsked = useAtomSet(askedFileAtom(place))
-  const [filters, setFilters] = useAtom(filtersAtom(place))
   const placeOfComment = ({ commit, madeOn, path }: ReviewComment) => {
     if (commit === undefined) return listWith(path, lists, madeOn)
     const isStash = stashes.some((stash) => stash.commit === commit)
@@ -939,14 +971,8 @@ const WaitingComments = ({
                 data-main
                 {...look}
                 onClick={() => {
-                  setOpen((now) => new Set(now).add(at.key))
-                  setShown('shown' in at ? at.shown : null)
-                  setConflict(null)
-                  setScope(at.scope)
+                  show(at)
                   setAsked(at.key)
-                  const groups = lists.find(({ scope }) => scope === at.scope)?.groups ?? []
-                  if (!hasKey(matching(groups, filters[at.scope] ?? ''), at.key))
-                    setFilters({ ...filters, [at.scope]: '' })
                 }}
               >
                 {about}
@@ -976,6 +1002,7 @@ const ReviewBar = ({
 }) => {
   const [open, setOpen] = useState(false)
   const [all, setAll] = useAtom(reviewAtom(threadId))
+  const drop = useDropComment(threadId)
   const hand = useHandToChat()
   const written = all.filter(isWritten)
   if (written.length === 0) return null
@@ -995,18 +1022,58 @@ const ReviewBar = ({
           <Icon name="chevron" className={open ? 'rotate-90' : ''} />
           {count(written.length, 'comment')}
         </button>
-        <button type="button" className="rounded border border-line px-2 py-0.5 text-xs hover:bg-panel" onClick={send}>
+        <button
+          type="button"
+          data-send-review
+          className="rounded border border-line px-2 py-0.5 text-xs hover:bg-panel"
+          onClick={send}
+        >
           Send to chat
         </button>
       </div>
-      {open && (
-        <WaitingComments
-          place={place}
-          scope={scope}
-          comments={written}
-          onRemove={(id) => setAll((now) => without(now, id))}
-        />
-      )}
+      {open && <WaitingComments place={place} scope={scope} comments={written} onRemove={drop} />}
+    </div>
+  )
+}
+
+/**
+ * Finds the file of the finding that the user is at, and shows it. The finding itself is here when it is in no file that
+ * is open in the list `shown`.
+ */
+const TourHere = (props: {
+  readonly place: Place
+  readonly tour: Tour
+  readonly prefix: string
+  readonly scope: ChangesScope
+  readonly shown: ReadonlyArray<Group>
+}) => {
+  const { place, prefix, scope, shown, tour } = props
+  const setTour = useAtomSet(tourAtom)
+  const folder = useAtomValue(folderAtom(place))
+  const opened = useAtomValue(openFilesAtom(place))
+  const { isRead, lists, show } = useLists(place, scope)
+  const { file } = tour.findings[tour.at] as Finding
+  const { where } = tour
+  useEffect(() => {
+    // One that seems to be outside may only be in a list that is a moment old.
+    if (where !== null && where.key !== null) return
+    const paths = pathsFor(file, prefix, folder)
+    // What was reviewed is most likely what is shown. The lines of the files as they are count, not of what is staged.
+    const found = [lists.filter((list) => list.scope === scope), lists].flatMap((lists) =>
+      paths.flatMap((path) => {
+        const at = listWith(path, lists, 'Unstaged')
+        return at ? [{ ...at, path }] : []
+      }),
+    )[0]
+    if (!found && (where !== null || !isRead)) return
+    if (found) show(found)
+    setTour({ ...tour, where: { key: found?.key ?? null, path: found?.path ?? paths[0] ?? file } })
+  })
+  if (where === null || (where.key !== null && hasKey(shown, where.key) && opened.has(where.key))) return null
+  const id = commentId(tour.card, tour.at)
+  return (
+    <div className="max-h-1/2 shrink-0 overflow-y-auto">
+      <FindingBox key={id} tour={tour} path={where.path} spot={null} madeOn={null} />
     </div>
   )
 }
@@ -1166,6 +1233,7 @@ const Scroller = ({
   const isTouched = useRef(false)
   const setOpen = useAtomSet(openFilesAtom(place))
   const [entering, setEntering] = useAtom(enteringAtom(place))
+  const tour = useTour(place.threadId)
   const enter = (key: string | null, step: Step) => {
     if (key !== null) setOpen((now) => new Set(now).add(key))
     setEntering(key === null ? null : { key, step })
@@ -1259,7 +1327,7 @@ const Scroller = ({
     >
       <div ref={content}>
         <Stepping value={leave}>
-          <Wanted value={entering?.key ?? target?.key ?? null}>{children}</Wanted>
+          <Wanted value={entering?.key ?? tour?.where?.key ?? target?.key ?? null}>{children}</Wanted>
         </Stepping>
       </div>
     </div>
@@ -1326,6 +1394,7 @@ const RepositoryView = ({
     if (!isFilterable && filter !== '') setFilter('')
   }, [isFilterable, filter])
   const found = matching(all, filter)
+  const tour = useTour(place.threadId)
   /** The files that are listed. The first of two groups when some are staged. */
   const reviewed = scope !== 'history' && !shown && conflicts.length === 0 ? found[0] : undefined
   const wanted = useAtomValue(shownConflictAtom(place))
@@ -1444,6 +1513,15 @@ const RepositoryView = ({
           )}
         </Scroller>
       </Boundary>
+      {tour && (
+        <TourHere
+          place={place}
+          tour={tour}
+          prefix={prefix}
+          scope={scope}
+          shown={shown || conflict || isSquashing ? [] : found}
+        />
+      )}
       {place.threadId && <ReviewBar place={place} threadId={place.threadId} prefix={prefix} scope={scope} />}
       <UndoBar place={place} repository={repository} />
       <BlockedBar place={place} />
@@ -1465,6 +1543,7 @@ export const ChangesPanel = ({ place }: { readonly place: Place }) => {
   useFresh(place, refresh)
   const problem = AsyncResult.isFailure(result) ? messageOf(result.cause) : null
   const known = Option.getOrNull(AsyncResult.value(result))
+  const tour = useTour(place.threadId)
   return (
     <>
       {/* What was read before stays, below why there is nothing newer. */}
@@ -1483,7 +1562,13 @@ export const ChangesPanel = ({ place }: { readonly place: Place }) => {
           setScope={setScope}
         />
       )}
-      {known?._tag === 'NoRepository' && <p className="p-5 text-muted">Not a git repository</p>}
+      {known?._tag === 'NoRepository' && (
+        <>
+          <p className="p-5 text-muted">Not a git repository</p>
+          {tour && <TourHere place={place} tour={tour} prefix="" scope={scope} shown={[]} />}
+          {place.threadId && <ReviewBar place={place} threadId={place.threadId} prefix="" scope={scope} />}
+        </>
+      )}
       {known === null && problem === null && <Loading />}
     </>
   )

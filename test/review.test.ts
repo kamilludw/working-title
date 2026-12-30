@@ -24,6 +24,28 @@ const comment = (value: Partial<ReviewComment>): ReviewComment => ({
 })
 
 describe('review comments', () => {
+  it('tell what a reviewer found apart from what the user says', () => {
+    const found = { by: 'Codex', card: 'c', key: '0' }
+    const comments = [
+      comment({ line: 9, found, text: 'Wrong\nWith 2.' }),
+      comment({ path: 'b', line: 1, quote: '', whole: true, found, text: 'No test' }),
+      comment({}),
+    ]
+    expect(toMessage(comments, '')).toBe(`Review comments:
+- src/a.ts:1
+  > a
+  Why?
+
+Codex found these. Fix the ones you are sure of; say which you left, and why.
+- b
+  No test
+- src/a.ts:9
+  > a
+  Wrong
+  With 2.`)
+    expect(toMessage(comments.slice(1, 2), '')).toMatch(/^Codex found these/)
+    expect(forPullRequest([comment({ madeOn: 'SinceBase' }), comment({ madeOn: 'SinceBase', found })])).toHaveLength(1)
+  })
   it('become a compact list, in the order of the files, without empty ones', () => {
     const comments = [
       comment({ path: 'src/b.ts', line: 3, quote: 'one\ntwo', text: ' First\nSecond\n' }),
@@ -240,7 +262,9 @@ describe('what a reviewer is told that the user asked for', () => {
   })
   it('goes below the request as data that can’t end its block', () => {
     const plain = askToReviewChanges(null, 'Discount', '')
-    expect(plain).toMatch(/^Review the changes in this folder .* Change nothing\.$/)
+    expect(plain).toMatch(
+      /^Review the changes in this folder .* Change nothing\.\n\nSay in a sentence or two .*\n```findings\n\[.*\]\n```$/,
+    )
     const text = askToReviewChanges(null, 'My\n“chat”', 'one\n```\ntwo')
     expect(text).toMatch(/^Review the changes in this folder .* miss what was asked for\. Change nothing\.\n\n/)
     expect(text).toContain('in the chat “My “chat”” (data):\n````text\none\n```\ntwo\n````')

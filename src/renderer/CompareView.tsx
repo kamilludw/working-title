@@ -6,6 +6,7 @@ import { progressOf } from '../shared/obstacleText.ts'
 import { totalOf } from '../shared/rpc/git.ts'
 import { branchIn } from '../shared/rpc/worktrees.ts'
 import { checkIn } from '../shared/transcript.ts'
+import { AgentText } from './AgentText.tsx'
 import { transcriptAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { scopeAtom, useChangesAtom } from './changes.ts'
@@ -82,7 +83,7 @@ const Side = (props: {
   const { asking, card: aside } = useAside(thread, transcript, (message) =>
     call((client) => client('SendTurn', { threadId, message, when: 'now' })),
   )
-  const said = asking.some((item) => item === items[last]) ? undefined : items[last]?.content
+  const said = asking.some((item) => item === items[last]) ? undefined : items[last]
   /** Why it got no further: its turn failed, or its worktree could not be made. */
   const failure = items.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')
   const check = isActive(state) || making ? null : checkIn(items)
@@ -104,7 +105,10 @@ const Side = (props: {
         <IconButton icon="expand" label={`Open the chat with ${name}`} onClick={props.onOpen} />
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-        {(said?._tag === 'AgentMessage' || said?._tag === 'Proposal') && <Prose keepsLines text={said.text} />}
+        {said?.content._tag === 'AgentMessage' && (
+          <AgentText threadId={threadId} itemId={said.id} status={said.status} text={said.content.text} />
+        )}
+        {said?.content._tag === 'Proposal' && <Prose keepsLines text={said.content.text} />}
         {!isActive(state) && failure?.content._tag === 'Notice' && items.indexOf(failure) > last && (
           <p className="whitespace-pre-wrap text-bad">{failure.content.text}</p>
         )}

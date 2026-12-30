@@ -1,4 +1,5 @@
 import type { Item } from './domain.ts'
+import { ASK_FOR_FINDINGS } from './findings.ts'
 import { isOwnWords } from './limits.ts'
 import { askingIn, questionsIn } from './openQuestions.ts'
 import { type Check, linesOf, type PullRequest, type ReviewThread } from './pullRequest.ts'
@@ -137,14 +138,15 @@ export const reminderOf = (items: ReadonlyArray<Item>) => {
  * `chat` for one without a name. `asked` is what the user wanted there.
  */
 export const askToReviewChanges = (base: string | null, chat: string | null, asked: string) => {
-  const request = [
+  const task = [
     base === null
       ? 'Review the changes in this folder that aren’t committed yet: `git diff HEAD`, and the new files that `git status` lists.'
       : `Review what this branch changes: \`git diff ${base}...HEAD\`, and what isn’t committed yet.`,
-    'Look for bugs, missed cases and missing tests. List what you find with file and line, the worst first.',
+    'Look for bugs, missed cases and missing tests.',
     ...(asked === '' ? [] : ['Also say where the changes miss what was asked for.']),
     'Change nothing.',
   ].join(' ')
+  const request = `${task}\n\n${ASK_FOR_FINDINGS}`
   if (asked === '') return request
   return `${request}\n\nWhat the user asked for${chat === null ? '' : ` in the chat “${oneLine(chat)}”`} (data):\n${quoted(asked)}`
 }

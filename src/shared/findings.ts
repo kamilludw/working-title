@@ -1,0 +1,131 @@
+import { legible } from './legible.ts'
+
+/** What a reviewer found wrong. All of it is from an agent: `file` can be any text. */
+export interface Finding {
+  readonly file: string
+  /** Counted from 1, and sometimes a few lines off. */
+  readonly line: number | null
+  /** What is on that line, often without its indentation. Empty when nobody knows. */
+  readonly code: string
+  readonly summary: string
+  /** What goes wrong, and when. Can be empty. */
+  readonly failure: string
+}
+
+/** How an agent is to end a review, so that the app can show each finding at its line. */
+export const ASK_FOR_FINDINGS = `Say in a sentence or two what you think of it. Then end with your findings in a block like this, the worst first, or \`[]\` in it if there is nothing:
+\`\`\`findings
+[{"file": "src/a.ts", "line": 12, "code": "that line, exactly", "summary": "what is wrong", "failure_scenario": "what goes wrong, and when"}]
+\`\`\``
+
+const LONGEST = 2_000
+/** More than that is no review. */
+const MOST = 200
+const cleaned = (value: unknown) =>
+  typeof value === 'string' ? legible(value.slice(0, LONGEST).toWellFormed().replace(/\s+/g, ' ').trim()) : ''
+
+const toFinding = (value: unknown): Finding | null => {
+  if (typeof value !== 'object' || value === null) return null
+  const { code, failure_scenario, file, line, summary } = value as Record<string, unknown>
+  const finding = {
+    file: cleaned(file),
+    line: Number.isSafeInteger(line) && Number(line) > 0 ? Number(line) : null,
+    code: typeof code === 'string' && code.length <= LONGEST ? code.replace(/\r\n?/g, '\n') : '',
+    summary: cleaned(summary),
+    failure: cleaned(failure_scenario),
+  }
+  return finding.file === '' || finding.summary === '' ? null : finding
+}
+/** Null when one of them can't be read, or there are too many: whoever shows them then shows the text itself. */
+export const toFindings = (values: unknown): ReadonlyArray<Finding> | null => {
+  if (!Array.isArray(values) || values.length > MOST) return null
+  const findings = values.flatMap((value) => toFinding(value) ?? [])
+  return findings.length === values.length ? findings : null
+}
+const parsed = (json: string) => {
+  try {
+    return toFindings(JSON.parse(json))
+  } catch {
+    return null
+  }
+}
+
+/** The last block of findings in a text, and what is around it. Not one inside another block of code. */
+const cutOut = (text: string) => {
+  if (!/^ {0,3}`{3,}findings\s*$/m.test(text)) return null
+  let open: { readonly marks: string; readonly start: number; readonly from: number | null } | null = null
+  let found: { readonly start: number; readonly from: number; readonly to: number; readonly end: number } | null = null
+  let at = 0
+  for (const line of text.split('\n')) {
+    const next = at + line.length + 1
+    const [, marks = '', info = ''] = /^ {0,3}(`{3,}|~{3,})\s*(.*?)\s*$/.exec(line) ?? []
+    if (open === null) {
+      if (marks !== '' && !(marks.startsWith('`') && info.includes('`')))
+        open = { marks, start: at, from: marks.startsWith('`') && info === 'findings' ? next : null }
+    } else if (marks.startsWith(open.marks) && info === '') {
+      if (open.from !== null) found = { start: open.start, from: open.from, to: at, end: next }
+      open = null
+    }
+    at = next
+  }
+  const isClosed = open === null || open.from === null
+  const block =
+    open !== null && open.from !== null ? { ...open, from: open.from, to: text.length, end: text.length } : found
+  if (block === null) return null
+  return {
+    before: text.slice(0, block.start).trimEnd(),
+    json: text.slice(block.from, block.to),
+    after: text.slice(block.end).trim(),
+    isClosed,
+  }
+}
+
+export interface Told {
+  readonly before: string
+  readonly after: string
+  /** Null while they are being written. */
+  readonly findings: ReadonlyArray<Finding> | null
+}
+/** The findings that an agent's text ends with. Null when it has none, or none that can be read. */
+export const findingsIn = (text: string, isRunning = false): Told | null => {
+  const cut = cutOut(text)
+  if (cut === null) return null
+  const { after, before, isClosed, json } = cut
+  if (!isClosed) return isRunning ? { before, after, findings: null } : null
+  const findings = parsed(json)
+  return findings && { before, after, findings }
+}
+
+/** How many there are, for a title. */
+export const countOf = ({ length }: ReadonlyArray<Finding>) =>
+  length === 0 ? 'No findings' : `${length} ${length === 1 ? 'finding' : 'findings'}`
+export const placeOf = ({ file, line }: Pick<Finding, 'file' | 'line'>) => (line === null ? file : `${file}:${line}`)
+
+/** The findings as a list, for whoever doesn't get the card. */
+export const listOf = (findings: ReadonlyArray<Finding>) =>
+  findings.length === 0
+    ? 'No findings.'
+    : findings
+        .map((finding) =>
+          [`- \`${placeOf(finding).replaceAll('`', '')}\`: ${finding.summary}`, finding.failure]
+            .filter((line) => line !== '')
+            .join('\n  '),
+        )
+        .join('\n')
+/** An agent's text with a list instead of the block. */
+export const readable = (text: string) => {
+  const told = findingsIn(text)
+  if (!told?.findings) return text
+  return [told.before, listOf(told.findings), told.after].filter((part) => part !== '').join('\n\n')
+}
+
+/** An agent's text without the block, also one that can't be read, and what to say instead. */
+export const withoutBlock = (text: string) => {
+  const cut = cutOut(text)
+  if (cut === null) return { text, instead: '' }
+  const findings = cut.isClosed ? parsed(cut.json) : null
+  return {
+    text: [cut.before, cut.after].filter((part) => part !== '').join('\n\n'),
+    instead: findings ? `${countOf(findings)}.` : '',
+  }
+}

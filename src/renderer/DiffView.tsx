@@ -12,8 +12,9 @@ import {
   showTooltip,
   WidgetType,
 } from '@codemirror/view'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type { Finding } from '../shared/findings.ts'
 import { byLine } from '../shared/lineDiff.ts'
 import { codeTheme } from './codeTheme.ts'
 import { isCommand } from './commands.ts'
@@ -23,6 +24,7 @@ import { languages } from './languages.ts'
 import { changeButton, changeButtons, makePartControls, type PartActions } from './partControls.ts'
 import { removedIn, roomAt } from './parts.ts'
 import { cutQuote, findQuote, follow, isWritten, type ReviewComment } from './review.ts'
+import { type FoundAt, spotOf } from './reviewFindings.ts'
 import { enterIn, goToChange, type Step, stepIn } from './steps.ts'
 
 const toText = (content: string) => Text.of(content.split(/\r\n?|\n/))
@@ -158,6 +160,14 @@ export interface Review {
   readonly remove: (id: string) => void
 }
 
+export interface Note {
+  /** Another one for each that is shown. */
+  readonly id: string
+  readonly about: Pick<Finding, 'code' | 'line'>
+  /** Gets its lines, or null when they aren't there. */
+  readonly draw: (spot: FoundAt | null) => ReactNode
+}
+
 const CommentBox = ({
   comment,
   isChanged,
@@ -213,6 +223,7 @@ const LoadedDiff = ({
   actions = null,
   onOpen = null,
   steps = null,
+  note = null,
 }: {
   readonly path: string
   readonly before: string | null
@@ -228,12 +239,15 @@ const LoadedDiff = ({
   readonly onOpen?: ((line: number) => void) | null
   /** Null where there is only this file. */
   readonly steps?: Steps | null
+  /** Something about lines that nobody is sure of. The view goes there. */
+  readonly note?: Note | null
 }) => {
   const parent = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<EditorView | null>(null)
   const elements = useRef(new Map<string, HTMLElement>())
   /** Whether the newest comment was made here. The same file can be open twice, staged and not. */
   const made = useRef(false)
+  const [noteElement] = useState(() => document.createElement('div'))
   /** The comments that were at their lines while this was open. */
   const placedBefore = useRef(new Set<string>())
   /** Whether the boxes are being put in their places. One that loses the focus by that wasn't left by the user. */
@@ -374,14 +388,15 @@ const LoadedDiff = ({
 
   const text = toText(after ?? before ?? '')
   const lines = review?.comments.length ? text.toJSON() : []
+  const spot = note && spotOf(note.about, before, after)
   const isBoth = before !== null && after !== null
   const oldLines = isBoth && review?.comments.some(({ removed }) => removed) ? toText(before).toJSON() : []
   const placed = review?.comments.map((comment) => {
     const element = elements.current.get(comment.id) ?? document.createElement('div')
     elements.current.set(comment.id, element)
     const isOld = isBoth && comment.removed === true
-    const found = findQuote(isOld ? oldLines : lines, comment)
-    const isChanged = isFile && !comment.removed && found === null
+    const found = comment.whole ? null : findQuote(isOld ? oldLines : lines, comment)
+    const isChanged = isFile && !comment.removed && !comment.whole && found === null
     if (found !== null) placedBefore.current.add(comment.id)
     return {
       comment,
@@ -390,16 +405,22 @@ const LoadedDiff = ({
       isChanged,
       isOld: isOld && found !== null,
       // Above the first one when no line is what it is about, but not out from under the user's hands.
-      line: isChanged && !placedBefore.current.has(comment.id) ? 0 : (found ?? Math.min(comment.line, text.lines)),
+      line:
+        comment.whole || (isChanged && !placedBefore.current.has(comment.id))
+          ? 0
+          : (found ?? Math.min(comment.line, text.lines)),
     }
   })
 
   const places = placed?.map(({ comment, isChanged, line }) => `${comment.id} ${line} ${isChanged}`).join()
+  const noteAt = note && `${note.id} ${spot?.line} ${spot?.removed}`
+  const noteBefore = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (!view) return
     const active = document.activeElement
     isPlacing.current = placed !== undefined
-    const writing = placed?.some(({ element }) => element.contains(active)) ? (active as HTMLElement) : null
+    const elements = [...(placed?.map(({ element }) => element) ?? []), noteElement]
+    const writing = elements.some((element) => element.contains(active)) ? (active as HTMLElement) : null
     const changes = changeFrom(view.state.doc, text)
     const original = isBoth ? changeFrom(getOriginalDoc(view.state), toText(before)) : null
     if (changes || original)
@@ -407,27 +428,40 @@ const LoadedDiff = ({
         ...(changes && { changes }),
         effects: original ? [originalDocChangeEffect(view.state, original)] : [],
       })
-    if (!placed) return
-    const rooms = placed.map(({ comment, element, isOld, line }): Room => {
+    if (!placed && !note) return
+    const roomFor = (element: HTMLElement, line: number, quote: string, isOld: boolean): Room => {
       if (isOld) return { ...roomAt(view.state, line), element }
       if (line === 0) return { at: 0, side: -1, element }
       // Under the last of its lines.
-      const last = Math.min(line + comment.quote.split('\n').length - 1, view.state.doc.lines)
+      const last = Math.min(line + quote.split('\n').length - 1, view.state.doc.lines)
       return { at: view.state.doc.line(last).to, side: 1, element }
-    })
+    }
+    const noted = note && roomFor(noteElement, spot?.line ?? 0, spot?.quote ?? '', isBoth && spot?.removed === true)
+    const rooms = [
+      ...(noted ? [noted] : []),
+      ...(placed?.map(({ comment, element, isOld, line }) => roomFor(element, line, comment.quote, isOld)) ?? []),
+    ]
     // What is above the first line shows also when that is folded.
     for (const { at, side } of rooms) if (side >= 0 || at > 0) reveal(view, at)
-    view.dispatch({ effects: setBelow.of(rooms) })
+    const isNew = noteBefore.current !== (note?.id ?? null)
+    noteBefore.current = note?.id ?? null
+    view.dispatch({
+      effects: [
+        setBelow.of(rooms),
+        // What is far from sight isn't drawn, and couldn't get the focus.
+        ...(noted && isNew ? [EditorView.scrollIntoView(noted.at, { y: 'center' })] : []),
+      ],
+    })
     const sizes = new ResizeObserver(() => view.requestMeasure())
-    for (const { element } of placed) sizes.observe(element)
+    for (const { element } of rooms) sizes.observe(element)
     // A box that moves with its line, or whose line is written anew, is taken out for a moment.
     if (writing?.isConnected && writing !== document.activeElement) writing.focus({ preventScroll: true })
     isPlacing.current = false
-    if (made.current) placed.at(-1)?.element.querySelector('textarea')?.focus()
+    if (made.current) placed?.at(-1)?.element.querySelector('textarea')?.focus()
     made.current = false
     return () => sizes.disconnect()
     // What is gone moves with the changes and not with its lines.
-  }, [view, places, before, after])
+  }, [view, places, noteAt, before, after])
 
   const entering = steps?.entering ?? null
   useLayoutEffect(() => {
@@ -441,6 +475,7 @@ const LoadedDiff = ({
   useEffect(() => {
     if (!isFile || !review) return
     for (const { comment } of placed ?? []) {
+      if (comment.whole) continue
       // Where else lines are gone from, they have other numbers.
       if (comment.removed && (review.base === null || comment.madeOn !== 'SinceBase')) continue
       const now = comment.removed
@@ -458,6 +493,7 @@ const LoadedDiff = ({
 
   return (
     <div ref={parent}>
+      {view && note && createPortal(note.draw(spot), noteElement, 'note')}
       {review &&
         placed?.map(({ comment, element, isChanged }) =>
           createPortal(
