@@ -717,3 +717,18 @@ test('a step says what its command is for, and find marks that and the output', 
   await expect(page.getByRole('search')).toContainText('2 of 3')
   await expect.poll(now).toBe('summary')
 })
+
+test('a command that runs for a while shows the newest line that it printed', async ({ hearthside }) => {
+  const log = hearthside.transcript()
+  await hearthside.send('test-run')
+  const step = log.locator('summary', { hasText: 'pnpm test' })
+  await expect(step).toHaveText('pnpm testrunning')
+  await expect(step).toHaveText('pnpm test\u2713 cart.test.tsrunning')
+  hearthside.goOn()
+  await expect(step).toHaveText('pnpm test\u2713 rates.test.tsrunning')
+  await step.click()
+  await expect(log.locator('pre')).toHaveText('$ pnpm test\n\u2713 cart.test.ts\n\u2713 rates.test.ts\n\n')
+  hearthside.goOn()
+  await expect(step).toHaveText('pnpm test')
+  await expect(log.locator('pre')).toHaveText('$ pnpm test\nPassed')
+})

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { finderFor } from '../src/renderer/finding.ts'
 import { ItemId } from '../src/shared/domain.ts'
-import { printed } from '../src/shared/printed.ts'
+import { newestLine, printed } from '../src/shared/printed.ts'
 
 describe('what a command printed', () => {
   it('has no codes', () => {
@@ -19,6 +19,12 @@ describe('what a command printed', () => {
     expect(printed('get\n 0%\r 50%\r100%\ndone')).toBe('get\n100%\ndone')
     expect(printed('a\r\nb\r\r\n\r\nc 1\rc 2\r')).toBe('a\nb\n\nc 2')
     expect(printed('Building…\r         \r\x1b[KDone')).toBe('Done')
+  })
+  it('has a newest line, which says something', () => {
+    expect(newestLine('one\n  \x1b[32m✓ two (3)\x1b[m \n\n-----\n')).toBe('✓ two (3)')
+    expect(newestLine('get\n 10%\r 50%')).toBe('50%')
+    expect(newestLine('....\n\n')).toBe('')
+    expect(newestLine(`${'x\n'.repeat(100_000)}the end`)).toBe('the end')
   })
   it('is what find looks in', () => {
     const output = '\x1b[31mred\x1b[m sun 1%\rred sun 2%'

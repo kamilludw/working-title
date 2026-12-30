@@ -11,7 +11,7 @@ import {
   type SDKUserMessage,
   type SessionCronSummary,
 } from '@anthropic-ai/claude-agent-sdk/core'
-import { Clock, Context, Effect, Queue, Stream } from 'effect'
+import { Clock, Context, Effect, Queue, Schedule, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, type ContextFill, type ItemId, isRefusal, type Timer, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
@@ -78,6 +78,8 @@ const soonestAfter = (crons: ReadonlyArray<Cron>, now: number): Timer | null => 
 interface Untyped {
   /** Takes back a message that Claude has yet to read. */
   readonly cancelAsyncMessage: (id: string) => Promise<boolean>
+  /** The end of what a command has printed so far. No request to Claude's service. */
+  readonly getTaskOutput: (id: string) => Promise<unknown>
 }
 
 const picturesFrom = (images: ReadonlyArray<string>) =>
@@ -321,6 +323,17 @@ export const openSession = Effect.fnUntraced(function* (
     Effect.catchTag('ProviderError', (error) => Queue.fail(events, error)),
     Effect.forkScoped,
   )
+
+  // By itself Claude passes output on only once a command is over, and never that of one in the background.
+  const readOutput = (id: string) =>
+    Effect.tryPromise(() => (claude as Query & Untyped).getTaskOutput(id)).pipe(
+      Effect.timeout('5 seconds'),
+      Effect.tap((answer) => Effect.sync(() => emit(conversation.read(id, answer)))),
+      Effect.ignore,
+    )
+  yield* Effect.suspend(() =>
+    Effect.forEach(conversation.readable(), readOutput, { concurrency: 'unbounded', discard: true }),
+  ).pipe(Effect.repeat(Schedule.spaced('2 seconds')), Effect.forkScoped)
 
   const { account } = yield* within(
     Effect.tryPromise({ try: () => claude.initializationResult(), catch: failed }),

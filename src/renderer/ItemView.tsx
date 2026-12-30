@@ -10,7 +10,7 @@ import {
   type ItemStatus,
   type ThreadId,
 } from '../shared/domain.ts'
-import { printed } from '../shared/printed.ts'
+import { newestLine, printed } from '../shared/printed.ts'
 import { isWaiting } from '../shared/transcript.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
@@ -29,6 +29,7 @@ import { PlanView } from './PlanView.tsx'
 import { Prose } from './Prose.tsx'
 import { lineOf, onlyStep, type Row, summaryOf } from './rows.ts'
 import { StayContext } from './stay.ts'
+import { useIsOver } from './useIsOver.ts'
 
 const STATUS: Record<ItemStatus, string | null> = {
   running: 'running',
@@ -82,26 +83,53 @@ const Details = (props: {
     </details>
   )
 }
+/** The name of a step leaves room for what it does now. */
+const nameLook = (hasNow: boolean) => (hasNow ? 'max-w-1/2 shrink-0 truncate' : 'flex-1 truncate')
 /** `repeated` when what it opens has the same text. */
-const Code = ({ children, repeated }: { readonly children: ReactNode; readonly repeated?: boolean }) => (
-  <code data-repeated={repeated} className="flex-1 truncate font-mono">
-    {children}
+const Code = (props: { readonly children: ReactNode; readonly repeated?: boolean; readonly hasNow?: boolean }) => (
+  <code data-repeated={props.repeated} className={`${nameLook(props.hasNow === true)} font-mono`}>
+    {props.children}
   </code>
 )
 
-const StepLine = ({ content }: { readonly content: Extract<Item['content'], { _tag: 'Command' | 'Tool' }> }) =>
+/** What a step does now, beside its name. What it opens says it too. */
+const Now = ({ children }: { readonly children: string }) => (
+  <code data-repeated className="flex-1 truncate font-mono text-muted">
+    <ShortPaths>{children}</ShortPaths>
+  </code>
+)
+
+type Step = Extract<Item['content'], { _tag: 'Command' | 'Tool' }>
+const StepLine = ({ content, hasNow = false }: { readonly content: Step; readonly hasNow?: boolean }) =>
   content._tag === 'Command' ? (
     // What the agent says of it looks other than the command itself, and is nowhere in what it opens.
     content.says ? (
-      <span className="flex-1 truncate">{content.says}</span>
+      <span className={nameLook(hasNow)}>{content.says}</span>
     ) : (
-      <Code repeated>{content.command}</Code>
+      <Code repeated hasNow={hasNow}>
+        {content.command}
+      </Code>
     )
   ) : (
     <Code>
       <ShortPaths>{content.name}</ShortPaths>
     </Code>
   )
+
+/** A quick command would only flicker. */
+const LONG = 3_000
+/** The line of a command, with the newest that it printed while it runs. */
+const CommandLine = (props: { readonly item: Item; readonly content: Extract<Step, { _tag: 'Command' }> }) => {
+  const { content, item } = props
+  const isLong = useIsOver(item.at === undefined ? null : item.at + LONG)
+  const now = item.status === 'running' && isLong ? newestLine(content.output) : ''
+  return (
+    <>
+      <StepLine content={content} hasNow={now !== ''} />
+      {now !== '' && <Now>{now}</Now>}
+    </>
+  )
+}
 
 const Output = ({ children }: { readonly children: string }) => (
   <pre className="max-h-96 overflow-auto font-mono text-xs wrap-normal whitespace-pre-wrap">{printed(children)}</pre>
@@ -363,7 +391,7 @@ const ItemView = ({
       return <CheckView item={item} content={content} revealed={revealed} threadId={threadId} />
     case 'Command':
       return (
-        <Details {...details} summary={<StepLine content={content} />}>
+        <Details {...details} summary={<CommandLine item={item} content={content} />}>
           <Output>{`$ ${content.command}\n${content.output}`}</Output>
         </Details>
       )
@@ -397,12 +425,8 @@ const ItemView = ({
               <span data-repeated className="shrink-0 text-muted">
                 Subagent
               </span>
-              <span className={now ? 'max-w-1/2 shrink-0 truncate' : 'flex-1 truncate'}>{name}</span>
-              {now && (
-                <code data-repeated className="flex-1 truncate font-mono text-muted">
-                  <ShortPaths>{now}</ShortPaths>
-                </code>
-              )}
+              <span className={nameLook(Boolean(now))}>{name}</span>
+              {now && <Now>{now}</Now>}
             </>
           }
         >

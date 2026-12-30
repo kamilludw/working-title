@@ -33,6 +33,23 @@ test('see what an agent left running, and stop it', async ({ hearthside }) => {
   await expect(running).toBeHidden()
 })
 
+test('see the newest line of what was left running, and how old it is', async ({ hearthside }) => {
+  const running = hearthside.page.getByRole('list', { name: 'Running in the background' })
+  // As if that was five minutes ago.
+  await hearthside.send('forward -5')
+  await expect(hearthside.transcript()).toContainText('It is later.')
+  await hearthside.send('serve and print')
+  await expect(running.getByRole('listitem')).toHaveText('pnpm devReady on port 51735 min agoStop pnpm dev')
+  await expect(hearthside.transcript()).toContainText('It runs.')
+  await hearthside.send('forward 5')
+  await expect(hearthside.transcript().getByText('It is later.')).toHaveCount(2)
+  hearthside.goOn()
+  await expect(running.getByRole('listitem')).toHaveText('pnpm devGET /cart 200Stop pnpm dev')
+  // It is still there for a window that is opened anew.
+  await hearthside.page.reload()
+  await expect(running.getByRole('listitem')).toHaveText('pnpm devGET /cart 200Stop pnpm dev')
+})
+
 test('see when an agent wakes itself', async ({ hearthside }) => {
   const line = hearthside.page.getByText(/^Wakes itself at \d/)
   await hearthside.send('timer 60')

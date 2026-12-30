@@ -27,7 +27,7 @@ const replay = (file: string) => {
   let next = 0
   return fakeClaude((sent, say) => {
     // Asked beside the conversation, and not in the recordings: a Claude that doesn't know it.
-    if (sent.request?.subtype === 'get_context_usage') {
+    if (/^get_(context_usage|task_output)$/.test(sent.request?.subtype ?? '')) {
       say({ type: 'control_response', response: { subtype: 'error', request_id: sent.request_id, error: 'Unknown' } })
       return
     }
@@ -1206,6 +1206,31 @@ describe('Claude edge cases', () => {
       assert.deepStrictEqual(
         events.flatMap((event) => (event._tag === 'ApprovalRequested' ? [event.approval.by] : [])),
         [undefined, 'Check the migrations', 'Read the schema', undefined, undefined, 'Check the migrations'],
+      )
+    }),
+  )
+
+  it.effect('reads what a command prints every two seconds, also between turns, and goes on when that fails', () =>
+    Effect.gen(function* () {
+      let answer: object = { output: 'one\n', total_bytes: 4, truncated: false }
+      const { launcher, say, sent } = scripted(undefined, '', { get_task_output: () => answer })
+      const events = yield* listen(yield* openSession(OPTIONS, launcher, null, []))
+      const reads = () => sent.filter(({ request }) => request?.subtype === 'get_task_output').length
+      const later = Effect.andThen(TestClock.adjust('2 seconds'), settle)
+      yield* later
+      assert.strictEqual(reads(), 0)
+      const tasks = [{ task_id: 'b', task_type: 'local_bash', description: 'pnpm dev' }]
+      say(state('running'), system('background_tasks_changed', { tasks }), state('idle'))
+      yield* settle
+      yield* later
+      answer = new Error('No such task')
+      yield* later
+      answer = { output: 'one\ntwo\n', total_bytes: 8, truncated: false }
+      yield* later
+      assert.strictEqual(reads(), 3)
+      assert.deepStrictEqual(
+        events.filter(({ _tag }) => _tag !== 'BackgroundChanged' && !_tag.startsWith('Turn')),
+        ['one', 'two'].map((line) => ({ _tag: 'TaskPrinted' as const, id: 'b', line })),
       )
     }),
   )

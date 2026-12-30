@@ -75,6 +75,10 @@ export const instructHelper = Array.from(
 /** Otherwise what a stranger's code brings would start with Claude, without a question: hooks, MCP servers, `apiKeyHelper`. */
 export const settingsFor = (isStrange: boolean) => (isStrange ? { settingSources: ['user' as const] } : {})
 
+/** Issue 15 measured it: with this Opus 5.6 wrote 6 of 6 long commands so that they print as they go, without it none. */
+const OUTPUT_IS_SEEN =
+  'The user sees the newest line that a running command prints. So a loop that waits prints what it sees each round, and a long command in the background is not cut with tail, head or grep: its output does not reach you anyway.'
+
 export const queryOptions = (input: {
   readonly cwd: string
   readonly context: SharedContext
@@ -105,7 +109,9 @@ export const queryOptions = (input: {
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
-      append: [input.context.instructions, input.nested, input.tools && APP_INTRO].filter(Boolean).join('\n\n'),
+      append: [input.context.instructions, input.nested, input.tools && APP_INTRO, OUTPUT_IS_SEEN]
+        .filter(Boolean)
+        .join('\n\n'),
     },
     additionalDirectories: [input.bridge],
     mcpServers: { ...input.mcpServers, ...(input.tools && { [APP_SERVER]: appServer(input.tools) }) },

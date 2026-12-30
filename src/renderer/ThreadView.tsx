@@ -554,6 +554,7 @@ export const ThreadView = ({
         input={input}
         thread={thread}
         active={active}
+        printed={transcript?.printed ?? []}
         latest={items.findLast(({ content }) => content._tag === 'UserMessage' && content.by === undefined)}
         call={call}
         onSend={send}

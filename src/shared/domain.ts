@@ -235,6 +235,10 @@ export type Place = typeof Place.Type
 export const BackgroundTask = Schema.Struct({ id: Schema.String, name: Schema.String })
 export type BackgroundTask = typeof BackgroundTask.Type
 
+/** The newest line that one of those printed, and when. Never saved, and only for its chat: it can hold secrets. */
+export const Printed = Schema.Struct({ id: Schema.String, line: Schema.String, at: Schema.Number })
+export type Printed = typeof Printed.Type
+
 /** What an agent set to go on by itself later: the soonest of those, in milliseconds. Null when it doesn't say when. */
 export const Timer = Schema.Struct({ at: Schema.NullOr(Schema.Number) })
 export type Timer = typeof Timer.Type
@@ -518,9 +522,14 @@ export const askedBy = (name: string) => `Asked by the subagent “${name}”`
 
 /** What a thread's transcript is made of. The first event of every subscription is a `Snapshot`. */
 export const ThreadEvent = Schema.Union([
-  Schema.TaggedStruct('Snapshot', { items: Schema.Array(Item), approvals: Schema.Array(Approval) }),
+  Schema.TaggedStruct('Snapshot', {
+    items: Schema.Array(Item),
+    approvals: Schema.Array(Approval),
+    printed: Schema.Array(Printed),
+  }),
   Schema.TaggedStruct('ItemUpserted', { item: Item }),
   Schema.TaggedStruct('ItemDelta', { itemId: ItemId, text: Schema.String }),
+  Schema.TaggedStruct('TaskPrinted', { printed: Printed }),
   Schema.TaggedStruct('ApprovalAdded', { approval: Approval }),
   Schema.TaggedStruct('ApprovalRemoved', { id: ApprovalId }),
 ])

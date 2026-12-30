@@ -27,6 +27,7 @@ import {
   type Retry,
   type TokenUse,
 } from '../../shared/domain.ts'
+import { newestLine } from '../../shared/printed.ts'
 import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
 import { isFinal } from '../commandRules.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
@@ -72,6 +73,8 @@ const movedTo = (tool: ItemContent, value: unknown) => {
   const back = tool.name === 'ExitWorktree' ? left(value) : null
   return back?.restoredCwd ?? back?.originalCwd
 }
+/** The end of what a command has printed so far, up to 8 KiB. */
+const taskOutput = decode(Struct({ output: Str, total_bytes: Schema.Number }))
 const launched = decode(Struct({ status: Schema.Literal('async_launched') }))
 const imageBlock = decode(
   Struct({ type: Schema.Literal('image'), source: Struct({ type: Schema.Literal('base64'), data: Str }) }),
@@ -143,6 +146,9 @@ const contentOf = (name: string, raw: unknown): ItemContent => {
   const input = (raw ?? {}) as Readonly<Record<string, unknown>>
   return { _tag: 'Tool', name: toolName(name, input), input: JSON.stringify(input, null, 2), output: '' }
 }
+
+/** Of what a command in the background printed. */
+const LONGEST_LINE = 300
 
 export const CUT = 'Claude cut this output off here.'
 /**
@@ -302,6 +308,11 @@ export const makeConversation = (
   /** Background subagents and workflows that are still working. */
   const reporting = new Set<string>()
   let background: ReadonlyArray<BackgroundTask> = []
+  /** Commands that run, by Claude's id: what waits for each, and how much of its output was read. */
+  const readable = new Map<string, { readonly step: ItemId | null; readonly bytes: number }>()
+  const forgetSteps = (isOver: (step: ItemId) => boolean) => {
+    for (const [id, { step }] of readable) if (step !== null && isOver(step)) readable.delete(id)
+  }
   /** The text or thinking block that is streaming now. Finished blocks arrive without their index. */
   let block: Writing | null = null
   /** Blocks that the connection broke in. Claude says them anew, but goes on from those that it had finished. */
@@ -338,6 +349,7 @@ export const makeConversation = (
     refusal = failure = null
     error = undefined
     tools.clear()
+    forgetSteps(() => true)
     quiet.clear()
     reporting.clear()
     declined.clear()
@@ -488,6 +500,7 @@ export const makeConversation = (
     const { content } = message.message
     if (typeof content === 'string') return []
     return content.flatMap((part) => {
+      if (part.type === 'tool_result') forgetSteps((step) => step === part.tool_use_id)
       const tool = part.type === 'tool_result' ? tools.get(part.tool_use_id) : undefined
       // For background work this only says that it was started.
       if (part.type !== 'tool_result' || !tool || reporting.has(part.tool_use_id)) return []
@@ -548,6 +561,15 @@ export const makeConversation = (
         return onState(message.state !== 'idle')
       case 'task_started':
         if (message.task_type === 'local_agent') subagents.set(message.task_id, message.description)
+        // Claude says this of a command that takes longer than some 3 seconds. A subagent's isn't in `tools`.
+        if (
+          message.task_type === 'local_bash' &&
+          !message.is_backgrounded &&
+          message.tool_use_id &&
+          tools.has(message.tool_use_id) &&
+          !readable.has(message.task_id)
+        )
+          readable.set(message.task_id, { step: ItemId.make(message.tool_use_id), bytes: 0 })
         // These report back when they are done. A workflow always runs in the background, and doesn't say so.
         if (
           message.tool_use_id &&
@@ -562,6 +584,10 @@ export const makeConversation = (
             ? []
             : [{ id: task_id, name: description }],
         )
+        for (const [id, { step }] of readable)
+          if (step === null && !background.some((task) => task.id === id)) readable.delete(id)
+        // From the start for one that was a step: its newest line has yet to be told here.
+        for (const { id } of background) if (readable.get(id)?.step !== null) readable.set(id, { step: null, bytes: 0 })
         return [{ _tag: 'BackgroundChanged', tasks: background }]
       case 'task_notification': {
         const id = message.tool_use_id
@@ -614,6 +640,28 @@ export const makeConversation = (
       default:
         return []
     }
+  }
+
+  /** What is new in Claude's answer to what a command has printed. That can come after the command has ended. */
+  const read = (id: string, answer: unknown): ReadonlyArray<ProviderEvent> => {
+    const known = readable.get(id)
+    const told = taskOutput(answer)
+    // What ends in half a character can wait for the rest.
+    if (!known || !told || told.total_bytes <= known.bytes || told.output.endsWith('\ufffd')) return []
+    const { output, total_bytes: bytes } = told
+    readable.set(id, { ...known, bytes })
+    if (known.step === null) {
+      const line = newestLine(output)
+      return line === '' ? [] : [{ _tag: 'TaskPrinted', id, line: line.slice(0, LONGEST_LINE) }]
+    }
+    const end = Buffer.from(output)
+    const added = bytes - known.bytes
+    const text =
+      added > end.length
+        ? // The first line is only the end of one.
+          `[…]\n${output.slice(output.indexOf('\n') + 1)}`
+        : end.toString('utf8', end.length - added)
+    return [{ _tag: 'ItemDelta', itemId: known.step, text }]
   }
 
   /** `end` is that of output which was too long for Claude to pass on. */
@@ -684,6 +732,9 @@ export const makeConversation = (
       return size
     },
     hasBackground: () => background.length > 0,
+    /** The commands to `read`, by Claude's id. */
+    readable: () => [...readable.keys()],
+    read,
     /** The turn that can be given a message. */
     steerable: () => (open && tellsOfMessages ? turns : null),
     steer: (id: QueuedId) => void steered.add(id),

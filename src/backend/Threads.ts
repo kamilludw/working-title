@@ -829,7 +829,7 @@ export class Threads extends Context.Service<
         const thread: Live = {
           row,
           scope: yield* Scope.fork(threadScopes, 'parallel'),
-          transcript: { items, approvals: [] },
+          transcript: { ...Transcript.empty, items },
           seq: 0,
           events: yield* PubSub.unbounded<{ readonly seq: number; readonly event: ThreadEvent }>(),
           session: null,
@@ -859,7 +859,7 @@ export class Threads extends Context.Service<
           thread.transcript = Transcript.apply(thread.transcript, event)
           thread.seq++
           const published = PubSub.publish(thread.events, { seq: thread.seq, event })
-          return event._tag === 'ItemDelta'
+          return event._tag === 'ItemDelta' || event._tag === 'TaskPrinted'
             ? published
             : Effect.andThen(published, PubSub.publish(touched, thread.row.id))
         })
@@ -1339,6 +1339,10 @@ export class Threads extends Context.Service<
           }
           case 'BackgroundChanged':
             return yield* patchThread(thread.row.id, { background: event.tasks })
+          case 'TaskPrinted': {
+            const printed = { id: event.id, line: event.line, at: yield* Clock.currentTimeMillis }
+            return yield* emit(thread, { _tag: 'TaskPrinted', printed })
+          }
           case 'TimerChanged':
             return yield* patchThread(thread.row.id, { timer: event.timer })
           case 'TokensUsed': {

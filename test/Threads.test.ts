@@ -2315,6 +2315,29 @@ describe('Threads', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('keeps the newest line of what was left running for whoever looks, but not for good', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'BackgroundChanged', tasks: [{ id: 'b', name: 'pnpm dev' }] })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      const before = Date.now()
+      for (const line of ['one', 'two']) yield* emit({ _tag: 'TaskPrinted', id: 'b', line })
+      yield* snapshotIs(threads, id, ({ printed }) => printed.some(({ line }) => line === 'two'))
+      const { printed } = yield* snapshot(threads, id)
+      assert.lengthOf(printed, 1)
+      assert.isAtLeast(printed[0]?.at ?? 0, before)
+      yield* quit
+      const again = yield* launch
+      assert.deepStrictEqual((yield* snapshot(again.threads, id)).printed, [])
+    }).pipe(Effect.scoped),
+  )
+
   it.live('tells how a command of Codex ended that went on after its turn, but not one that you stopped', () =>
     Effect.gen(function* () {
       const { dir, emit, launch, ready } = yield* setup

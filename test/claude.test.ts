@@ -385,6 +385,72 @@ describe('Claude items', () => {
     )
     expect(timedOut?.content).toMatchObject({ output: 'early\nStarted in the background.' })
   })
+  describe('of a command that runs', () => {
+    const started = (more: object = {}) =>
+      message({
+        ...{ type: 'system', subtype: 'task_started', tool_use_id: 't', task_id: 'b' },
+        ...{ task_type: 'local_bash', is_backgrounded: false, description: 'Test' },
+        ...more,
+      })
+    const left = (...ids: ReadonlyArray<string>) => {
+      const tasks = ids.map((task_id) => ({ task_id, task_type: 'local_bash', description: 'Test' }))
+      return message({ type: 'system', subtype: 'background_tasks_changed', tasks })
+    }
+    const begin = (...messages: ReadonlyArray<SDKMessage>) => {
+      const conversation = makeConversation('s', [], '/home/plans')
+      for (const m of [running, toolUse('t', 'Bash', { command: 'npm test' }), ...messages]) conversation.receive(m)
+      /** `total` is how much it has printed, when that is more than was read. */
+      const read = (output: string, total = Buffer.byteLength(output)) =>
+        conversation.read('b', { output, total_bytes: total, truncated: total > Buffer.byteLength(output) })
+      return { ...conversation, read }
+    }
+    const added = (text: string) => [{ _tag: 'ItemDelta', itemId: 't', text }]
+
+    it('adds what is new to its step, until that has its result', () => {
+      const { read, readable, receive } = begin(started())
+      expect(readable()).toEqual(['b'])
+      expect(read('')).toEqual([])
+      expect(read('één\n')).toEqual(added('één\n'))
+      expect(read('één\n')).toEqual([])
+      // In the middle of a character: the rest comes with the next read.
+      expect(read('één\ntw\ufffd', 9)).toEqual([])
+      expect(read('één\ntwé\n')).toEqual(added('twé\n'))
+      receive(toolResult('t', 'één\ntwé\nthree'))
+      expect(read('één\ntwé\nthree\n')).toEqual([])
+      expect(readable()).toEqual([])
+    })
+    it('says where some of it is missing', () => {
+      const { read } = begin(started())
+      expect(read('\ufffdalf\nline 9\n', 9_000)).toEqual(added('[…]\nline 9\n'))
+      expect(read('alf\nline 99\n', 20_000)).toEqual(added('[…]\nline 99\n'))
+    })
+    it('tells the newest line of one that was left running, also after its turn', () => {
+      const { read, readable, receive } = begin(started())
+      read('one\n')
+      // At its time limit it goes to the background, with the same id.
+      receive(left('b'))
+      receive(toolResult('t', 'one\nIt was moved', {}, { stdout: 'one', stderr: '', backgroundTaskId: 'b' }))
+      receive(idle)
+      expect(readable()).toEqual(['b'])
+      expect(read('one\n')).toEqual([{ _tag: 'TaskPrinted', id: 'b', line: 'one' }])
+      expect(read('one\n')).toEqual([])
+      expect(read('one\ntwo\n---\n')).toEqual([{ _tag: 'TaskPrinted', id: 'b', line: 'two' }])
+      receive(left())
+      expect(read('one\ntwo\n---\nthree')).toEqual([])
+    })
+    it('leaves out what is no step of the chat, and what its turn ended', () => {
+      expect(begin(started({ tool_use_id: 'of a subagent' })).readable()).toEqual([])
+      expect(begin(started({ is_backgrounded: true })).readable()).toEqual([])
+      expect(begin(started({ task_type: 'local_agent' })).readable()).toEqual([])
+      expect(begin(started(), idle).readable()).toEqual([])
+    })
+    it('takes no answer in a shape that it doesn’t know', () => {
+      const conversation = begin(started())
+      for (const answer of [undefined, {}, { output: 1, total_bytes: 2 }])
+        expect(makeConversation('s', [], '/p').read('b', answer)).toEqual([])
+      expect(conversation.readable()).toEqual(['b'])
+    })
+  })
   it('takes an end it doesn’t know for a stop, and keeps what Claude says of it', () => {
     const killed = message({
       ...{ type: 'system', subtype: 'task_notification', tool_use_id: 't' },
@@ -926,7 +992,10 @@ describe('Claude set-up', () => {
       permissionMode: 'default',
       settingsDelivery: 'initialize',
       additionalDirectories: ['/b'],
-      systemPrompt: { preset: 'claude_code', append: 'Be brief.' },
+      systemPrompt: {
+        preset: 'claude_code',
+        append: expect.stringMatching(/^Be brief\.\n\nThe user sees the newest line/),
+      },
       settings: {
         autoMemoryDirectory: '/m',
         showThinkingSummaries: true,

@@ -144,7 +144,7 @@ const isTry = (items: Transcript['items'], wokenAt: number | null) => {
 export const notification = (
   thread: Thread,
   project: string | null,
-  { approvals, items }: Transcript,
+  { approvals, items }: Pick<Transcript, 'approvals' | 'items'>,
   sound: boolean,
 ): ToMain => {
   const about = { _tag: 'Notify', threadId: thread.id, title: fullTitle(project, thread.title), sound } as const

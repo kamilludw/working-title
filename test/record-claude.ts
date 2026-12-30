@@ -192,7 +192,7 @@ const record = Effect.fnUntraced(function* <A>(
   const asides = new Set(
     log.flatMap((line) => {
       const { request, request_id } = JSON.parse(line.slice(2))
-      return request?.subtype === 'get_context_usage' ? [request_id] : []
+      return /^get_(context_usage|task_output)$/.test(request?.subtype) ? [request_id] : []
     }),
   )
   const isAside = (line: string) => {

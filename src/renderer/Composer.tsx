@@ -17,6 +17,7 @@ import {
   isRestoring,
   type Message,
   PROVIDER_NAMES,
+  type Printed,
   type QueuedMessage,
   type Thread,
 } from '../shared/domain.ts'
@@ -33,8 +34,10 @@ import { Icon, IconButton } from './Icon.tsx'
 import { HARD_TO_READ, isPicture, isText, readImage } from './imageFile.ts'
 import { isTooEarly, markedIn, typedIn, withTemplates } from './matching.ts'
 import { mentionAt, mentionFile, putFiles } from './mentions.ts'
+import { nowAtom } from './now.ts'
 import { once } from './once.ts'
 import { Picture } from './Picture.tsx'
+import { ago } from './pullRequests.ts'
 import { QueuedMessages } from './QueuedMessages.tsx'
 import { forgetSelection, lastSelection } from './selection.ts'
 import { templatesAtom } from './startAtoms.ts'
@@ -68,10 +71,22 @@ const showBlank = (box: HTMLTextAreaElement, { from, to }: Range) => {
   upTo.remove()
 }
 
+/** What a command in the background printed last, and how long ago once that is a while. */
+const Newest = ({ at, line }: Printed) => {
+  const now = useAtomValue(nowAtom)
+  return (
+    <>
+      <code className="flex-1 truncate font-mono text-muted">{line}</code>
+      {now - at >= 60_000 && <span className="shrink-0 text-muted">{ago(at, now)}</span>}
+    </>
+  )
+}
+
 export const Composer = (props: {
   readonly input: RefObject<HTMLTextAreaElement | null>
   readonly thread: Thread
   readonly active: boolean
+  readonly printed: ReadonlyArray<Printed>
   /** The user's newest message. */
   readonly latest: Item | undefined
   readonly call: (request: Call) => Promise<boolean>
@@ -84,7 +99,7 @@ export const Composer = (props: {
   /** The choices below the box. */
   readonly children: ReactNode
 }) => {
-  const { active, call, input, onAskBoth, thread } = props
+  const { active, call, input, onAskBoth, printed, thread } = props
   // Files that are being put back can't be left halfway.
   const mayStop = active && !isRestoring(thread.state)
   const { background, handed, id: threadId, projectId, provider, queue } = thread
@@ -337,21 +352,28 @@ export const Composer = (props: {
       )}
       {background.length > 0 && (
         <ul data-keep aria-label="Running in the background" className="mb-2 rounded-lg border border-line text-xs">
-          {background.map(({ id, name }) => (
-            <li key={id} className="flex items-center gap-2 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line">
-              <Icon name="terminal" className="shrink-0 text-muted" />
-              <span className="flex-1 truncate" title={name}>
-                {name}
-              </span>
-              <button
-                type="button"
-                className="rounded px-2 py-1 text-muted hover:bg-panel hover:text-text"
-                onClick={() => void call((client) => client('StopTask', { threadId, id }))}
+          {background.map(({ id, name }) => {
+            const newest = printed.find((it) => it.id === id)
+            return (
+              <li
+                key={id}
+                className="flex items-center gap-2 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line"
               >
-                Stop<span className="sr-only"> {name}</span>
-              </button>
-            </li>
-          ))}
+                <Icon name="terminal" className="shrink-0 text-muted" />
+                <span className={newest ? 'max-w-1/2 shrink-0 truncate' : 'flex-1 truncate'} title={name}>
+                  {name}
+                </span>
+                {newest && <Newest {...newest} />}
+                <button
+                  type="button"
+                  className="rounded px-2 py-1 text-muted hover:bg-panel hover:text-text"
+                  onClick={() => void call((client) => client('StopTask', { threadId, id }))}
+                >
+                  Stop<span className="sr-only"> {name}</span>
+                </button>
+              </li>
+            )
+          })}
         </ul>
       )}
       {queue.length > 0 && (

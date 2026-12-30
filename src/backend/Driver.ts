@@ -98,6 +98,8 @@ export type ProviderEvent =
   | { readonly _tag: 'ContextUsed'; readonly context: ContextFill | null }
   /** Everything the agent has running in the background now. */
   | { readonly _tag: 'BackgroundChanged'; readonly tasks: ReadonlyArray<BackgroundTask> }
+  /** The newest line that one of those printed. */
+  | { readonly _tag: 'TaskPrinted'; readonly id: string; readonly line: string }
   /** What makes the agent go on by itself later. Null for nothing. */
   | { readonly _tag: 'TimerChanged'; readonly timer: Timer | null }
   | {

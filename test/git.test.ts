@@ -149,6 +149,7 @@ describe('the last turn', () => {
           _tag: 'Snapshot' as const,
           items: [message('1'), message('2'), message('3', 'check'), goOn('0')],
           approvals: [],
+          printed: [],
         },
         ...later.map((item) => ({ _tag: 'ItemUpserted' as const, item })),
       )

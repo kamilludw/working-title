@@ -7,6 +7,7 @@ import {
   type ItemId,
   type Joined,
   PROVIDER_NAMES,
+  type Printed,
   Provider,
   type ThreadEvent,
 } from './domain.ts'
@@ -15,9 +16,11 @@ import { printed } from './printed.ts'
 export interface Transcript {
   readonly items: ReadonlyArray<Item>
   readonly approvals: ReadonlyArray<Approval>
+  /** One for each command in the background that printed something. */
+  readonly printed: ReadonlyArray<Printed>
 }
 
-export const empty: Transcript = { items: [], approvals: [] }
+export const empty: Transcript = { items: [], approvals: [], printed: [] }
 
 const MAX_TEXT = 100_000
 /** Keeps the end: for logs and command output that is the part people need. */
@@ -56,7 +59,7 @@ const merge = (previous: Item | undefined, next: Item): Item => {
 export const apply = (state: Transcript, event: ThreadEvent): Transcript => {
   switch (event._tag) {
     case 'Snapshot':
-      return { items: event.items, approvals: event.approvals }
+      return { items: event.items, approvals: event.approvals, printed: event.printed }
     case 'ItemUpserted': {
       const index = state.items.findLastIndex((item) => item.id === event.item.id)
       const item = merge(state.items[index], event.item)
@@ -67,6 +70,10 @@ export const apply = (state: Transcript, event: ThreadEvent): Transcript => {
       const item = state.items[index]
       if (!item) return state
       return { ...state, items: state.items.with(index, { ...item, content: append(item.content, event.text) }) }
+    }
+    case 'TaskPrinted': {
+      const others = state.printed.filter(({ id }) => id !== event.printed.id)
+      return { ...state, printed: [...others, event.printed] }
     }
     case 'ApprovalAdded':
       return { ...state, approvals: [...state.approvals, event.approval] }

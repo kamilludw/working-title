@@ -13,3 +13,12 @@ export const printed = (text: string) => {
     .map((line) => (line.includes('\r') ? lastState(line) : line))
     .join('\n')
 }
+
+/** Enough for any line that a person would read, of output that can be megabytes. */
+const END = 8_192
+/** The newest line that says something: with a letter or digit. Empty without one. */
+export const newestLine = (text: string) =>
+  printed(text.slice(-END))
+    .split('\n')
+    .findLast((line) => /[\p{L}\p{N}]/u.test(line))
+    ?.trim() ?? ''
