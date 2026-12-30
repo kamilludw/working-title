@@ -452,6 +452,29 @@ describe('going on after a limit', () => {
     }),
   )
 
+  it.effect('is not lost to a command that the user runs meanwhile, whose end is told after it', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      yield* TestClock.setTime(Date.now())
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const id = yield* start(dir, 'limit 3600')
+        yield* until(id, 'Failed')
+        yield* threads.continueAfterLimit(id)
+        const ran = { command: 'git status', code: 0 }
+        yield* threads.tellRan(id, { text: 'It succeeded.', images: [], ran }, yield* threads.haltsOf(id))
+        const queue = Effect.map(threadOf(id), (thread) => (thread?.queue ?? []).map(({ text }) => text))
+        assert.deepStrictEqual(yield* queue, [GO_ON.text, 'It succeeded.'])
+        yield* TestClock.adjust('62 minutes')
+        yield* threads.workspace.pipe(
+          Stream.takeUntil(({ threads: [thread] }) => thread?.queue.length === 0),
+          Stream.runDrain,
+        )
+        yield* until(id, 'Idle')
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+
   it.effect('goes once, also when the app quits just then', () =>
     Effect.gen(function* () {
       const dir = yield* temporary

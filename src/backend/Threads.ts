@@ -80,6 +80,7 @@ import {
   GO_ON,
   idleOf,
   isAhead,
+  isTimed,
   limitReached,
   obstacleIn,
   restingAs,
@@ -599,7 +600,8 @@ export class Threads extends Context.Service<
     readonly queueMessage: (id: ThreadId, message: Message, when: 'afterTurn' | 'now') => Effect.Effect<void, Rejected>
     /**
      * Tells the agent how a command of the user's ended, like a message of theirs. It only waits in the queue when they
-     * put the chat away, or stopped it since: `haltsBefore` is what `haltsOf` said when the command started.
+     * put the chat away, it goes on by itself after a limit, or they stopped it since: `haltsBefore` is what `haltsOf`
+     * said when the command started.
      */
     readonly tellRan: (id: ThreadId, message: Message, haltsBefore: number) => Effect.Effect<void, Rejected>
     readonly unqueueMessage: (id: ThreadId, message: QueuedId) => Effect.Effect<void, Rejected>
@@ -2240,7 +2242,8 @@ export class Threads extends Context.Service<
       const tellRan = Effect.fn('Threads.tellRan')(function* (id: ThreadId, message: Message, haltsBefore: number) {
         const { row } = yield* open(id)
         const wait = queueMessage(id, message, 'waits')
-        if (row.archived || (halted.has(id) && haltsOf(id) !== haltsBefore)) return yield* wait
+        // Sent before a limit is over it would fail too, and take the place of what goes then.
+        if (row.archived || isTimed(row) || (halted.has(id) && haltsOf(id) !== haltsBefore)) return yield* wait
         // What keeps it from going now, such as a sign-in, mustn't lose it.
         yield* Effect.catch(queueMessage(id, message, 'afterTurn'), () => wait)
       })
