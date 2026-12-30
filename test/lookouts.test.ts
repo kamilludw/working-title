@@ -338,6 +338,41 @@ describe('Lookouts', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('stay there in the same project too', () =>
+    Effect.gen(function* () {
+      const { dir, layer, script } = yield* setUp()
+      const two = yield* folder
+      const { id, lookout, projectId } = yield* Effect.gen(function* () {
+        const made = yield* chat(dir)
+        const line = {
+          _tag: 'Moved',
+          from: { projectId: made.projectId, worktree: { path: two, base: null } },
+          waits: false,
+        }
+        const moves = { line, hasGone: false, never: [], since: null, left: [], isConversationLeft: false }
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE threads SET moves = ${JSON.stringify(moves)} WHERE id = ${made.id}`
+        return made
+      }).pipe(Effect.provide(layer), Effect.scoped)
+      yield* Effect.gen(function* () {
+        const [lookouts, threads] = [yield* Lookouts, yield* Threads]
+        yield* threads.answerMove(id, 'back')
+        assert.strictEqual((yield* threads.findThread(id)).worktree?.path, two)
+        yield* lookouts.lookNow(id)
+        assert.strictEqual(script.cwd, dir)
+
+        // The agent goes by itself this time.
+        yield* lookouts.save(lookout, lookout.script)
+        yield* threads.sendTurn(id, `enter ${dir}`)
+        while ((yield* threads.findThread(id)).state._tag !== 'Idle') yield* pass('1 second')
+        assert.isNull((yield* threads.findThread(id)).worktree)
+        assert.deepStrictEqual((yield* now)?.stays, { projectId, worktree: two })
+        yield* lookouts.lookNow(id)
+        assert.strictEqual(script.cwd, two)
+      }).pipe(Effect.provide(layer), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('never run what the user forbids since, nor for more than five minutes', () =>
     Effect.gen(function* () {
       const { dir, layer, script } = yield* setUp()

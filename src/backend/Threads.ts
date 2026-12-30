@@ -223,6 +223,8 @@ const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) 
 const withoutWorktree = (what: 'stopped' | 'was quit') =>
   `The app ${what} before the worktree was ready. This chat works where it did unless you choose another folder.`
 
+/** `what`: whether the chat leaves its project, or only its folder there. */
+type Leaver = (id: ThreadId, what: 'project' | 'folder') => Effect.Effect<void>
 const NO_MOVES: Moves = { line: null, hasGone: false, never: [], since: null, left: [], isConversationLeft: false }
 
 const notMoved = 'This chat could not go to its new worktree. It works where it did unless you choose another folder.'
@@ -460,8 +462,8 @@ export class Threads extends Context.Service<
      * when the app doesn't have it, so ask first whether the user trusts that.
      */
     readonly answerMove: (id: ThreadId, answer: MoveAnswer) => Effect.Effect<void, Rejected>
-    /** Runs before a chat goes to another project, for what the user set for it in the old one. */
-    readonly beforeLeaving: (tidy: (id: ThreadId) => Effect.Effect<void>) => Effect.Effect<void>
+    /** Runs before a chat goes to another project or folder, for what the user set for it in the old one. */
+    readonly beforeLeaving: (tidy: Leaver) => Effect.Effect<void>
     /**
      * Moves a thread without a conversation to a worktree that has yet to be made. Messages are queued until then.
      * `make` calls `at` once there is a folder, which nobody can remove from then on. `stopped`: the user cut something
@@ -1478,7 +1480,7 @@ export class Threads extends Context.Service<
           Effect.orElseSucceed(() => undefined),
         )
 
-      const leavers: Array<(id: ThreadId) => Effect.Effect<void>> = []
+      const leavers: Array<Leaver> = []
       /** The agent goes along with its conversation, once nothing that it left running would end with it. */
       const goTo = Effect.fnUntraced(function* (
         thread: Live,
@@ -1493,7 +1495,7 @@ export class Threads extends Context.Service<
           isOther && sharedSeen
             ? yield* memory.leave(cwd, sharedSeen).pipe(Effect.mapError(({ message }) => new Rejected({ message })))
             : sharedSeen
-        if (isOther) for (const tidy of leavers) yield* tidy(id)
+        for (const tidy of leavers) yield* tidy(id, isOther ? 'project' : 'folder')
         const left = isOther ? [...new Set([...(moves?.left ?? []), path])] : (moves?.left ?? [])
         const since = thread.transcript.items.at(-1)?.id ?? null
         yield* update(thread, {
@@ -1559,13 +1561,17 @@ export class Threads extends Context.Service<
        * that the project has a worktree.
        */
       const follow = Effect.fnUntraced(function* (thread: Live, to: string) {
-        const { projectId, worktree: before } = thread.row
+        const { id, projectId, worktree: before } = thread.row
         const say = (text: string) => addItem(thread, { _tag: 'Notice', text })
+        const go = Effect.fnUntraced(function* (worktree: Worktree | null) {
+          for (const tidy of leavers) yield* tidy(id, 'folder')
+          yield* update(thread, { worktree, away: {} })
+        })
         const path = yield* realOf(to)
         const project = yield* findProject(projectId)
         if (path === (yield* realOf(project.path))) {
           if (before === null) return
-          yield* update(thread, { worktree: null, away: {} })
+          yield* go(null)
           return yield* say(BACK_IN_PROJECT)
         }
         if (path === before?.path) return
@@ -1574,7 +1580,7 @@ export class Threads extends Context.Service<
           return yield* say(
             `The agent now works in ${path}, which is no worktree of this project. This chat’s files, changes and undo stay where they were.`,
           )
-        yield* update(thread, { worktree, away: {} })
+        yield* go(worktree)
         yield* say(`${WORKS_IN}${basename(path)}.`)
       })
 
