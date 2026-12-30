@@ -108,6 +108,20 @@ describe('what a call gave to other people', () => {
       { name: 'description', value: 'x' },
     ]
     expect(edit(list)).toMatchObject(text)
+    // A field goes by its id, its key or the name that people see.
+    expect(
+      edit([
+        { key: 'summary', value: 'Export' },
+        { id: 'description', value: 'x' },
+      ]),
+    ).toMatchObject(text)
+    expect(
+      edit([
+        { name: 'Summary', value: 'Export' },
+        { name: 'Description', value: 'x' },
+      ]),
+    ).toMatchObject(text)
+    expect(edit({ Summary: 'Export', Description: 'x' })).toMatchObject(text)
     expect(sent('transitionJiraIssue', { issueIdOrKey: 'AB-1' })).toBeNull()
   })
 })

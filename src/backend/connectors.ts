@@ -69,10 +69,12 @@ const wordsIn = (value: unknown): string => {
   const parts = Array.isArray(value.content) ? value.content.map(wordsIn) : []
   return parts.join(value.type === 'paragraph' || value.type === 'heading' ? '' : '\n')
 }
-/** What a ticket's fields are set to: by name, or as a list. */
+/** What a ticket's fields are set to: by name, or as a list. A name can be the one that people see: “Description”. */
 const fieldsIn = (fields: unknown): Readonly<Record<string, unknown>> => {
-  if (!Array.isArray(fields)) return isRecord(fields) ? fields : {}
-  return Object.fromEntries(fields.filter(isRecord).map(({ name, value }) => [String(name), value]))
+  const all = Array.isArray(fields)
+    ? fields.filter(isRecord).map(({ id, key, name, value }) => [id ?? key ?? name, value] as const)
+    : Object.entries(isRecord(fields) ? fields : {})
+  return Object.fromEntries(all.map(([name, value]) => [String(name).toLowerCase(), value]))
 }
 
 type Input = Readonly<Record<string, unknown>>
