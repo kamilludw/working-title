@@ -177,7 +177,7 @@ const HAS_OTHER_SHELL = /[(`]|(?<!\|)\|(?!\|)|(?<![&>])&(?![&>])|sh\s+-\w*c\b/
  * something for others, or deletes outside `folder`. `at`: where the shell is. It goes by names, and in doubt it waits,
  * but nothing tells what a script does.
  */
-export const heldIn = async (line: string, at: string, folder: string): Promise<string | null> => {
+export const heldIn = async (line: string, at: string | null, folder: string): Promise<string | null> => {
   const root = await realOf(folder)
   const isOutside = async (place: string | null) => place === null || !(await isWithin(root, place))
   const isApart = HAS_OTHER_SHELL.test(line)
@@ -188,6 +188,12 @@ export const heldIn = async (line: string, at: string, folder: string): Promise<
     const [to = ''] = args
     const places = here.flatMap((from) => losesFrom(words, from))
     if (reaches(words) || (await Promise.all(places.map(isOutside))).includes(true)) return words.join(' ')
+    if (RUNS_TEXT.test(nameOf(program)))
+      for (const from of nameOf(program) === 'ssh' ? [null] : here)
+        for (const index of args.keys()) {
+          const held = await heldIn(args.slice(index).join(' '), from, folder)
+          if (held !== null) return held
+        }
     if (/^(cd|pushd|popd)$/.test(program)) {
       const moved = here.map((from) => (to === '' ? null : placeOf(to, from)))
       here = isApart ? [...new Set([...here, ...moved])] : moved
