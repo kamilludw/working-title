@@ -2766,6 +2766,27 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('counts what goes on by itself after a limit as the same work, with the wait', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const limit = { period: '5 hours', model: null }
+      const obstacle = { _tag: 'Limit', limit, resetsAt: Date.now() } as const
+      yield* emit({ _tag: 'TurnEnded', failure: { reason: 'Used up.', obstacle } })
+      yield* stateIs(threads, id, 'Failed')
+      const from = (yield* threads.findThread(id)).worked?.from
+      yield* Effect.sleep('20 millis')
+      yield* threads.continueAfterLimit(id, 'limit')
+      yield* threads.sendQueued(id, 'limit')
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual((yield* threads.findThread(id)).worked, { from: from ?? 0, to: null })
+    }),
+  )
+
   it.live('counts what the agent begins while a check decides as the same work', () =>
     Effect.gen(function* () {
       const { dir, emit, launch, ready } = yield* setup

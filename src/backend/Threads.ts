@@ -2022,7 +2022,8 @@ export class Threads extends Context.Service<
       const beginQueued = (thread: Live, message: QueuedMessage, by?: 'limit'): Effect.Effect<void> =>
         // Taken from the queue last, so that a quit in between never loses it.
         Effect.andThen(
-          beginTurn(thread, message, by, true),
+          // One with a time goes on with what a limit stopped, so the wait counts too.
+          beginTurn(thread, message, by, true, message.at === undefined ? undefined : 0),
           Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== message.id) })),
           // Nor sends it twice: both or neither.
         ).pipe(Effect.uninterruptible)
