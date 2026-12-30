@@ -4,7 +4,9 @@ import { FollowUps } from '../FollowUps.ts'
 import { Threads } from '../Threads.ts'
 import { AppTools } from './access.ts'
 import type { Tool, ToolResult } from './mcpServer.ts'
+import { makePlanLeft, PLAN_LEFT } from './planLeft.ts'
 import { afterCall, STEPS, type Steps } from './steps.ts'
+import { distance, localTime, moment } from './time.ts'
 
 export const FOLLOW_UP: Tool = {
   name: 'follow_up',
@@ -20,16 +22,6 @@ export const FOLLOW_UP: Tool = {
     required: ['message'],
   },
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-}
-
-const moment = (at: number) =>
-  new Date(at).toLocaleString('en-GB', {
-    ...{ weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' },
-    ...{ hour: '2-digit', minute: '2-digit' },
-  })
-const localTime = (at: number) => {
-  const date = new Date(at)
-  return new Date(at - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
 /** Ten years, in minutes. */
@@ -49,26 +41,18 @@ export const timeOf = (input: Readonly<Record<string, unknown>>, now: number): n
   return time > now ? time : `Error: that has passed. It is ${localTime(now)} now.`
 }
 
-/** `3 h 20 min`: a wrong time is easier to see as how long it is until then. */
-export const distance = (ms: number) => {
-  const minutes = Math.max(1, Math.round(ms / 60_000))
-  if (minutes < 60) return `${minutes} min`
-  const [hours, rest] = [Math.floor(minutes / 60), minutes % 60]
-  if (hours >= 48) return `${Math.round(hours / 24)} days`
-  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`
-}
-
 const said = (text: string, isError = false): ToolResult => ({ content: [{ type: 'text', text }], isError })
 
 /**
- * Lets an agent set the follow-up of its own chat, and Claude tell its steps. The app asks the user of the first itself,
- * so that Full access doesn't skip it.
+ * Lets an agent set the follow-up of its own chat and see what is left of the plan, and Claude tell its steps. The app
+ * asks the user of the first itself, so that Full access doesn't skip it.
  */
 export const agentTools = Layer.effectDiscard(
   Effect.gen(function* () {
     const { serve } = yield* AppTools
     const followUps = yield* FollowUps
     const threads = yield* Threads
+    const planLeft = yield* makePlanLeft
     const run = Effect.runForkWith(yield* Effect.context())
 
     const setFollowUp = Effect.fnUntraced(function* (threadId: ThreadId, input: Readonly<Record<string, unknown>>) {
@@ -99,7 +83,22 @@ export const agentTools = Layer.effectDiscard(
     })
 
     // Codex keeps a list of its own, which the app shows.
-    const offered = (provider: Provider) => (provider === 'claude' ? [FOLLOW_UP, STEPS] : [FOLLOW_UP])
+    const offered = (provider: Provider) => [
+      FOLLOW_UP,
+      // A model on this computer has no plan.
+      ...(provider === 'local' ? [] : [PLAN_LEFT]),
+      ...(provider === 'claude' ? [STEPS] : []),
+    ]
+    const answerTo = (threadId: ThreadId, name: string, input: unknown) => {
+      switch (name) {
+        case FOLLOW_UP.name:
+          return setFollowUp(threadId, Object(input))
+        case PLAN_LEFT.name:
+          return planLeft(threadId)
+        default:
+          return Effect.succeed(`Error: there is no ${name}.`)
+      }
+    }
     serve(offered, (threadId) => {
       let steps: Steps | null = null
       return async (name, input, stopped) => {
@@ -108,9 +107,8 @@ export const agentTools = Layer.effectDiscard(
           steps = after.steps
           return said(after.answer)
         }
-        if (name !== FOLLOW_UP.name) return said(`There is no ${name}.`, true)
         const working = run(
-          setFollowUp(threadId, Object(input)).pipe(
+          answerTo(threadId, name, input).pipe(
             Effect.catch(({ message }) => Effect.succeed(`Error: ${message}`)),
             Effect.map((text) => said(text, text.startsWith('Error:'))),
           ),

@@ -120,6 +120,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Going on after a limit by itself | A switch in Settings → General: a chat that a plan limit stops gets “Continue at …” without a click. You can take it back | A limit at midnight doesn't cost the night | Off by default, as it uses the plan while you are away, with the chat's own permission, Full access too. Only when the limit resets within 12 hours, and at most three times until you write |
 | Try again | A button when a message never reached the agent, say because it didn't start or the app quit. It sends the message again, with its images | Go on without typing it again | Only then: what the agent has had it could do twice |
 | Tokens and worth | Click the context bar for what the chat used, per account; Settings → Usage has the last 30 days by day, agent and project | See where it goes | “Worth about $x at API prices” only from Claude, which reports it; Codex tells tokens only. Only chats in this app, without what the app itself asks: names, drafts and ⌘I |
+| The agent knows the plan too | An agent can ask the app how much of each limit is used, when it resets, and whether the chat would go on by itself | It starts nothing big just before a limit | It looks when it thinks of it, or when you ask “how much of the plan is left?”. Not for local models, which have no plan |
 
 ## Changes
 

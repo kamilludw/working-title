@@ -6,21 +6,35 @@ import { assert, it as effectIt } from '@effect/vitest'
 import { Effect, Layer, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_SERVER, AppTools, pastProxies } from '../src/backend/appTools/access.ts'
-import { agentTools, distance, FOLLOW_UP, timeOf } from '../src/backend/appTools/followUp.ts'
+import { agentTools, FOLLOW_UP, timeOf } from '../src/backend/appTools/followUp.ts'
 import { layer as appTools } from '../src/backend/appTools/layer.ts'
 import { type Client, startMcpServer, type ToolResult } from '../src/backend/appTools/mcpServer.ts'
+import { planText } from '../src/backend/appTools/planLeft.ts'
 import { afterCall, type Steps } from '../src/backend/appTools/steps.ts'
+import { distance } from '../src/backend/appTools/time.ts'
+import { makeCareStore } from '../src/backend/care/CareStore.ts'
 import { queryOptions } from '../src/backend/claude/config.ts'
 import { introFor, threadParams, withAppTools } from '../src/backend/codex/config.ts'
+import { Drivers, type Home, type ProviderDriver, ProviderError } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { type Answer, type Provider, ThreadId, type ThreadState } from '../src/shared/domain.ts'
+import {
+  AccountId,
+  type Answer,
+  type Provider,
+  ThreadId,
+  type ThreadState,
+  UNSET,
+  type UsageLimit,
+} from '../src/shared/domain.ts'
 import { pretending } from './agents.ts'
 
+const CLAUDE = AccountId.make('claude')
 const done = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: false })
 
 describe('the MCP server', () => {
@@ -272,21 +286,74 @@ describe('steps', () => {
   })
 })
 
+describe('what is left of the plan', () => {
+  const at = (day: number, hours: number, minutes = 0) => new Date(2026, 11, day, hours, minutes).getTime()
+  const now = at(26, 2, 10)
+  const limit = (percent: number, model: string | null = null, period = 'Week', resetsAt: number | null = at(28, 12)) =>
+    ({ period, model, percent, resetsAt }) satisfies UsageLimit
+  const [WAITS, GOES_ON] = [
+    'If a limit stops this chat, it waits for the user.',
+    'If a limit stops this chat, it goes on by itself, unless that resets in more than 12 hours.',
+  ]
+
+  it('tells each limit, what is nearly used up, and what a limit does to the chat', () => {
+    const lines = [
+      'Now Sat, 26 Dec 2026, 02:10.',
+      'Week: 67% used, resets Mon, 28 Dec 2026, 12:00 (in 2 days).',
+      'Week, only Fable: 91% used, resets Mon, 28 Dec 2026, 12:00 (in 2 days).',
+      'Little is left for Fable: start nothing big with it, and leave what you began so that it can be picked up.',
+    ]
+    const limits = [limit(67), limit(91, 'Fable')]
+    expect(planText(limits, false, now)).toBe([...lines, WAITS].join('\n'))
+    expect(planText(limits, true, now)).toBe([...lines, GOES_ON].join('\n'))
+  })
+  it('says nothing of a little at 90%, and names all that it is so of', () => {
+    const little = (...limits: ReadonlyArray<UsageLimit>) =>
+      planText(limits, false, now)
+        .split('\n')
+        .filter((line) => line.startsWith('Little'))
+    const rest = 'and leave what you began so that it can be picked up.'
+    expect(little(limit(90), limit(12, null, '5 hours'))).toEqual([])
+    expect(little(limit(90.4), limit(97, null, '5 hours'))).toEqual([
+      `Little is left of the week and of the 5 hours: start nothing big, ${rest}`,
+    ])
+    // Then no model is an exception.
+    expect(little(limit(93), limit(97, 'Fable'))).toEqual([`Little is left of the week: start nothing big, ${rest}`])
+  })
+  it('leaves out what isn’t known', () => {
+    expect(planText([limit(5, null, 'Week', null)], false, now)).toContain('\nWeek: 5% used.\n')
+    const none = 'Now Sat, 26 Dec 2026, 02:10.\nNo plan limit is known for this account.'
+    expect(planText([], true, now)).toBe(none)
+    // Nobody knows what was used since.
+    expect(planText([limit(95, null, '5 hours', now - 1)], true, now)).toBe(none)
+  })
+})
+
 describe('the tools of the app', () => {
-  const layerOn = (dir: string) =>
+  const layerOn = (dir: string, drivers = fakeDriver.layer) =>
     agentTools.pipe(
       Layer.provideMerge(FollowUps.layer),
       Layer.provideMerge(Threads.layer),
       Layer.provideMerge(appTools()),
-      Layer.provide(pretending(dir)),
+      Layer.provideMerge(Preferences.layer),
+      Layer.provide(pretending(dir, drivers)),
       Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
-      Layer.provide(Store.layer(join(dir, 'data.db'))),
+      Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
       Layer.fresh,
     )
   const folder = Effect.acquireRelease(
     Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'app-tools-')))),
     (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
   )
+  type Usage = ReturnType<ProviderDriver['usage']>
+  const withUsage = (change: (usage: Usage) => Usage) =>
+    Layer.effect(
+      Drivers,
+      Effect.map(Drivers, (drivers) => ({
+        ...drivers,
+        claude: { ...drivers.claude, usage: (home: Home) => change(drivers.claude.usage(home)) },
+      })),
+    ).pipe(Layer.provide(fakeDriver.layer))
   const until = Effect.fnUntraced(function* (id: ThreadId, tag: ThreadState['_tag']) {
     yield* (yield* Threads).workspace.pipe(
       Stream.takeUntil(({ threads }) => threads.find((thread) => thread.id === id)?.state._tag === tag),
@@ -415,8 +482,10 @@ describe('the tools of the app', () => {
           })
           return result.tools.map(({ name }: { name: string }) => name)
         })
-        assert.deepStrictEqual(yield* offered('claude'), ['follow_up', 'steps'])
-        for (const other of ['codex', 'local'] as const) assert.deepStrictEqual(yield* offered(other), ['follow_up'])
+        assert.deepStrictEqual(yield* offered('claude'), ['follow_up', 'plan_left', 'steps'])
+        assert.deepStrictEqual(yield* offered('codex'), ['follow_up', 'plan_left'])
+        // A model on this computer has no plan.
+        assert.deepStrictEqual(yield* offered('local'), ['follow_up'])
 
         const [one, two] = [yield* admit(id, 'claude'), yield* admit(id, 'claude')]
         if (!one || !two) return assert.fail('no tools')
@@ -426,6 +495,61 @@ describe('the tools of the app', () => {
         assert.match(yield* call(two, { next: true }), /^There is no list/)
         assert.match(yield* call(one, { next: true }), /^Shown: 2 of 2,/)
       }).pipe(Effect.provide(layerOn(dir)))
+    }).pipe(Effect.scoped),
+  )
+
+  effectIt.live('tells what is left of the plan from one reading a minute, and whether the chat would go on', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      let readings = 0
+      const counting = withUsage((usage) =>
+        Effect.suspend(() => {
+          readings++
+          return usage
+        }),
+      )
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const { id: projectId } = yield* threads.addProject(dir)
+        const ids = [(yield* threads.createThread(projectId)).id, (yield* threads.createThread(projectId)).id]
+        const ask = Effect.fnUntraced(function* (id: ThreadId | undefined) {
+          const access = yield* (yield* AppTools).admit(id ?? assert.fail(), 'claude')
+          if (!access) return assert.fail('no tools')
+          return yield* Effect.promise((signal) => fakeDriver.callTool(access, 'plan_left', {}, signal))
+        })
+        for (const id of ids) yield* threads.configureThread(id, CLAUDE, UNSET)
+        const answers = yield* Effect.forEach(ids, ask, { concurrency: 2 })
+        assert.strictEqual(readings, 1)
+        for (const answer of answers) {
+          assert.include(answer, '\n5 hours: 80% used, resets ')
+          assert.include(answer, '\nLittle is left for Fable: ')
+          assert.include(answer, 'it waits for the user.')
+        }
+        const care = yield* makeCareStore
+        const going = { since: 0, until: Date.now() + 3_600_000, isGiven: false, hasWaited: false, tries: 0 }
+        yield* care.save(ids[0] ?? assert.fail(), { going: { ...going, empty: 0, next: { _tag: 'AfterTurn' } } })
+        assert.include(yield* ask(ids[0]), 'it goes on by itself')
+        assert.include(yield* ask(ids[1]), 'it waits for the user.')
+        yield* (yield* Preferences).set({ limits: { goOn: true } })
+        assert.include(yield* ask(ids[1]), 'it goes on by itself')
+        assert.strictEqual(readings, 1)
+      }).pipe(Effect.provide(layerOn(dir, counting)))
+    }).pipe(Effect.scoped),
+  )
+
+  effectIt.live('says to go on as before when the plan can’t be read', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      const broken = withUsage(() => Effect.fail(new ProviderError({ message: 'It broke.' })))
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const { id } = yield* threads.createThread((yield* threads.addProject(dir)).id)
+        yield* threads.configureThread(id, CLAUDE, UNSET)
+        const access = yield* (yield* AppTools).admit(id, 'claude')
+        if (!access) return assert.fail('no tools')
+        const answer = yield* Effect.promise((signal) => fakeDriver.callTool(access, 'plan_left', {}, signal))
+        assert.strictEqual(answer, 'Error: nobody knows now how much of the plan is left. Go on as before.')
+      }).pipe(Effect.provide(layerOn(dir, broken)))
     }).pipe(Effect.scoped),
   )
 

@@ -6,7 +6,7 @@ import { Images } from '../src/backend/Images.ts'
 import { Memory } from '../src/backend/Memory.ts'
 
 /** The pretend agent, with what `Threads` needs beside it. Nothing changes in its memory. */
-export const pretending = (dir: string) =>
+export const pretending = (dir: string, drivers = fakeDriver.layer) =>
   Layer.mergeAll(
     Accounts.layer(join(dir, 'accounts')),
     Layer.succeed(Memory, {
@@ -14,4 +14,4 @@ export const pretending = (dir: string) =>
       move: () => Effect.void,
     }),
     Images.layer(join(dir, 'images')),
-  ).pipe(Layer.provideMerge(fakeDriver.layer))
+  ).pipe(Layer.provideMerge(drivers))

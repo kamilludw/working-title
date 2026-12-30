@@ -29,6 +29,13 @@ const decodeCommands = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ id: ProjectId, checkCommand: Schema.String })),
 )
 
+/** For who has no store of these: whether the user wants a chat to be kept going. */
+export const isKeptGoing = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
+  sql`SELECT 1 FROM care WHERE threadId = ${threadId} AND going IS NOT NULL`.pipe(
+    Effect.orDie,
+    Effect.map((kept) => kept.length > 0),
+  )
+
 /** What the user switched on, kept in the database. */
 export const makeCareStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
