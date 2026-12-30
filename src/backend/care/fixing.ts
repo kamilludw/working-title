@@ -78,14 +78,24 @@ export const askAboutGone = (gone: ReadonlyArray<string>) =>
     ...gone.map((path) => `- ${oneLine(path)}`),
     'Put back what should still be checked, and fix it there. If it had to go, leave it and say why.',
   ].join('\n')
+const PASSED = 'The check passed, but '
 export const goneLine = ([first = '', ...others]: ReadonlyArray<string>) =>
-  `The check passed, but ${basename(first)}${others.length > 0 ? ` and ${others.length} more are` : ' is'} gone.`
+  `${PASSED}${basename(first)}${others.length > 0 ? ` and ${others.length} more are` : ' is'} gone.`
 
-/** What about its check the agent was working on, also when a limit came in between. Null for anything else. */
+const STOPPED = 'Stopped fixing: '
+export const stoppedLine = (why: string) => `${STOPPED}${why}.`
+
+const isOver = ({ content }: Item) =>
+  content._tag === 'Notice' && [STOPPED, PASSED].some((line) => content.text.startsWith(line))
+
+/**
+ * What about its check the agent was working on, also when a limit came in between. Null for anything else, and once the
+ * chat says how that ended: the agent can still wake by itself.
+ */
 export const lastFixing = (items: ReadonlyArray<Item>) => {
   const last = items.findLast((item) => {
     const message = messageIn(item)
-    return message !== null && message.by !== 'limit'
+    return isOver(item) || (message !== null && message.by !== 'limit')
   })
   return last ? fixingBy(last) : null
 }

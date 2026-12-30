@@ -16,7 +16,16 @@ import { Watch } from '../Watch.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { isStrange, seemsStrange } from '../worktrees/repo.ts'
 import type { CareStore } from './CareStore.ts'
-import { afterFailure, askAboutGone, fixedIn, goneLine, isForPullRequest, isNamed, lastFixing } from './fixing.ts'
+import {
+  afterFailure,
+  askAboutGone,
+  fixedIn,
+  goneLine,
+  isForPullRequest,
+  isNamed,
+  lastFixing,
+  stoppedLine,
+} from './fixing.ts'
 import { makeKeepGoing } from './keepGoing.ts'
 import { askLeftOut } from './leftOut.ts'
 
@@ -97,7 +106,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       )
   })
 
-  const giveUp = (id: ThreadId, why: string) => threads.tell(id, `Stopped fixing: ${why}.`)
+  const giveUp = (id: ThreadId, why: string) => threads.tell(id, stoppedLine(why))
 
   const send = (id: ThreadId, items: ReadonlyArray<Item>, text: string, by: 'check' | 'gone', since: number) => {
     // Or the pull request would never get what mends it.

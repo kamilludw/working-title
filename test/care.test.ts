@@ -845,6 +845,34 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'say how the fixing ended only once, also when the agent wakes by itself later',
+    () =>
+      Effect.gen(function* () {
+        const { id, itemsOf, lastly, newThread, care, quit, settled, story, threads, until, write } = yield* withLogin
+        const wake = Effect.fnUntraced(function* (thread: ThreadId) {
+          const before = yield* story(thread)
+          yield* threads.stopTask(thread, 'build')
+          yield* until(itemsOf(thread), (all) => JSON.stringify(all).includes('Woke up.'))
+          yield* settled
+          assert.deepStrictEqual(yield* story(thread), before)
+        })
+        write('on-fix.sh', 'rm src/login.test.ts')
+        yield* threads.sendTurn(id, 'wake a.txt')
+        yield* lastly(id, 'is gone')
+        yield* wake(id)
+        write('on-fix.sh', 'true')
+        write('src/login.test.ts', 'bad')
+        const other = yield* newThread
+        yield* care.SetFixing({ threadId: other, on: true })
+        yield* threads.sendTurn(other, 'wake b.txt')
+        yield* lastly(other, 'the agent changed nothing')
+        yield* wake(other)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'fail as at first once the agent puts the file back, and go to it again',
     () =>
       Effect.gen(function* () {
