@@ -452,6 +452,22 @@ describe('forks', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('share the folder of a repo without a commit', () =>
+    Effect.gen(function* () {
+      const app = yield* setup
+      const { answered, dir, git, start, threads } = app
+      const empty = join(dir, 'empty')
+      git(dir, 'init', '-qb', 'main', empty)
+      const { id: projectId } = yield* threads.addProject(empty)
+      const { id: one } = yield* threads.createThread(projectId)
+      yield* threads.sendTurn(one, 'first')
+      yield* answered(one)
+      const fork = yield* start.Compare({ threadId: one, others: [SOL], message: say('go'), alone: true })
+      assert.isNull((yield* answered(fork)).worktree)
+      assert.strictEqual(yield* start.MergeFork({ threadId: fork, model: 'Sol' }), one)
+    }).pipe(Effect.scoped),
+  )
+
   it.live('share a folder that is no repo, where only the talk is merged', () =>
     Effect.gen(function* () {
       const app = yield* setup

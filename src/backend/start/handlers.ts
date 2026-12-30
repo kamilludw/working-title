@@ -26,6 +26,7 @@ import { BRANCH_PATTERN, branchFor, ticketFrom } from '../../shared/ticket.ts'
 import { makeNamer } from '../draft/nameChat.ts'
 import { Exec } from '../Exec.ts'
 import { findRoot } from '../git/changes.ts'
+import { placeOf } from '../git/checkpoints.ts'
 import { keepStart } from '../git/forks.ts'
 import { git } from '../git/git.ts'
 import { Images } from '../Images.ts'
@@ -170,7 +171,12 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
   ) {
     const { id, projectId } = thread
     const { path } = yield* threads.findProject(projectId)
-    const isApart = yield* isRepo(path)
+    // A fork needs a commit to start from. Without one it shares the folder, as outside git.
+    const hasStart =
+      last === null ||
+      (yield* placeOf(yield* threads.folderOf({ projectId, threadId: id })).pipe(Effect.provideService(Exec, exec))) !==
+        null
+    const isApart = hasStart && (yield* isRepo(path))
     if (!isApart && others.length + (alone ? 0 : 1) > 1) yield* requireAsking(path, [thread])
 
     const made: Array<ThreadId> = []
