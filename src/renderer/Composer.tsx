@@ -458,7 +458,7 @@ export const Composer = (props: {
           {/* biome-ignore lint/a11y/noStaticElementInteractions: pasting does the same with the keyboard. */}
           <div
             {...props.stay}
-            className={`relative flex min-w-0 flex-1 flex-col rounded-lg border bg-panel outline-offset-1 outline-accent has-[textarea:focus-visible]:outline-2 ${over ? 'border-accent' : 'border-line'}`}
+            className={`relative flex max-h-[36vh] min-w-0 flex-1 flex-col rounded-lg border bg-panel outline-offset-1 outline-accent has-[textarea:focus-visible]:outline-2 ${over ? 'border-accent' : 'border-line'}`}
             onDragOver={(event) => {
               if (!event.dataTransfer.types.includes('Files')) return
               event.preventDefault()
@@ -483,7 +483,10 @@ export const Composer = (props: {
               onChoose={choose}
             />
             {(images.length > 0 || adding > 0) && (
-              <ul aria-label="Images" className="flex flex-wrap gap-2 px-3 pt-3">
+              <ul
+                aria-label="Images"
+                className="-mb-1 flex max-h-[20vh] shrink-0 flex-wrap gap-2 overflow-y-auto px-3 pt-3 pb-1"
+              >
                 {images.map((id, at) => (
                   <li key={id} className="relative">
                     <Picture threadId={threadId} id={id} className="size-16" />

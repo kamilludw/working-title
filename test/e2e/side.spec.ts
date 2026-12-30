@@ -5,6 +5,15 @@ const card = ({ page }: Hearthside) => page.getByRole('region', { name: 'On the 
 const field = (hearthside: Hearthside) => card(hearthside).getByLabel('Ask on the side')
 const answer = (hearthside: Hearthside) => card(hearthside).getByRole('status')
 const stop = ({ page }: Hearthside) => page.getByRole('button', { name: 'Stop', exact: true })
+const pasteImage = (hearthside: Hearthside) =>
+  box(hearthside).evaluate(async (element) => {
+    const canvas = document.createElement('canvas')
+    canvas.getContext('2d')?.fillRect(0, 0, 9, 9)
+    const image = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve))
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File([image ?? ''], 'a.png', { type: 'image/png' }))
+    element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+  })
 
 test('ask the agent something on the side while it works', async ({ hearthside }) => {
   const { page } = hearthside
@@ -136,14 +145,7 @@ test('see why there is no answer, and send it as a message', async ({ hearthside
   await expect(box(hearthside)).toBeFocused()
   await expect(hearthside.transcript()).not.toContainText('in the file')
 
-  await box(hearthside).evaluate(async (element) => {
-    const canvas = document.createElement('canvas')
-    canvas.getContext('2d')?.fillRect(0, 0, 9, 9)
-    const image = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve))
-    const clipboardData = new DataTransfer()
-    clipboardData.items.add(new File([image ?? ''], 'a.png', { type: 'image/png' }))
-    element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
-  })
+  await pasteImage(hearthside)
   await expect(page.getByRole('button', { name: 'Remove image' })).toBeVisible()
   // Refused before it leaves the message box, so that the image stays with its text.
   await hearthside.send('/btw what is this?')
@@ -158,8 +160,9 @@ test('see why there is no answer, and send it as a message', async ({ hearthside
 test('the message box stays in sight below all that can be above it', async ({ hearthside }) => {
   const { app, page } = hearthside
   const queue = page.getByRole('list', { name: 'Queue' })
+  const permissions = page.getByLabel('Permissions')
   const isInSight = async (what: string) => {
-    for (const part of [page.getByRole('heading', { level: 1 }), box(hearthside), stop(hearthside)])
+    for (const part of [page.getByRole('heading', { level: 1 }), box(hearthside), stop(hearthside), permissions])
       await expect(part, what).toBeInViewport({ ratio: 1 })
     expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), what).toBe(0)
   }
@@ -181,6 +184,14 @@ test('the message box stays in sight below all that can be above it', async ({ h
   await hearthside.panel('Terminal')
   await expect(page.locator('.xterm-screen')).toBeVisible()
   await isInSight('With the terminal')
+  const removes = page.getByRole('button', { name: 'Remove image' })
+  for (let count = 1; count <= 6; count++) {
+    await pasteImage(hearthside)
+    await expect(removes).toHaveCount(count)
+  }
+  await isInSight('With images too')
+  await removes.last().focus()
+  await expect(removes.last()).toBeInViewport({ ratio: 1 })
   await hearthside.panel('Terminal')
   // By keyboard all of it is there.
   await page.keyboard.press('Meta+;')
