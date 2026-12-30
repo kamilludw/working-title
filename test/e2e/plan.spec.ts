@@ -183,6 +183,10 @@ test('a message to others is read as text, and goes as the user made it', async 
     .first()
     .click()
   await expect(box).toHaveValue('It is green.')
+  // What is typed on coming back is for the agent, not for others. Here the card comes after the message box.
+  await page.reload()
+  await expect(box).toHaveValue('It is green.')
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeFocused()
   await card.getByRole('button', { name: 'Back to Claude’s' }).click()
   await expect(box).toBeHidden()
   await expect(card).toBeFocused()

@@ -156,6 +156,8 @@ const ApprovalCard = (props: {
   const names = changes.length > 1 && changes.map(({ kind, path }) => `${kind} ${path}`).join('\n')
   const [busy, setBusy] = useState(false)
   const card = useRef<HTMLElement>(null)
+  /** An edit that was left open comes back with the chat, and must not take the keys meant for the message box. */
+  const isAskedFor = useRef(false)
   const [{ [id]: rewrite }, setRewrites] = useAtom(rewritesAtom(props.threadId))
   const change = (text?: string) =>
     setRewrites(({ [id]: _, ...others }) => (text === undefined ? others : { ...others, [id]: text }))
@@ -204,8 +206,11 @@ const ApprovalCard = (props: {
       )}
       {rewrite !== undefined && (
         <textarea
-          // biome-ignore lint/a11y/noAutofocus: only when the user has just asked for it.
-          autoFocus
+          ref={(box) => {
+            if (!box || !isAskedFor.current) return
+            isAskedFor.current = false
+            box.focus()
+          }}
           aria-label="Text to send"
           readOnly={busy}
           className="field-sizing-content max-h-96 min-h-16 w-full resize-none rounded-lg border border-line bg-panel px-3 py-2"
@@ -259,7 +264,8 @@ const ApprovalCard = (props: {
             disabled={busy}
             className={CARD_BUTTON}
             onClick={once(() => {
-              if (rewrite !== undefined) card.current?.focus()
+              if (rewrite === undefined) isAskedFor.current = true
+              else card.current?.focus()
               change(rewrite === undefined ? message.text : undefined)
             })}
           >
