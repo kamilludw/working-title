@@ -13,6 +13,7 @@ import {
 } from '../../shared/domain.ts'
 import { SUMMARISED } from '../../shared/transcript.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
+import { judged } from '../hiddenFailure.ts'
 import { saysOf } from '../legible.ts'
 import { signInNotice } from '../SharedContext.ts'
 import type { Incoming, Reply } from './AppServer.ts'
@@ -405,12 +406,13 @@ export const translateNotification = (
         // It says that it is done, and the user may still stop it.
         if (isStarted && item.type === 'contextCompaction') return { _tag: 'Retrying', retry: { _tag: 'Shortening' } }
         const seen = imagesOf(item)
+        const content = contentOf(item)
+        const status = isStarted ? 'running' : endOf(item)
         return {
           _tag: 'ItemUpdated',
           item: {
             id: itemId(turnId, item.id),
-            status: isStarted ? 'running' : endOf(item),
-            content: contentOf(item),
+            ...(status === 'completed' ? judged(content) : { status, content }),
           },
           ...(seen.length > 0 && { seen }),
         }

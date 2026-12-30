@@ -6,6 +6,7 @@ import {
   type ItemStatus,
   type PathChange,
   type PlanStep,
+  WRONG,
 } from './domain.ts'
 import { printed } from './printed.ts'
 
@@ -94,7 +95,7 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
       return agent(content.text.trim() && quote(content.text))
     case 'Command':
       return did(
-        `Ran ${code(shorten(content.command))}${outcome}`,
+        `Ran ${code(shorten(content.command))}${content.wrong ? ` (${WRONG[content.wrong]})` : outcome}`,
         /\n/.test(content.command.trim()) || content.command.length > LONGEST ? block(content.command, 'sh') : '',
         output(content.output),
       )

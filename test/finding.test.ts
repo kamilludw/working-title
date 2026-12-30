@@ -36,6 +36,7 @@ const errand = { _tag: 'UserMessage', by: 'check', text: 'The check failed.' } a
 const change = { path: 'a.ts', kind: 'update', diff: '@@ -1 +1 @@\n-failed\n+Change' } as const
 it.each<[word: string, count: number, status: ItemStatus, content: ItemContent]>([
   ['failed', 1, 'failed', command],
+  ['failed', 1, 'failed', { ...command, wrong: 'tests' }],
   ['stopped', 1, 'interrupted', command],
   ['declined', 1, 'declined', command],
   ['running', 1, 'running', command],
@@ -96,4 +97,15 @@ it('keeps the lines and formulas of a thought', () => {
   const html = htmlOf({ id: ItemId.make('a'), status: 'completed', content: { _tag: 'Reasoning', text } })
   expect(html).toMatch(/Title: a<br\/>\s*Risk: /)
   expect(html).toContain('\\(x_i\\)')
+})
+
+it('says of a command what went wrong in it, where that is known', () => {
+  const item = (wrong?: 'tests' | 'errors'): Item => ({
+    id: ItemId.make('a'),
+    status: 'failed',
+    content: { ...command, output: '', ...(wrong && { wrong }) },
+  })
+  expect(htmlOf(item('tests'))).toContain('text-bad">tests failed<')
+  expect(htmlOf(item('errors'))).toContain('text-bad">errors found<')
+  expect(htmlOf(item())).toContain('text-bad">failed<')
 })

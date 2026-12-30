@@ -9,6 +9,7 @@ import {
   type ItemId,
   type ItemStatus,
   type ThreadId,
+  WRONG,
 } from '../shared/domain.ts'
 import { newestLine, printed } from '../shared/printed.ts'
 import { isWaiting } from '../shared/transcript.ts'
@@ -46,6 +47,8 @@ export const AskedContext = createContext<ReadonlyArray<ItemId>>([])
 const Details = (props: {
   readonly summary: ReactNode
   readonly status?: ItemStatus
+  /** Says more than the word for the status. */
+  readonly outcome?: string | undefined
   /** What it shows: one item, or several that each open by themselves. */
   readonly of: ReadonlyArray<ItemId>
   readonly revealed: boolean
@@ -56,7 +59,7 @@ const Details = (props: {
   const stay = useContext(StayContext)
   const asked = useContext(AskedContext)
   const isWaiting = props.status === 'running' && props.of.some((id) => asked.includes(id))
-  const status = isWaiting ? 'waiting' : props.status && STATUS[props.status]
+  const status = isWaiting ? 'waiting' : (props.outcome ?? (props.status && STATUS[props.status]))
   const colour = isWaiting ? 'text-warn' : props.status === 'failed' ? 'text-bad' : 'text-muted'
   return (
     <details className="rounded-lg border border-line" open={open}>
@@ -391,7 +394,11 @@ const ItemView = ({
       return <CheckView item={item} content={content} revealed={revealed} threadId={threadId} />
     case 'Command':
       return (
-        <Details {...details} summary={<CommandLine item={item} content={content} />}>
+        <Details
+          {...details}
+          outcome={content.wrong && WRONG[content.wrong]}
+          summary={<CommandLine item={item} content={content} />}
+        >
           <Output>{`$ ${content.command}\n${content.output}`}</Output>
         </Details>
       )

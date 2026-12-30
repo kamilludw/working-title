@@ -351,6 +351,11 @@ export type PathChange = typeof PathChange.Type
 export const FileChange = Schema.Struct({ ...PathChange.fields, diff: Schema.String })
 export type FileChange = typeof FileChange.Type
 
+/** What went wrong in a command, where that is known. */
+export const Wrong = Schema.Literals(['tests', 'errors'])
+export type Wrong = typeof Wrong.Type
+export const WRONG: Readonly<Record<Wrong, string>> = { tests: 'tests failed', errors: 'errors found' }
+
 export const PlanStep = Schema.Struct({
   text: Schema.String,
   status: Schema.Literals(['pending', 'running', 'completed']),
@@ -440,9 +445,11 @@ export const ItemContent = Schema.Union([
   Schema.TaggedStruct('Reasoning', { text: Schema.String }),
   Schema.TaggedStruct('Command', {
     command: Schema.String,
-    /** What the agent says it is for. Codex and older steps have none. */
-    says: Schema.optionalKey(Schema.String),
-    output: Schema.String,
+      /** What the agent says it is for. Codex and older steps have none. */
+      says: Schema.optionalKey(Schema.String),
+      output: Schema.String,
+      /** Set on one that failed by what it printed, though its shell said that it went well. */
+      wrong: Schema.optionalKey(Wrong),
   }),
   /** The project's check command, which the app ran after a turn. `completed` when it passed. */
   Schema.TaggedStruct('Check', { command: Schema.String, output: Schema.String }),

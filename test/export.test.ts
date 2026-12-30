@@ -113,6 +113,10 @@ Thanks
     assert.include(text, '- Ran `make`\n\n  ```text\n  red\n  100%\n  ```\n\n- Used `x`\n')
     assert.include(text, '  -1\r\n  +2\r\n')
   })
+  it('says what went wrong in a command', () => {
+    const items = [item({ _tag: 'Command', command: 'make | cat', output: '', wrong: 'tests' }, 'failed')]
+    assert.include(toMarkdown({ title: 'x', items }, { full: false }), '- Ran `make | cat` (tests failed)')
+  })
   it('says that a file was changed only once it was', () => {
     const change = (status: Item['status']) =>
       item({ _tag: 'FileChange', changes: [{ path: 'a.ts', kind: 'update', diff: '' }] }, status)

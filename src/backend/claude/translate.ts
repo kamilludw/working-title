@@ -33,6 +33,7 @@ import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
 import { isFinal } from '../commandRules.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { isInside } from '../files/paths.ts'
+import { judged } from '../hiddenFailure.ts'
 import { purposeOf, saysOf } from '../legible.ts'
 import { signInNotice } from '../SharedContext.ts'
 import { withStep } from '../subagents.ts'
@@ -61,6 +62,8 @@ const Hunk = Struct({
 })
 const fileResult = decode(Struct({ type: optionalKey(Str), structuredPatch: Schema.Array(Hunk) }))
 const textBlock = decode(Struct({ type: Schema.Literal('text'), text: Str }))
+/** Missing from the SDK's types: what failed in a command whose shell said that it went well. */
+const noticed = decode(Struct({ hiddenRunFailure: Schema.Literals(['tests', 'other']) }))
 const leftRunning = decode(Struct({ stdout: Str, backgroundTaskId: Str }))
 const tooLong = decode(Struct({ stdout: Str, persistedOutputPath: Str }))
 const agentInput = decode(Struct({ description: Str, prompt: Str }))
@@ -539,7 +542,12 @@ export const makeConversation = (
       if (part.is_error && declined.has(part.tool_use_id)) return [updated(part.tool_use_id, 'declined', tool)]
       if (part.is_error && message.tool_use_result === REJECTED) return [updated(part.tool_use_id, 'interrupted', tool)]
       const result = withResult(tool, toText(part.content), message.tool_use_result, end)
-      const event = updated(part.tool_use_id, part.is_error ? 'failed' : 'completed', result)
+      const isOver = !part.is_error && !leftRunning(message.tool_use_result)
+      const found = noticed(message.tool_use_result)?.hiddenRunFailure
+      const ended = isOver
+        ? judged(result, found === 'other' ? 'errors' : found)
+        : { status: part.is_error ? ('failed' as const) : ('completed' as const), content: result }
+      const event = updated(part.tool_use_id, ended.status, ended.content)
       const seen = imagesIn(part.content)
       const path = part.is_error ? undefined : movedTo(tool, message.tool_use_result)
       return [seen.length > 0 ? { ...event, seen } : event, ...(path ? [{ _tag: 'Moved', path } as const] : [])]
