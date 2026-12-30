@@ -805,7 +805,10 @@ export class Store extends Context.Service<
           Layer.provide(
             Layer.effectDiscard(
               Effect.andThen(
-                backUpBefore(filename, Object.keys(MIGRATIONS).length),
+                backUpBefore(
+                  filename,
+                  Object.keys(MIGRATIONS).map((key) => Number.parseInt(key, 10)),
+                ),
                 Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(fillGaps)),
               ),
             ),

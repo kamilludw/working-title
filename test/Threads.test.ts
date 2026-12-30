@@ -2579,6 +2579,27 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('copies the database before a change that it lacks, also when it has one of another build', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      yield* (yield* launch).quit
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      const ids = db.prepare('SELECT migration_id AS id FROM effect_sql_migrations ORDER BY id').all()
+      const [before, last] = ids.slice(-2).map(({ id }) => Number(id))
+      db.exec(`ALTER TABLE schedules DROP COLUMN ranFor;
+        DELETE FROM effect_sql_migrations WHERE migration_id = ${last};
+        INSERT INTO effect_sql_migrations (migration_id, name) VALUES (37, 'of_another_build')`)
+      const copy = join(dir, `data.db.${before}`)
+      yield* (yield* launch).quit
+      assert.isTrue(existsSync(copy))
+      db.exec('SELECT ranFor FROM schedules')
+      db.close()
+      rmSync(copy)
+      yield* (yield* launch).quit
+      assert.isFalse(existsSync(copy) || existsSync(join(dir, `data.db.${last}`)))
+    }),
+  )
+
   it.live('leaves no empty chat behind when a fork or a conversation brought in can’t be saved', () =>
     Effect.gen(function* () {
       const { dir, launch, ready, ...rest } = yield* setup

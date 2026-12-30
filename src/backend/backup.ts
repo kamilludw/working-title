@@ -52,17 +52,17 @@ const copyTo = Effect.fnUntraced(function* <E, R>(
 
 /**
  * Copies the database to a file beside it before a newer version of the app changes how it is made up: there is no
- * way back from that. `changes` is how many this version knows. Named after the last change it has, so `data.db.7` is from before change 8.
+ * way back from that. `known` are the changes of this version; the database can also have some of another build. Named
+ * after the last change it has, so `data.db.7` is from before change 8.
  */
-export const backUpBefore = Effect.fn('backUpBefore')(function* (filename: string, changes: number) {
+export const backUpBefore = Effect.fn('backUpBefore')(function* (filename: string, known: ReadonlyArray<number>) {
   const sql = yield* SqlClient.SqlClient
   const [table] = yield* sql`SELECT 1 FROM sqlite_master WHERE name = 'effect_sql_migrations'`
   if (!table) return
-  const [row] = yield* sql<{ last: number | null; count: number }>`
-    SELECT max(migration_id) AS last, count(*) AS count FROM effect_sql_migrations`
-  const last = row?.last ?? null
-  if (last === null || !row || row.count >= changes) return
-  yield* copyTo(filename, `${last}`, /^\d+$/, (to) => sql`VACUUM INTO ${to}`)
+  const rows = yield* sql<{ id: number }>`SELECT migration_id AS id FROM effect_sql_migrations`
+  const done = new Set(rows.map(({ id }) => id))
+  if (done.size === 0 || known.every((id) => done.has(id))) return
+  yield* copyTo(filename, `${Math.max(...done)}`, /^\d+$/, (to) => sql`VACUUM INTO ${to}`)
 })
 
 /** The day of the last daily copy among the names of files, null without one. */
