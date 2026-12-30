@@ -1,0 +1,131 @@
+import { Schema } from 'effect'
+import type { Item, Thread } from '../../shared/domain.ts'
+import { continuesAt, isAhead } from '../../shared/limits.ts'
+
+const MINUTE = 60_000
+/** How long a round waits for a command or timer that the agent left. A dev server never ends. */
+const PATIENCE = 15 * MINUTE
+/** The end of a command wakes Claude by itself, a moment later. */
+const TO_WAKE = 10_000
+/** After how many minutes to try again when the agent's service has trouble. Then always the last. */
+const PAUSES = [5, 10, 20, 30]
+/** A limit that lasts longer is for the user to deal with. */
+const LONGEST = 12 * 60 * MINUTE
+/** A round with no more steps, and no changed file, got nowhere. */
+const FEW_STEPS = 3
+
+/** How a chat is kept going. */
+export const Going = Schema.Struct({
+  /** When the user switched it on. */
+  since: Schema.Number,
+  /** No round begins from then on. */
+  until: Schema.Number,
+  /** Whether the user gave that time. */
+  isGiven: Schema.Boolean,
+  /** Whether a round has waited for what runs. */
+  hasWaited: Schema.Boolean,
+  /** The empty rounds just before this. A second one ends it. */
+  empty: Schema.Literals([0, 1]),
+  /** The turns that failed just before this. */
+  tries: Schema.Int,
+  next: Schema.Union([
+    /** The end of a turn says. */
+    Schema.TaggedStruct('AfterTurn', {}),
+    /** Once nothing runs that the agent left, or at that moment. */
+    Schema.TaggedStruct('OnceQuiet', { at: Schema.Number }),
+    Schema.TaggedStruct('At', { at: Schema.Number }),
+  ]),
+})
+export type Going = typeof Going.Type
+
+/** Why it ended, unless the user did that. */
+export type Why = 'done' | 'time' | 'empty' | 'limit' | 'failed'
+export type Step =
+  | { readonly _tag: 'Stay' }
+  | { readonly _tag: 'Wait'; readonly going: Going }
+  | { readonly _tag: 'Send'; readonly going: Going }
+  | { readonly _tag: 'End'; readonly why: Why }
+
+const lastMessage = (items: ReadonlyArray<Item>) => items.findLastIndex(({ content }) => content._tag === 'UserMessage')
+
+/** Whether the agent's last reply since then begins with what it was asked to say at the end. */
+const saysDone = (items: ReadonlyArray<Item>, since: number) => {
+  const at = lastMessage(items)
+  if ((items[at]?.at ?? 0) < since) return false
+  const reply = items.slice(at + 1).findLast(({ content }) => content._tag === 'AgentMessage')?.content
+  const [line = ''] = reply?._tag === 'AgentMessage' ? reply.text.trim().split('\n') : []
+  return /^nothing left$/i.test(line.replace(/[^\p{L} ]/gu, '').trim())
+}
+
+/** Whether the last turn was a round since then in which the agent said that it changed nothing, and did little. */
+export const wasShort = (items: ReadonlyArray<Item>, since: number) => {
+  const at = lastMessage(items)
+  const message = items[at]
+  if (message?.content._tag !== 'UserMessage' || message.content.by !== 'keepGoing') return false
+  if ((message.at ?? 0) < since) return false
+  const steps = items.slice(at + 1).map(({ content }) => {
+    if (content._tag === 'FileChange') return Number.POSITIVE_INFINITY
+    if (content._tag === 'Subagent') return 1 + content.steps.length
+    return content._tag === 'Command' || content._tag === 'Tool' ? 1 : 0
+  })
+  return steps.reduce((sum, more) => sum + more, 0) <= FEW_STEPS
+}
+
+/** The rounds since then that didn't fail. */
+export const roundsIn = (items: ReadonlyArray<Item>, since: number) =>
+  items.filter(({ at = 0, content }, index) => {
+    if (content._tag !== 'UserMessage' || content.by !== 'keepGoing' || at < since) return false
+    const after = items.slice(index + 1)
+    const end = after.findIndex((item) => item.content._tag === 'UserMessage')
+    return !after
+      .slice(0, end < 0 ? undefined : end)
+      .some((item) => item.content._tag === 'Notice' && item.status === 'failed')
+  }).length
+
+const afterFailure = (going: Going, state: Extract<Thread['state'], { _tag: 'Failed' }>, now: number): Step => {
+  const { obstacle } = state
+  const later = (at: number): Step => ({
+    _tag: 'Wait',
+    going: { ...going, tries: going.tries + 1, next: { _tag: 'At', at } },
+  })
+  switch (obstacle?._tag) {
+    case 'Limit': {
+      const at = obstacle.resetsAt === null ? Number.POSITIVE_INFINITY : continuesAt(obstacle.resetsAt)
+      return at >= going.until || at - now > LONGEST + MINUTE ? { _tag: 'End', why: 'limit' } : later(at)
+    }
+    case 'Busy':
+    case 'Offline':
+      return later(now + (PAUSES[going.tries] ?? 30) * MINUTE)
+    default:
+      return { _tag: 'End', why: 'failed' }
+  }
+}
+
+/** What to do about a chat that is kept going, while its agent does nothing. `isEmpty`: the last turn was a round that got nowhere. */
+export const nextRound = (
+  going: Going,
+  { background, state, timer }: Pick<Thread, 'background' | 'state' | 'timer'>,
+  items: ReadonlyArray<Item>,
+  isEmpty: boolean,
+  now: number,
+): Step => {
+  const { next } = going
+  const send: Step = { _tag: 'Send', going: { ...going, next: { _tag: 'AfterTurn' } } }
+  const isRunning = background.length > 0 || isAhead(timer, now)
+  const isOver = now >= going.until
+  if (next._tag !== 'AfterTurn') {
+    if (isOver) return { _tag: 'End', why: 'time' }
+    if (next._tag === 'OnceQuiet' && !isRunning)
+      return { _tag: 'Wait', going: { ...going, next: { _tag: 'At', at: now + TO_WAKE } } }
+    return next.at <= now ? send : { _tag: 'Stay' }
+  }
+  if (state._tag !== 'Failed' && saysDone(items, going.since)) return { _tag: 'End', why: 'done' }
+  if (isOver) return { _tag: 'End', why: 'time' }
+  if (state._tag === 'Failed') return afterFailure(going, state, now)
+  const isIdle = isEmpty && !isRunning
+  if (isIdle && going.empty === 1) return { _tag: 'End', why: 'empty' }
+  const after: Going = { ...going, tries: 0, empty: isIdle ? 1 : 0 }
+  if (isRunning && (isEmpty || !going.hasWaited))
+    return { _tag: 'Wait', going: { ...after, hasWaited: true, next: { _tag: 'OnceQuiet', at: now + PATIENCE } } }
+  return { _tag: 'Send', going: after }
+}

@@ -356,7 +356,7 @@ export const PlanStep = Schema.Struct({
 export type PlanStep = typeof PlanStep.Type
 
 /** What the app itself sends an agent a message about, when the user switched that on or agreed to it. */
-export const Errand = Schema.Literals(['check', 'pullRequest', 'followUp', 'limit'])
+export const Errand = Schema.Literals(['check', 'pullRequest', 'followUp', 'limit', 'keepGoing'])
 export type Errand = typeof Errand.Type
 const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> = {
   check: {
@@ -374,6 +374,10 @@ const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> 
   limit: {
     sent: 'Went on by itself after the plan limit',
     lost: 'Could not go on by itself after the plan limit',
+  },
+  keepGoing: {
+    sent: 'Went on with what is left',
+    lost: 'Could not go on with what is left',
   },
 }
 /** What became of it. Its message is `interrupted` when the user stopped it before the agent had it. */
