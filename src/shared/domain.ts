@@ -209,7 +209,8 @@ export const ThreadState = Schema.Union([
   Schema.TaggedStruct('Running', { retry: Schema.optionalKey(Retry), asks: Schema.optionalKey(Schema.Number) }),
   /** `since`, in milliseconds, is when it first had a question. `approvalId` is the oldest one still open. */
   Schema.TaggedStruct('AwaitingApproval', { since: Schema.Number, approvalId: ApprovalId }),
-  Schema.TaggedStruct('Failed', Failure.fields),
+  /** `triesAgain`: the app sends it on before long. */
+  Schema.TaggedStruct('Failed', { ...Failure.fields, triesAgain: Schema.optionalKey(Schema.Literal(true)) }),
 ])
 export type ThreadState = typeof ThreadState.Type
 
@@ -230,6 +231,9 @@ export const isRestoring = (state: ThreadState) => state._tag === 'Starting' && 
 export const isResting = (state: ThreadState) => state._tag === 'Idle' && state.checking === 'resting'
 /** Whether it isn't known yet that the agent is done, as it also is while it rests. */
 export const isChecking = (state: ThreadState) => state._tag === 'Idle' && state.checking !== undefined
+/** Whether the app may send it on before long, though its agent does nothing now. */
+export const mayGoOn = (state: ThreadState) =>
+  isChecking(state) || (state._tag === 'Failed' && state.triesAgain === true)
 
 /** A folder with its own checkout of the project's repo, next to the project's. */
 export const Worktree = Schema.Struct({

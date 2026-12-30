@@ -106,6 +106,11 @@ export const setup = Effect.gen(function* () {
     )
     /** What macOS was asked to show. */
     const told = () => said.flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
+    /** Each time that changed: whether a chat is at work, for a quit and on battery. */
+    const works = () =>
+      said
+        .flatMap((it) => (it._tag === 'BusyChats' ? [it.onBattery && it.chats.some(({ hasTurn }) => hasTurn)] : []))
+        .filter((it, at, all) => it !== all[at - 1])
     /** Whether the last notification is gone again. */
     const isWithdrawnLast = () => said.findLast(({ _tag }) => _tag !== 'BusyChats')?._tag === 'Withdraw'
     return {
@@ -122,6 +127,7 @@ export const setup = Effect.gen(function* () {
         lastly,
         settled,
         told,
+        works,
         isWithdrawnLast,
       },
       newThread: Effect.map(threads.createThread(projectId), ({ id }) => id),

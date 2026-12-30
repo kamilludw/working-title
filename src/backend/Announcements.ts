@@ -6,6 +6,7 @@ import {
   askedBy,
   isActive,
   isChecking,
+  mayGoOn,
   needsModel,
   SCRATCH,
   type Thread,
@@ -72,7 +73,7 @@ const projectOf = ({ projects }: Pick<Chats, 'projects'>, { projectId }: Thread)
 
 /** One that asks something and goes on meanwhile is too. */
 export const isAtWork = (thread: Thread) =>
-  (['Starting', 'Running'].includes(thread.state._tag) || isChecking(thread.state)) && !needsModel(thread)
+  (['Starting', 'Running'].includes(thread.state._tag) || mayGoOn(thread.state)) && !needsModel(thread)
 
 export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat> => {
   const chat = (thread: Thread, needsYou: boolean): BusyChat => ({
@@ -80,7 +81,7 @@ export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat>
     title: thread.title,
     project: projectOf({ projects }, thread),
     needsYou,
-    hasTurn: isActive(thread.state) || isChecking(thread.state),
+    hasTurn: isActive(thread.state) || mayGoOn(thread.state),
   })
   const waiting = threads.flatMap((thread) => {
     const since = askedAt(thread.state)
@@ -243,7 +244,7 @@ export const layer = (main: MainPort) =>
           _tag: 'BusyChats',
           chats: busyChats(all),
           working: isUnderway || isDoing || isExpected(all.threads, expected, now),
-          onBattery: isBusy || isDoing || all.threads.some(({ state }) => isChecking(state)),
+          onBattery: isBusy || isDoing || all.threads.some(({ state }) => mayGoOn(state)),
         } as const
         const next = JSON.stringify(message)
         if (next !== busy) main.postMessage(message)

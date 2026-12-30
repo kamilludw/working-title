@@ -309,6 +309,38 @@ describe('a chat that is kept going', () => {
       yield* app.quit
     }))
 
+  test('is at work until it tries again after trouble, but not until a limit is over', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const waits = (id: ThreadId) => app.until(app.state, ({ threads }) => threads[id]?.going?.goesOnBy != null)
+      const id = yield* begin(app, 'todo busy, offline, write b.txt')
+      for (const [at, minutes] of [5, 10].entries()) {
+        yield* untilRounds(app, id, at)
+        yield* waits(id)
+        yield* TestClock.adjust(`${minutes} minutes`)
+      }
+      yield* app.lastly(id, 'Kept going until')
+      yield* app.until(Effect.sync(app.works), (all) => all.length > 2)
+      // Not even for a moment in between, or the app would quit once it is done.
+      assert.deepStrictEqual(app.works(), [false, true, false])
+
+      const off = yield* begin(app, 'todo busy, write c.txt')
+      yield* waits(off)
+      yield* moment
+      assert.isTrue(app.works().at(-1))
+      yield* app.care.KeepGoing({ threadId: off, going: null })
+      yield* app.until(Effect.sync(app.works), (all) => all.length === 5)
+
+      const limited = yield* begin(app, 'todo limit 2026-12-29T01:10, write d.txt')
+      yield* waits(limited)
+      yield* app.until(Effect.sync(app.works), (all) => all.length === 7)
+      const ended = yield* begin(app, 'todo expired, write e.txt')
+      yield* app.lastly(ended, 'An error ended it.')
+      yield* app.until(Effect.sync(app.works), (all) => all.length === 9)
+      assert.isFalse(app.works().at(-1))
+      yield* app.quit
+    }))
+
   test('goes on when a limit is over, without the setting for that', ({ launch }) =>
     Effect.gen(function* () {
       const app = yield* launch

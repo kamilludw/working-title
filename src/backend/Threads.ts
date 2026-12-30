@@ -1266,14 +1266,20 @@ export class Threads extends Context.Service<
         if (offered && failure === null && !stopped) yield* offerReplies(thread, offered)
         yield* noteAsks(thread, true)
         const isDone = failure === null && !stopped && !(wokenAt !== null && halted.has(id))
+        const isOpen = workingSince !== null && !thread.row.archived && isDecided(thread.row)
+        const ended = endedAs(failure, thread.row)
         const patch =
-          isDone && workingSince !== null && !thread.row.archived && isDecided(thread.row)
+          isDone && isOpen
             ? // What was unread before stays so until it is read.
               { worked, state: unsettled(true, thread) }
             : {
                 unread,
                 worked,
-                state: endedAs(failure, thread.row),
+                // At once, or a quit that waits for it would go now. A limit can last for hours.
+                state:
+                  isOpen && ended._tag === 'Failed' && ended.obstacle?._tag !== 'Limit'
+                    ? { ...ended, triesAgain: true as const }
+                    : ended,
               }
         if (thread.restoring) thread.restoring = patch.state
         yield* patchThread(id, thread.restoring ? { ...patch, state: RESTORING } : patch)
@@ -1940,7 +1946,12 @@ export class Threads extends Context.Service<
 
       const settle = Effect.fn('Threads.settle')(function* (id: ThreadId, stopped = false) {
         const thread = live.get(id)
-        if (!thread || !isChecking(stateOf(id))) return
+        const state = stateOf(id)
+        if (state._tag === 'Failed' && state.triesAgain) {
+          const { triesAgain: _, ...failed } = state
+          return yield* setState(id, failed)
+        }
+        if (!thread || !isChecking(state)) return
         const unread = isMissed(thread) ? Date.now() : isSetUnread(thread.row) ? thread.row.unread : null
         if (stopped) seen.delete(id)
         // What a change ended during the check may keep it from going on.
@@ -2970,8 +2981,13 @@ export class Threads extends Context.Service<
         letGoOn: Effect.fnUntraced(function* (id) {
           yield* setHalted(id, false)
           // As after a restart: a failure would halt it again with the next message that goes by itself.
-          if (stateOf(id)._tag !== 'Failed') return
-          yield* Effect.ignore(Effect.flatMap(open(id), ({ row }) => setState(id, idleOf(row))))
+          const state = stateOf(id)
+          if (state._tag !== 'Failed') return
+          yield* Effect.ignore(
+            Effect.flatMap(open(id), (thread) =>
+              setState(id, state.triesAgain ? unsettled('resting', thread) : idleOf(thread.row)),
+            ),
+          )
         }),
         putItem: (id, item) => Effect.flatMap(open(id), (thread) => putItem(thread, item)),
         appendText: (id, itemId, text) =>

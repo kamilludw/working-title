@@ -300,8 +300,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const isRunning = (id: ThreadId) => FiberMap.hasUnsafe(running, id)
   const keepGoing = yield* makeKeepGoing(store, { hasChanged, isChecking: isRunning, itemsOf })
   /** Once all that followed a turn is over. */
-  const goOnOrSettle = (id: ThreadId, stopped = false) =>
-    Effect.tap(keepGoing.afterTurn(id), (waits) => (waits ? Effect.void : threads.settle(id, stopped)))
+  const goOnOrSettle = (id: ThreadId, stopped = false, failed = false) =>
+    Effect.tap(keepGoing.afterTurn(id, failed), (waits) => (waits ? Effect.void : threads.settle(id, stopped)))
   /** Apart from `running`, as the chat is done: whoever starts something in it needn't wait. */
   const asking = yield* FiberMap.make<ThreadId>()
   const askWhatIsLeftOut = (id: ThreadId) =>
@@ -354,7 +354,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         ? Effect.asVoid(start(finished))
         : Effect.andThen(
             oweLater(finished),
-            Effect.asVoid(keepGoing.afterTurn(finished.threadId, finished.ended === 'failed')),
+            Effect.asVoid(goOnOrSettle(finished.threadId, false, finished.ended === 'failed')),
           ),
     ),
     // Those that are kept going wait a moment after a start.
