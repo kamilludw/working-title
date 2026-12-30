@@ -257,7 +257,8 @@ const driver = (provider: Provider): ProviderDriver => ({
                 isServing = true
                 yield* emit({ _tag: 'BackgroundChanged', tasks: [{ id: 'server', name: 'pnpm dev' }] })
                 if (message === 'serve and print') {
-                  const print = (line: string) => emit({ _tag: 'TaskPrinted', id: 'server', line })
+                  const print = (line: string) =>
+                    Effect.suspend(() => emit({ _tag: 'TaskPrinted', printed: { id: 'server', line, at: Date.now() } }))
                   yield* print('Ready on port 5173')
                   yield* Effect.forkIn(Effect.andThen(untilGoOn, print('GET /cart 200')), scope)
                 }

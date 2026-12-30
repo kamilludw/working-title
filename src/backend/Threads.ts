@@ -1339,10 +1339,8 @@ export class Threads extends Context.Service<
           }
           case 'BackgroundChanged':
             return yield* patchThread(thread.row.id, { background: event.tasks })
-          case 'TaskPrinted': {
-            const printed = { id: event.id, line: event.line, at: yield* Clock.currentTimeMillis }
-            return yield* emit(thread, { _tag: 'TaskPrinted', printed })
-          }
+          case 'TaskPrinted':
+            return yield* emit(thread, event)
           case 'TimerChanged':
             return yield* patchThread(thread.row.id, { timer: event.timer })
           case 'TokensUsed': {

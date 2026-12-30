@@ -23,6 +23,7 @@ import {
   type ItemStatus,
   isRefusal,
   type Obstacle,
+  type Printed,
   type QueuedId,
   type Retry,
   type TokenUse,
@@ -308,8 +309,11 @@ export const makeConversation = (
   /** Background subagents and workflows that are still working. */
   const reporting = new Set<string>()
   let background: ReadonlyArray<BackgroundTask> = []
-  /** Commands that run, by Claude's id: what waits for each, and how much of its output was read. */
-  const readable = new Map<string, { readonly step: ItemId | null; readonly bytes: number }>()
+  /** Commands that run, by Claude's id: what waits for each, how much of its output was read, and its newest line. */
+  const readable = new Map<
+    string,
+    { readonly step: ItemId | null; readonly bytes: number; readonly printed: Printed | null }
+  >()
   const forgetSteps = (isOver: (step: ItemId) => boolean) => {
     for (const [id, { step }] of readable) if (step !== null && isOver(step)) readable.delete(id)
   }
@@ -569,7 +573,7 @@ export const makeConversation = (
           tools.has(message.tool_use_id) &&
           !readable.has(message.task_id)
         )
-          readable.set(message.task_id, { step: ItemId.make(message.tool_use_id), bytes: 0 })
+          readable.set(message.task_id, { step: ItemId.make(message.tool_use_id), bytes: 0, printed: null })
         // These report back when they are done. A workflow always runs in the background, and doesn't say so.
         if (
           message.tool_use_id &&
@@ -577,7 +581,7 @@ export const makeConversation = (
         )
           reporting.add(message.tool_use_id)
         return []
-      case 'background_tasks_changed':
+      case 'background_tasks_changed': {
         // Subagents and workflows are in the transcript, and the turn goes on until they are done.
         background = message.tasks.flatMap(({ ambient, description, task_id, task_type }) =>
           ambient || task_type === 'local_agent' || task_type === 'local_workflow'
@@ -586,9 +590,14 @@ export const makeConversation = (
         )
         for (const [id, { step }] of readable)
           if (step === null && !background.some((task) => task.id === id)) readable.delete(id)
-        // From the start for one that was a step: its newest line has yet to be told here.
-        for (const { id } of background) if (readable.get(id)?.step !== null) readable.set(id, { step: null, bytes: 0 })
-        return [{ _tag: 'BackgroundChanged', tasks: background }]
+        const moved = background.flatMap(({ id }) => {
+          const known = readable.get(id)
+          if (known?.step === null) return []
+          readable.set(id, { bytes: 0, printed: null, ...known, step: null })
+          return known?.printed ? [{ _tag: 'TaskPrinted', printed: known.printed } as const] : []
+        })
+        return [{ _tag: 'BackgroundChanged', tasks: background }, ...moved]
+      }
       case 'task_notification': {
         const id = message.tool_use_id
         if (id === undefined) return []
@@ -643,17 +652,16 @@ export const makeConversation = (
   }
 
   /** What is new in Claude's answer to what a command has printed. That can come after the command has ended. */
-  const read = (id: string, answer: unknown): ReadonlyArray<ProviderEvent> => {
+  const read = (id: string, answer: unknown, at: number): ReadonlyArray<ProviderEvent> => {
     const known = readable.get(id)
     const told = taskOutput(answer)
     // What ends in half a character can wait for the rest.
     if (!known || !told || told.total_bytes <= known.bytes || told.output.endsWith('\ufffd')) return []
     const { output, total_bytes: bytes } = told
-    readable.set(id, { ...known, bytes })
-    if (known.step === null) {
-      const line = newestLine(output)
-      return line === '' ? [] : [{ _tag: 'TaskPrinted', id, line: line.slice(0, LONGEST_LINE) }]
-    }
+    const line = newestLine(output)
+    const printed = line === '' ? null : { id, line: line.slice(0, LONGEST_LINE), at }
+    readable.set(id, { ...known, bytes, printed: printed ?? known.printed })
+    if (known.step === null) return printed ? [{ _tag: 'TaskPrinted', printed }] : []
     const end = Buffer.from(output)
     const added = bytes - known.bytes
     const text =

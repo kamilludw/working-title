@@ -328,7 +328,7 @@ export const openSession = Effect.fnUntraced(function* (
   const readOutput = (id: string) =>
     Effect.tryPromise(() => (claude as Query & Untyped).getTaskOutput(id)).pipe(
       Effect.timeout('5 seconds'),
-      Effect.tap((answer) => Effect.sync(() => emit(conversation.read(id, answer)))),
+      Effect.tap((answer) => Effect.map(Clock.currentTimeMillis, (now) => emit(conversation.read(id, answer, now)))),
       Effect.ignore,
     )
   yield* Effect.suspend(() =>

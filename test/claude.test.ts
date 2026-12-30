@@ -400,8 +400,8 @@ describe('Claude items', () => {
       const conversation = makeConversation('s', [], '/home/plans')
       for (const m of [running, toolUse('t', 'Bash', { command: 'npm test' }), ...messages]) conversation.receive(m)
       /** `total` is how much it has printed, when that is more than was read. */
-      const read = (output: string, total = Buffer.byteLength(output)) =>
-        conversation.read('b', { output, total_bytes: total, truncated: total > Buffer.byteLength(output) })
+      const read = (output: string, total = Buffer.byteLength(output), at = 0) =>
+        conversation.read('b', { output, total_bytes: total, truncated: total > Buffer.byteLength(output) }, at)
       return { ...conversation, read }
     }
     const added = (text: string) => [{ _tag: 'ItemDelta', itemId: 't', text }]
@@ -426,15 +426,18 @@ describe('Claude items', () => {
     })
     it('tells the newest line of one that was left running, also after its turn', () => {
       const { read, readable, receive } = begin(started())
-      read('one\n')
-      // At its time limit it goes to the background, with the same id.
-      receive(left('b'))
+      const told = (line: string, at: number) => ({ _tag: 'TaskPrinted', printed: { id: 'b', line, at } })
+      read('one\n', 4, 1)
+      read('one\n', 4, 2)
+      // At its time limit it goes to the background, with the same id. What it printed is as old as it was.
+      expect(receive(left('b')).slice(1)).toEqual([told('one', 1)])
       receive(toolResult('t', 'one\nIt was moved', {}, { stdout: 'one', stderr: '', backgroundTaskId: 'b' }))
       receive(idle)
       expect(readable()).toEqual(['b'])
-      expect(read('one\n')).toEqual([{ _tag: 'TaskPrinted', id: 'b', line: 'one' }])
-      expect(read('one\n')).toEqual([])
-      expect(read('one\ntwo\n---\n')).toEqual([{ _tag: 'TaskPrinted', id: 'b', line: 'two' }])
+      expect(read('one\n', 4, 3)).toEqual([])
+      expect(read('one\ntwo\n---\n', 12, 4)).toEqual([told('two', 4)])
+      // Told once, not with each change of what runs.
+      expect(receive(left('b', 'c')).slice(1)).toEqual([])
       receive(left())
       expect(read('one\ntwo\n---\nthree')).toEqual([])
     })
@@ -447,7 +450,7 @@ describe('Claude items', () => {
     it('takes no answer in a shape that it doesn’t know', () => {
       const conversation = begin(started())
       for (const answer of [undefined, {}, { output: 1, total_bytes: 2 }])
-        expect(makeConversation('s', [], '/p').read('b', answer)).toEqual([])
+        expect(makeConversation('s', [], '/p').read('b', answer, 0)).toEqual([])
       expect(conversation.readable()).toEqual(['b'])
     })
   })

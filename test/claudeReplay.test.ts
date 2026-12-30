@@ -1230,7 +1230,10 @@ describe('Claude edge cases', () => {
       assert.strictEqual(reads(), 3)
       assert.deepStrictEqual(
         events.filter(({ _tag }) => _tag !== 'BackgroundChanged' && !_tag.startsWith('Turn')),
-        ['one', 'two'].map((line) => ({ _tag: 'TaskPrinted' as const, id: 'b', line })),
+        [
+          { _tag: 'TaskPrinted', printed: { id: 'b', line: 'one', at: 4_000 } },
+          { _tag: 'TaskPrinted', printed: { id: 'b', line: 'two', at: 8_000 } },
+        ],
       )
     }),
   )

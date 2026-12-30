@@ -2326,12 +2326,9 @@ describe('Threads', () => {
       yield* emit({ _tag: 'BackgroundChanged', tasks: [{ id: 'b', name: 'pnpm dev' }] })
       yield* emit({ _tag: 'TurnEnded', failure: null })
       yield* stateIs(threads, id, 'Idle')
-      const before = Date.now()
-      for (const line of ['one', 'two']) yield* emit({ _tag: 'TaskPrinted', id: 'b', line })
+      for (const line of ['one', 'two']) yield* emit({ _tag: 'TaskPrinted', printed: { id: 'b', line, at: 5 } })
       yield* snapshotIs(threads, id, ({ printed }) => printed.some(({ line }) => line === 'two'))
-      const { printed } = yield* snapshot(threads, id)
-      assert.lengthOf(printed, 1)
-      assert.isAtLeast(printed[0]?.at ?? 0, before)
+      assert.deepStrictEqual((yield* snapshot(threads, id)).printed, [{ id: 'b', line: 'two', at: 5 }])
       yield* quit
       const again = yield* launch
       assert.deepStrictEqual((yield* snapshot(again.threads, id)).printed, [])
