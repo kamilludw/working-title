@@ -58,6 +58,7 @@ import {
   type Refusal,
   SCRATCH,
   type Settings,
+  type SideAnswer,
   type SignInStep,
   type Skill,
   type Thread,
@@ -549,6 +550,12 @@ export class Threads extends Context.Service<
     readonly sendQueued: (id: ThreadId, by?: 'limit') => Effect.Effect<void, Rejected>
     /** Ends something the agent has running in the background. */
     readonly stopTask: (id: ThreadId, task: string) => Effect.Effect<void, Rejected>
+    /** Asks its agent something beside the conversation. Starts none: that would read the whole chat again. */
+    readonly askSide: (
+      id: ThreadId,
+      question: string,
+      earlier: ReadonlyArray<SideAnswer>,
+    ) => Effect.Effect<string, Rejected>
     /**
      * Queues a message for when the limit that stopped the thread is over. Only the first turn until then counts. `by`
      * when it isn't the user who asks for it.
@@ -2725,6 +2732,17 @@ export class Threads extends Context.Service<
           const { session } = yield* open(id)
           if (session)
             yield* session.api.stopTask(task).pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
+        }),
+
+        askSide: Effect.fn('Threads.askSide')(function* (id, question, earlier) {
+          const { row, session } = yield* open(id)
+          if (row.provider === 'local')
+            return yield* new Rejected({ message: 'A local model can’t answer on the side.' })
+          if (!session)
+            return yield* new Rejected({ message: `${PROVIDER_NAMES[row.provider]} isn’t running in this chat now.` })
+          return yield* session.api
+            .askSide(question, earlier)
+            .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
         }),
 
         continueAfterLimit: Effect.fn('Threads.continueAfterLimit')(function* (id, by) {

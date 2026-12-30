@@ -2320,6 +2320,33 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('asks an agent something on the side, also at work, and leaves nothing of it in the chat', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const why = (question: string) =>
+        Effect.map(Effect.flip(threads.askSide(id, question, [])), ({ message }) => message)
+      assert.strictEqual(yield* why('Why?'), 'Codex isn’t running in this chat now.')
+      assert.deepStrictEqual(calls, [])
+      yield* threads.sendTurn(id, 'one')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(threads, id, 'Running')
+      const before = yield* snapshot(threads, id)
+      const answer = yield* threads.askSide(id, 'And now?', [{ question: 'Why?', answer: 'Because.' }])
+      assert.strictEqual(answer, 'Yes.')
+      assert.strictEqual(calls.at(-1), 'aside Because. And now?')
+      assert.strictEqual(yield* why('fail'), 'Needs a tool.')
+      assert.deepStrictEqual(yield* snapshot(threads, id), before)
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      yield* threads.configureThread(id, AccountId.make('local'), UNSET)
+      assert.strictEqual(yield* why('Why?'), 'A local model can’t answer on the side.')
+      yield* quit
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('stops an agent after half an hour without a turn, unless it left something running', () =>
     Effect.gen(function* () {
       const { calls, dir, emit, launch, leftRunning, ready } = yield* setup

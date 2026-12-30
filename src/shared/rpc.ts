@@ -18,6 +18,7 @@ import {
   ProjectId,
   QueuedId,
   Settings,
+  SideAnswer,
   SignInStep,
   Skill,
   ThreadEvent,
@@ -98,6 +99,12 @@ export const BackendRpc = RpcGroup.make(
   Rpc.make('SendAgain', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('UnqueueMessage', { payload: { threadId: ThreadId, id: QueuedId }, error: Rejected }),
   Rpc.make('StopTask', { payload: { threadId: ThreadId, id: Schema.String }, error: Rejected }),
+  /** Answers beside the conversation, which never knows of it. Closing it calls the question off. */
+  Rpc.make('AskSide', {
+    payload: { threadId: ThreadId, question: Schema.String, earlier: Schema.Array(SideAnswer) },
+    success: Schema.String,
+    error: Rejected,
+  }),
   /** Sends the first one that waits. The others follow when its turn ends. */
   Rpc.make('SendQueued', { payload: { threadId: ThreadId }, error: Rejected }),
   /** Keeps an image for as long as the thread exists. */
