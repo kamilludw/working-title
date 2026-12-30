@@ -244,6 +244,35 @@ test('what Claude asks before a long run skips itself, unless you touch it', asy
   await expect(clock).toBeHidden()
 })
 
+test('a message that you take back from the queue still has Claude ask first', async ({ hearthside }) => {
+  const { page } = hearthside
+  const box = page.getByLabel('Message', { exact: true })
+  const keepGoing = page.getByRole('main').getByRole('switch', { name: /^Keep going/ })
+  await hearthside.send('hold')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await box.fill('todo ask, keep going')
+  await box.press('Enter')
+  await page.getByRole('button', { name: 'Edit queued' }).click()
+  await expect(box).toHaveValue('todo ask, keep going')
+  await expect(keepGoing).toBeChecked()
+  await box.press('Enter')
+  await expect(page.getByRole('button', { name: 'Edit queued' })).toBeVisible()
+  await expect(keepGoing).toBeChecked()
+  hearthside.goOn()
+  await expect(page.getByRole('form', { name: 'Questions' }).getByText(/^Skips itself at/)).toBeVisible()
+
+  // Without those words nothing is left of them.
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(keepGoing).toBeHidden()
+  await hearthside.send('wait')
+  await box.fill('hello, keep going')
+  await box.press('Enter')
+  await page.getByRole('button', { name: 'Edit queued' }).click()
+  await expect(box).toHaveValue('hello, keep going')
+  await box.fill('hello')
+  await expect(keepGoing).toBeHidden()
+})
+
 test('what the reply to a long run left out stands below it', async ({ hearthside }) => {
   hearthside.write(
     'left-out.txt',

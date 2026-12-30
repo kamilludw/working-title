@@ -173,6 +173,28 @@ describe('a chat that is kept going', () => {
       yield* app.quit
     }))
 
+  for (const when of ['in the queue', 'before it asks', 'at the card'])
+    test(`no longer hurries its first questions when it is switched off ${when}`, ({ launch }) =>
+      Effect.gen(function* () {
+        const app = yield* launch
+        const { care, threads } = app
+        const id = yield* app.newThread
+        const card = app.until(threads.peek(id), (chat) => chat?.approvals[0]?._tag === 'Questions')
+        yield* threads.configureThread(id, AccountId.make('claude'), UNSET)
+        if (when === 'in the queue') yield* threads.sendTurn(id, 'toil 1')
+        const text = when === 'before it asks' ? 'ask after 1' : 'ask'
+        yield* threads.queueMessage(id, { text, images: [], leaves: true }, 'afterTurn')
+        yield* care.KeepGoing({ threadId: id, going: { until: null } })
+        yield* when === 'at the card'
+          ? card
+          : app.until(threads.findThread(id), ({ state }) => state._tag === 'Running')
+        yield* moment
+        yield* care.KeepGoing({ threadId: id, going: null })
+        yield* TestClock.adjust('1 minute')
+        assert.notProperty((yield* card)?.approvals[0], 'skipsAt')
+        yield* app.quit
+      }))
+
   test('ends after two rounds that change nothing, but not while something runs', ({ launch }) =>
     Effect.gen(function* () {
       const app = yield* launch

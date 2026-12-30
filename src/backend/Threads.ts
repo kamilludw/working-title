@@ -575,6 +575,8 @@ export class Threads extends Context.Service<
     readonly respond: (id: ThreadId, approval: ApprovalId, answer: Answer) => Effect.Effect<void, Rejected>
     /** Keeps questions that would skip themselves, as the user is there. */
     readonly stay: (id: ThreadId, approval: ApprovalId) => Effect.Effect<void, Rejected>
+    /** The user no longer leaves, so what they have sent already hurries no question either. */
+    readonly cancelLeave: (id: ThreadId) => Effect.Effect<void, Rejected>
     /** How many agents have a process now. */
     readonly agents: Effect.Effect<number>
     readonly usage: (account: AccountId) => Effect.Effect<ReadonlyArray<UsageLimit>, Rejected>
@@ -2879,6 +2881,14 @@ export class Threads extends Context.Service<
         }),
         respond,
         stay,
+        cancelLeave: Effect.fn('Threads.cancelLeave')(function* (id) {
+          const thread = yield* open(id)
+          if (thread.turn) thread.turn.asksUntil = null
+          for (const approval of thread.transcript.approvals) yield* stay(id, approval.id)
+          const { queue } = thread.row
+          if (queue.some(({ leaves }) => leaves))
+            yield* update(thread, { queue: queue.map(({ leaves: _, ...message }) => message) })
+        }),
 
         signIn: (id) =>
           Stream.unwrap(

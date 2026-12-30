@@ -299,7 +299,10 @@ export const Composer = (props: {
     nextSelection.current = { from: message.text.length, to: message.text.length }
   }
   const takeBack = async (message: QueuedMessage) => {
-    if (await call((client) => client('UnqueueMessage', { threadId, id: message.id }))) edit(message)
+    if (!(await call((client) => client('UnqueueMessage', { threadId, id: message.id })))) return
+    // The switch came with it, and does so again if it is sent.
+    if (message.leaves) await call((client) => client('KeepGoing', { threadId, going: null }))
+    edit(message)
   }
   const editLatest = () => {
     const queued = queue.findLast(({ id }) => !handed.includes(id))

@@ -47,6 +47,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
   /** So that nothing is sent once it was switched off. */
   const acting = yield* Semaphore.make(1)
   const goingOf = (id: ThreadId) => store.of(id).going
+  const switchOff = (id: ThreadId) => Effect.andThen(store.save(id, { going: null }), threads.cancelLeave(id))
 
   const start = yield* Clock.currentTimeMillis
   for (const { going, threadId } of store.kept()) {
@@ -97,7 +98,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
           yield* store.save(id, { going: step.going })
           return true
         case 'End':
-          yield* store.save(id, { going: null })
+          yield* switchOff(id)
           yield* tellWhy(id, going, step.why)
           return false
         case 'Send':
@@ -106,7 +107,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
               Effect.gen(function* () {
                 // The user was faster.
                 if (isActive((yield* threads.findThread(id)).state)) return
-                yield* store.save(id, { going: null })
+                yield* switchOff(id)
                 yield* tellWhy(id, { ...going, tries: 1 }, 'failed', ` ${message}`)
               }),
             ),
@@ -135,8 +136,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
       goingOf(id) === going ? store.save(id, { going: { ...going, next: { _tag: 'AfterTurn' } } }) : Effect.void,
     ).pipe(acting.withPermit, Effect.as(false))
 
-  const end = (id: ThreadId) =>
-    store.save(id, { going: null }).pipe(acting.withPermit, Effect.andThen(threads.settle(id)))
+  const end = (id: ThreadId) => switchOff(id).pipe(acting.withPermit, Effect.andThen(threads.settle(id)))
   /** It may have been deleted since. */
   const endQuietly = (id: ThreadId) =>
     Effect.suspend(() => (goingOf(id) === null ? Effect.void : end(id))).pipe(
