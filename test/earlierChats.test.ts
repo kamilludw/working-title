@@ -94,6 +94,29 @@ describe('what an agent reads of an earlier chat', () => {
     // What came of it is there before what led to it.
     assert.include(text, '\n20 y')
   })
+  it('has all of that also around a find with long lists', () => {
+    const long = 'x '.repeat(20_000)
+    const diffs = ['one', 'two'].map((path) => ({ path, kind: 'update' as const, diff: `+${long}` }))
+    const steps = Array.from({ length: 200 }, (_, nth) => `${nth} ${'y'.repeat(150)}`)
+    const finds: ReadonlyArray<ItemContent> = [
+      { _tag: 'FileChange', changes: diffs },
+      { _tag: 'Subagent', name: 'Look', prompt: long, steps, result: long },
+      { _tag: 'Tool', name: 'web', input: long, output: long },
+    ]
+    for (const content of finds) {
+      const items = [
+        user('q', `question ${long}`),
+        item('f', content),
+        agent('a', 'Beside it.'),
+        user('q2', 'Undo it.'),
+        agent('z', `reply ${long}`),
+      ]
+      const text = read(items, 'f') ?? ''
+      assert.isAtMost(text.length, MOST_READ)
+      for (const part of ['# Upload hangs', 'question', '[…]', 'Beside it.', 'Undo it.', 'reply'])
+        assert.include(text, part, content._tag)
+    }
+  })
   it('never has the output of a command that the user ran', () => {
     const ran = item('r', { _tag: 'UserMessage', text: 'TOKEN=abc', ran: { command: 'env', code: 0 } })
     for (const found of ['r', 'q']) {

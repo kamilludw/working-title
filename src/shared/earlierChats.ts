@@ -43,8 +43,8 @@ export const lostToAgent = (items: ReadonlyArray<Item>) => {
 
 /** All that an agent reads at once, in characters. */
 export const MOST_READ = 20_000
-/** Of that for each text of what was found, and of what else was said. */
-const MOST_OF = { found: 8_000, other: 3_000 }
+/** Of that for each text of what was found, for all of it with its lists, and for each text of what else was said. */
+const MOST_OF = { found: 8_000, whole: 12_000, other: 3_000 }
 /** For the lines around it, and those that say that something is left out. */
 const ROOM_FOR_REST = 600
 
@@ -85,7 +85,11 @@ export const readingOf = (title: string, all: ReadonlyArray<Item>, found: ItemId
     const item = items[index]
     return item && (index === at ? target : shortItem(item, MOST_OF.other))
   }
-  const isFull = (item: Item) => item === target && !ran(item)
+  /** Below the title. */
+  const textOf = (items: ReadonlyArray<Item>) => {
+    const text = toMarkdown({ title: '', items }, { full: (item) => item === target && !ran(item) }).slice('# '.length)
+    return items[0] === target ? shortened(text, MOST_OF.whole) : text
+  }
   const kept = new Map<number, Item>()
   let room = MOST_READ - ROOM_FOR_REST
   /** Whether there was room for it. */
@@ -93,7 +97,7 @@ export const readingOf = (title: string, all: ReadonlyArray<Item>, found: ItemId
     if (kept.has(index)) return true
     const item = itemAt(index)
     if (!item) return false
-    const { length } = toMarkdown({ title: '', items: [item] }, { full: isFull })
+    const { length } = textOf([item])
     if (length > room && !isNeeded) return false
     kept.set(index, item)
     room -= length
@@ -114,5 +118,8 @@ export const readingOf = (title: string, all: ReadonlyArray<Item>, found: ItemId
   const told = inOrder.flatMap(([index, item], nth) =>
     index === (inOrder[nth - 1]?.[0] ?? -1) + 1 ? [item] : [GAP, item],
   )
-  return shortened(toMarkdown({ title, items: told }, { full: isFull }), MOST_READ - ROOM_FOR_REST)
+  const nth = told.indexOf(target)
+  const parts = [told.slice(0, nth), [target], told.slice(nth + 1)].map((part) => textOf(part).trim())
+  const text = [`# ${title.replace(/\s+/g, ' ').trim()}`, ...parts.filter((part) => part !== '')].join('\n\n')
+  return shortened(`${text}\n`, MOST_READ - ROOM_FOR_REST)
 }
