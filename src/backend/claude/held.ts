@@ -27,7 +27,7 @@ const PUBLISHES =
 /** Their first words say what they do. Of any other program those can be files or texts, so only its own name counts. */
 const SAYS_IT = new Set([
   ...TWO_WORDS,
-  ...'gcloud az argocd cdk serverless sls fly flyctl netlify heroku wrangler firebase supabase eas railway gradlew mvnw mise task fastlane cap kamal twine hatch flit goreleaser gem gt hub pod podman gsutil vsce ovsx lerna changeset prisma drizzle-kit'.split(
+  ...'gcloud az argocd cdk serverless sls fly flyctl netlify heroku wrangler firebase supabase eas railway gradlew mvnw mise task fastlane cap kamal twine hatch flit goreleaser gem gt hub pod podman docker-compose podman-compose gsutil vsce ovsx lerna changeset prisma drizzle-kit'.split(
     ' ',
   ),
 ])
@@ -290,7 +290,7 @@ const reaches = ([program = '', ...given]: Words): boolean => {
       if (reaches(inner)) return true
     }
   }
-  if (/^(docker|podman)$/.test(name)) {
+  if (/^(docker|podman)(-compose)?$/.test(name)) {
     if (args.includes('--push')) return true
     // With its data.
     if (rest.includes('down') && args.some((arg) => /^(-v|--volumes)$/.test(arg))) return true
@@ -323,7 +323,7 @@ const hasReaching = (words: Words): boolean => words.some((_, at) => startedIn(w
 const TAKES_TEXT =
   /^(git|gh|find|echo|printf|cat|less|head|tail|e?grep|fgrep|rg|ag|sed|awk|jq|test|\[|which|type|whereis|command|man|tldr|brew|apt|apt-get|open|touch|mkdir|ls|wc|diff)$/
 const STARTED =
-  /^(git|gh|hub|glab|npm|pnpm|yarn|bun|npx|docker|podman|kubectl|scp|rsync|psql|mysql|dropdb|redis-cli|rm|rmdir|unlink|shred|trash|rimraf)$/
+  /^(git|gh|hub|glab|npm|pnpm|yarn|bun|npx|(docker|podman)(-compose)?|kubectl|scp|rsync|psql|mysql|dropdb|redis-cli|rm|rmdir|unlink|shred|trash|rimraf)$/
 /** The same behind `--`, as in `aws-vault exec prod -- terraform apply`. By themselves these may be the name of a package. */
 const STARTED_LAST = /^(helm|terraform|tofu|pulumi|aws|make|curl|ssh)$/
 const isStarted = (word: string, before = '') =>

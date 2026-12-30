@@ -184,6 +184,9 @@ describe('what waits for the user while nobody is there', () => {
     'node --env-file .env scripts/deploy.mjs',
     'tsx --env-file .env scripts/publish.ts',
     `node -r dotenv/config -e "require('child_process').execSync('npm publish')"`,
+    'docker-compose down -v',
+    'docker-compose push',
+    'op run -- docker-compose down -v',
   ])('holds %s', async (line) => {
     expect(await held(line)).not.toBeNull()
   })
@@ -408,6 +411,8 @@ describe('what waits for the user while nobody is there', () => {
     'make lint typecheck test build docs',
     'nx run-many --target=build',
     'node -r dotenv/config scripts/seed.js',
+    'docker-compose up -d',
+    'docker-compose down',
   ])('lets %s through', async (line) => {
     expect(await held(line)).toBeNull()
   })
