@@ -36,7 +36,7 @@ export const ownMessage = (rows: ReadonlyArray<Row>, at: number, step: 1 | -1) =
   return row?.items[0].id ?? null
 }
 
-const isReply = (item: Item) =>
+export const isReply = (item: Item) =>
   !isSilent(item) && (item.content._tag === 'AgentMessage' || item.content._tag === 'Proposal')
 /**
  * The agent's last words, when nothing that matters came after them. With `from`, the message whose reply was missed,
@@ -54,6 +54,22 @@ export const replyAtEnd = (items: ReadonlyArray<Item>, from: ItemId | null = nul
   if (start < 0) return last
   const next = items.findIndex((item, index) => index > start && beginsTurn(item))
   return items.slice(start, next < 0 ? items.length : next).findLast(isReply) ?? last
+}
+
+const isNextRound = ({ content }: Item) => content._tag === 'UserMessage' && content.by === 'keepGoing'
+/**
+ * What came after a reply so far: more of the same work, so that it was only a remark, or another turn. A round of a
+ * chat that is kept going is more of the same.
+ */
+export const afterReply = (items: ReadonlyArray<Item>, reply: string): 'more' | 'another turn' | null => {
+  const at = items.findLastIndex(({ id }) => id === reply)
+  const isMore = (item: Item) =>
+    !isSilent(item) &&
+    item.content._tag !== 'Check' &&
+    item.content._tag !== 'LeftOut' &&
+    (item.content._tag !== 'Notice' || item.status === 'failed')
+  const next = at < 0 ? undefined : items.slice(at + 1).find((item) => beginsTurn(item) || isMore(item))
+  return next === undefined ? null : beginsTurn(next) && !isNextRound(next) ? 'another turn' : 'more'
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`

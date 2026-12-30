@@ -23,7 +23,7 @@ import { writtenBy } from './files/links.ts'
 import { finderFor, rangesIn, termFor } from './finding.ts'
 import { Icon } from './Icon.tsx'
 import { RowView } from './ItemView.tsx'
-import { ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
+import { afterReply, isReply, ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
 import { StayContext } from './stay.ts'
 import { revealChatAtom, type Target, targetAtom } from './ui.ts'
 
@@ -33,6 +33,8 @@ interface Reading {
   readonly offset: number
   /** The start of a reply that may fit. That only shows once it is in sight: a panel can hide the chat. */
   readonly mayFit?: boolean
+  /** The start of a reply that outgrew the view. It gives way if its turn goes on: then it was only a remark. */
+  readonly mayGiveWay?: boolean
 }
 /** Where the user was in chats that they left. Not there for those that they left at the end. */
 const readings = new Map<ThreadId, Reading>()
@@ -140,12 +142,18 @@ export const Transcript = ({
   items,
   onFound,
   opensAt,
+  settled,
   threadId,
+  waiting,
   working,
 }: {
   readonly threadId: ThreadId
   readonly items: ReadonlyArray<Item>
   readonly working: boolean
+  /** Nothing goes on by itself any more, nor does a check decide that yet. */
+  readonly settled: boolean
+  /** Something in `children` waits for the user. */
+  readonly waiting: boolean
   /** Only counts at first. `before` is where the user left it, a message the one whose reply to begin with. */
   readonly opensAt: 'before' | 'end' | { readonly replyTo: ItemId | null }
   readonly controls: Ref<TranscriptControls>
@@ -177,7 +185,14 @@ export const Transcript = ({
   const lastScale = useRef(devicePixelRatio)
   /** For the button. The ref is what counts: it is right between renders too. */
   const [away, setAway] = useState(reading !== null)
+  /** The newest reply, while nothing came after it. */
+  const newest = useRef<Item | null>(null)
+  /** The one that was last compared with the view, which changes with every word. */
+  const compared = useRef<Item | null>(null)
+  /** What the user has seen the end of, or was held already. No reply among them is held. */
+  const [passed] = useState(() => new Set(items.map(({ id }) => id)))
   const setFollowing = (on: boolean) => {
+    if (on && !following.current && newest.current) passed.add(newest.current.id)
     held.current = null
     readings.delete(threadId)
     following.current = on
@@ -206,19 +221,51 @@ export const Transcript = ({
     if (isAtEnd(element)) follow()
     else held.current = { ...held.current, mayFit: false }
   }
+  /** Only as the reply grows: one that no longer fits as the view got smaller stays at its end. */
+  const holdStart = () => {
+    const { current: reply } = newest
+    const element = scroller.current
+    // Behind a tall terminal nothing has a height.
+    if (!element || !reply || !following.current || element.clientHeight === 0 || compared.current === reply) return
+    compared.current = reply
+    if (passed.has(reply.id)) return
+    goToEnd()
+    const row = log.current?.querySelector(`:scope > [data-key="${CSS.escape(reply.id)}"]`)
+    if (!row || row.getBoundingClientRect().top - element.getBoundingClientRect().top >= ABOVE) return
+    passed.add(reply.id)
+    following.current = false
+    held.current = { key: reply.id, offset: ABOVE, mayGiveWay: true, top: 0 }
+    goBack()
+    setAway(below(element) >= 1)
+  }
   // It may have gone meanwhile, with a message that was taken back.
   useLayoutEffect(() => {
     if (!held.current || rows.length === 0) return
-    const row = rows[rowOfReading]
+    const { key } = held.current
+    const row = rows.find(({ items }) => items.some(({ id }) => id === key))
     if (row) held.current = { ...held.current, key: row.key }
     else follow()
-  }, [rows, rowOfReading])
+  }, [rows])
+  useLayoutEffect(() => {
+    if (items.length === 0) return
+    const reply = items.findLast(isReply)
+    newest.current = reply && afterReply(items, reply.id) === null ? reply : null
+    // What waits is below it, in sight.
+    if (waiting && newest.current) passed.add(newest.current.id)
+    if (held.current?.mayGiveWay) {
+      const after = afterReply(items, held.current.key)
+      if (after === 'more' || (after === null && waiting)) follow()
+      else if (after !== null || settled) held.current = { ...held.current, mayGiveWay: false }
+    }
+    holdStart()
+  }, [items, waiting, settled])
   // New output, rows that turn out higher than expected, images that load, a message box that grows.
   useLayoutEffect(() => {
     const [element, content] = [scroller.current, log.current]
     if (!element || !content) return
     goBack()
     const observer = new ResizeObserver(() => {
+      holdStart()
       if (following.current) return goToEnd()
       goBack()
       if (!following.current) setAway(below(element) >= 1)

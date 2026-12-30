@@ -26,7 +26,7 @@ import { families } from '../src/renderer/families.ts'
 import { markedIn, matching } from '../src/renderer/matching.ts'
 import { nextRival } from '../src/renderer/nextRival.ts'
 import { aboutPermission, aboutPlanning } from '../src/renderer/permissions.ts'
-import { replyAtEnd } from '../src/renderer/rows.ts'
+import { afterReply, replyAtEnd } from '../src/renderer/rows.ts'
 import { resolve, withModel } from '../src/renderer/settings.ts'
 import { nextZoom, smallestHeight, ZOOMS } from '../src/shared/appearance.ts'
 import {
@@ -110,6 +110,33 @@ it('opens an unread chat at its last reply, unless something came after it', () 
   expect(replyAtEnd([asked, news], asked.id)).toBeNull()
   for (const last of [item('told', notice), { ...news, status: 'failed' as const }, check('failed')])
     expect(replyAtEnd([asked, said, last], asked.id)).toBeNull()
+})
+
+it('tells whether a reply was only a remark, as its turn went on', () => {
+  const item = (id: string, content: ItemContent, status: Item['status'] = 'completed'): Item => ({
+    id: ItemId.make(id),
+    status,
+    content,
+  })
+  const said = item('said', { _tag: 'AgentMessage', text: 'x' })
+  const command = item('command', { _tag: 'Command', command: 'x', output: '' })
+  const next = item('next', { _tag: 'UserMessage', text: 'x' })
+  const during = item('during', { _tag: 'UserMessage', text: 'x', during: true })
+  const failed = item('failed', { _tag: 'Notice', text: 'x' }, 'failed')
+  const after = (...items: ReadonlyArray<Item>) => afterReply([command, said, ...items], said.id)
+  for (const more of [command, during, failed, { ...said, id: ItemId.make('more') }]) expect(after(more)).toBe('more')
+  const others = [
+    item('empty', { _tag: 'AgentMessage', text: '' }),
+    item('check', { _tag: 'Check', command: 'x', output: '' }, 'failed'),
+    item('leftOut', { _tag: 'LeftOut', lines: ['x'] }),
+    item('news', { _tag: 'Notice', text: 'Done: x', news: true }),
+  ]
+  expect(after(...others)).toBeNull()
+  expect(after(...others, next, command)).toBe('another turn')
+  expect(after(...others, command, next)).toBe('more')
+  expect(after(...others, item('round', { _tag: 'UserMessage', text: 'x', by: 'keepGoing' }))).toBe('more')
+  expect(after(item('fix', { _tag: 'UserMessage', text: 'x', by: 'check' }))).toBe('another turn')
+  expect(afterReply([command], said.id)).toBeNull()
 })
 
 it('has no atoms in a family of families: nothing would hold the inner one, and they would start anew at any time', () => {

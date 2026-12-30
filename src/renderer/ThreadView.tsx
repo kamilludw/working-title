@@ -540,6 +540,8 @@ export const ThreadView = ({
         threadId={threadId}
         items={told}
         working={active}
+        settled={!active && !isChecking(thread.state)}
+        waiting={(approvals?.length ?? 0) > 0 || asking.length > 0 || obstacle !== null || unsent !== null}
         opensAt={opensAt}
         onFound={() => input.current?.focus()}
       >

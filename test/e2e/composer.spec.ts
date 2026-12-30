@@ -1131,6 +1131,7 @@ test('open an unread chat at what is new, not where you were reading', async ({ 
   const log = hearthside.transcript()
   const check = log.getByText('until test -f go')
   const jump = button(hearthside, 'Jump to latest')
+  await jump.click()
   await expect(check).toBeInViewport()
   await log.hover()
   await page.mouse.wheel(0, -1_500)
@@ -1172,6 +1173,7 @@ test('a slow scroll up stays up while a reply is being written', async ({ hearth
   const jump = button(hearthside, 'Jump to latest')
   await hearthside.send(`long\n${'More.\n\n'.repeat(100)}`)
   await expect(log).toContainText('Echo: long')
+  await jump.click()
   await expect(jump).toBeHidden()
   // More of a reply, line by line.
   await log.evaluate((log) => {
