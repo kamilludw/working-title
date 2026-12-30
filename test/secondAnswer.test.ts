@@ -58,6 +58,8 @@ it('reads what a comparison came to, also with text before it', () => {
     claim: 'The cart.',
     isSame: false,
   })
+  const code = { a: 'x', b: 'It is {} or {"a": 1}.', verdict: 'different' }
+  assert.strictEqual(claimIn(`So {}:\n${JSON.stringify(code)}`)?.claim, code.b)
   assert.isTrue(claimIn('```json\n{"a": "x", "b": "y", "verdict": "same"}\n```')?.isSame)
   for (const answer of ['', 'same', '{"b": "", "verdict": "same"}', '{"b": "y", "verdict": "partly"}'])
     assert.isNull(claimIn(answer))

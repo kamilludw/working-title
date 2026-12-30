@@ -221,7 +221,8 @@ const Compared = Schema.fromJsonString(
 )
 /** What the second one claims, and whether the first says so too. Null when it wrote something else. */
 export const claimIn = (answer: string) => {
-  const last = answer.slice(answer.lastIndexOf('{'), answer.lastIndexOf('}') + 1)
+  // By its first key, as a claim about code can have braces too.
+  const last = /[\s\S]*(\{\s*"a"[\s\S]*\})/.exec(answer)?.[1]
   const { b, verdict } = Option.getOrNull(Schema.decodeUnknownOption(Compared)(last)) ?? {}
   const claim = b?.replace(/\s+/g, ' ').trim()
   return claim ? { claim, isSame: verdict === 'same' } : null
