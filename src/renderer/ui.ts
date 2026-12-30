@@ -93,6 +93,16 @@ export const draftsAtom = Atom.writable(
   () => null,
   (ctx, { id, message }: { readonly id: ThreadId; readonly message: Message }) => replaceBox(ctx, id, message),
 )
+/** Puts a message back in the box, above what is there by now. A command there gives way to it. */
+export const putBackAtom = Atom.writable(
+  () => null,
+  (ctx, { id, message }: { readonly id: ThreadId; readonly message: Unsent }) => {
+    const draft = ctx.get(draftAtom(id))
+    if (lineCommand({ text: draft }) !== null) return replaceBox(ctx, id, message)
+    ctx.set(draftAtom(id), [message.text, draft].filter(Boolean).join('\n\n'))
+    ctx.set(draftImagesAtom(id), [...message.images, ...ctx.get(draftImagesAtom(id))])
+  },
+)
 /** Puts something for the agent in the message box of a chat, as `addToDraft` does. */
 export const addToDraftAtom = Atom.writable(
   () => null,

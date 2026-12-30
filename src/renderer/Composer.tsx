@@ -48,9 +48,9 @@ import {
   commandInBoxAtom,
   draftAtom,
   draftImagesAtom,
-  draftsAtom,
   openedProjectAtom,
   placeOf,
+  putBackAtom,
   setAsideAtom,
 } from './ui.ts'
 import { useCommands } from './useCommands.ts'
@@ -274,10 +274,10 @@ export const Composer = (props: {
     change('')
     setImages([])
     if (await deliver({ text: text.trimEnd(), images })) return forgetSelection()
+    if (line === null) return registry.set(putBackAtom, { id: threadId, message: { text, images } })
     // What is in the box by now would be part of the command.
-    if (line !== null) registry.set(commandInBoxAtom, { id: threadId, line, isOffered: false })
-    else setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
-    setImages((added) => [...images, ...added])
+    registry.set(commandInBoxAtom, { id: threadId, line, isOffered: false })
+    setImages(images)
   }
   const send = async (deliver: Deliver) => {
     if (!isUnfinished()) await sendAway(deliver)
@@ -333,16 +333,11 @@ export const Composer = (props: {
     void addImages(files.filter(isPicture))
     putPaths(files.filter((file) => !isPicture(file)).map(window.bridge.pathOf))
   }
-  /** Adds an earlier message to what is in the box by then, if anything. A command there gives way to it. */
+  /** Puts an earlier message in the box, to go on with. */
   const edit = (message: Message) => {
-    if (line !== null) {
-      registry.set(draftsAtom, { id: threadId, message })
-      return input.current?.focus()
-    }
-    setImages((added) => [...message.images, ...added])
+    registry.set(putBackAtom, { id: threadId, message })
     input.current?.focus()
     if (message.text === '') return
-    setText((typed) => [message.text, typed].filter(Boolean).join('\n\n'))
     setCaret(message.text.length)
     nextSelection.current = { from: message.text.length, to: message.text.length }
   }

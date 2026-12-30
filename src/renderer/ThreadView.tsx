@@ -73,6 +73,7 @@ import {
   openedAtom,
   openedProjectAtom,
   placeOf,
+  putBackAtom,
   sentAtom,
   targetAtom,
 } from './ui.ts'
@@ -111,12 +112,12 @@ const DeclineWhy = (props: {
   const { id, provider } = props.thread
   const [text, setText] = useAtom(draftAtom(id))
   const images = useAtomValue(draftImagesAtom(id))
+  const putBack = useAtomSet(putBackAtom)
   if (text.trim() === '' || images.length > 0 || lineCommand({ text }) !== null) return null
   const decline = async () => {
     // At once, or what is typed next would go too.
     setText('')
-    if (!(await props.onDecide({ _tag: 'Refusal', because: text })))
-      setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
+    if (!(await props.onDecide({ _tag: 'Refusal', because: text }))) putBack({ id, message: { text, images } })
   }
   return (
     <button

@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, type Hearthside, test } from './harness.ts'
 
 test.beforeEach(({ hearthside }) => {
@@ -182,6 +183,37 @@ test('a command in the message box is neither a reason to decline nor part of a 
   await box(hearthside).fill('! npm login')
   await page.getByRole('button', { name: 'Edit queued' }).click()
   await expect(box(hearthside)).toHaveValue('queued')
+  await box(hearthside).fill('')
+  await expect(box(hearthside)).toHaveValue('! npm login')
+})
+
+test('a message that is refused comes back without the command that was set aside for it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const alert = page.getByRole('alert')
+  await hearthside.send('approve this')
+  await expect(page.getByRole('button', { name: 'Allow once' })).toBeVisible()
+  await hearthside.send('queued')
+  await box(hearthside).fill('! npm login')
+  await page.getByRole('button', { name: 'Edit queued' }).click()
+  await expect(box(hearthside)).toHaveValue('queued')
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  const refuse = () => db.exec("CREATE TRIGGER broken BEFORE INSERT ON items BEGIN SELECT RAISE(FAIL, 'odd'); END")
+  const accept = () => db.exec('DROP TRIGGER broken')
+  refuse()
+  await page.getByRole('button', { name: 'Decline and say why' }).click()
+  await expect(alert).toBeVisible()
+  await expect(box(hearthside)).toHaveValue('queued')
+
+  accept()
+  await page.getByRole('button', { name: 'Decline', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
+  await expect(alert).toBeHidden()
+  refuse()
+  await box(hearthside).press('Enter')
+  await expect(alert).toBeVisible()
+  await expect(box(hearthside)).toHaveValue('queued')
+  accept()
+  db.close()
   await box(hearthside).fill('')
   await expect(box(hearthside)).toHaveValue('! npm login')
 })

@@ -1,6 +1,13 @@
 import { AtomRegistry } from 'effect/reactivity'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { addToDraftAtom, commandInBoxAtom, draftAtom, draftImagesAtom, setAsideAtom } from '../src/renderer/ui.ts'
+import {
+  addToDraftAtom,
+  commandInBoxAtom,
+  draftAtom,
+  draftImagesAtom,
+  putBackAtom,
+  setAsideAtom,
+} from '../src/renderer/ui.ts'
 import { ImageId, ThreadId } from '../src/shared/domain.ts'
 
 beforeEach(() => vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} }))
@@ -46,6 +53,20 @@ describe('a command that is put in the message box', () => {
     offer('two')
     expect(registry.get(draftImagesAtom(id))).toEqual([])
     expect(registry.get(setAsideAtom(id))).toEqual([{ text: '! one', images: [image] }])
+  })
+})
+
+describe('a message that is put back in the message box', () => {
+  const message = { text: 'later', images: [image] }
+  it('takes the place of a command', () => {
+    const { aside, box, registry } = setup('! typed')
+    registry.set(putBackAtom, { id, message })
+    expect([box(), registry.get(draftImagesAtom(id)), aside()]).toEqual(['later', [image], ['! typed']])
+  })
+  it('goes above what was typed meanwhile', () => {
+    const { aside, box, registry } = setup('next')
+    registry.set(putBackAtom, { id, message })
+    expect([box(), registry.get(draftImagesAtom(id)), aside()]).toEqual(['later\n\nnext', [image], []])
   })
 })
 
