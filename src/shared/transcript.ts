@@ -125,6 +125,9 @@ export const WAITING = 'Waiting for other checks…'
 export const WAITING_FOR_CHAT = 'Waiting for another chat in this folder…'
 export const isWaiting = (output: string) => output === WAITING || output === WAITING_FOR_CHAT
 
+/** The notice at the end of a turn that the user stopped, unless a step says so. */
+export const STOPPED = 'Stopped.'
+
 /** The notice after which an agent has forgotten the messages before it, because the user asked for that. */
 export const clearedBy = (agent: Provider) => `${PROVIDER_NAMES[agent]} no longer sees the messages above.`
 export const isCleared = ({ content }: Item) =>

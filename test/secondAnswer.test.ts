@@ -55,6 +55,19 @@ describe('what another agent is asked', () => {
     }
     assert.strictEqual(answeredLast([...items, asked(GO_ON.text, { by: 'limit' }), said('Not it.')])?.answer, 'Not it.')
   })
+  it('is nothing when the turn was cut off before the answer', () => {
+    const items = [asked('why?'), said('Let me look.')]
+    const stopped = item({ _tag: 'Notice', text: 'Stopped.' })
+    const cut = { ...ran('ls'), status: 'interrupted' as const }
+    const limit = item({ _tag: 'Notice', text: 'The limit is reached.' }, 'failed')
+    const half = item({ _tag: 'AgentMessage', text: 'It is the' }, 'interrupted')
+    for (const end of [stopped, cut, limit, half]) {
+      assert.isNull(answeredLast([...items, end]))
+      assert.strictEqual(answeredLast([...items, end, asked(GO_ON.text), said('The cart.')])?.answer, 'The cart.')
+    }
+    const failed = item({ _tag: 'Command', command: 'ls', output: '' }, 'failed')
+    assert.isNotNull(answeredLast([...items, failed, said('The cart.')]))
+  })
   it('is nothing without an answer, or once files were changed', () => {
     const change = item({ _tag: 'FileChange', changes: [] })
     for (const items of [[], [asked('why?')], [asked('why?'), said(' ')], [asked('fix it'), change, said('Done.')]])

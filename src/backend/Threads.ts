@@ -1327,7 +1327,7 @@ export class Threads extends Context.Service<
         // A step says so itself, also with others after it, and so does what the app sent. Other text just ends.
         const lastText = items.findLastIndex(({ content }) => 'text' in content && !('by' in content))
         const isTold = items.slice(lastText + 1).some(({ status }) => status === 'interrupted')
-        if (stopped && failure === null && !isTold) yield* addItem(thread, { _tag: 'Notice', text: 'Stopped.' })
+        if (stopped && failure === null && !isTold) yield* addItem(thread, { _tag: 'Notice', text: Transcript.STOPPED })
         // It was about this turn: an agent can start the next one by itself. Putting files back asks for it at its end.
         thread.stopped = thread.restoring !== null && (stopped || failure !== null)
         // What it didn't read, it never gets.
