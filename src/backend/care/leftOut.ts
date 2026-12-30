@@ -10,23 +10,24 @@ import { saysDone } from './rounds.ts'
 const LONG = 60 * 60_000
 const MOST = 3
 const QUESTION =
-  'What should I know about this run that your last answer did not tell me? Choices you made for me, things left out or unfinished, anything you or your agents meant to tell me, anything you need from me. Only what would change what I do next: at most 3 items, one line each, most important first. If there is nothing like that, reply only "Nothing."'
+  'What should I know about this run that your last answer did not tell me? Choices you made for me, things left out or unfinished, anything you or your agents meant to tell me, anything you need from me. Only what would change what I do next: at most 3 numbered items, one line each, most important first. If there is nothing like that, reply only "Nothing."'
 
 const MARK = /^\s*(?:\d+[.)]|[-*•])\s+/
-/** The lines of an answer, without their numbers or what may stand before them. */
+/** The lines of an answer, without their numbers or what may stand around them. */
 export const linesIn = (answer: string): ReadonlyArray<string> => {
-  if (/^\W*nothing\W*$/i.test(answer)) return []
-  const all = answer.split('\n').filter((line) => line.trim() !== '')
+  if (/^[\W\d]*nothing(?: else)?\W*(?:[.!\n]|$)/i.test(answer)) return []
+  const all = answer.split('\n')
+  const first = all.findIndex((line) => MARK.test(line))
+  if (first < 0) return all.flatMap((line) => line.trim() || []).slice(0, MOST)
   const lines: Array<string> = []
-  for (const line of all.slice(
-    Math.max(
-      0,
-      all.findIndex((it) => MARK.test(it)),
-    ),
-  )) {
+  let isOver = false
+  for (const line of all.slice(first)) {
     const text = line.replace(MARK, '').trim()
-    if (lines.length === 0 || MARK.test(line)) lines.push(text)
-    else lines.push(`${lines.pop()} ${text}`)
+    if (text === '') isOver = true
+    else if (MARK.test(line)) {
+      lines.push(text)
+      isOver = false
+    } else if (!isOver || /^\s/.test(line)) lines.push(`${lines.pop()} ${text}`)
   }
   return lines.slice(0, MOST)
 }
