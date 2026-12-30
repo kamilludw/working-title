@@ -160,7 +160,7 @@ const timeOf = (at: number, today: string) => {
 const Time = ({ at }: { readonly at: number }) => (
   <time
     dateTime={new Date(at).toISOString()}
-    className="pointer-events-none absolute right-0 bottom-full text-[10px] leading-4 text-muted opacity-0 group-hover:opacity-100"
+    className="pointer-events-none absolute right-0 select-none bottom-full text-[10px] leading-4 text-muted opacity-0 group-hover:opacity-100"
   >
     {timeOf(at, useAtomValue(todayAtom))}
   </time>

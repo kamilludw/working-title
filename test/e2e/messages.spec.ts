@@ -624,3 +624,74 @@ test('a word near the end of a long message is in sight, from both searches', as
   await page.keyboard.press('Enter')
   await expect.poll(() => seesMatch(page, 'ostrich')).toBe(true)
 })
+
+/** What ⌘C gives of the page from one text to another. Not with the keys, which take the clipboard of whoever uses this computer. */
+const copyOf = (page: Page, from: string, to: string) =>
+  page.evaluate(
+    ([from = '', to = '']) => {
+      const log = document.querySelector('[role="log"]') ?? document.body
+      const nodes = document.createTreeWalker(log, NodeFilter.SHOW_TEXT)
+      const texts: Array<Text> = []
+      while (nodes.nextNode()) texts.push(nodes.currentNode as Text)
+      const [first, last] = [from, to].map((text) => texts.findLast(({ data }) => data.includes(text)))
+      if (!first || !last) throw new Error('Not there')
+      document
+        .getSelection()
+        ?.setBaseAndExtent(first, first.data.indexOf(from), last, last.data.indexOf(to) + to.length)
+      const clipboardData = new DataTransfer()
+      log.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData }))
+      return { html: clipboardData.getData('text/html'), text: clipboardData.getData('text/plain') }
+    },
+    [from, to],
+  )
+
+test('what you copy has its form, but nothing of how the app looks', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('src/rates.ts', '')
+  await say(
+    hearthside,
+    [
+      'First **bold** and [site](https://a.example/x), see `src/rates.ts` and \\(x_i\\).',
+      '3. three\n4. four\n5. five\n6. six',
+      '- [x] done\n- [ ] open',
+      '```ts\nconst a = 1\nconst b = 777 < 3\nconst c = 3\n```',
+      '```diff\n same\n-old\n+new\n```',
+      '| Name | Size |\n|---|---|\n| ant | 1 |\n| bee |  |\n| cat | c3 |',
+      'The last.',
+    ].join('\n\n'),
+    'The last.',
+  )
+  const said = reply(hearthside)
+  await expect(said.locator('math')).toBeVisible()
+  await expect(said.locator('.tok-keyword')).toHaveCount(3)
+  const { html, text } = await copyOf(page, 'First', 'The last.')
+  expect(html).not.toMatch(/ style=| class=|<button|<svg|<span/)
+  expect(html).toContain(
+    '<p>First <strong>bold</strong> and <a href="https://a.example/x">site</a>, see <code>src/rates.ts</code> and x_i.</p>',
+  )
+  expect(html).toContain('<pre><code>const a = 1\nconst b = 777 &lt; 3\nconst c = 3</code></pre>')
+  expect(html.replace(/>\s+</g, '><')).toContain('<li>\u2611 done</li><li>\u2610 open</li>')
+  expect(text).toContain('First bold and site, see src/rates.ts and')
+  expect(text).toContain('const a = 1\nconst b = 777 < 3\n')
+
+  const htmlOf = async (from: string, to: string) => (await copyOf(page, from, to)).html.replace(/>\s+</g, '><')
+  expect(await htmlOf('four', 'five')).toBe('<ol start="4"><li>four</li><li>five</li></ol>')
+  expect(await htmlOf('our', 'our')).toBe('our')
+  expect(await htmlOf('old', '+new')).toBe('<pre>old\n+new\n</pre>')
+  expect(await htmlOf('ant', 'bee')).toBe(
+    '<table><tbody><tr><td>ant</td><td>1</td></tr><tr><td>bee</td></tr></tbody></table>',
+  )
+  expect(await htmlOf('bee', 'c3')).toBe(
+    '<table><tbody><tr><td>bee</td><td></td></tr><tr><td>cat</td><td>c3</td></tr></tbody></table>',
+  )
+  expect(await htmlOf('777', 'const')).toBe('<pre><code>777 &lt; 3\nconst</code></pre>')
+  expect(await htmlOf('777', '777')).toBe('777')
+  expect(await htmlOf('bol', 'bol')).toBe('<strong>bol</strong>')
+
+  await hearthside.send('one\ntwo\nthree')
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  const own = await copyOf(page, 'The last.', 'Echo: one')
+  expect(own.html).toContain('one<br>two<br>three')
+  expect(own.text).toContain('one\ntwo\nthree')
+  expect(own.text).not.toMatch(/\d\d:\d\d/)
+})

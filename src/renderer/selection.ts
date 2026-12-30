@@ -1,6 +1,6 @@
 let selected = ''
 
-const isField = (element: Element | null) =>
+export const isField = (element: EventTarget | null) =>
   element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
 
 // Going to the message box takes the selection away, so it is kept from before.
