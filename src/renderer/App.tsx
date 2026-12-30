@@ -58,6 +58,7 @@ import { forget } from './storage.ts'
 import { focusMessage, TerminalPanel } from './TerminalPanel.tsx'
 import { ThreadView } from './ThreadView.tsx'
 import { TicketCommands } from './TicketLink.tsx'
+import { terminalsAtom } from './terminal/state.ts'
 import { TerminalCommands } from './terminal/TerminalCommands.tsx'
 import { goAlong, type Stop, type Trail, visit } from './trail.ts'
 import { UsageRefresh } from './Usage.tsx'
@@ -208,6 +209,10 @@ export const App = () => {
         !registry.get(sentAtom).has(thread.id) &&
         !registry.get(makingsAtom)?.some(({ threadId }) => threadId === thread.id) &&
         !AsyncResult.getOrElse(followUps, () => []).some(({ threadId }) => threadId === thread.id) &&
+        // Its agent is about to hear how a command ended.
+        !AsyncResult.getOrElse(registry.get(terminalsAtom), () => []).some(
+          ({ command, place }) => command?.kind === 'line' && place.threadId === thread.id,
+        ) &&
         registry.get(unsentAtom(thread.id)) === null,
     )
   /** Null for one without a project. */

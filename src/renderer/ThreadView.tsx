@@ -388,9 +388,12 @@ export const ThreadView = ({
   const sendFromBox = async (message: Message, now: boolean) => {
     const line = lineCommand(message)
     if (line !== null) {
-      if (message.images.length === 0) return runLine(line)
-      setError('An image can’t go with a command.')
-      return false
+      if (message.images.length > 0) {
+        setError('An image can’t go with a command.')
+        return false
+      }
+      markSent()
+      return runLine(line)
     }
     const card = cardFor(message)
     const going = thread.planning || renameCommand(message) !== null ? null : askedToKeepGoing(message.text)

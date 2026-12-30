@@ -128,6 +128,27 @@ test('a command doesn’t run while the worktree of its chat is being made', asy
   await expect(page.getByRole('button', { name: /^Works in/ })).toHaveText('two')
 })
 
+test('a chat in which a command runs is no empty one to go back to', async ({ hearthside }) => {
+  const { page } = hearthside
+  const chats = hearthside.sidebar().getByText('New chat', { exact: true })
+  await expect(chats).toHaveCount(1)
+  // At once: the app doesn't know yet that it runs.
+  await hearthside.send('! read -r it')
+  await page.keyboard.press('Meta+n')
+  await expect(chats).toHaveCount(2)
+  await expect(running(hearthside)).toHaveCount(0)
+
+  await box(hearthside).fill('draft')
+  await page.reload()
+  await expect(box(hearthside)).toHaveValue('draft')
+  await expect(async () => {
+    await chats.last().click()
+    await expect(running(hearthside)).toHaveCount(1, { timeout: 1_000 })
+  }).toPass()
+  await page.keyboard.press('Meta+n')
+  await expect(chats).toHaveCount(3)
+})
+
 test('how a command ended waits in the queue while the agent works, and after Stop', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.send('hold on')
