@@ -59,9 +59,13 @@ test('see what each option would look like', async ({ hearthside }) => {
 test('plan first, change the plan, then build it here or in a new chat', async ({ hearthside }) => {
   const { page } = hearthside
   const message = page.getByLabel('Message', { exact: true })
-  const plan = page.getByRole('switch', { name: 'Plan first' })
+  const permissions = page.getByLabel('Permissions')
+  await permissions.selectOption('Plan first')
+  await expect(permissions).toHaveValue('plan')
   await message.press('Shift+Tab')
-  await expect(plan).toBeChecked()
+  await expect(permissions).toHaveValue('ask')
+  await message.press('Shift+Tab')
+  await expect(permissions).toHaveValue('plan')
   await hearthside.send('add search')
   const proposals = page.getByRole('region', { name: 'Proposed plan' })
   await expect(proposals).toContainText('add search')
@@ -83,16 +87,20 @@ test('plan first, change the plan, then build it here or in a new chat', async (
   await page.getByRole('button', { name: 'In a new chat' }).click()
   await expect(message).toHaveValue(/^Carry out this plan:\n\n## Plan\n1\. add fast search/)
   await expect(model).toHaveText(/Opus 5.6/)
-  await expect(plan).not.toBeChecked()
+  await expect(permissions).toHaveValue('ask')
   await hearthside
     .sidebar()
     .getByRole('button', { name: /add search/ })
     .first()
     .click()
 
+  // Picking what it may do ends the planning, but the plan still waits.
+  await expect(permissions.locator('option:checked')).toHaveText('Plan first, then Ask first')
+  await permissions.selectOption('Edit files')
+  await expect(permissions).toHaveValue('edit')
   await page.getByRole('button', { name: 'Build it' }).click()
   await expect(page.getByRole('main')).toContainText('cho: Go ahead with this plan.')
-  await expect(plan).not.toBeChecked()
+  await expect(permissions).toHaveValue('edit')
   await expect(page.getByRole('button', { name: 'Build it' })).toBeHidden()
 })
 

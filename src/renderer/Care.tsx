@@ -2,13 +2,15 @@ import { RegistryContext, useAtom, useAtomRefresh, useAtomValue } from '@effect/
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext, useEffect } from 'react'
+import { commandOf } from '../shared/commands.ts'
 import { type Item, isActive, type Place, type ProjectId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { keepGoingIn, keepGoingLabel, keepGoingTitle } from '../shared/keepGoing.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import type { Care } from '../shared/rpc/care.ts'
-import { waitingNews } from '../shared/transcript.ts'
-import { Backend } from './backend.ts'
+import { checkIn, waitingNews } from '../shared/transcript.ts'
+import { Backend, type Call } from './backend.ts'
 import { useCall } from './call.ts'
+import { useAppCommands } from './commands.ts'
 import { folderAtom } from './files/state.ts'
 import { once } from './once.ts'
 import { Switch } from './Switch.tsx'
@@ -88,6 +90,14 @@ const KeepGoing = ({ thread }: { readonly thread: Thread }) => {
   )
 }
 
+const FIX = commandOf('fix').title
+const aboutFixing = (command = 'the check') =>
+  `Sends the agent the output when ${command} fails after a turn, at most 3 times in a row`
+const startFixing =
+  (threadId: ThreadId): Call =>
+  (client) =>
+    client('SetFixing', { threadId, on: true })
+
 /** What goes to a thread's agent by itself. Whatever is on can be seen, and switched off, wherever the panels are. */
 export const CareSwitches = ({ thread }: { readonly thread: Thread }) => {
   const { id: threadId, projectId } = thread
@@ -95,16 +105,18 @@ export const CareSwitches = ({ thread }: { readonly thread: Thread }) => {
   const { fixing, pullRequest } = threads[threadId] ?? { fixing: false, pullRequest: null }
   const command = commands[projectId]
   const call = useCall()
+  const isOffered = command !== undefined && !fixing && !thread.archived
+  useAppCommands(isOffered ? [{ id: 'fix', run: () => void call(startFixing(threadId)) }] : [])
   return (
     <>
       <KeepGoing thread={thread} />
-      {(command !== undefined || fixing) && (
+      {fixing && (
         <Switch
-          label="Fix until it passes"
-          title={`Sends the agent the output when ${command ?? 'the check'} fails after a turn, at most 3 times in a row`}
-          checked={fixing}
+          label={FIX}
+          title={aboutFixing(command)}
+          checked
           disabled={false}
-          onChange={(on) => void call((client) => client('SetFixing', { threadId, on }))}
+          onChange={() => void call((client) => client('SetFixing', { threadId, on: false }))}
         />
       )}
       {pullRequest !== null && (
@@ -167,6 +179,33 @@ export const NewsButton = (props: {
         onClick={once(onSend)}
       >
         Go on
+      </button>
+    </div>
+  )
+}
+
+/** Sends the agent the check that has just failed, and those that fail from then on. */
+export const FixButton = (props: {
+  readonly thread: Thread
+  readonly items: ReadonlyArray<Item>
+  readonly className: string
+  readonly onFix: (request: Call) => void
+}) => {
+  const { className, items, onFix, thread } = props
+  const { commands, threads } = useAtomValue(careAtom)
+  const command = commands[thread.projectId]
+  const isFailed = checkIn(items)?.status === 'failed'
+  if (!isFailed || command === undefined || threads[thread.id]?.fixing || thread.archived) return null
+  return (
+    // Without `data-asks`: it asks nothing, so ⇧Tab in the message box goes on switching Plan first.
+    <div>
+      <button
+        type="button"
+        title={aboutFixing(command)}
+        className={className}
+        onClick={once(() => onFix(startFixing(thread.id)))}
+      >
+        {FIX}
       </button>
     </div>
   )

@@ -23,8 +23,6 @@ import { isFinishKey } from './finishKey.ts'
 import { ModelMenu } from './ModelMenu.tsx'
 import { modelLists } from './modelLists.ts'
 import { PlainSelect } from './PlainSelect.tsx'
-import { aboutPlanning } from './permissions.ts'
-import { Switch } from './Switch.tsx'
 import { lastSelection } from './selection.ts'
 import { resolve, withModel } from './settings.ts'
 import { branchPatternAtom, templatesAtom } from './startAtoms.ts'
@@ -381,18 +379,13 @@ export const StartTickets = (props: {
               }}
             />
           )}
-          <Switch
-            label="Plan first"
-            title={aboutPlanning(provider, permission)}
-            checked={planning}
-            disabled={busy}
-            onChange={(planning) => choose({ planning })}
-          />
           <PermissionSelect
             provider={provider}
             permission={permission}
+            planning={planning}
             disabled={busy}
-            onChange={(allowed) => choose({ allowed })}
+            onPlan={() => choose({ planning: true })}
+            onPermission={(allowed) => choose({ allowed, planning: false })}
           />
         </div>
         {isClash && (

@@ -578,7 +578,7 @@ export const Composer = (props: {
             </button>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 pt-2 text-xs text-muted *:min-h-6">
+        <div className="flex flex-wrap items-center gap-x-3 pt-2 text-xs text-muted *:min-h-6">
           {props.children}
           {others && !making && line === null && (
             <button

@@ -438,11 +438,11 @@ test('an answer that takes a while leaves the keyboard where you went', async ({
 
 test('⇧Tab goes back to what asks something above the message box', async ({ hearthside }) => {
   const { page } = hearthside
-  const plan = page.getByRole('switch', { name: 'Plan first' })
+  const permissions = page.getByLabel('Permissions')
   await message(hearthside).press('Shift+Tab')
-  await expect(plan).toBeChecked()
+  await expect(permissions).toHaveValue('plan')
   await message(hearthside).press('Shift+Tab')
-  await expect(plan).not.toBeChecked()
+  await expect(permissions).toHaveValue('ask')
   await message(hearthside).press('Shift+Tab')
   await hearthside.send('add search')
   await expect(button(hearthside, 'Build it')).toBeVisible()
@@ -450,7 +450,7 @@ test('⇧Tab goes back to what asks something above the message box', async ({ h
   await expect(button(hearthside, 'In a new chat')).toBeFocused()
   await page.keyboard.press('Shift+Tab')
   await expect(button(hearthside, 'Build it')).toBeFocused()
-  await expect(plan).toBeChecked()
+  await expect(permissions).toHaveValue('plan')
 
   await hearthside.newThread()
   await hearthside.send('limit 3600')
@@ -470,7 +470,7 @@ test('⇧Tab switches Plan first when a limit offers nothing to press', async ({
   await expect(card).toBeVisible()
   await expect(card.getByRole('button')).toHaveCount(0)
   await message(hearthside).press('Shift+Tab')
-  await expect(page.getByRole('switch', { name: 'Plan first' })).toBeChecked()
+  await expect(page.getByLabel('Permissions')).toHaveValue('plan')
   await expect(message(hearthside)).toBeFocused()
 })
 

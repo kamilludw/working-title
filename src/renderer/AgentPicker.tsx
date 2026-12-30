@@ -24,32 +24,41 @@ import { resolve, withModel } from './settings.ts'
 
 const PERMISSIONS: Record<Permission, string> = { ask: 'Ask first', edit: 'Edit files', full: 'Full access' }
 
-export const PermissionSelect = ({
-  provider,
-  permission,
-  disabled,
-  onChange,
-}: {
+const PLAN = 'plan'
+
+/** Planning goes on until a permission is picked, or the plan is built. */
+export const PermissionSelect = (props: {
   readonly provider: Provider
   readonly permission: Permission
+  readonly planning: boolean
+  /** What else switches planning. */
+  readonly planKeys?: string
   readonly disabled: boolean
-  readonly onChange: (permission: Permission) => void
-}) => (
-  <PlainSelect
-    aria-label="Permissions"
-    title={aboutPermission(provider, permission)}
-    className={permission === 'full' ? 'text-warn' : ''}
-    value={permission}
-    disabled={disabled}
-    onChange={(event) => onChange(event.target.value as Permission)}
-  >
-    {Object.entries(PERMISSIONS).map(([id, name]) => (
-      <option key={id} value={id} title={aboutPermission(provider, id as Permission)}>
-        {name}
+  readonly onPlan: () => void
+  readonly onPermission: (permission: Permission) => void
+}) => {
+  const { disabled, permission, planKeys, planning, provider } = props
+  const aboutPlan = `${aboutPlanning(provider, permission)}${planKeys ? ` (${planKeys})` : ''}`
+  return (
+    <PlainSelect
+      aria-label="Permissions"
+      title={planning ? aboutPlan : aboutPermission(provider, permission)}
+      className={permission === 'full' ? 'text-warn' : ''}
+      value={planning ? PLAN : permission}
+      disabled={disabled}
+      onChange={({ target: { value } }) => (value === PLAN ? props.onPlan() : props.onPermission(value as Permission))}
+    >
+      <option value={PLAN} title={aboutPlan}>
+        {planning ? `Plan first, then ${PERMISSIONS[permission]}` : 'Plan first'}
       </option>
-    ))}
-  </PlainSelect>
-)
+      {Object.entries(PERMISSIONS).map(([id, name]) => (
+        <option key={id} value={id} title={aboutPermission(provider, id as Permission)}>
+          {name}
+        </option>
+      ))}
+    </PlainSelect>
+  )
+}
 
 const NOT_OFFERED = '(not offered)'
 
@@ -131,14 +140,14 @@ export const AgentPicker = ({
   disabled,
   onChange,
   onPermission,
-  onPlanning,
+  onPlan,
 }: {
   readonly thread: Thread
   readonly accounts: ReadonlyArray<Account>
   readonly disabled: boolean
   readonly onChange: (account: Account, settings: Settings) => void
   readonly onPermission: (permission: Permission) => void
-  readonly onPlanning: (planning: boolean) => void
+  readonly onPlan: () => void
 }) => {
   const { permission, planning, projectId, provider, settings } = thread
   // After a switch the next message starts a new conversation.
@@ -202,14 +211,15 @@ export const AgentPicker = ({
           onChange={(on) => set({ ultracode: on })}
         />
       )}
-      <Switch
-        label="Plan first"
-        title={`${aboutPlanning(provider, permission)} (⇧Tab)`}
-        checked={planning}
+      <PermissionSelect
+        provider={provider}
+        permission={permission}
+        planning={planning}
+        planKeys="⇧Tab"
         disabled={disabled}
-        onChange={onPlanning}
+        onPlan={onPlan}
+        onPermission={onPermission}
       />
-      <PermissionSelect provider={provider} permission={permission} disabled={disabled} onChange={onPermission} />
       {context && <ContextBar context={context} threadId={thread.id} provider={provider} accounts={accounts} />}
     </>
   )

@@ -41,7 +41,7 @@ import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
 import { type Call, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
-import { CareSwitches, NewsButton, useAskedToKeepGoing, useKeptGoing } from './Care.tsx'
+import { CareSwitches, FixButton, NewsButton, useAskedToKeepGoing, useKeptGoing } from './Care.tsx'
 import { ChooseModels, useCompare } from './ChooseModels.tsx'
 import { Composer, renameCommand, type Send, sideCommand } from './Composer.tsx'
 import { errorAtom } from './call.ts'
@@ -340,8 +340,13 @@ export const ThreadView = ({
     save({ provider, account: accountId, settings }, (client) =>
       client('ConfigureThread', { threadId, accountId, settings }),
     )
+  /** Ends the planning too, in one go: of two choices the older one could show again for a moment. */
   const permit = (permission: Permission) =>
-    save({ permission }, (client) => client('SetPermission', { threadId, permission }))
+    save({ permission, planning: false }, (client) =>
+      client('SetPermission', { threadId, permission }).pipe(
+        Effect.andThen(client('SetPlanning', { threadId, planning: false })),
+      ),
+    )
   const plan = (planning: boolean) => save({ planning }, (client) => client('SetPlanning', { threadId, planning }))
   const rename = (title: string | null) => {
     setRenaming(false)
@@ -492,7 +497,7 @@ export const ThreadView = ({
   const isNews = unread !== null || askedAtWork(thread.state) !== null
   const opensAt = !isNews ? 'before' : unread !== null && thread.state._tag === 'Idle' ? { replyTo: unreadFrom } : 'end'
   const last = transcript?.items.findLast(({ content }) => ['UserMessage', 'Proposal'].includes(content._tag))?.content
-  const proposal = thread.planning && last?._tag === 'Proposal' ? last.text : null
+  const proposal = last?._tag === 'Proposal' ? last.text : null
   const rests = !active && !isChecking(thread.state) && !obstacle && !unsent
   const replies = rests && !aside && proposal === null ? repliesIn(items, thread) : []
   const build = async () => {
@@ -608,6 +613,14 @@ export const ThreadView = ({
             onSend={() => void thenFocus(() => call((client) => client('SendNews', { threadId })))}
           />
         )}
+        {rests && thread.queue.length === 0 && (
+          <FixButton
+            thread={thread}
+            items={items}
+            className={CARD_BUTTON}
+            onFix={(fix) => void thenFocus(() => call(fix))}
+          />
+        )}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
           <p role="status" className="text-muted">
             {thread.state._tag === 'Running'
@@ -640,7 +653,7 @@ export const ThreadView = ({
             <GoneFolder thread={thread} call={call} />
             {proposal !== null && !active && (
               <div data-asks className="mx-auto flex w-full max-w-3xl items-center gap-2 px-5 pb-2">
-                <button type="button" className="rounded bg-accent px-3 py-1 text-bg" onClick={() => void build()}>
+                <button type="button" className="rounded bg-accent px-3 py-1 text-bg" onClick={once(build)}>
                   Build it
                 </button>
                 <button
@@ -731,9 +744,9 @@ export const ThreadView = ({
           disabled={active}
           onChange={configure}
           onPermission={permit}
-          onPlanning={plan}
+          onPlan={() => void plan(true)}
         />
-        <span className="order-last flex flex-wrap gap-x-4 empty:hidden *:min-h-6">
+        <span className="order-last flex flex-wrap gap-x-3 empty:hidden *:min-h-6">
           <CareSwitches thread={thread} />
         </span>
       </Composer>

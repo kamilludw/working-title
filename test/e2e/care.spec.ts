@@ -20,10 +20,33 @@ test('a check after a turn fails, goes to the agent, and passes', async ({ heart
   await failed.getByText('test -f fixes.txt').first().click()
   await expect(failed.getByText('1 test failed', { exact: false }).last()).toBeVisible()
 
-  // Switched on after the failure, it goes at once.
-  await page.getByRole('switch', { name: 'Fix until it passes' }).click()
+  // Offered where it failed, and nothing that ⇧Tab goes to.
+  const fix = page.getByRole('switch', { name: 'Fix until it passes' })
+  const offer = chat.getByRole('button', { name: 'Fix until it passes' })
+  await expect(offer).toBeVisible()
+  await expect(fix).toBeHidden()
+  await page.getByLabel('Message', { exact: true }).press('Shift+Tab')
+  await expect(page.getByLabel('Permissions')).toHaveValue('plan')
+  await page.getByLabel('Permissions').selectOption('Ask first')
+  // All choices are on one line, also in a window that isn't wide.
+  const [first, last] = await Promise.all([
+    page.getByLabel('Permissions').boundingBox(),
+    page.getByRole('button', { name: 'Compare models…' }).boundingBox(),
+  ])
+  expect(Math.abs((first?.y ?? 0) - (last?.y ?? 99))).toBeLessThan(10)
+  await offer.click()
   await expect(chat.getByText('Sent the failed check to the agent')).toBeVisible()
   await expect(chat.getByText('passed', { exact: true })).toBeVisible()
+  await expect(offer).toBeHidden()
+
+  // Only there while it is on. Without a failure ⌘K has it.
+  await expect(fix).toBeChecked()
+  await fix.click()
+  await expect(fix).toBeHidden()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('Fix until')
+  await page.keyboard.press('Enter')
+  await expect(fix).toBeChecked()
 
   // The app's own messages are not the user's.
   await page.getByLabel('Message', { exact: true }).press('Meta+ArrowUp')
