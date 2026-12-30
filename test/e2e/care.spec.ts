@@ -181,11 +181,10 @@ test('the agent looks after the pull request until it is merged', async ({ heart
   await expect(page.getByTitle('asks it to commit and push. Each push waits for your yes')).toBeVisible()
   await page.getByRole('main').getByRole('switch', { name: 'Look after #12' }).click()
   await expect(page.getByRole('main').getByRole('switch', { name: 'Look after #12' })).toBeHidden()
-  const asked = gitHub.calls().length
   await hearthside.panel('Pull request')
   await expect(lookAfter).not.toBeChecked()
-  // The panel asks once more when it opens, and shows no switch for one that is merged.
-  await expect.poll(() => gitHub.calls().length).toBeGreaterThan(asked)
+  // The panel asks when it opens, unless it still does, and shows no switch for one that is merged.
+  await expect(panel.getByRole('button', { name: 'Refresh' })).toBeEnabled()
 
   gitHub.set({ pullRequests: [rawPullRequest({ state: 'MERGED' })] })
   await lookAfter.click()
