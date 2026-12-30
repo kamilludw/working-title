@@ -143,6 +143,19 @@ describe('what waits for the user while nobody is there', () => {
     'git branch -D old',
     'git reflog expire --expire=now --all',
     'git gc --prune=now',
+    'CMD="git push"; $CMD',
+    `M="don't"; echo $M; git push`,
+    'npm run deploy --help',
+    'npm run deploy -- --dry-run',
+    'npx tsx scripts/deploy.ts --help',
+    'make test deploy',
+    'bundle exec rake test release',
+    './gradlew test publish',
+    'python deploy.py -c prod',
+    `python3 -c 'import subprocess; subprocess.run(["git", "push"])'`,
+    `node -e "require('child_process').execSync('npm publish')"`,
+    "gh api graphql -f query='mutation { addComment }'",
+    'gh api graphql -F query=@ask.graphql',
   ])('holds %s', async (line) => {
     expect(await held(line)).not.toBeNull()
   })
@@ -188,6 +201,16 @@ describe('what waits for the user while nobody is there', () => {
     "ssh box 'find app -delete'",
     'ssh box rm -rf dist',
     'npx rimraf ../other',
+    'D=../other; rm -rf $D',
+    'D=src; D=../other; rm -rf $D',
+    'for d in src ../other; do rm -rf $d; done',
+    'rm -rf src/{a,../../other}',
+    'rm -rf "src/$name/../../other"',
+    'rm -rf "$DIR"',
+    'rm -rf "$DIR/x"',
+    'cd ../other && rm -rf "$PWD/lib"',
+    'cd ../other && rm -rf "$(git rev-parse --show-toplevel)/lib"',
+    'find ../other -exec sh -c \'rm -rf "$1"\' _ {} +',
     'find . -type f -delete',
     'find . -mindepth 1 -delete',
     "find . -name '*' -delete",
@@ -298,6 +321,53 @@ describe('what waits for the user while nobody is there', () => {
     'npx rimraf dist',
     "trap 'rm -f src/x.tmp' EXIT",
     'git branch -d merged',
+    // It is a POST to GitHub, but asks only.
+    "gh api graphql -f query='query { viewer { login } }'",
+    'npm install semantic-release',
+    'npm rm left-pad',
+    'npm prune',
+    'npm publish --dry-run',
+    'npm publish --help',
+    'pnpm add -D release-it',
+    'pnpm --filter publish-service test',
+    'pnpm -C packages/deploy test',
+    'pnpm test deploy',
+    'pnpm vitest run -t "should delete the user"',
+    'pnpm exec playwright test -g "delete chat"',
+    'pnpm test:e2e --grep upload',
+    'npx tsc -p tsconfig.release.json',
+    'npx tsx scripts/check-release.ts',
+    'npx prisma migrate dev --name drop-users',
+    'npx vercel --help',
+    'vercel env ls',
+    `node -p "require('./release.json')"`,
+    `python3 -c 'print("push")'`,
+    'uv run pytest -k delete',
+    'cargo test delete',
+    'go test -run TestDelete ./...',
+    'swift build -c release',
+    'swift test --filter Upload',
+    'dotnet publish -c Release -o out',
+    './gradlew publishToMavenLocal',
+    './gradlew :deploy:test',
+    'bundle exec rspec -e delete',
+    'rails generate migration DropUsers',
+    'kubectl apply --dry-run=client -f k8s/',
+    'bash -n scripts/deploy.sh',
+    "find . -name '*.ts' -exec grep -l push {} +",
+    'find . -name __pycache__ -type d -exec rm -rf {} +',
+    'rm -f .git/index.lock',
+    'rm src/{a,b}.ts',
+    'rm "src/$name.ts"',
+    'for p in web api; do rm -rf packages/$p/dist; done',
+    'for f in a b; do rm "$f.tmp"; done',
+    'D=dist; rm -rf "$D"',
+    'tmp=$(mktemp -d); cp a "$tmp"; rm -rf "$tmp"',
+    `trap 'rm -rf "$tmp"' EXIT; tmp=$(mktemp -d)`,
+    'URL=http://localhost:3000; curl -X POST $URL/api -d "{}"',
+    'rm -rf "$PWD/dist"',
+    'rm -rf $(pwd)/dist',
+    'cd "$(git rev-parse --show-toplevel)" && rm -rf dist',
   ])('lets %s through', async (line) => {
     expect(await held(line)).toBeNull()
   })
@@ -333,6 +403,11 @@ describe('what waits for the user while nobody is there', () => {
       'mcp__send__search',
       'mcp__mail__create_draft',
     ])
+      expect(isHeldTool(name)).toBe(false)
+    // The same with `gh` waits.
+    for (const name of ['mcp__github__create_pull_request', 'mcp__github__create_or_update_file'])
+      expect(isHeldTool(name)).toBe(true)
+    for (const name of ['mcp__github__get_latest_release', 'mcp__gitlab__list_merge_requests'])
       expect(isHeldTool(name)).toBe(false)
     for (const name of ['mcp__github__get_pull_request', 'mcp__jira__searchIssues', 'mcp__push__list', 'Read'])
       expect(isHeldTool(name)).toBe(false)

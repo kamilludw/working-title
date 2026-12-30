@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
-import { nameOf, SHELL, startedIn, TWO_WORDS } from '../../shared/neverRun.ts'
+import { NAMES_PLACE, nameOf, SHELL, startedIn, TWO_WORDS } from '../../shared/neverRun.ts'
 import { isInside } from '../files/paths.ts'
 
 type Words = ReadonlyArray<string>
@@ -9,12 +9,15 @@ type Words = ReadonlyArray<string>
 /** What reaches others or can't be taken back, as a part of a name: `deploy:web`, `publishNow`. */
 const GRAVE =
   /^(push|merge|publish|unpublish|deploy|release|upload|submit|yank|delete|destroy|drop|purge|prune|terminate|apply|rm|rmi)$/i
-/** Only makes what a release takes. */
-const BUILDS_RELEASE = /(build|[aA]ssemble|[bB]undle)[:_-]?[rR]elease(?![a-z])/
+/** Only makes what a release takes, or puts it where only this Mac finds it. */
+const BUILDS_RELEASE = /(build|[aA]ssemble|[bB]undle)[:_-]?[rR]elease(?![a-z])|publish\w*ToMavenLocal/
 const partsOf = (name: string) => name.split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])/)
 const isGrave = (name: string) => partsOf(name.replace(BUILDS_RELEASE, '')).some((part) => GRAVE.test(part))
-/** Such as `test_delete`, which `cargo test` takes. */
-const IS_TEST = /[._-](test|spec)\.\w+$|(^|\/)test_(?!and_)\w+(\.py)?$/
+/** Such as `test_delete`, which `cargo test` takes, or `check-release`. */
+const IS_TEST =
+  /[._-](test|spec)\.\w+$|(^|\/)test_(?!and_)\w+(\.py)?$|(^|\/)(check|lint|verify|validate)[:_-][a-z]+(\.\w+)?$/
+/** Of what holds no commands. */
+const IS_DATA = /\.(json|ya?ml|toml|lock|md|txt|tgz|zip)$/
 /** Of a file only its own name counts. */
 const isGraveProgram = (name: string) => !IS_TEST.test(name) && isGrave(basename(name))
 
@@ -68,6 +71,23 @@ const LOOKS =
   /^(cat|tail|head|less|ls|ll|pwd|e?grep|rg|wc|du|df|free|uptime|ps|w|who|whoami|id|uname|hostname|date|echo|printenv|stat|file|which|cd|test|\[|sort|uniq|awk|cut|tr|jq|diff|(sed -n.*)|sleep|exit|true|journalctl|((sudo )?systemctl (status|is-|list-|show|cat).*)|((sudo )?docker (compose )?(ps|logs|inspect|images|stats|version|info)\b.*)|(git (status|log|diff|show|rev-parse)\b.*))$/
 /** Options of ssh with a value. */
 const SSH_VALUE = /^-[BbcDEeFIiJLlmOoPpQRSWw]$/
+/** What follows these is for them alone: which tests to run, or the names of packages. */
+const RUNS_TESTS =
+  /^(tests?|e2e|spec|vitest|jest|mocha|ava|playwright|cypress|nextest|pytest|rspec|phpunit|bench|eslint|prettier|tsc)$/
+const TAKES_NAMES = /^(i|install|add|un|uninstall|why|info|help|generate|g)$/
+/** These take several tasks in a row. */
+const TAKES_TASKS = /^(make|gradlew?|mvnw?|rake|task|just|turbo|mise|nx|lerna|composer|gcloud|az)$/
+/** Options whose value only names something. */
+const NAMED = /^--([\w-]+-)?name$/
+const HAS_PACKAGES = /^(npm|pnpm|yarn|bun|cargo|uv|poetry)$/
+/** These only say what they would do when they get `--dry-run`. Of a script nobody knows. */
+const TRIES = /^(npm|pnpm|bun|cargo|uv) publish\b|^(kubectl|helm|goreleaser) |^git push\b/
+/** They run a text in their own language, with these before it. */
+const RUNS_CODE = /^(node|deno|bun|tsx|python3?|ruby|perl|php)$/
+const IS_CODE = /^(-[a-z]*[cep]|--eval|--print)$/
+/** A command in such a text, also as a list of words. */
+const CODE_REACHES =
+  /\b(git|npm|pnpm|yarn|cargo|docker|gh|terraform|kubectl)\b(\W+[\w.=/-]+){0,4}?\W+(push|publish|merge|deploy|apply|release|delete|destroy)\b/
 /** They start what follows, be it a program or a script. */
 const STARTS =
   /^(npm|pnpm|yarn|bun|npx|bunx|pnpx|uvx|uv|poetry|bundle|deno|node|tsx|ts-node|python3?|ruby|perl|php|(ba|z|da|k)?sh)$/
@@ -97,6 +117,10 @@ const writesOnGitHub = (args: Words) => {
   if (topic === 'api') {
     const method = /(?:^| )(?:-X|--method)[ =]?(\w+)/.exec(args.join(' '))?.[1]
     if (method !== undefined) return !/^get$/i.test(method)
+    // It is always a POST, but only a mutation changes something.
+    const asked = args.find((arg) => arg.startsWith('query='))
+    if (action === 'graphql' && asked)
+      return !/^query=\s*(query\b|fragment\b|\{)/.test(asked) || /\bmutation\b/.test(asked)
     return args.some((arg) => /^(-[fF]|--(field|raw-field|input)(=|$))/.test(arg))
   }
   return (
@@ -123,8 +147,19 @@ const inGit = (args: Words, at: string | null) => {
 }
 
 /** Where a word of a command leads. Null when only the shell knows. */
-const placeOf = (word: string, at: string | null) =>
-  at === null || /^[~-]|[${`]/.test(word) ? null : resolve(at, word)
+const placeOf = (word: string, at: string | null) => {
+  if (at === null) return null
+  const known = word
+    .replace(/^\$(PWD|\{PWD\})(?=\/|$)/, () => at)
+    // A name below a folder that is known, such as `packages/$name/dist`.
+    .replace(/^[^$~{`][^$]*\/.*/, (path) => (path.includes('..') ? path : path.replace(/\$(\w+|\{\w+\})?/g, 'x')))
+  return /^[~-]|[${`]/.test(known) ? null : resolve(at, known)
+}
+/** `src/{a,b}.ts` as the shell reads it. */
+const spread = (word: string): Words => {
+  const [, before, inside, after] = /^([^{}]*)\{([^{}]*,[^{}]*)\}(.*)$/s.exec(word) ?? []
+  return inside === undefined ? [word] : inside.split(',').flatMap((one) => spread(`${before}${one}${after}`))
+}
 
 /** Whether something is sent to another place than this Mac. */
 const sends = (name: string, args: Words) => {
@@ -164,8 +199,24 @@ const changesElsewhere = (args: Words) => {
 const reaches = ([program = '', ...args]: Words): boolean => {
   // Such as `vercel@latest`.
   const name = nameOf(program).replace(/(?<=.)@.*/, '')
+  const rest = plain(
+    args.filter((arg, at) => {
+      const before = args[at - 1] ?? ''
+      const isMode = /^release$/i.test(arg) && /^(-c|--?configuration|--mode|--profile)$/.test(before)
+      return !isMode && !NAMES_PLACE.test(before) && !NAMED.test(before)
+    }),
+  )
+  // Of a script nobody knows.
+  const isAsked = args.includes('--help') && (name === 'npm' ? rest[0] !== 'run' : !STARTS.test(name))
+  if (isAsked && (SAYS_IT.has(name) || PUBLISHES.test(name))) return false
+  if (
+    args.some((arg) => /^--(dry-run(=(client|server|true))?|snapshot)$/.test(arg)) &&
+    TRIES.test(`${name} ${rest.join(' ')}`)
+  )
+    return false
+  if (/^(vercel|now)$/.test(name) && /^(env )?(ls|list|pull|logs|inspect|whoami|dev|build|link)\b/.test(rest.join(' ')))
+    return false
   if (name.startsWith('$') || PUBLISHES.test(name) || isGraveProgram(name)) return !DELETES.test(name)
-  const rest = plain(args)
   if (name === 'git') {
     const git = inGit(args, '/')
     if (git === null) return true
@@ -195,7 +246,21 @@ const reaches = ([program = '', ...args]: Words): boolean => {
     return asked !== '' && !asks.test(asked)
   }
   if (RUNS_TEXT.test(name)) return hasReaching(args)
-  if (name === 'find') return args.some((arg, at) => /^-(exec|ok)(dir)?$/.test(arg) && hasReaching(args.slice(at + 1)))
+  if (name === 'find')
+    return args.some(
+      (arg, at) =>
+        /^-(exec|ok)(dir)?$/.test(arg) &&
+        startedIn(args.slice(at + 1).join(' '))
+          .flatMap(withStarted)
+          .some(reaches),
+    )
+  // Only looks for mistakes in it.
+  if (SHELL.test(name) && args[0] === '-n') return false
+  const code = RUNS_CODE.test(name) ? args.findIndex((arg) => IS_CODE.test(arg) || !isOption(arg)) : -1
+  if (IS_CODE.test(args[code] ?? '')) return CODE_REACHES.test(args.slice(code + 1).join(' '))
+  if (HAS_PACKAGES.test(name) && /^(rm|remove|prune)$/.test(rest[0] ?? '')) return false
+  // It fills a folder, unless it is told where else to.
+  if (name === 'dotnet' && rest[0] === 'publish') return args.some((arg) => /PublishProfile|Registry/i.test(arg))
   // It reads what to run from what was piped or written after it.
   if (SHELL.test(name) && rest.length === 0) return !args.some((arg) => arg.startsWith('--'))
   if (STARTS.test(name)) {
@@ -218,14 +283,24 @@ const reaches = ([program = '', ...args]: Words): boolean => {
   if (/^p?npm$/.test(name) && /^(deprecate|dist-tag|owner|access)$/.test(rest[0] ?? ''))
     return !/^(ls|list)$/.test(rest[1] ?? '')
   if (/(^| )prisma(@\S+)? migrate reset\b/.test([name, ...rest].join(' '))) return true
-  return SAYS_IT.has(name) && rest.slice(0, 4).some((word) => !word.includes('/') && isGraveProgram(word))
+  const last = TAKES_TASKS.test(name)
+    ? -1
+    : rest.findIndex((word) => TAKES_NAMES.test(word) || partsOf(word).some((part) => RUNS_TESTS.test(part)))
+  return (
+    SAYS_IT.has(name) &&
+    rest.slice(0, last === -1 ? 4 : last + 1).some((word) => {
+      // Of a task of a module in Gradle, `:deploy:test`.
+      const own = word.startsWith(':') ? word.slice(word.lastIndexOf(':') + 1) : word
+      return !own.includes('/') && !IS_DATA.test(own) && isGraveProgram(own)
+    })
+  )
 }
 /** The same for words that may hold a command, from any of them on. */
 const hasReaching = (words: Words): boolean => words.some((_, at) => startedIn(words.slice(at).join(' ')).some(reaches))
 
 /** These take words as text or names. Any other may start what its words say, such as `caffeinate git push`. */
 const TAKES_TEXT =
-  /^(git|gh|echo|printf|cat|less|head|tail|e?grep|fgrep|rg|ag|sed|awk|jq|test|\[|which|type|whereis|command|man|tldr|brew|apt|apt-get|open|touch|mkdir|ls|wc|diff)$/
+  /^(git|gh|find|echo|printf|cat|less|head|tail|e?grep|fgrep|rg|ag|sed|awk|jq|test|\[|which|type|whereis|command|man|tldr|brew|apt|apt-get|open|touch|mkdir|ls|wc|diff)$/
 const STARTED =
   /^(git|gh|hub|glab|npm|pnpm|yarn|bun|npx|docker|podman|kubectl|scp|rsync|psql|mysql|dropdb|redis-cli|rm|rmdir|unlink|shred|trash|rimraf)$/
 /** The same behind `--`, as in `aws-vault exec prod -- terraform apply`. By themselves these may be the name of a package. */
@@ -267,7 +342,8 @@ const findsGit = (args: Words, from: string) => {
 const losesFrom = ([program = '', ...args]: Words, at: string | null): ReadonlyArray<string | null> => {
   const name = nameOf(program)
   // With a slash at its end a link is followed.
-  const places = (words: Words) => words.map((word) => placeOf(word.endsWith('/') ? `${word}*` : word, at))
+  const places = (words: Words) =>
+    words.flatMap(spread).map((word) => placeOf(word.endsWith('/') ? `${word}*` : word, at))
   const end = args.indexOf('--')
   const files = end === -1 ? plain(args) : [...plain(args.slice(0, end)), ...args.slice(end + 1)]
   // Without any it gets them from `xargs`.
@@ -281,7 +357,9 @@ const losesFrom = ([program = '', ...args]: Words, at: string | null): ReadonlyA
   if (name === 'find') {
     const first = args.findIndex(isOption)
     const from = args.slice(0, first === -1 ? undefined : first)
-    const isDeleting = args.some((arg) => arg === '-delete' || DELETES.test(nameOf(arg)))
+    const isDeleting = args.some(
+      (arg) => arg === '-delete' || startedIn(arg).some(([program = '']) => DELETES.test(nameOf(program))),
+    )
     if (!isDeleting) return []
     // What is in the folder itself, not that.
     return (from.length === 0 ? ['.'] : from).map((word) => {
@@ -307,6 +385,8 @@ const realOf = (path: string): Promise<string> =>
 const isWithin = async (folder: string, place: string) => {
   const real = join(await realOf(dirname(place)), basename(place))
   if (!isInside(folder, real) || real === folder) return false
+  // What a git that was cut off left behind, and which stops every other.
+  if (/\/\.git\/([\w-]+\/)*[\w-]+\.lock$/.test(real)) return true
   // Undo and all that wasn't pushed are in there.
   return !real
     .slice(folder.length + 1)
@@ -320,6 +400,32 @@ const isWithin = async (folder: string, place: string) => {
     )
 }
 
+const VALUE = `"[^"$\`]*"|'[^']*'|[\\w./:@+-]+`
+/** A line with what it says itself of its variables: `D=dist; rm -rf $D`. Only of those that get a value once. */
+const filledIn = (line: string) => {
+  let filled = line.replaceAll('$(pwd)', '$PWD')
+  const given = [
+    // A folder of its own, so deleting it is like deleting one in the folder.
+    ...[...filled.matchAll(/(?<![\w$])(\w+)="?\$\(mktemp\b[^()]*\)"?/g)].map(
+      ([, name = '']) => [name, 'mktemp'] as const,
+    ),
+    ...[...filled.matchAll(new RegExp(`(?<![\\w$-])(\\w+)=(${VALUE})(?=\\s*([;&\\n]|$))`, 'g'))].map(
+      ([, name = '', value = '']) => [name, value.replace(/^["']|["']$/g, '')] as const,
+    ),
+    ...[...filled.matchAll(/\bfor\s+(\w+)\s+in\s+([\w./@*\s-]+?)\s*[;\n]/g)].map(([, name = '', all = '']) => {
+      const values = all.split(/\s+/)
+      return [name, values.length === 1 ? all : `{${values.join()}}`] as const
+    }),
+  ]
+  for (const [name, value] of given) {
+    // Such as a quote, which would make the rest of the line a text.
+    if (!/^[\w./:@+ ,*{}-]*$/.test(value)) continue
+    const times = filled.match(new RegExp(`(?<![\\w$-])${name}\\+?=|\\b(for|read)\\b[^;\\n]*\\b${name}\\b`, 'g'))
+    if (times?.length === 1) filled = filled.replace(new RegExp(`\\$(${name}\\b|\\{${name}\\})`, 'g'), () => value)
+  }
+  return filled
+}
+
 /** Parts of a line may run in a shell of their own, whose `cd` doesn't move this one. */
 const HAS_OTHER_SHELL = /[(`]|(?<!\|)\|(?!\|)|(?<![&>])&(?![&>])|sh\s+-\w*c\b/
 
@@ -328,8 +434,14 @@ const HAS_OTHER_SHELL = /[(`]|(?<!\|)\|(?!\|)|(?<![&>])&(?![&>])|sh\s+-\w*c\b/
  * something for others, or deletes outside `folder`. `at`: where the shell is. It goes by names, and in doubt it waits,
  * but nothing tells what a script does.
  */
-export const heldIn = async (line: string, at: string | null, folder: string): Promise<string | null> => {
+export const heldIn = async (told: string, at: string | null, folder: string): Promise<string | null> => {
   const root = await realOf(folder)
+  const isTop = at !== null && isInside(root, await realOf(at)) && existsSync(join(root, '.git'))
+  const line = filledIn(
+    told.replaceAll(/(?:cd "?)?\$\(git rev-parse --show-toplevel\)/g, (all, before: number) =>
+      isTop && !/\b(cd|pushd)\b/.test(told.slice(0, before)) ? all.replace(/\$\(.*/, () => root) : all,
+    ),
+  )
   const isOutside = async (place: string | null) => place === null || !(await isWithin(root, place))
   const isApart = HAS_OTHER_SHELL.test(line)
   /** All that it may be in. */
@@ -357,11 +469,19 @@ export const heldIn = async (line: string, at: string | null, folder: string): P
 
 /** What others get in the user's name. */
 const SPEAKS = /^(send|post|reply|respond|comment|invite|share|forward|notify|email|tweet)$/i
-const READS = /^(get|list|read|search|find|fetch)$/i
+const READS = /^(get|list|read|search|find|fetch|view|show|describe)$/i
+/** The same as a push, a pull request or a review of `gh`. */
+const WRITES_THERE = /(create|open|update)_?(pull|merge)_?request|create_or_update_file/i
 /** The same for a tool of an MCP server, whose own name isn't about what it does. */
 export const isHeldTool = (name: string) => {
   const [, tool] = /^mcp__.+?__(.+)$/.exec(name) ?? []
   if (tool === undefined) return false
   const parts = partsOf(tool)
-  return isGrave(tool) || (parts.some((part) => SPEAKS.test(part)) && !parts.some((part) => READS.test(part)))
+  const [first = ''] = parts.filter((part) => READS.test(part) || GRAVE.test(part))
+  if (READS.test(first) && !parts.includes('and')) return false
+  return (
+    isGrave(tool) ||
+    WRITES_THERE.test(tool) ||
+    (parts.some((part) => SPEAKS.test(part)) && !parts.some((part) => READS.test(part)))
+  )
 }

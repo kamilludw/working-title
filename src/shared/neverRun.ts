@@ -27,7 +27,7 @@ const SYNTAX = new Set('for case select function done fi esac in } [ [[ ]] :'.sp
 export const SHELL = /^(ba|z|da|k)?sh$/
 const ASSIGNMENT = /^\w+\+?=/
 /** With the tools above, these have a value that may be named like a task: a folder or a package. */
-const NAMES_PLACE = /^(-[CF]|--(filter|dir|prefix|cwd|git-dir|work-tree|project-directory))$/
+export const NAMES_PLACE = /^(-[CF]|--(filter|dir|prefix|cwd|git-dir|work-tree|project-directory))$/
 /** Those and `git -c`, `make -f` and `docker compose -f`: what follows isn't the task. */
 const takesValue = (option: string) => NAMES_PLACE.test(option) || /^-[cf]$/.test(option)
 /** Those that run the same script with `run` before it. */
