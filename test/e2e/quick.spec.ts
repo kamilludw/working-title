@@ -111,6 +111,24 @@ test('ask from any app', async ({ hearthside }) => {
   await expect.poll(() => isQuickShown(hearthside)).toBe(false)
   await expect(hearthside.sidebar()).toContainText('first question')
 
+  // The words that keep it going count here too.
+  await press(hearthside, 'Alt+Shift+Space')
+  const keepGoing = quick.getByRole('switch', { name: /^Keep going/ })
+  await expect(keepGoing).toBeHidden()
+  await box.fill('todo hello, keep going until 10')
+  await expect(quick.getByRole('switch', { name: /^Keep going until (\w+ )?10:00$/ })).toBeChecked()
+  await quick.screenshot({ path: test.info().outputPath('quick-keep-going.png') })
+  await box.press('Meta+Enter')
+  await expect(hearthside.transcript()).toContainText('Went on with what is left')
+  await press(hearthside, 'Alt+Shift+Space')
+  await box.fill('todo hello, bye, keep going')
+  await keepGoing.click()
+  await expect(keepGoing).not.toBeChecked()
+  await box.press('Meta+Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+  await expect(hearthside.transcript()).not.toContainText('Went on with what is left')
+
   // It has the same walls as the main window.
   expect(await quick.evaluate(() => typeof (globalThis as Record<string, unknown>).require)).toBe('undefined')
 

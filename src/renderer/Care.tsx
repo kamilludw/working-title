@@ -3,7 +3,7 @@ import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext, useEffect } from 'react'
 import { type Item, isActive, type Place, type ProjectId, type Thread, type ThreadId } from '../shared/domain.ts'
-import { keepGoingIn, keepGoingLabel } from '../shared/keepGoing.ts'
+import { keepGoingIn, keepGoingLabel, keepGoingTitle } from '../shared/keepGoing.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import type { Care } from '../shared/rpc/care.ts'
 import { waitingNews } from '../shared/transcript.ts'
@@ -76,7 +76,7 @@ const KeepGoing = ({ thread }: { readonly thread: Thread }) => {
     <>
       <Switch
         label={keepGoingLabel((declined ? null : asked?.until) ?? kept?.until ?? null)}
-        title={`Sends the agent on after each turn until nothing is left${(asked ?? kept)?.until == null ? ', for 12 hours at most' : ''}. Its questions wait for you${permission === 'full' ? '' : ', so a night needs Full access'}`}
+        title={keepGoingTitle((asked ?? kept)?.until ?? null, permission === 'full')}
         checked={kept !== null || !declined}
         disabled={false}
         onChange={change}

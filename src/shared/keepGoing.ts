@@ -75,3 +75,5 @@ export const keepGoingIn = (text: string, now: number): { readonly until: number
 
 /** As the switch says it. */
 export const keepGoingLabel = (until: number | null) => `Keep going${until === null ? '' : ` until ${momentOf(until)}`}`
+export const keepGoingTitle = (until: number | null, isFree: boolean) =>
+  `Sends the agent on after each turn until nothing is left${until === null ? ', for 12 hours at most' : ''}. Its questions wait for you${isFree ? '' : ', so a night needs Full access'}`

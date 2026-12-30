@@ -3,10 +3,12 @@ import { Effect, Exit } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type ClipboardEvent, type KeyboardEvent, useContext, useEffect, useRef, useState } from 'react'
 import { ProjectId, SCRATCH, type ThreadId } from '../../shared/domain.ts'
+import { keepGoingIn, keepGoingLabel, keepGoingTitle } from '../../shared/keepGoing.ts'
 import { workspaceAtom } from '../backend.ts'
 import { reporting, useCall, useError } from '../call.ts'
 import { IconButton } from '../Icon.tsx'
 import { HARD_TO_READ, isPicture, isText, readImage } from '../imageFile.ts'
+import { Switch } from '../Switch.tsx'
 import { saved } from '../ui.ts'
 
 const draftAtom = saved('quick-draft', '')
@@ -34,6 +36,8 @@ export const QuickAsk = () => {
   /** Pictures that are still being read. */
   const [reading, setReading] = useState(0)
   const [asking, setAsking] = useState(false)
+  /** Whether the user switched off what the words ask for. */
+  const [declined, setDeclined] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   // Each time it is shown, whatever had the focus before.
   useEffect(() => {
@@ -46,8 +50,14 @@ export const QuickAsk = () => {
   const isReady = AsyncResult.isSuccess(workspace)
   const projects = isReady ? workspace.value.projects.filter(({ id }) => id !== SCRATCH) : []
   const projectId = projects.find(({ id }) => id === chosen)?.id ?? SCRATCH
+  const going = keepGoingIn(draft, Date.now())
   const canAsk = isReady && !asking && reading === 0 && (draft.trim() !== '' || pictures.length > 0)
 
+  const write = (text: string) => {
+    setDraft(text)
+    // What is written next is about something else.
+    if (keepGoingIn(text, Date.now()) === null) setDeclined(false)
+  }
   const ask = async (then: 'close' | 'open') => {
     if (!canAsk) return
     setAsking(true)
@@ -65,11 +75,12 @@ export const QuickAsk = () => {
           Effect.tapError(() => Effect.ignore(client('DeleteThread', { threadId }))),
         )
         made = threadId
+        if (going && !declined) yield* client('KeepGoing', { threadId, going })
       }),
     )
     setAsking(false)
     if (made === null) return
-    setDraft('')
+    write('')
     setPictures(NONE)
     await (then === 'open' ? window.bridge.quickAsk.open(made) : window.bridge.quickAsk.close())
   }
@@ -112,7 +123,7 @@ export const QuickAsk = () => {
         readOnly={asking}
         className="min-h-0 flex-1 resize-none bg-transparent px-4 pt-3 text-base outline-none!"
         value={draft}
-        onChange={({ target }) => setDraft(target.value)}
+        onChange={({ target }) => write(target.value)}
         onPaste={onPaste}
       />
       {error !== null && (
@@ -162,6 +173,18 @@ export const QuickAsk = () => {
           </ul>
         )}
         <div className="drag flex-1 self-stretch" />
+        {going && (
+          <span className="mr-2 shrink-0 text-muted">
+            <Switch
+              label={keepGoingLabel(declined ? null : going.until)}
+              // A new chat never begins with Full access.
+              title={keepGoingTitle(going.until, false)}
+              checked={!declined}
+              disabled={asking}
+              onChange={(on) => setDeclined(!on)}
+            />
+          </span>
+        )}
         <button
           type="button"
           disabled={!canAsk}
