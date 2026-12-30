@@ -157,12 +157,19 @@ const read = (line: string): ReadonlyArray<ReadonlyArray<string>> => {
 const isOption = (word: string) => /^[-+]/.test(word)
 const isRun = (program: string, word: string) => SCRIPTS.test(program) && /^run(-script)?$/.test(word)
 
+/** The words before `--`, and those after it if it is there. */
+const parted = (words: ReadonlyArray<string>) => {
+  const end = words.indexOf('--')
+  return end === -1 ? ([words, null] as const) : ([words.slice(0, end), words.slice(end + 1)] as const)
+}
+
 /** Whether a command does what the words of a rule say. */
-const does = ([program = '', ...args]: ReadonlyArray<string>, [wanted = '', ...rest]: ReadonlyArray<string>) => {
+const does = ([program = '', ...args]: ReadonlyArray<string>, [wanted = '', ...wants]: ReadonlyArray<string>) => {
   const name = nameOf(program)
   if (name !== nameOf(wanted)) return false
-  const end = args.indexOf('--')
-  const own = end === -1 ? args : args.slice(0, end)
+  const [own, after] = parted(args)
+  const [rest, restAfter] = parted(wants)
+  if (restAfter && !(after && restAfter.every((word) => after.includes(word)))) return false
   if (!rest.filter(isOption).every((option) => own.some((arg) => arg === option || arg.startsWith(`${option}=`))))
     return false
   const tasks = rest.filter((word) => !isOption(word))

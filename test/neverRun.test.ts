@@ -23,6 +23,7 @@ describe('a rule for a command that never runs', () => {
       ['npm run', 'npm run build'],
       ['pkill node', 'pkill -f node'],
       ['rm .env', 'rm -f .env'],
+      ['git checkout -- .', 'git checkout main -- . docs'],
       ['git rm .env', 'git rm -f .env'],
     ] as const)
       expect(refuses(command, line), `${command}: ${line}`).toBe(true)
@@ -41,6 +42,9 @@ describe('a rule for a command that never runs', () => {
       'docker rm -f web',
       'make -f x.mk clean',
       'tar -C build -xf a.tar',
+      'git checkout -- .',
+      'npm run format -- --write',
+      'git checkout --',
     ])
       expect(refuses(command, command), command).toBe(true)
   })
@@ -57,6 +61,9 @@ describe('a rule for a command that never runs', () => {
       ['git push', 'git $task'],
       ['git push --force', 'git push --force-with-lease'],
       ['git push --force', 'git push -- --force'],
+      ['git checkout -- .', 'git checkout -- a.ts'],
+      ['git checkout -- .', 'git checkout .'],
+      ['git checkout --', 'git checkout main'],
       ['docker run', 'docker ps'],
       ['cargo build', 'cargo run build'],
       ['pkill', 'pgrep -f vite'],
