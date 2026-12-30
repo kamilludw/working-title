@@ -9,6 +9,9 @@ import { Memory } from '../src/backend/Memory.ts'
 export const pretending = (dir: string) =>
   Layer.mergeAll(
     Accounts.layer(join(dir, 'accounts')),
-    Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
+    Layer.succeed(Memory, {
+      check: () => Effect.succeed({ dir: '/memory', seen: {}, news: null }),
+      move: () => Effect.void,
+    }),
     Images.layer(join(dir, 'images')),
   ).pipe(Layer.provideMerge(fakeDriver.layer))

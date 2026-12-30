@@ -158,7 +158,10 @@ const setup = Effect.gen(function* () {
       Layer.provideMerge(Accounts.layer(join(dir, 'accounts'))),
       Layer.provideMerge(drivers),
       Layer.provide(
-        Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
+        Layer.succeed(Memory, {
+          check: () => Effect.succeed({ dir: '/memory', seen: {}, news: null }),
+          move: () => Effect.void,
+        }),
       ),
       Layer.provideMerge(Images.layer(join(dir, 'images'))),
       Layer.provideMerge(Exec.layer),

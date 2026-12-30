@@ -2313,6 +2313,15 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('gives a conversation that it takes up only the folders of now', () =>
+    Effect.gen(function* () {
+      const { requests, server } = yield* scripted({ ...signedIn, 'thread/resume': signedIn['thread/start'] })
+      yield* openSession(server, PARAMS, 'old', [])
+      const [resumed] = requests('thread/resume')
+      assert.deepStrictEqual(resumed?.params?.runtimeWorkspaceRoots, ['/repo'])
+    }),
+  )
+
   it.effect('says when it no longer has the conversation, and not when something else is wrong', () =>
     Effect.gen(function* () {
       const lost = Effect.fnUntraced(function* (message: string) {

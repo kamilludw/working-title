@@ -91,6 +91,7 @@ const setup = Effect.gen(function* () {
   const checked: Array<boolean> = []
   /** When the only file of the shared memory last changed. */
   const memory = {
+    dir: '/memory',
     changed: 0,
     began: null as number | null,
     seen: null as Seen | null,
@@ -238,7 +239,7 @@ const setup = Effect.gen(function* () {
                     'project instructions': `${memory.changed}`,
                     'project instructions at first': first,
                   }
-                  return { seen: { a: memory.changed, ...project }, news }
+                  return { dir: memory.dir, seen: { a: memory.changed, ...project }, news }
                 }),
               move: (...paths) =>
                 Effect.suspend(() => {
@@ -4972,6 +4973,35 @@ describe('Accounts', () => {
       assert.strictEqual(calls.at(-2), 'start null')
       assert.include(calls.at(-1), '<not_received>')
       assert.include(calls.at(-1), 'User: a\n')
+    }),
+  )
+
+  it.live('starts the agent anew once the memory is somewhere else, with the same conversation', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, memory, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const [shop, store, tree] = ['shop', 'store', 'tree'].map((name) => join(realpathSync(dir), name))
+      if (!shop || !store || !tree) return
+      for (const folder of [shop, tree]) mkdirSync(folder)
+      const { id: projectId } = yield* threads.addProject(shop)
+      const { id } = yield* threads.createThread(projectId, { worktree: { path: tree, base: null } })
+      const turn = Effect.fnUntraced(function* (text: string) {
+        yield* threads.sendTurn(id, text)
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      })
+      yield* turn('a')
+      yield* turn('b')
+      renameSync(shop, store)
+      yield* threads.moveProject(projectId, store)
+      memory.dir = '/moved'
+      yield* turn('c')
+      yield* turn('d')
+      const starts = calls.filter((call) => / ?start /.test(call))
+      assert.deepStrictEqual(starts, ['claude start null', 'claude start provider-1'])
     }),
   )
 

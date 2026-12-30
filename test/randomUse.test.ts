@@ -176,7 +176,10 @@ const play = Effect.fnUntraced(
               Layer.succeed(Drivers, { codex: driver('Codex'), claude: driver('Claude'), local: driver('Codex') }),
             ),
             Layer.provide(
-              Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
+              Layer.succeed(Memory, {
+                check: () => Effect.succeed({ dir: '/memory', seen: {}, news: null }),
+                move: () => Effect.void,
+              }),
             ),
             // No git: there is no undo here, which the chat says.
             Layer.provide(

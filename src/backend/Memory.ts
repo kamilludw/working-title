@@ -193,14 +193,14 @@ export class Memory extends Context.Service<
   {
     /**
      * `seen` is what the last call returned, null for a new conversation. `began`: when the chat did, null when nobody
-     * knows. `isStrange`: whether the code in the folder is a stranger's.
+     * knows. `isStrange`: whether the code in the folder is a stranger's. `dir` is where the memory is now.
      */
     readonly check: (
       cwd: string,
       seen: Seen | null,
       began: number | null,
       isStrange: boolean,
-    ) => Effect.Effect<{ readonly seen: Seen; readonly news: string | null }, ProviderError>
+    ) => Effect.Effect<{ readonly dir: string; readonly seen: Seen; readonly news: string | null }, ProviderError>
     /** Brings the memory along when a project's folder is somewhere else now, or has another name. */
     readonly move: (from: string, to: string) => Effect.Effect<void, Rejected>
   }
@@ -228,7 +228,7 @@ export class Memory extends Context.Service<
             const changedAt = began === null ? undefined : (await stat(instructionsFile()).catch(() => null))?.mtimeMs
             const isOlder = began !== null && changedAt !== undefined && changedAt < began
             const indexAt = files.find(([name]) => name === INDEX)?.[1]
-            return { seen: now, news: newsOf(cwd, dir, seen && fromBefore(seen, now, indexAt, isOlder), now) }
+            return { dir, seen: now, news: newsOf(cwd, dir, seen && fromBefore(seen, now, indexAt, isOlder), now) }
           },
           catch: (error) => new ProviderError({ message: `Could not read the shared context: ${String(error)}` }),
         })

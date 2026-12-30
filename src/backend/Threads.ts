@@ -287,6 +287,7 @@ interface Live {
     readonly grants: ReadonlyArray<Grant>
     readonly port: number | null
     readonly isStrange: boolean
+    readonly memoryDir: string
     /** Whether the agent is in a turn. It may have begun that one itself, while a message was on its way. */
     inTurn: boolean
   } | null
@@ -1397,7 +1398,7 @@ export class Threads extends Context.Service<
       )
 
       /** Null when the turn is called off first. */
-      const connect = Effect.fnUntraced(function* (thread: Live, turn: Turn, wasStrange: boolean) {
+      const connect = Effect.fnUntraced(function* (thread: Live, turn: Turn, wasStrange: boolean, memoryDir: string) {
         const orCalledOff = <A, E>(wait: Effect.Effect<A, E>) =>
           Effect.raceFirst(wait, Effect.as(Deferred.await(turn.calledOff), null))
         const { grants } = SubscriptionRef.getUnsafe(workspace)
@@ -1406,7 +1407,8 @@ export class Threads extends Context.Service<
         const port = yield* ports.portOf(projectId, cwd)
         const { session: open } = thread
         // The port can wait: the agent may have gone to another folder itself, and left something running there.
-        const fits = open?.grants === grants && open.isStrange === wasStrange
+        // The memory can't: once its folder is a link, after a move of the project, Codex runs nothing.
+        const fits = open?.grants === grants && open.isStrange === wasStrange && open.memoryDir === memoryDir
         const isKept = fits && (open.port === port || (yield* open.api.isNeeded))
         if (fits && thread.session === open) {
           if (isKept) {
@@ -1461,7 +1463,7 @@ export class Threads extends Context.Service<
           yield* Effect.forkIn(end, scope)
           return null
         }
-        thread.session = { api, scope: sessionScope, grants, port, isStrange, inTurn: false }
+        thread.session = { api, scope: sessionScope, grants, port, isStrange, memoryDir, inTurn: false }
         turn.at = 'connected'
         /** Not after the user picked another agent. */
         const isCurrent = () => thread.session?.api === api
@@ -1588,20 +1590,19 @@ export class Threads extends Context.Service<
           const isNew = !thread.session && (row.providerThreadId === null || row.providerThreadOf !== row.account)
           const isStrange = yield* Effect.provideService(seemsStrange(cwd, thread.session?.isStrange), Exec, exec)
           // Before the agent can read it: what changes in between is then told next time, rather than never.
-          const { news, seen: now } = yield* memory.check(
-            cwd,
-            isNew ? null : row.sharedSeen,
-            thread.transcript.items[0]?.at ?? null,
-            isStrange,
-          )
+          const {
+            dir: memoryDir,
+            news,
+            seen: now,
+          } = yield* memory.check(cwd, isNew ? null : row.sharedSeen, thread.transcript.items[0]?.at ?? null, isStrange)
           const former = thread.session?.api
-          const session = yield* connect(thread, turn, isStrange).pipe(
+          const session = yield* connect(thread, turn, isStrange, memoryDir).pipe(
             Effect.catchTag('ProviderError', (error) => {
               if (!error.isLost) return Effect.fail(error)
               // A new one, which is told what was said.
               return Effect.andThen(
                 update(thread, { providerThreadOf: formerly(row.account), providerThreadId: null, upTo: null }),
-                connect(thread, turn, isStrange),
+                connect(thread, turn, isStrange, memoryDir),
               )
             }),
           )

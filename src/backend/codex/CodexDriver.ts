@@ -174,7 +174,13 @@ export const openSession = Effect.fnUntraced(function* (
     resume === null
       ? server.request('thread/start', { ...params, config }, ThreadStarted)
       : server
-          .request('thread/resume', { ...params, config, threadId: resume, excludeTurns: true }, ThreadStarted)
+          .request(
+            'thread/resume',
+            // The conversation keeps the folders it could write to, also one that has become a link since: Codex runs
+            // nothing then. With this it only has those of now.
+            { ...params, config, threadId: resume, excludeTurns: true, runtimeWorkspaceRoots: [params.cwd] },
+            ThreadStarted,
+          )
           .pipe(
             Effect.mapError(
               ({ message }) => new ProviderError({ message, isLost: message.includes('no rollout found') }),
