@@ -7,6 +7,7 @@ import type { Rejected } from '../../shared/rejected.ts'
 import { makeSteady } from '../steady.ts'
 import { Threads, type Work } from '../Threads.ts'
 import type { CareStore } from './CareStore.ts'
+import { mayBuildOn } from './fixing.ts'
 import { firstNext, type Going, nextRound, roundsIn, type Why, wasShort } from './rounds.ts'
 
 /** How long the agent is left alone once the app is back. */
@@ -77,9 +78,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     yield* threads.letGoOn(id)
     const now = yield* Clock.currentTimeMillis
     const isChecked = store.of(id).fixingSince !== null && store.commandOf(projectId) !== null
-    const check = (yield* itemsOf(id)).findLast(({ content }) => content._tag === 'Check')
-    // What is queued may build on what the check has found.
-    const mayGo = !isChecked || !check || check.status === 'completed'
+    const mayGo = !isChecked || mayBuildOn(yield* itemsOf(id))
     yield* first && mayGo
       ? threads.sendQueued(id)
       : threads.sendTurn(id, roundText(going, now), [], 'keepGoing', undefined, going.since)

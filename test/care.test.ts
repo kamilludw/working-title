@@ -817,6 +817,26 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'that failed keep what is queued back also after a reply that changes nothing',
+    () =>
+      Effect.gen(function* () {
+        const app = yield* queueing(() => 'echo no; exit 1')
+        yield* app.queue('open the PR')
+        app.write('a.txt')
+        yield* app.end
+        yield* app.lastly(app.id, 'Stopped fixing')
+        yield* app.holds
+        yield* app.settled
+        yield* app.threads.sendTurn(app.id, 'why does it fail?')
+        yield* app.until(app.itemsOf(app.id), (all) => JSON.stringify(all).includes('Echo: why'))
+        yield* app.settled
+        assert.deepStrictEqual(yield* app.waiting, ['open the PR'])
+        yield* app.quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'still go before what is queued when the agent wakes by itself meanwhile',
     () =>
       Effect.gen(function* () {

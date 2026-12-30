@@ -55,6 +55,10 @@ export const afterFailure = (items: ReadonlyArray<Item>, since: number): AfterFa
   return { _tag: 'Fix', command, output }
 }
 
+/** Whether what is queued may build on what there is: the last check, however long ago, has passed. Also without any. */
+export const mayBuildOn = (items: ReadonlyArray<Item>) =>
+  (items.findLast(({ content }) => content._tag === 'Check')?.status ?? 'completed') === 'completed'
+
 /** What there is to know once a check passes that had failed. Null when it doesn't, or the agent was never sent after it. */
 export const fixedIn = (items: ReadonlyArray<Item>, since: number) => {
   const rounds = roundsOf(items, isGoingOn)

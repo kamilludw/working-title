@@ -24,6 +24,7 @@ import {
   isForPullRequest,
   isNamed,
   lastFixing,
+  mayBuildOn,
   stoppedLine,
 } from './fixing.ts'
 import { makeKeepGoing } from './keepGoing.ts'
@@ -294,7 +295,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     const { projectId } = yield* threads.findThread(threadId)
     const command = store.commandOf(projectId)
     if (command === null) return yield* Effect.as(owe(threadId, null), true)
-    if (yield* isChecked(finished)) return true
+    if (yield* isChecked(finished)) return mayBuildOn(yield* itemsOf(threadId))
     const cwd = yield* threads.folderOf({ projectId, threadId })
     const turn = yield* Effect.scope
     const outcome = yield* Effect.gen(function* () {
@@ -321,14 +322,15 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         return 'none'
       }
       yield* owe(threadId, null)
-      const fixing = store.of(threadId).fixingSince === null ? null : lastFixing(yield* itemsOf(threadId))
+      const items = yield* itemsOf(threadId)
+      const fixing = store.of(threadId).fixingSince === null ? null : lastFixing(items)
       if (fixing === 'check') {
         yield* giveUp(threadId, 'the agent changed nothing')
         return 'interrupted'
       }
       // It only said why.
       if (fixing === 'gone') yield* lookForGone(threadId, cwd)
-      return 'none'
+      return mayBuildOn(items) ? 'none' : 'interrupted'
     }).pipe(Effect.raceFirst(goesOn(threadId)))
     // Whoever archives it is done with it. Otherwise it stays due, also when its deletion may be undone.
     if (outcome === 'archived') yield* owe(threadId, null)
