@@ -73,6 +73,7 @@ flowchart LR
 
 ## Checks and care for pull requests
 - `Threads.finished` tells of every turn after which a chat has nothing more to do, and whether it ended well. After a good end `src/backend/care/` runs the project's check if files differ from the checkpoint of the first message since the chat was idle, in the user's shell as the setup command, and like that one not for a pull request from a fork. After any other end the check is owed to the next turn. It runs in `Threads.workIn`, so that a worktree is only removed once the check has stopped.
+- A chat that is kept going gets its next round after that, once the queue is empty. `care/rounds.ts` decides it without any I/O, `care/keepGoing.ts` sends, waits and tells. The state is in `care.going`. Until then the chat is `Idle` with `checking: 'resting'`, so it isn't unread and gives no notification (ADR 318 to 321).
 - Pull requests are read with the panel's own query and intervals, but only while the chat is idle without queued messages (ADR 51). What was seen is stored before it is sent: after a crash, a message is lost rather than sent twice.
 
 ## Terminals
