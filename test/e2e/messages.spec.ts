@@ -671,7 +671,8 @@ test('what you copy has its form, but nothing of how the app looks', async ({ he
   )
   expect(html).toContain('<pre><code>const a = 1\nconst b = 777 &lt; 3\nconst c = 3</code></pre>')
   expect(html.replace(/>\s+</g, '><')).toContain('<li>\u2611 done</li><li>\u2610 open</li>')
-  expect(text).toContain('First bold and site, see src/rates.ts and')
+  // As typed, not the italic letter that a formula shows.
+  expect(text).toMatch(/^First bold and site, see src\/rates\.ts and\s+x\s+i\s*\./)
   expect(text).toContain('const a = 1\nconst b = 777 < 3\n')
 
   const htmlOf = async (from: string, to: string) => (await copyOf(page, from, to)).html.replace(/>\s+</g, '><')

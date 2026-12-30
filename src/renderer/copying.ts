@@ -67,6 +67,16 @@ const plainIn = (range: Range): ReadonlyArray<Element | string> => {
   return whole ? plainOf(whole, range) : [...element.childNodes].flatMap((child) => plainOf(child, range))
 }
 
+/** Without the letters that only a formula's look has: a search for x doesn't find 𝑥. */
+const TYPED = new CSSStyleSheet()
+TYPED.replaceSync('mi { text-transform: none }')
+const textOf = (selection: Selection) => {
+  document.adoptedStyleSheets.push(TYPED)
+  const text = selection.toString()
+  document.adoptedStyleSheets.pop()
+  return text
+}
+
 // By itself the browser adds all that the app's styles say: light letters on black, in a dark one.
 document.addEventListener('copy', (event) => {
   const selection = document.getSelection()
@@ -74,7 +84,7 @@ document.addEventListener('copy', (event) => {
   if (isField(event.target)) return
   const copy = document.createElement('div')
   copy.append(...plainIn(selection.getRangeAt(0)))
-  event.clipboardData.setData('text/plain', selection.toString())
+  event.clipboardData.setData('text/plain', textOf(selection))
   event.clipboardData.setData('text/html', copy.innerHTML)
   event.preventDefault()
 })
