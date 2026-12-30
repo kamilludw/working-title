@@ -95,8 +95,13 @@ test('ask on the side about selected words', async ({ hearthside }) => {
   await fromPalette()
   await expect(field(hearthside)).toHaveValue('')
   await page.keyboard.press('Escape')
-  // Also when something hides the chat.
+  await select(5)
+  await box(hearthside).click()
   await hearthside.panel('Changes')
+  await page.keyboard.press('Meta+;')
+  await expect(field(hearthside)).toHaveValue('')
+  // Also when something hides the chat.
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Fill the window' }).click()
   await expect(box(hearthside)).toBeHidden()
   await fromPalette()
