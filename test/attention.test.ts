@@ -1863,6 +1863,20 @@ describe('the Mac', () => {
     assert.deepStrictEqual(shown, [[1, 10]])
   })
 
+  it('keeps its warning for work that it lets go of, not for a chat that waits for its plan', async () => {
+    const { awake, later, now, plug, shown } = setup(90)
+    awake.setToDo({ chats: 1, working: true, onBattery: false })
+    plug(false)
+    await later(600)
+    assert.deepStrictEqual(shown, [])
+    awake.setToDo(works(1))
+    await later(600)
+    assert.deepStrictEqual(shown, [])
+    now.charge = 20
+    await later(60)
+    assert.deepStrictEqual(shown, [[1, 20]])
+  })
+
   it('knows its charge from what macOS says', () => {
     const said = (rest: string) =>
       `Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t${rest} present: true\n`

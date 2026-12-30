@@ -91,7 +91,7 @@ export const makeAwake = (power: {
       power.letGo(held)
       held = null
     }
-    warnLater(isOn && toDo.chats > 0 && isOnBattery)
+    warnLater(isOn && toDo.chats > 0 && toDo.onBattery && isOnBattery)
     if (!isLong || held !== null || hasWarned) return
     hasWarned = true
     power.warn(toDo.chats, charge === 'unread' ? null : charge)
