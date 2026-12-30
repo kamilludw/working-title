@@ -150,6 +150,36 @@ test('a finding leaves the keyboard where the user took it', async ({ hearthside
   await expect(box).toContainText('1 of 3')
 })
 
+test('a finding stays at its line, whatever list its file is in', async ({ hearthside }) => {
+  const { page } = hearthside
+  await review(hearthside, block(FINDINGS))
+  await card(page).getByRole('button', { name: 'Go through them' }).click()
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  const box = panel.getByRole('region', { name: /^Finding \d of 3$/ })
+  const inFile = panel.getByLabel('Diff of src/cart.ts').getByRole('region', { name: 'Finding 1 of 3' })
+  await expect(inFile).toBeVisible()
+  hearthside.git('add', '.')
+  await expect(panel.getByRole('button', { name: 'Unstage src/cart.ts' })).toBeAttached()
+  await expect(inFile).toBeVisible()
+
+  // Out of sight with its file, never below the list as if it were outside of it.
+  await panel.getByRole('button', { name: /cart\.ts/, expanded: true }).click()
+  await expect(panel.getByLabel('Diff of src/cart.ts')).toHaveCount(0)
+  await expect(box).toHaveCount(0)
+  await panel.getByRole('button', { name: /cart\.ts/, expanded: false }).click()
+  await expect(inFile).toBeVisible()
+  const list = (name: string) => panel.getByRole('button', { name, exact: true })
+  await list('History').click()
+  await expect(panel.getByText('Cart', { exact: true }).first()).toBeVisible()
+  await expect(box).toHaveCount(0)
+  await expect(list('History')).toHaveAttribute('aria-pressed', 'true')
+  await list('Uncommitted').click()
+  await inFile.getByRole('button', { name: 'Fix' }).click()
+  await page.keyboard.press('Escape')
+  await panel.getByRole('button', { name: 'Send to chat' }).click()
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(/- src\/cart\.ts:150\n/)
+})
+
 test('fix all findings, and one whose comment is deleted is open again', async ({ hearthside }) => {
   const { page } = hearthside
   await review(hearthside, block(FINDINGS))

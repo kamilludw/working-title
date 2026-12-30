@@ -194,7 +194,7 @@ const useReview = (
 const useNote = (threadId: ThreadId | null, path: string, comparison: Comparison): Noted | null => {
   const tour = useTour(threadId)
   const finding = tour?.findings[tour.at]
-  if (!tour || !finding || tour.where?.key !== openKey(comparison, path)) return null
+  if (!tour || !finding || tour.where?.listed?.key !== openKey(comparison, path)) return null
   const id = commentId(tour.card, tour.at)
   const draw = (spot: FoundAt | null) => (
     <FindingBox key={id} tour={tour} path={path} spot={spot} madeOn={comparison._tag} />
@@ -1037,27 +1037,29 @@ const ReviewBar = ({
 }
 
 /**
- * Finds the file of the finding that the user is at, and shows it. The finding itself is here when it is in no file that
- * is open in the list `shown`.
+ * Finds the file of the finding that the user is at, and shows it, also when it goes from one list to another. The finding
+ * itself is here when no list has its file.
  */
 const TourHere = (props: {
   readonly place: Place
   readonly tour: Tour
   readonly prefix: string
   readonly scope: ChangesScope
-  readonly shown: ReadonlyArray<Group>
 }) => {
-  const { place, prefix, scope, shown, tour } = props
+  const { place, prefix, scope, tour } = props
   const setTour = useAtomSet(tourAtom)
   const folder = useAtomValue(folderAtom(place))
-  const opened = useAtomValue(openFilesAtom(place))
   const { isRead, lists, show } = useLists(place, scope)
   const { code, file, line } = tour.findings[tour.at] as Finding
   const isWhole = line === null && code.trim() === ''
   const { where } = tour
+  /** Whether its list still has it. Another list than the one on screen is left alone, or the user couldn't leave it. */
+  const isThere = (listed: NonNullable<Tour['where']>['listed']) =>
+    listed !== null &&
+    (listed.scope !== scope || !isRead || lists.some((list) => list.scope === scope && hasKey(list.groups, listed.key)))
   useEffect(() => {
     // One that seems to be outside may only be in a list that is a moment old.
-    if (where !== null && (isWhole || where.key !== null)) return
+    if (where !== null && (isWhole || isThere(where.listed))) return
     const paths = pathsFor(file, prefix, folder)
     // What was reviewed is most likely what is shown. The lines of the files as they are count, not of what is staged.
     const found = [lists.filter((list) => list.scope === scope), lists].flatMap((lists) =>
@@ -1066,11 +1068,11 @@ const TourHere = (props: {
         return at ? [{ ...at, path }] : []
       }),
     )[0]
-    if (!found && (where !== null || !isRead)) return
+    if (!found && (where?.listed === null || !isRead)) return
     if (found && !isWhole) show(found)
-    setTour({ ...tour, where: { key: isWhole ? null : (found?.key ?? null), path: found?.path ?? paths[0] ?? file } })
+    setTour({ ...tour, where: { listed: isWhole || !found ? null : found, path: found?.path ?? paths[0] ?? file } })
   })
-  if (where === null || (where.key !== null && hasKey(shown, where.key) && opened.has(where.key))) return null
+  if (where?.listed !== null) return null
   const id = commentId(tour.card, tour.at)
   return (
     <div className="max-h-1/2 shrink-0 overflow-y-auto">
@@ -1328,7 +1330,7 @@ const Scroller = ({
     >
       <div ref={content}>
         <Stepping value={leave}>
-          <Wanted value={entering?.key ?? tour?.where?.key ?? target?.key ?? null}>{children}</Wanted>
+          <Wanted value={entering?.key ?? tour?.where?.listed?.key ?? target?.key ?? null}>{children}</Wanted>
         </Stepping>
       </div>
     </div>
@@ -1514,15 +1516,7 @@ const RepositoryView = ({
           )}
         </Scroller>
       </Boundary>
-      {tour && (
-        <TourHere
-          place={place}
-          tour={tour}
-          prefix={prefix}
-          scope={scope}
-          shown={shown || conflict || isSquashing ? [] : found}
-        />
-      )}
+      {tour && <TourHere place={place} tour={tour} prefix={prefix} scope={scope} />}
       {place.threadId && <ReviewBar place={place} threadId={place.threadId} prefix={prefix} scope={scope} />}
       <UndoBar place={place} repository={repository} />
       <BlockedBar place={place} />
@@ -1566,7 +1560,7 @@ export const ChangesPanel = ({ place }: { readonly place: Place }) => {
       {known?._tag === 'NoRepository' && (
         <>
           <p className="p-5 text-muted">Not a git repository</p>
-          {tour && <TourHere place={place} tour={tour} prefix="" scope={scope} shown={[]} />}
+          {tour && <TourHere place={place} tour={tour} prefix="" scope={scope} />}
           {place.threadId && <ReviewBar place={place} threadId={place.threadId} prefix="" scope={scope} />}
         </>
       )}

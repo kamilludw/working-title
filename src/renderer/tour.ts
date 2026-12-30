@@ -9,6 +9,7 @@ import * as Transcript from '../shared/transcript.ts'
 import { askForFocus, askToOpen } from './areas.ts'
 import { transcriptAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
+import type { listWith } from './changedFiles.ts'
 import { NO_COMMENTS, reviewAtom } from './changes.ts'
 import { folderAtom } from './files/state.ts'
 import { type ReviewComment, toMessage } from './review.ts'
@@ -50,8 +51,8 @@ export interface Tour {
   readonly at: number
   /** Whether the one at `at` may take the focus: its box can also be drawn anew while the user writes elsewhere. */
   readonly mayFocus: () => boolean
-  /** Where the one at `at` is: `key` is that of its file in the list of changes, null outside of it. Null until known. */
-  readonly where: { readonly key: string | null; readonly path: string } | null
+  /** Where the one at `at` is: the list of changes that has its file, and the key in it, or null outside. Null until known. */
+  readonly where: { readonly path: string; readonly listed: ReturnType<typeof listWith> } | null
 }
 export const tourAtom = Atom.make<Tour | null>(null).pipe(Atom.keepAlive)
 /** The findings of the card as it is now: Claude may say meanwhile what became of them. */
