@@ -586,6 +586,8 @@ export const ItemContent = Schema.Union([
     news: Schema.optionalKey(Schema.Literal(true)),
     /** The pull request whose news waits until the user says that the agent goes on. */
     newsOf: Schema.optionalKey(Schema.Int),
+    /** The chat that it tells of. */
+    chat: Schema.optionalKey(ThreadId),
     /** Whoever does something from here on. Older notices only say so. */
     joined: Schema.optionalKey(Joined),
   }),

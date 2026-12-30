@@ -1,0 +1,40 @@
+import type { Item, ItemId, Message } from './domain.ts'
+import { isOwnWords } from './limits.ts'
+import { beginsTurn } from './transcript.ts'
+
+/** What the user asked last and what came of it, for another agent to answer too. */
+export interface Answered {
+  /** Where the question begins: what comes before it is all that the other agent gets. */
+  readonly first: ItemId
+  readonly question: Message
+  readonly answer: string
+}
+
+/** The text that an agent said last. */
+export const saidLast = (items: ReadonlyArray<Item>) =>
+  items
+    .flatMap(({ content }) => (content._tag === 'AgentMessage' && content.text.trim() !== '' ? [content.text] : []))
+    .at(-1) ?? null
+
+/** Null when nothing was answered, or files were changed: those are for a review. */
+export const answeredLast = (items: ReadonlyArray<Item>): Answered | null => {
+  const start = items.findLastIndex(
+    (item) => beginsTurn(item) && item.content._tag === 'UserMessage' && isOwnWords(item.content),
+  )
+  const first = items[start]
+  if (!first) return null
+  const since = items.slice(start)
+  const answer = saidLast(since)
+  if (answer === null || since.some(({ content, status }) => content._tag === 'FileChange' && status !== 'declined'))
+    return null
+  // Also what they added while the agent worked.
+  const asked = since.flatMap(({ content }) => (content._tag === 'UserMessage' && isOwnWords(content) ? [content] : []))
+  return {
+    first: first.id,
+    question: {
+      text: asked.map(({ text }) => text).join('\n\n'),
+      images: asked.flatMap(({ images = [] }) => images),
+    },
+    answer,
+  }
+}

@@ -478,6 +478,7 @@ describe('mcp.json for Codex', () => {
       ([, it]) => it,
     )
     expect(plain).toMatch(/^<permissions>\nThe current folder is read-only: .* request approval/)
+    expect(plain).toMatch(/no network: when you need it, request approval too/)
     expect(withGrant).toMatch(/^<permissions>\nOnly the shared memory in \/m .* The current folder is read-only: /)
     // Whatever it may do, and also without the app's tools, it knows how to offer replies.
     for (const permission of ['edit', 'full'] as const)

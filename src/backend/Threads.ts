@@ -509,8 +509,11 @@ export class Threads extends Context.Service<
       message: ItemId,
       shown: RestorePreview['changes'],
     ) => Effect.Effect<void, Rejected>
-    /** A new thread with what came before a message, or with all and a line that says so when null. */
-    readonly forkThread: (id: ThreadId, message: ItemId | null) => Effect.Effect<Thread, Rejected>
+    /**
+     * A new thread with what came before a message, or with all and a line that says so when null. `isUnseen`: its agent
+     * mustn't come across what the other one said after that.
+     */
+    readonly forkThread: (id: ThreadId, message: ItemId | null, isUnseen?: boolean) => Effect.Effect<Thread, Rejected>
     /**
      * Brings what a fork did since `upTo` to the thread that it came from: its changes to the files, uncommitted, and what
      * was said. All of it or nothing. `model` is its name, and `together` can save more with it.
@@ -626,7 +629,11 @@ export class Threads extends Context.Service<
     /** Now it is news, unless the thread goes on. `stopped`: by the user, who knows if they had it in front of them. */
     readonly settle: (id: ThreadId, stopped?: boolean) => Effect.Effect<void>
     /** Says something in an idle thread that the user should hear about wherever they are. */
-    readonly tell: (id: ThreadId, text: string, newsOf?: number) => Effect.Effect<void, Rejected>
+    readonly tell: (
+      id: ThreadId,
+      text: string,
+      about?: { readonly chat?: ThreadId; readonly newsOf?: number },
+    ) => Effect.Effect<void, Rejected>
     /**
      * Only while the thread is idle. `by` when it isn't the user who sends it. A turn that ended after `since` is one
      * piece of work with this one.
@@ -2728,7 +2735,7 @@ export class Threads extends Context.Service<
           // Also when the window that asked for it is gone.
         }, Effect.uninterruptible),
 
-        forkThread: Effect.fn('Threads.forkThread')(function* (id, message) {
+        forkThread: Effect.fn('Threads.forkThread')(function* (id, message, isUnseen = false) {
           const { row, transcript } = yield* open(id)
           const all = transcript.items
           const index = message === null ? all.length : all.findIndex((item) => item.id === message)
@@ -2762,6 +2769,7 @@ export class Threads extends Context.Service<
             unreadFrom: null,
             worked: null,
             asks: askedLast(items, { queue: [], handed: [] }, true),
+            isReview: row.isReview || isUnseen,
           }
           yield* images.copyAll(id, fork.id)
           const kept = items.map((item) => item.id)
@@ -3359,8 +3367,8 @@ export class Threads extends Context.Service<
           )
         }, Effect.uninterruptible),
         settle,
-        tell: Effect.fn('Threads.tell')(function* (id, text, newsOf) {
-          yield* addItem(yield* open(id), { _tag: 'Notice', text, news: true, ...(newsOf !== undefined && { newsOf }) })
+        tell: Effect.fn('Threads.tell')(function* (id, text, about) {
+          yield* addItem(yield* open(id), { _tag: 'Notice', text, news: true, ...about })
           yield* markUnread(id)
         }),
 

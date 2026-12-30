@@ -149,7 +149,7 @@ export const introFor = (
   `<app>\n${[tools && APP_INTRO, tools?.looksBack && EARLIER_INTRO, REPLIES_INTRO].filter(Boolean).join('\n\n')}\n</app>`,
   ...(permission === 'ask'
     ? [
-        `<permissions>\n${canWriteOnlyMemory(permission, grants) ? `Only the shared memory in ${memoryDir} can be changed without approval. ` : ''}The current folder is read-only: to change anything in it, request approval, as with any other folder.\n</permissions>`,
+        `<permissions>\n${canWriteOnlyMemory(permission, grants) ? `Only the shared memory in ${memoryDir} can be changed without approval. ` : ''}The current folder is read-only: to change anything in it, request approval, as with any other folder. Commands have no network: when you need it, request approval too.\n</permissions>`,
       ]
     : []),
 ]

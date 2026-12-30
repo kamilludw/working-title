@@ -30,6 +30,7 @@ import {
 import { makeKeepGoing } from './keepGoing.ts'
 import { askLeftOut } from './leftOut.ts'
 import { makeNews } from './news.ts'
+import { makeSecondAnswers } from './secondAnswers.ts'
 
 const MINUTES = 15
 /** The longest that a check waits for another chat, whose agent may hang. */
@@ -358,6 +359,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     return fixingSince !== null || going !== null || pullRequest?.since != null
   }
   const news = yield* makeNews({ goesOn, isTended, itemsOf })
+  const seconds = yield* makeSecondAnswers(itemsOf)
   /** Once all that followed a turn is over. */
   const goOnOrSettle = (id: ThreadId, stopped = false, failed = false) =>
     Effect.tap(keepGoing.afterTurn(id, failed), (waits) => (waits ? Effect.void : threads.settle(id, stopped)))
@@ -401,6 +403,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
             ? Effect.void
             : // Before anybody hears of it, as this may put the chat away.
               news.afterTurn(finished.threadId, 'done').pipe(
+                Effect.andThen(seconds.afterTurn(finished.threadId)),
                 Effect.andThen(goOnOrSettle(finished.threadId)),
                 Effect.tap((waits) => (waits ? Effect.void : askWhatIsLeftOut(finished.threadId))),
               ),
@@ -444,7 +447,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const isFixing: Parameters<typeof threads.decideBy>[2] = ({ id, projectId }) =>
     store.of(id).fixingSince !== null && store.commandOf(projectId) !== null
   yield* threads.decideBy(
-    (thread) => keepGoing.decides(thread) || news.decides(thread) || isFixing(thread),
+    (thread) => keepGoing.decides(thread) || news.decides(thread) || seconds.decides(thread) || isFixing(thread),
     (thread) => keepGoing.triesAgain(thread) || news.mayBeKnown(thread),
     isFixing,
   )
@@ -471,9 +474,12 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     itemsOf,
     isChecking: isRunning,
     keepGoing: keepGoing.set,
+    seconds,
     stop: (id: ThreadId) =>
       Effect.andThen(FiberMap.remove(running, id), owe(id, null)).pipe(
-        Effect.ensuring(Effect.andThen(news.seen(id), goOnOrSettle(id, true))),
+        Effect.ensuring(
+          news.seen(id).pipe(Effect.andThen(seconds.afterTurn(id)), Effect.andThen(goOnOrSettle(id, true))),
+        ),
       ),
     fix,
     /** The command that passed in a folder, for as long as the files are exactly those that it saw. Otherwise null. */

@@ -80,7 +80,7 @@ const ThreadRow = Schema.Struct({
   /** When the agent asked what the user has yet to answer, while it went on. */
   asks: Schema.NullOr(Schema.Number),
   worked: Schema.NullOr(Schema.fromJsonString(Worked)),
-  /** Whether it began as a review of what another chat did, or is a fork of such a one. */
+  /** Whether its agent can't look up earlier chats: it reviews another one, or answers what that did too, or is a fork of such a one. */
   isReview: Schema.BooleanFromBit,
   /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
@@ -490,6 +490,14 @@ const MIGRATIONS = {
   '0076_moves': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN moves TEXT`
+  }),
+  '0077_second_answers': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE second_answers (
+      threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+      main TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      question TEXT NOT NULL, answer TEXT NOT NULL, isAnswered INTEGER NOT NULL DEFAULT 0
+    )`
   }),
 }
 

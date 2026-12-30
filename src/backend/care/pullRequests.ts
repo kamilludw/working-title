@@ -88,7 +88,9 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
       case 'Ask': {
         if (yield* waitsForUser(id)) {
           if (waitingNews(items)?.content.newsOf !== pullRequest.number)
-            yield* threads.tell(id, `${name} has news. The agent gets it once you go on.`, pullRequest.number)
+            yield* threads.tell(id, `${name} has news. The agent gets it once you go on.`, {
+              newsOf: pullRequest.number,
+            })
           return true
         }
         const text = messageAbout(pullRequest, step.news, yield* readLogs(cwd, step.news))

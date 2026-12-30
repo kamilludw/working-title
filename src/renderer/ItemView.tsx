@@ -460,12 +460,14 @@ const ItemView = ({
           <Prose text={numbered(content.lines)} />
         </div>
       )
-    case 'Notice':
-      return (
+    case 'Notice': {
+      const text = (
         <p className={`whitespace-pre-wrap ${status === 'failed' && !content.obstacle ? 'text-bad' : 'text-muted'}`}>
           {content.text}
         </p>
       )
+      return content.chat ? <WithPlace place={{ threadId: content.chat, itemId: null }}>{text}</WithPlace> : text
+    }
     case 'Slept':
       return <p className="text-muted">{sleptText(content)}</p>
     case 'ThrownAway':

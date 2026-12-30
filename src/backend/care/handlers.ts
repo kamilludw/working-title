@@ -27,6 +27,8 @@ export const careHandlers = Effect.gen(function* () {
     StopCheck: ({ threadId }) => checks.stop(threadId),
     WatchPassed: ({ place }) => Stream.unwrap(Effect.map(threads.folderOf(place), checks.watchPassed)),
     LookAfter: ({ pullRequest, threadId }) => pullRequests.lookAfter(threadId, pullRequest),
+    WatchSecondAnswers: () => checks.seconds.changes,
+    AskUnseen: ({ other, threadId }) => checks.seconds.ask(threadId, other),
     SendNews: ({ threadId }) => pullRequests.sendNews(threadId),
   })
 })

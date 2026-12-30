@@ -26,7 +26,7 @@ export const LookBackLine = ({ look }: { readonly look: Look }) => {
   return <span className="flex-1 truncate">{text}</span>
 }
 
-/** Opens the chat where the agent read it, while there is one. */
+/** Something about a chat, with a button that opens that there, while there is one. */
 export const WithPlace = (props: { readonly place: FoundPlace; readonly children: ReactNode }) => {
   const { itemId, threadId } = props.place
   const title = useTitle(threadId)

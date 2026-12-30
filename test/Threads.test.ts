@@ -449,9 +449,11 @@ const withoutWork = (db: DatabaseSync) =>
   db.exec(`DROP TABLE ports; DROP INDEX items_by_time;
     ALTER TABLE projects DROP COLUMN ports; ALTER TABLE projects DROP COLUMN ticketAddress`)
 
-/** The same for migration 44, and 75 and 76. */
+/** The same for migration 44, and 75 to 77. */
 const withoutRules = (db: DatabaseSync) =>
-  db.exec('DROP TABLE never_rules; DROP TABLE lookouts; ALTER TABLE threads DROP COLUMN moves')
+  db.exec(
+    'DROP TABLE never_rules; DROP TABLE lookouts; DROP TABLE second_answers; ALTER TABLE threads DROP COLUMN moves',
+  )
 
 describe('Threads', () => {
   it.live('rejects bad input with a message', () =>
@@ -1125,7 +1127,7 @@ describe('Threads', () => {
     }),
   )
 
-  it.live('lets no review look in earlier chats, nor a fork of one or a chat without a project', () =>
+  it.live('lets no review look in earlier chats, nor a fork of one, a second answer or a chat without a project', () =>
     Effect.gen(function* () {
       const { dir, launch, looksBack, ready } = yield* setup
       yield* Deferred.succeed(ready, undefined)
@@ -1134,15 +1136,16 @@ describe('Threads', () => {
       const review = yield* threads.createThread(projectId, { aside: 'review' })
       const schedule = yield* threads.createThread(projectId, { aside: 'schedule' })
       const fork = yield* threads.forkThread(review.id, null)
+      const unseen = yield* threads.forkThread(schedule.id, null, true)
       const nowhere = join(dir, 'scratch')
       mkdirSync(nowhere)
       const { id: scratch } = yield* threads.addProject(nowhere, { id: SCRATCH, name: 'No project' })
       const loose = yield* threads.createThread(scratch)
-      for (const { id } of [review, schedule, fork, loose]) {
+      for (const { id } of [review, schedule, fork, unseen, loose]) {
         yield* threads.sendTurn(id, 'look')
         yield* stateIs(threads, id, 'Running')
       }
-      assert.deepStrictEqual(looksBack, [false, true, false, false])
+      assert.deepStrictEqual(looksBack, [false, true, false, false, false])
     }),
   )
 

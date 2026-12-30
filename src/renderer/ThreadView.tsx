@@ -62,6 +62,7 @@ import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { QuestionCard, useChosen, useForgetChoices, useStay } from './QuestionCard.tsx'
 import { RenameInput } from './RenameInput.tsx'
+import { SecondAnswerLine } from './SecondAnswer.tsx'
 import { SideQuestion, useSideQuestions } from './SideQuestion.tsx'
 import { comparedAtom, groupAtom, mainOfAtom } from './startAtoms.ts'
 import { ThreadTicket } from './TicketLink.tsx'
@@ -699,6 +700,7 @@ export const ThreadView = ({
               </section>
             )}
             <MoveLineView active={active} thread={thread} />
+            <SecondAnswerLine items={items} thread={thread} />
             <LookoutLine active={active} thread={thread} />
             <FollowUpLine active={active} threadId={threadId} />
             <SideQuestion

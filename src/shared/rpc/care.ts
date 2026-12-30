@@ -2,6 +2,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { Place, ProjectId, ThreadId } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
+import { Rival } from './start.ts'
 
 /** What the app does by itself after an agent's turn. All of it is off until the user switches it on. */
 export const Care = Schema.Struct({
@@ -23,6 +24,10 @@ export const Care = Schema.Struct({
   ),
 })
 export type Care = typeof Care.Type
+
+/** A chat that answers the question of `main` too, without its answer, for as long as there is no result. */
+export const SecondAnswer = Schema.Struct({ threadId: ThreadId, main: ThreadId })
+export type SecondAnswer = typeof SecondAnswer.Type
 
 export const CareRpc = RpcGroup.make(
   Rpc.make('WatchCare', { success: Care, stream: true }),
@@ -47,4 +52,7 @@ export const CareRpc = RpcGroup.make(
   Rpc.make('LookAfter', { payload: { threadId: ThreadId, pullRequest: Schema.NullOr(Schema.Int) }, error: Rejected }),
   /** The user lets the agent have the news that waited since its last turn was stopped or got no further. */
   Rpc.make('SendNews', { payload: { threadId: ThreadId }, error: Rejected }),
+  Rpc.make('WatchSecondAnswers', { success: Schema.Array(SecondAnswer), stream: true }),
+  /** Has another agent answer the last question of a thread too, without the answer. That tells how the two compare. */
+  Rpc.make('AskUnseen', { payload: { threadId: ThreadId, other: Rival }, error: Rejected }),
 )
