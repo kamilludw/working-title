@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
-import { Effect, Layer, Schedule, type Scope } from 'effect'
+import { Effect, Fiber, Layer, Schedule, type Scope } from 'effect'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as ClaudeDriver from '../src/backend/claude/ClaudeDriver.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
@@ -323,6 +323,25 @@ describe('the environment of a folder', () => {
         ),
       ),
     ),
+  )
+
+  it.live('is asked for again after somebody who waited for it was stopped', () =>
+    Effect.gen(function* () {
+      write('.nvmrc', '20')
+      process.env.SHELL = script(
+        'shell',
+        `[ -e '${dir}/go' ] || { touch '${dir}/asked'; sleep 60; }; export NODE=20; exec /bin/sh -c "$2"`,
+      )
+      yield* Effect.gen(function* () {
+        const first = yield* Effect.forkChild(envOf(shop))
+        yield* Effect.sync(() => existsSync(join(dir, 'asked'))).pipe(
+          Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }),
+        )
+        writeFileSync(join(dir, 'go'), '')
+        yield* Fiber.interrupt(first)
+        assert.strictEqual((yield* envOf(shop)).NODE, '20')
+      }).pipe(Effect.provide(layer(20_000)))
+    }),
   )
 
   it.live('is not waited for long, and only once', () =>

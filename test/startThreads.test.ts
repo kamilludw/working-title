@@ -50,6 +50,7 @@ const setup = Effect.gen(function* () {
   }
   /** The folders whose environment was asked for. */
   const choosing: Array<string> = []
+  const shell = { answers: Effect.void as Effect.Effect<void> }
   const context = yield* Layer.build(
     Threads.layer.pipe(
       Layer.provideMerge(pretending(dir)),
@@ -57,9 +58,9 @@ const setup = Effect.gen(function* () {
       Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(env))),
       Layer.provideMerge(
         Layer.succeed(FolderEnv, (cwd) =>
-          Effect.sync(() => {
+          Effect.suspend(() => {
             choosing.push(cwd)
-            return { NODE_FOR: cwd }
+            return Effect.as(shell.answers, { NODE_FOR: cwd })
           }),
         ),
       ),
@@ -108,7 +109,7 @@ const setup = Effect.gen(function* () {
       )
     const pairs = Effect.map(Stream.runHead(start.WatchPairs()), Option.getOrThrow)
     return {
-      ...{ choosing, dir, shop, plain, git, fakeGh, images: yield* Images, threads, worktrees, start },
+      ...{ choosing, dir, shell, shop, plain, git, fakeGh, images: yield* Images, threads, worktrees, start },
       ...{ all, until, answered, said, notices, pairs, quit: Scope.close(scope, Exit.void) },
     }
   }).pipe(Effect.provideContext(context))
@@ -273,6 +274,26 @@ describe('worktrees', () => {
       yield* threads.deleteThread(other)
       const pid = pidIn(begun)
       yield* eventually(() => !isAlive(pid))
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('can be stopped before their setup command has begun', () =>
+    Effect.gen(function* () {
+      const { choosing, dir, notices, shell, shop, threads, until, worktrees } = yield* setup
+      shell.answers = Effect.sleep('1 second')
+      const { id: projectId } = yield* threads.addProject(shop)
+      const begun = join(dir, 'begun')
+      yield* worktrees.SetSetup({ projectId, command: `touch '${begun}'` })
+      const { id } = yield* threads.createThread(projectId)
+      yield* worktrees.CreateWorktree({ threadId: id, branch: 'two' })
+      yield* threads.queueMessage(id, { text: 'go', images: [] }, 'afterTurn')
+      yield* eventually(() => choosing.length > 0)
+      yield* worktrees.StopWorktree({ threadId: id })
+      yield* until(id, ({ worktree }) => worktree !== null)
+      yield* Effect.sleep('200 millis')
+      assert.deepStrictEqual(yield* notices(id), ['The setup command did not finish. It was stopped.'])
+      assert.isFalse(existsSync(begun))
+      assert.lengthOf((yield* threads.findThread(id)).queue, 1)
     }).pipe(Effect.scoped),
   )
 

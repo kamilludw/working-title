@@ -161,19 +161,18 @@ export const worktreeHandlers = Effect.gen(function* () {
     after: Effect.Effect<unknown> = Effect.void,
   ) {
     let stopped = false
-    /** Runs the same commands, but the user can stop them. The others go on. */
-    const stoppable = Exec.of({
-      run: Effect.fnUntraced(function* (...command) {
-        const running = yield* Effect.forkChild(exec.run(...command))
-        const stop = Effect.suspend(() => {
-          stopped = true
-          return Fiber.interrupt(running)
-        })
-        stops.set(threadId, stop)
-        const exit = yield* Fiber.await(running).pipe(Effect.onInterrupt(() => Fiber.interrupt(running)))
-        return yield* Exit.hasInterrupts(exit) ? new Rejected({ message: 'It was stopped.' }) : exit
-      }),
+    /** The user can stop it. What comes after it goes on. */
+    const canStop = Effect.fnUntraced(function* <A, E, R>(work: Effect.Effect<A, E, R>) {
+      const running = yield* Effect.forkChild(work)
+      const stop = Effect.suspend(() => {
+        stopped = true
+        return Fiber.interrupt(running)
+      })
+      stops.set(threadId, stop)
+      const exit = yield* Fiber.await(running).pipe(Effect.onInterrupt(() => Fiber.interrupt(running)))
+      return yield* Exit.hasInterrupts(exit) ? new Rejected({ message: 'It was stopped.' }) : exit
     })
+    const stoppable = Exec.of({ run: (...command) => canStop(exec.run(...command)) })
     const others = SubscriptionRef.update(making, (all) => all.filter((it) => it.threadId !== threadId))
     const step = (step: Making['step'], path: string | null = null) =>
       SubscriptionRef.update(making, (all) => [
@@ -197,7 +196,10 @@ export const worktreeHandlers = Effect.gen(function* () {
         Effect.catch(({ message }) => Effect.succeed(`Could not copy what .worktreeinclude lists. ${message}`)),
       )
       yield* step('Setting up', worktree.path)
+      // As a whole: git can't say whose code it is when only that question is stopped, and it would count as a stranger's.
       const setup = yield* setUp(projectId, worktree.path, own).pipe(
+        Effect.provideService(Exec, exec),
+        canStop,
         Effect.catch(({ message }) => Effect.succeed(`The setup command did not finish. ${message}`)),
       )
       return { worktree, notices: [...notices, copied, setup].filter((text) => text !== null), stopped }
