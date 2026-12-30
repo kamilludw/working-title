@@ -203,6 +203,13 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
 
   for (const { threadId } of store.lookedAfter()) yield* start(threadId)
 
+  yield* threads.beforeLeaving((id, what) =>
+    what === 'project'
+      ? // First, or it would save what it has just seen and so go on.
+        Effect.andThen(FiberMap.remove(watching, id), store.save(id, { pullRequest: null }))
+      : Effect.void,
+  )
+
   const lookAfter = Effect.fnUntraced(function* (id: ThreadId, number: number | null) {
     const { projectId } = yield* threads.findThread(id)
     const switchOff = Effect.fnUntraced(function* (id: ThreadId) {

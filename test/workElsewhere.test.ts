@@ -10,6 +10,7 @@ import { findWork, mostlyIn, stepsIn } from '../src/backend/workElsewhere.ts'
 import { type Item, type ItemContent, ItemId, type ThreadId } from '../src/shared/domain.ts'
 import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 import { setup } from './careSetup.ts'
+import { checkRun, checksOf, rawPullRequest } from './fakeGh.ts'
 
 let count = 0
 const item = (content: ItemContent, at = 1_000): Item => ({
@@ -89,7 +90,7 @@ describe('the work of a chat', () => {
 
 describe('a chat whose work went on in another repo', () => {
   const start = Effect.fnUntraced(function* () {
-    const { folder, git, launch } = yield* setup
+    const { folder, git, gitHub, launch } = yield* setup
     const till = join(folder, '../till')
     mkdirSync(till)
     execFileSync('git', ['init', '-qb', 'main'], { cwd: till })
@@ -106,7 +107,7 @@ describe('a chat whose work went on in another repo', () => {
     ]
     execFileSync('git', commit, { cwd: till })
     const app = yield* launch
-    return { app, folder, git, launch, till }
+    return { app, folder, git, gitHub, launch, till }
   })
   type App = Effect.Success<ReturnType<typeof start>>['app']
   const thread = (app: App, id: ThreadId) => app.threads.findThread(id)
@@ -257,6 +258,30 @@ describe('a chat whose work went on in another repo', () => {
       yield* idle(id)
       const last = (yield* itemsOf(id)).findLast(({ content }) => content._tag === 'Command')
       assert.strictEqual(last?.status, 'declined')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('no longer hears of the pull request that it left, also when GitHub was just asked', () =>
+    Effect.gen(function* () {
+      const { app, folder, gitHub, till } = yield* start()
+      const { care, newThread, story, threads } = app
+      const id = yield* newThread
+      yield* threads.sendTurn(id, `elsewhere ${till} first`)
+      yield* isAt(app, id, 'Asks')
+      const answers = join(folder, '../answers')
+      const broken = rawPullRequest({ commits: checksOf([checkRun('unit', 'FAILURE')]) })
+      gitHub.set({ pullRequests: [broken], failedLog: 'expected 2', waitsFor: answers })
+      const asked = gitHub.calls().length
+      yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+      yield* app.until(
+        Effect.sync(() => gitHub.calls().length),
+        (calls) => calls > asked,
+      )
+      yield* threads.answerMove(id, 'go')
+      writeFileSync(answers, '')
+      yield* Effect.sleep('2 seconds')
+      assert.notInclude(yield* story(id), 'pullRequest')
+      assert.isNull((yield* app.state).threads[id]?.pullRequest)
     }).pipe(Effect.scoped),
   )
 })

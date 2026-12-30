@@ -70,9 +70,9 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     return turn
   }
 
-  // The user switched these on for the check and the pull request of the project that it leaves.
+  // The user switched it on for the check of the project that it leaves.
   yield* threads.beforeLeaving((id, what) =>
-    what === 'project' ? store.save(id, { fixingSince: null, pullRequest: null, owedSince: null }) : Effect.void,
+    what === 'project' ? store.save(id, { fixingSince: null, owedSince: null }) : Effect.void,
   )
 
   const itemsOf = (id: ThreadId) =>
