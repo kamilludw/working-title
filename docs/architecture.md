@@ -167,7 +167,7 @@ flowchart LR
 - `systemPrompt: { type: "preset", preset: "claude_code", append: <~/.agents/AGENTS.md> }`. No memory protocol: Claude's own memory reads and writes the shared folder. Claude doesn't pass the text on to its subagents, so `SubagentStart` hooks do, in parts, as a helper gets only the beginning of more than 10,000 characters from one hook (2.1.354), up to some 95,000. Not to Explore and Plan, which leave out CLAUDE.md too.
 - `additionalDirectories: ["<appData>/bridge/<repo-key>"]`: links to `~/.agents/skills/*` and repo `.agents/skills/*` (needs `project` setting source). `permissions.allow` has `Read` rules for the bridge and for `~/.agents/skills`, or Claude asks before it opens a skill's extra files. Links are updated when a session starts.
 - `mcpServers`: from `mcp.json`. Not strict by default. The backend fills in `${NAME}` and sends the values over stdin, so secrets reach neither the command line nor Claude's environment.
-- `env`: allowlist, so no `CLAUDE_CODE_*` or `CLAUDECODE` from outside.
+- `env`: allowlist, so no `CLAUDE_CODE_*` or `CLAUDECODE` from outside. `CLAUDE_ENV_FILE` is the app's `<appData>/shell/before.sh`, whose text runs before every command (`claude/shell.ts`, ADR 314).
 - `permissionMode`: always set, or the user's own default could be one that doesn't ask. `allowDangerouslySkipPermissions` only for full access, or a repo's subagents could use it.
 - External `@path` imports (CLAUDE.md or AGENTS.md): load only if the user already approved them in a terminal session; SDK can't set the approval. Flag in UI.
 

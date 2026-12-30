@@ -1215,6 +1215,20 @@ esac; done; sleep 300`
     120_000,
   )
 
+  it.live('gives a chat’s Claude the file that runs before each of its commands', () =>
+    Effect.gen(function* () {
+      cli('claude', '2.1.354', `echo "$CLAUDE_ENV_FILE" > "$0.file"; exit 1`)
+      const claude = yield* ClaudeDriver.make(join(dir, 'app'))
+      const session = {
+        ...{ cwd: dir, isStrange: false, home: null, resume: null, title: 'Mend it' },
+        ...{ permission: 'ask' as const, grants: [], tools: null },
+      }
+      yield* Effect.flip(Effect.scoped(claude.start(session)))
+      const file = readFileSync(join(dir, 'claude.file'), 'utf8').trim()
+      assert.include(readFileSync(file, 'utf8'), 'no_nomatch')
+    }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
   it.live(
     'gives every Codex session a process that ends with it, or its subagents would keep the old permission',
     () =>

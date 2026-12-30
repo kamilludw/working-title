@@ -47,6 +47,7 @@ import { writeDraft } from './draft.ts'
 import { endOfOutput } from './longOutput.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
+import { writeShell } from './shell.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
 import { askedOnlyInCodex, linkSkills } from './skills.ts'
 import { ASK_PLAINLY, type Ask, makeConversation, PLAN_SHOWN, proposalOf, translateAsk } from './translate.ts'
@@ -412,9 +413,10 @@ export const openSession = Effect.fnUntraced(function* (
   } satisfies Session
 })
 
-/** `bridges` is a folder of the app's own, for the links that show Claude the shared skills. */
-export const make = (bridges: string) =>
+/** `folder` is the app's own: for the links that show Claude the shared skills, and for what its shell reads. */
+export const make = (folder: string) =>
   Effect.gen(function* () {
+    const shell = yield* writeShell(join(folder, 'shell'))
     const login = yield* LoginEnv
     const shellAnswer = yield* ShellAnswer
     // Not the scope this is made in, or every process would live as long as the app.
@@ -435,7 +437,7 @@ export const make = (bridges: string) =>
 
     /** Where this Claude finds the shared skills, and what the user should know about them. */
     const shareSkills = Effect.fnUntraced(function* (env: Env, cwd: string, home: Home) {
-      const bridge = join(bridges, SharedContext.memoryKey(cwd) + (home === null ? '' : `-${basename(home)}`))
+      const bridge = join(folder, 'bridge', SharedContext.memoryKey(cwd) + (home === null ? '' : `-${basename(home)}`))
       const claudeHome = home ?? env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')
       const folders = { bridge, cwd, home: homedir(), claudeHome }
       const skipped = yield* Effect.tryPromise({
@@ -475,7 +477,12 @@ export const make = (bridges: string) =>
           tools,
         }),
         hooks: { SubagentStart: [{ hooks: instructHelper }] },
-        env: { ...envOf(env, home), ...extra, ...(tools && pastProxies(env)) },
+        env: {
+          ...envOf(env, home),
+          ...extra,
+          ...(shell !== null && { CLAUDE_ENV_FILE: shell }),
+          ...(tools && pastProxies(env)),
+        },
         pathToClaudeCodeExecutable: binary,
         title,
       }

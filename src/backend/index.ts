@@ -194,7 +194,7 @@ const DriverLive =
         Drivers,
         Effect.all({
           codex: CodexDriver.make(null),
-          claude: ClaudeDriver.make(join(dataDir, 'bridge')),
+          claude: ClaudeDriver.make(dataDir),
           local: CodexDriver.make(findRuntime()),
         }),
       ).pipe(Layer.provide(AgentProcesses.layer(join(dataDir, 'agents'))))
