@@ -429,21 +429,25 @@ export const Sidebar = (props: {
                 if (activeElement === body || activeElement === currentTarget) addProject.current?.focus()
               }}
             />
-            {open && <ul data-keep>{threads.map(row)}</ul>}
+            {open && (
+              <ul data-keep className="pl-3">
+                {threads.map(row)}
+              </ul>
+            )}
             {open && archived.length > 0 && (
               <>
                 <button
                   type="button"
                   data-row
                   aria-expanded={archiveOpen}
-                  className="flex w-full items-center gap-2 rounded py-1 pl-2 text-left text-xs text-muted hover:text-text"
+                  className="flex w-full items-center gap-2 rounded py-1 pl-5 text-left text-xs text-muted hover:text-text"
                   onClick={() => setOpenArchives(withOr(openArchives, project.id, !archiveOpen))}
                 >
                   <Icon name="chevron" className={`transition-transform ${archiveOpen ? 'rotate-90' : ''}`} />
                   Archived ({archived.length})
                 </button>
                 {archiveOpen && (
-                  <ul data-keep aria-label="Archived">
+                  <ul data-keep aria-label="Archived" className="pl-3">
                     {archived.map(row)}
                   </ul>
                 )}

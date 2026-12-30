@@ -890,6 +890,17 @@ test('widen the sidebar to its longest name, up to 40% of the window', async () 
   expect(await width()).toBe(wide)
 })
 
+test('chats stand a little to the right of their project', async () => {
+  await pickFolder(dir, true)
+  await newThread()
+  await send('hello')
+  const leftOf = async (icon: Locator) => (await icon.boundingBox())?.x ?? 0
+  const chat = await leftOf(sidebar().locator('li svg').first())
+  const project = await leftOf(sidebar().locator('header svg').first())
+  expect(chat - project).toBeGreaterThan(8)
+  expect(chat - project).toBeLessThan(20)
+})
+
 test('renaming the longest name moves nothing', async () => {
   const folder = join(dir, 'a-rather-long-project-name-for-a-folder')
   mkdirSync(folder)
