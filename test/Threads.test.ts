@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -2584,19 +2585,18 @@ describe('Threads', () => {
       const { dir, launch } = yield* setup
       yield* (yield* launch).quit
       const db = new DatabaseSync(join(dir, 'data.db'))
-      const ids = db.prepare('SELECT migration_id AS id FROM effect_sql_migrations ORDER BY id').all()
-      const [before, last] = ids.slice(-2).map(({ id }) => Number(id))
       db.exec(`ALTER TABLE schedules DROP COLUMN ranFor;
-        DELETE FROM effect_sql_migrations WHERE migration_id = ${last};
+        DELETE FROM effect_sql_migrations WHERE migration_id = 39;
         INSERT INTO effect_sql_migrations (migration_id, name) VALUES (37, 'of_another_build')`)
-      const copy = join(dir, `data.db.${before}`)
+      const newest = db.prepare('SELECT max(migration_id) AS id FROM effect_sql_migrations').get()?.id
+      const copies = () => readdirSync(dir).filter((file) => /^data\.db\.\d+$/.test(file))
       yield* (yield* launch).quit
-      assert.isTrue(existsSync(copy))
+      assert.deepStrictEqual(copies(), [`data.db.${newest}`])
       db.exec('SELECT ranFor FROM schedules')
       db.close()
-      rmSync(copy)
+      rmSync(join(dir, `data.db.${newest}`))
       yield* (yield* launch).quit
-      assert.isFalse(existsSync(copy) || existsSync(join(dir, `data.db.${last}`)))
+      assert.deepStrictEqual(copies(), [])
     }),
   )
 
