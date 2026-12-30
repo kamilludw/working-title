@@ -1391,6 +1391,10 @@ describe('Claude edge cases', () => {
       yield* hook('PostToolUse', 'd')
       yield* hook('PostToolUse', 'a')
       assert.deepStrictEqual(did, ['git reset --hard && false', 'git clean -fd'])
+      // Refused by a rule or a hook of the user's own, which only the end of the turn tells for sure.
+      yield* hook('PreToolUse', 'e', 'git reset --hard')
+      const denial = { tool_name: 'Bash', tool_use_id: 'e', tool_input: { command: 'git reset --hard' } }
+      say({ type: 'result', subtype: 'success', session_id: 's', permission_denials: [denial] })
       // Stopped in the middle.
       say(idle)
       yield* settle

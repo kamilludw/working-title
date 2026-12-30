@@ -353,6 +353,9 @@ export const openSession = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         // The old ones don't fit into what is left.
         if (message.type === 'system' && message.subtype === 'compact_boundary') parts = undefined
+        // By a rule or a hook of the user's own: such a command never ran.
+        if (message.type === 'result')
+          for (const denied of message.permission_denials ?? []) afters.delete(denied.tool_use_id)
         const before = conversation.filled()
         const received: ReadonlyArray<ProviderEvent> = yield* receive(message, yield* endOfOutput(message))
         hasSetOne ||= received.some(setsTimer)
