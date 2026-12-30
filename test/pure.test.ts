@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { globSync, readFileSync } from 'node:fs'
+import { AsyncResult } from 'effect/reactivity'
 import { describe, expect, it } from 'vitest'
 import { bare } from '../src/backend/codex/command.ts'
 import {
@@ -23,11 +24,13 @@ import { withoutGaps } from '../src/renderer/blankRuns.ts'
 import { stillWaiting } from '../src/renderer/chosen.ts'
 import { families } from '../src/renderer/families.ts'
 import { markedIn, matching } from '../src/renderer/matching.ts'
+import { nextRival } from '../src/renderer/nextRival.ts'
 import { aboutPermission, aboutPlanning } from '../src/renderer/permissions.ts'
 import { replyAtEnd } from '../src/renderer/rows.ts'
 import { resolve, withModel } from '../src/renderer/settings.ts'
 import { nextZoom, smallestHeight, ZOOMS } from '../src/shared/appearance.ts'
 import {
+  AccountId,
   type Catalog,
   changeLine,
   ImageId,
@@ -39,6 +42,7 @@ import {
   type Settings,
   UNSET,
 } from '../src/shared/domain.ts'
+import type { Rival } from '../src/shared/rpc/start.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 import { clearedBy, handOver as handOverTo, imagesToHandOver, TOOK_OVER } from '../src/shared/transcript.ts'
 
@@ -653,6 +657,45 @@ describe('model families', () => {
       'Terra',
       'Luna',
     ])
+  })
+})
+
+describe('one more model to compare', () => {
+  const [mine, work, codex, local] = ['mine', 'work', 'codex', 'local'].map((id) => AccountId.make(id)) as [
+    AccountId,
+    AccountId,
+    AccountId,
+    AccountId,
+  ]
+  const accounts = [
+    { id: mine, provider: 'claude', kind: 'own', name: 'Mine' },
+    { id: work, provider: 'claude', kind: 'own', name: 'Work' },
+    { id: codex, provider: 'codex', kind: 'own', name: 'Codex' },
+    { id: local, provider: 'local', kind: 'own', name: 'Local' },
+  ] as const
+  const plain = { efforts: ['low', 'high'], defaultEffort: 'high', speeds: [], defaultSpeed: 'standard' }
+  const catalog = (...names: ReadonlyArray<string>) =>
+    AsyncResult.success({
+      models: names.map((name) => ({ ...plain, id: name, name, ultracode: true })),
+      defaults: { ...UNSET, model: names[0] ?? null },
+    })
+  const claude = catalog('Opus 5.6', 'Opus 5.5', 'Haiku 5.5')
+  const catalogs = new Map([
+    [mine, claude],
+    [work, claude],
+    [codex, catalog('GPT-6-Sol')],
+    [local, catalog('qwen')],
+  ])
+  it('is the strongest that isn’t there yet, the newest versions first, and none twice', () => {
+    const compared: Array<Rival> = [{ accountId: work, settings: UNSET }]
+    for (let next = nextRival(compared, accounts, catalogs); next; next = nextRival(compared, accounts, catalogs))
+      compared.push(next)
+    expect(compared.slice(1).map(({ accountId, settings }) => [accountId, settings.model])).toEqual([
+      [mine, 'Haiku 5.5'],
+      [codex, 'GPT-6-Sol'],
+      [mine, 'Opus 5.5'],
+    ])
+    expect(compared[1]?.settings).toEqual({ model: 'Haiku 5.5', effort: 'high', speed: null, ultracode: null })
   })
 })
 

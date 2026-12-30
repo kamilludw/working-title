@@ -8,6 +8,7 @@ import { ModelChoice } from './AgentPicker.tsx'
 import { type Call, catalogsAtom, workspaceAtom } from './backend.ts'
 import { isFinishKey } from './finishKey.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { nextRival } from './nextRival.ts'
 import { otherAgent } from './secondOpinion.ts'
 import { resolve } from './settings.ts'
 import { comparedAtom, rivalsAtom } from './startAtoms.ts'
@@ -94,6 +95,7 @@ export const ChooseModels = (props: {
   const next = useRef(0)
   const withKey = (rival: Rival) => ({ key: next.current++, rival })
   const last = useLastRivals(thread)
+  const catalogs = useAtomValue(catalogsAtom(thread.projectId))
   const [rows, setRows] = useState(() => last.slice(0, kind === 'fork' ? 1 : undefined).map(withKey))
   const [alone, setAlone] = useState(kind === 'fork')
   const isFull = rows.length + (alone ? 0 : 1) >= MOST_COMPARED
@@ -184,7 +186,8 @@ export const ChooseModels = (props: {
               aria-disabled={isFull}
               className="flex items-center gap-1.5 rounded px-1 py-1 text-xs text-muted hover:text-text aria-disabled:opacity-40"
               onClick={() => {
-                const model = rows.at(-1)?.rival
+                const all = rows.map(({ rival }) => rival)
+                const model = nextRival([...all, ...(alone ? [] : [rivalOf(thread)])], accounts, catalogs) ?? all.at(-1)
                 if (model && !isFull) setRows([...rows, withKey(model)])
               }}
             >

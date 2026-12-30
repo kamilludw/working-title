@@ -397,7 +397,7 @@ const MIGRATIONS = {
       id TEXT PRIMARY KEY, projectId TEXT REFERENCES projects(id) ON DELETE CASCADE, command TEXT NOT NULL,
       instead TEXT NOT NULL
     )`
-    }),
+  }),
   '0043_groups_and_forks': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     // `pairs` stays, unused, or an older build could not start any more.

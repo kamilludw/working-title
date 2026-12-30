@@ -112,7 +112,8 @@ test('see why there is no answer, and send it as a message', async ({ hearthside
   const asMessage = card(hearthside).getByRole('button', { name: 'Send as message' })
   // No agent is started for it.
   await box(hearthside).fill('/btw')
-  await page.getByRole('button', { name: 'Ask both' }).click()
+  await page.getByRole('button', { name: 'Compare models…' }).click()
+  await page.keyboard.press('Enter')
   await expect(field(hearthside)).toBeFocused()
   await expect(asMessage).toBeDisabled()
   await page.keyboard.type('hello')

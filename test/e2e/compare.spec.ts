@@ -38,6 +38,8 @@ test('choose by keyboard which models answer, also two of one agent', async ({ h
   for (const _ of [1, 2, 3]) await page.keyboard.press('Enter')
   // No more than four.
   await expect(rows(hearthside)).toHaveCount(4)
+  // Another one each time, the strongest first.
+  await expect(rows(hearthside).nth(2)).toContainText('Haiku 5.5')
   await picture(hearthside, 'dialog-four')
   await page.keyboard.press('Shift+Tab')
   await expect(rows(hearthside).last().getByRole('button', { name: 'Remove this model' })).toBeFocused()

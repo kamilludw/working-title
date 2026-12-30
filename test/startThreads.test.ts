@@ -25,8 +25,8 @@ import { worktreeHandlers } from '../src/backend/worktrees/handlers.ts'
 import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
 import {
   AccountId,
-  isActive,
   ItemId,
+  isActive,
   type Message,
   PROVIDER_NAMES,
   type ProjectId,
