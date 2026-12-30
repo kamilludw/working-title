@@ -429,7 +429,8 @@ test('keep unsaved text in a worktree inside a project that gets other capitals'
   const respelled = sibling(hearthside, 'Shop')
   renameSync(project, respelled)
   await hearthside.send('still there?')
-  await expect(hearthside.transcript()).toContainText('Echo: still there?')
+  // Its memory has moved along, so the agent begins again, with the same conversation.
+  await expect(hearthside.transcript()).toContainText('Resumed echo: still there?')
   await openProject(hearthside)
   await expect(page.getByRole('main').getByText(respelled, { exact: true })).toBeVisible()
   await hearthside.sidebar().getByText('enter', { exact: false }).click()
