@@ -284,7 +284,11 @@ test('a chat whose work went on in another repo asks to go there, and back', asy
   await expect(project('till')).toBeVisible()
   await expect(terminal.getByRole('tab')).toHaveCount(1)
 
-  await line.getByRole('button', { name: 'Back' }).click()
+  const back = line.getByRole('button', { name: 'Back' })
+  // The second half of a double click on the button that was there before.
+  await back.dispatchEvent('click', { detail: 2 })
+  await page.waitForTimeout(500)
+  await back.click()
   await expect(line).toBeHidden()
   await expect(terminal.getByRole('tab')).toHaveCount(1)
   await hearthside.send('write here.txt')

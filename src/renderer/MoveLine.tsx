@@ -5,6 +5,7 @@ import { workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { nameOf } from './files/tabs.ts'
 import { IconButton } from './Icon.tsx'
+import { once } from './once.ts'
 
 /** Once a chat's work went on in another repo: where that is, and the way there or back. */
 export const MoveLineView = ({ active, thread }: { readonly active: boolean; readonly thread: Thread }) => {
@@ -33,7 +34,7 @@ export const MoveLineView = ({ active, thread }: { readonly active: boolean; rea
       {line.waits && active ? (
         <span className="shrink-0">{isQuestion ? 'Moves' : 'Goes back'} when this turn ends</span>
       ) : (
-        <button type="button" className="shrink-0 rounded px-1 text-text hover:bg-line" onClick={() => void go()}>
+        <button type="button" className="shrink-0 rounded px-1 text-text hover:bg-line" onClick={once(() => void go())}>
           {isQuestion ? 'Move chat there' : 'Back'}
         </button>
       )}
