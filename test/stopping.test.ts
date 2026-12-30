@@ -414,11 +414,17 @@ describe('a Stop', () => {
 
   test('that git doesn’t follow in time says that it is halfway, and where the changes are', ({ git, root, write }) =>
     Effect.gen(function* () {
-      git('config', 'filter.slow.smudge', 'sleep 30; cat')
+      const begun = join(root, '.git/begun')
+      /** The next git hangs in the first file that it writes. */
+      const hang = () => {
+        rmSync(begun, { force: true })
+        git('config', 'filter.slow.smudge', 'touch .git/begun; sleep 30; cat')
+      }
+      hang()
       const impatient = Effect.provideService(Stopping, {
         takeOver: Effect.void,
         asked: Effect.void,
-        givenUp: Effect.sleep('1 second'),
+        givenUp: Effect.repeat(Effect.sleep('20 millis'), { until: () => existsSync(begun) }),
       })
       const why = <A>(events: Stream.Stream<A, unknown, Exec | Desktop>) =>
         Effect.map(Effect.exit(Stream.runDrain(events)).pipe(impatient), (exit) => {
@@ -433,7 +439,7 @@ describe('a Stop', () => {
       git('config', 'filter.slow.smudge', 'cat')
       git('reset', '-q', '--hard')
       git('clean', '-fdq')
-      git('config', 'filter.slow.smudge', 'sleep 30; cat')
+      hang()
       assert.strictEqual(yield* why(runAction(root, { _tag: 'Update', base: 'feature', how: 'merge' })), half)
       git('config', 'filter.slow.smudge', 'cat')
       git('reset', '-q', '--hard')
@@ -442,7 +448,7 @@ describe('a Stop', () => {
       git('config', 'merge.autoStash', 'true')
       git('config', 'branch.main.remote', '.')
       git('config', 'branch.main.merge', 'refs/heads/feature')
-      git('config', 'filter.slow.smudge', 'sleep 30; cat')
+      hang()
       assert.include(yield* why(runAction(root, { _tag: 'Pull' })), 'Your changes are in the stash “autostash”.')
       assert.strictEqual(git('show', 'stash@{0}:a.txt'), 'mine')
     }))
