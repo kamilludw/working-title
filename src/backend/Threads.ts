@@ -28,6 +28,7 @@ import {
   type Approval,
   ApprovalId,
   accountLabel,
+  askedAt,
   type Catalog,
   type ContextPart,
   type Errand,
@@ -48,6 +49,7 @@ import {
   NEW_THREAD,
   type Obstacle,
   ownerOf,
+  type PathChange,
   type Permission,
   type Place,
   PROVIDER_NAMES,
@@ -103,6 +105,7 @@ import {
   restoreCheckpoint,
   saveCheckpoint,
 } from './git/checkpoints.ts'
+import { mergeFork } from './git/forks.ts'
 import { nameSome } from './git/overwritten.ts'
 import {
   BACK_IN_PROJECT,
@@ -111,7 +114,9 @@ import {
   hasMissed,
   lastKnown,
   missedBefore,
+  saidIn,
   takeUp,
+  toTell,
   WORKS_IN,
 } from './handOver.ts'
 import { Images } from './Images.ts'
@@ -283,6 +288,8 @@ interface Turn {
   readonly calledOff: Deferred.Deferred<void>
   /** Until when questions skip themselves, as the user leaves. Null when they wait, as those after the first do. */
   asksUntil: number | null
+  /** The agent began it itself, without a message, so it has heard nothing new. */
+  readonly woken?: true
 }
 
 /** Everything known about a thread that has been opened since launch. */
@@ -444,8 +451,17 @@ export class Threads extends Context.Service<
       message: ItemId,
       shown: RestorePreview['changes'],
     ) => Effect.Effect<void, Rejected>
-    /** A new thread with what came before a message. */
-    readonly forkThread: (id: ThreadId, message: ItemId) => Effect.Effect<Thread, Rejected>
+    /** A new thread with what came before a message, or with all when null. */
+    readonly forkThread: (id: ThreadId, message: ItemId | null) => Effect.Effect<Thread, Rejected>
+    /**
+     * Brings what a fork did since `upTo` to the thread that it came from: its changes to the files, uncommitted, and what
+     * was said. All of it or nothing. `model` is its name, and `together` can save more with it.
+     */
+    readonly mergeFork: (
+      fork: { readonly id: ThreadId; readonly upTo: ItemId; readonly model: string },
+      into: ThreadId,
+      together: (save: Effect.Effect<void>) => Effect.Effect<void>,
+    ) => Effect.Effect<void, Rejected>
     /** A new thread that goes on with an agent's conversation from elsewhere. */
     readonly adoptThread: (
       projectId: ProjectId,
@@ -982,12 +998,15 @@ export class Threads extends Context.Service<
       const saveProviderThread = (thread: Live) => {
         const providerThreadId = thread.session?.api.providerThreadId
         const { account, copyOf, providerThreadOf, upTo } = thread.row
-        const known = { upTo: null, copyOf: null }
+        const { turn } = thread
+        const known = turn?.at === 'sent' && !turn.woken ? { upTo: null, copyOf: null } : {}
         if (
           providerThreadId === undefined ||
           (account === providerThreadOf && providerThreadId === thread.row.providerThreadId)
         )
-          return upTo === null && copyOf === null ? Effect.void : update(thread, known)
+          return Object.keys(known).length === 0 || (upTo === null && copyOf === null)
+            ? Effect.void
+            : update(thread, known)
         // What the old conversation used says nothing about this one.
         return update(thread, { providerThreadId, providerThreadOf: account, context: null, ...known })
       }
@@ -1310,7 +1329,7 @@ export class Threads extends Context.Service<
             if (thread.session) thread.session.inTurn = true
             // Not earlier: a conversation without a turn can't be resumed.
             yield* saveProviderThread(thread)
-            thread.turn ??= { at: 'sent', calledOff: yield* Deferred.make<void>(), asksUntil: null }
+            thread.turn ??= { at: 'sent', calledOff: yield* Deferred.make<void>(), asksUntil: null, woken: true }
             // The agent's own, just before it gets the message.
             if (thread.turn.at !== 'sent') return
             yield* markReceived(thread)
@@ -1716,7 +1735,7 @@ export class Threads extends Context.Service<
           const isBack = goesOn && upTo !== null
           // What Claude left running stopped with it, and it only says so in its own conversation. In a fork, the chat
           // that it was copied from may still run it.
-          if (isBack || (!goesOn && providerThreadOf !== null))
+          if (isFresh && (isBack || (!goesOn && providerThreadOf !== null)))
             for (const item of thread.transcript.items)
               if (
                 item.status === 'completed' &&
@@ -2077,6 +2096,7 @@ export class Threads extends Context.Service<
           // Only a message that begins a turn can tell of that, also of files that are still being put back.
           !thread.restoring &&
           !hasMissed(thread.transcript.items) &&
+          !(thread.turn?.woken && thread.row.upTo !== null) &&
           // Nor past one that waits.
           queue.slice(0, at).every(({ id }) => thread.handed.has(id))
         const queued = { id: QueuedId.make(randomUUID()), ...seenIn(thread.transcript.items), ...message }
@@ -2225,7 +2245,7 @@ export class Threads extends Context.Service<
         restoreFiles: Effect.fn('Threads.restoreFiles')(function* (id, message, shown) {
           const thread = yield* open(id)
           const item = thread.transcript.items.find((item) => item.id === message)
-          if (item?.content._tag !== 'UserMessage' && item?.content._tag !== 'FilesRestored') return yield* gone
+          if (!item || !['UserMessage', 'FilesRestored', 'Merged'].includes(item.content._tag)) return yield* gone
           const lookBeside = Effect.gen(function* () {
             const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: id })
             // All of the repo is put back, also what is outside of this folder.
@@ -2266,7 +2286,9 @@ export class Threads extends Context.Service<
           const to =
             item.content._tag === 'UserMessage'
               ? firstLine(item.content.text.replace(SET_BY_AGENT, '')) || NEW_THREAD
-              : null
+              : item.content._tag === 'Merged'
+                ? `Merged from the fork with ${item.content.with}`
+                : null
           yield* Effect.gen(function* () {
             const cwd = yield* lookBeside
             yield* restoreCheckpoint(cwd, id, message, undo, shown, (changes) =>
@@ -2293,7 +2315,8 @@ export class Threads extends Context.Service<
 
         forkThread: Effect.fn('Threads.forkThread')(function* (id, message) {
           const { row, transcript } = yield* open(id)
-          const index = transcript.items.findIndex((item) => item.id === message)
+          const all = transcript.items
+          const index = message === null ? all.length : all.findIndex((item) => item.id === message)
           if (index < 0) return yield* gone
           const cwd = yield* Effect.orElseSucceed(folderOf({ projectId: row.projectId, threadId: id }), () => null)
           const items = transcript.items.slice(0, index)
@@ -2331,6 +2354,95 @@ export class Threads extends Context.Service<
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
+
+        mergeFork: Effect.fn('Threads.mergeFork')(function* (from, into, together) {
+          const [fork, main] = [yield* open(from.id), yield* open(into)]
+          for (const { row, transcript } of [fork, main]) {
+            const state = stateOf(row.id)
+            const isAtWork =
+              isActive(state) ||
+              isChecking(state) ||
+              transcript.items.some(({ content, status }) => content._tag === 'Check' && status === 'running')
+            const why = preparing.has(row.id)
+              ? 'is still getting its worktree'
+              : isRestoring(state)
+                ? 'has files put back'
+                : askedAt(state) !== null
+                  ? 'waits for your answer'
+                  : isAtWork
+                    ? 'is still working'
+                    : null
+            if (why) return yield* new Rejected({ message: `“${row.title}” ${why}.` })
+          }
+          const there = yield* folderOf({ projectId: fork.row.projectId, threadId: from.id })
+          const here = yield* folderOf({ projectId: main.row.projectId, threadId: into })
+          const isApart = fork.row.worktree !== null && there !== here
+          for (const folder of isApart ? [there, here] : []) {
+            const active = SubscriptionRef.getUnsafe(workspace).threads.filter(({ state }) => isActive(state))
+            const other = yield* findBeside(folder, active)
+            if (other)
+              return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in ${folder}.` })
+          }
+          const waiting = new Set(main.row.queue.map(({ id }) => id))
+          const held: Array<Live> = []
+          const letGo = Effect.suspend(() =>
+            Effect.forEach(held.splice(0), (thread) => {
+              const before = thread.restoring
+              thread.restoring = null
+              // The agent may have woken, and then the state is that turn's.
+              return before && isRestoring(stateOf(thread.row.id))
+                ? setState(thread.row.id, restingAs(before, thread.row))
+                : Effect.void
+            }),
+          )
+          yield* Effect.gen(function* () {
+            for (const thread of [fork, main]) {
+              const { id, title } = thread.row
+              const before = stateOf(id)
+              if (!(yield* claim(id, RESTORING)))
+                return yield* new Rejected({ message: `“${title}” is still working.` })
+              thread.restoring = before
+              held.push(thread)
+            }
+            const { account, provider } = fork.row
+            const since = Transcript.itemsAfter(fork.transcript.items, from.upTo)
+            const first = since.map(({ content }) => Transcript.joinedIn(content)).find((joined) => joined !== null)
+            const undo = ItemId.make(randomUUID())
+            const at = yield* Clock.currentTimeMillis
+            const save = Effect.fnUntraced(function* (changes: ReadonlyArray<PathChange>) {
+              const joined = { to: provider, account, ...first, from: main.row.provider, since: from.upTo }
+              const line: Item = {
+                ...{ id: undo, status: 'completed', at },
+                content: { _tag: 'Merged', with: from.model, changes, joined },
+              }
+              const items = [line, ...saidIn(from.id, since)]
+              yield* images.copyAll(from.id, into)
+              const patch = toTell(main.row, main.transcript.items, line)
+              yield* together(store.addThread({ ...main.row, ...patch }, items))
+              main.row = { ...main.row, ...patch }
+              yield* patchThread(into, forWindow(patch))
+              for (const item of items) yield* emit(main, { _tag: 'ItemUpserted', item })
+              // Whatever had stopped it, there are newer messages now.
+              main.restoring = stateAtStart(main.row, main.transcript.items)
+            })
+            yield* isApart
+              ? mergeFork({ id: from.id, folder: there }, { id: into, folder: here, undo }, save).pipe(
+                  Effect.provideService(Exec, exec),
+                )
+              : save([])
+          }).pipe(
+            Effect.catchCauseIf(Cause.hasDies, (cause) =>
+              Effect.andThen(
+                Effect.logError('not merged', cause),
+                new Rejected({ message: `Nothing was merged. ${whyFailed(cause)}` }),
+              ),
+            ),
+            Effect.ensuring(letGo),
+          )
+          // Sent meanwhile, to a chat that only seemed to work.
+          const sent = main.row.queue.find(({ id }) => !waiting.has(id))
+          if (sent && live.get(into) === main && (yield* claim(into))) yield* orGiveUp(main, beginQueued(main, sent))
+        }, Effect.uninterruptible),
 
         adoptThread: Effect.fn('Threads.adoptThread')(function* (projectId, account, conversation) {
           yield* findProject(projectId)

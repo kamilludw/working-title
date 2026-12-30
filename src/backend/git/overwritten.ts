@@ -113,7 +113,7 @@ export const nameSome = (paths: ReadonlyArray<string>) => {
   const more = paths.length - MAX_NAMED
   return `${paths.slice(0, MAX_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
 }
-const refuse = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
+export const refuse = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
   if (paths.length === 0) return
   return yield* new Rejected({ message: `This would overwrite ${nameSome(paths)}. Move your own away first.` })
 })

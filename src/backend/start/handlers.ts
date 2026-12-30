@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { Effect, Fiber, Schema, Semaphore, SubscriptionRef } from 'effect'
+import { Effect, Fiber, Option, Schema, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { SqlClient } from 'effect/sql'
 import {
+  type ItemId,
   isActive,
   type Message,
   PROVIDER_NAMES,
@@ -10,13 +11,22 @@ import {
   type ThreadId,
 } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
-import { type Group, MOST_COMPARED, type Rival, StartRpc, Template, TemplateId } from '../../shared/rpc/start.ts'
+import {
+  type Fork,
+  type Group,
+  MOST_COMPARED,
+  type Rival,
+  StartRpc,
+  Template,
+  TemplateId,
+} from '../../shared/rpc/start.ts'
 import { nameFrom } from '../../shared/rpc.ts'
 import { nameSides } from '../../shared/sides.ts'
 import { BRANCH_PATTERN, branchFor, ticketFrom } from '../../shared/ticket.ts'
 import { makeNamer } from '../draft/nameChat.ts'
 import { Exec } from '../Exec.ts'
 import { findRoot } from '../git/changes.ts'
+import { keepStart } from '../git/forks.ts'
 import { git } from '../git/git.ts'
 import { Images } from '../Images.ts'
 import { Threads } from '../Threads.ts'
@@ -76,6 +86,9 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
   )
   const templates = yield* SubscriptionRef.make(yield* readTemplates)
   const groups = yield* SubscriptionRef.make(yield* readGroups)
+  const readForks = sql<Fork & { upTo: ItemId }>`SELECT threadId, main, upTo FROM forks`.pipe(Effect.orDie)
+  const forks = yield* SubscriptionRef.make<ReadonlyArray<Fork>>(yield* readForks)
+  const reloadForks = Effect.flatMap(readForks, (all) => SubscriptionRef.set(forks, all))
   const reloadTemplates = Effect.flatMap(readTemplates, (all) => SubscriptionRef.set(templates, all))
   const reloadGroups = Effect.flatMap(readGroups, (all) => SubscriptionRef.set(groups, all))
   /** The thread's group. Asks the database, because deleting a thread takes it out there. */
@@ -134,18 +147,38 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
     })
   })
 
-  /** Makes a thread like `thread` for each of the others, and gives all of them a folder. */
-  const gather = Effect.fnUntraced(function* (thread: Thread, others: ReadonlyArray<Rival>, text: string) {
+  /** The last item of a thread's conversation. Null for a new one. */
+  const lastIn = (id: ThreadId) =>
+    threads.watch(id).pipe(
+      Stream.runHead,
+      Effect.map((first) => {
+        const items = Option.isSome(first) && first.value._tag === 'Snapshot' ? first.value.items : []
+        return items.some(({ content }) => content._tag === 'UserMessage') ? (items.at(-1)?.id ?? null) : null
+      }),
+    )
+
+  /**
+   * Makes a thread like `thread` for each of the others, and gives all of them a folder: forks if there is a conversation
+   * up to `last`.
+   */
+  const gather = Effect.fnUntraced(function* (
+    thread: Thread,
+    others: ReadonlyArray<Rival>,
+    text: string,
+    last: ItemId | null,
+    alone: boolean,
+  ) {
     const { id, projectId } = thread
     const { path } = yield* threads.findProject(projectId)
     const isApart = yield* isRepo(path)
-    if (!isApart && thread.worktree === null) yield* requireAsking(path, [thread])
+    if (!isApart && others.length + (alone ? 0 : 1) > 1) yield* requireAsking(path, [thread])
 
     const made: Array<ThreadId> = []
     yield* Effect.gen(function* () {
       for (const { accountId, settings } of others) {
-        const other = yield* threads.createThread(projectId)
+        const other = yield* last === null ? threads.createThread(projectId) : threads.forkThread(id, null)
         made.push(other.id)
+        if (last !== null) yield* bind(other.id, id, last)
         // What costs extra is chosen for each thread.
         yield* threads.configureThread(other.id, accountId, { ...settings, speed: null, ultracode: null })
         // As for every new thread, full access is the user's to give.
@@ -155,21 +188,35 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
       if (isApart) {
         const line = text.trim().split('\n', 1)[0] ?? ''
         const name = branchFor((yield* patternOf(projectId)) ?? BRANCH_PATTERN, ticketFrom(line))
-        const sides = [thread, ...(yield* Effect.forEach(made, threads.findThread))]
-        const [own = '', ...rest] = yield* freeBranches(path, name, endingsOf(sides))
-        if (thread.worktree === null) yield* createWorktree({ threadId: id, branch: own })
-        for (const [at, branch] of rest.entries()) {
-          const threadId = made[at]
-          if (threadId) yield* createWorktree({ threadId, branch, ...(thread.worktree !== null && { from: id }) })
-        }
+        const sides = [...(alone ? [] : [thread]), ...(yield* Effect.forEach(made, threads.findThread))]
+        const branches = yield* freeBranches(path, name, endingsOf(sides))
+        const from = last !== null || thread.worktree !== null ? { from: id } : {}
+        if (last !== null)
+          yield* keepStart(yield* threads.folderOf({ projectId, threadId: id }), made).pipe(
+            Effect.provideService(Exec, exec),
+          )
+        // The thread itself stays where it is, if that isn't shared.
+        for (const [at, { id: threadId }] of sides.entries())
+          if (threadId !== id || (last === null && thread.worktree === null))
+            yield* createWorktree({ threadId, branch: branches[at] ?? '', ...from })
       }
-      yield* join([id, ...made])
+      const group = alone ? made : [id, ...made]
+      if (group.length > 1) yield* join(group)
     }).pipe(
       Effect.onError(() =>
         Effect.forEach(made, (other) => Effect.ignore(threads.deleteThread(other)), { discard: true }),
       ),
     )
     return made
+  })
+  const bind = Effect.fnUntraced(function* (threadId: ThreadId, main: ThreadId, upTo: ItemId) {
+    // What a new chat starts with follows the main one.
+    yield* sql`INSERT INTO asides ${sql.insert({ threadId })}`.pipe(
+      Effect.andThen(sql`INSERT INTO forks ${sql.insert({ threadId, main, upTo })}`),
+      sql.withTransaction,
+      Effect.orDie,
+    )
+    yield* reloadForks
   })
   const join = Effect.fnUntraced(function* (group: Group) {
     const groupId = randomUUID()
@@ -248,16 +295,20 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
       }).pipe(toTheEnd),
 
     WatchGroups: () => SubscriptionRef.changes(groups),
-    Compare: ({ threadId, others, message }) =>
+    Compare: ({ alone, message, others, threadId }) =>
       Effect.gen(function* () {
-        yield* requireMessage(message)
+        const last = yield* lastIn(threadId)
+        const isAlone = alone && last !== null
+        if (message !== null || !isAlone) yield* requireMessage(message ?? { text: '', images: [] })
         const thread = yield* threads.findThread(threadId)
-        if (thread.providerThreadOf !== null || isActive(thread.state) || (yield* groupOf(threadId)) !== null)
-          return yield* new Rejected({ message: 'Only a new chat can be compared.' })
-        if (others.length >= MOST_COMPARED)
+        if (isActive(thread.state)) return yield* new Rejected({ message: 'This chat is still working.' })
+        if (!isAlone && (yield* groupOf(threadId)) !== null)
+          return yield* new Rejected({ message: 'This chat is already compared with another one.' })
+        if (others.length + (isAlone ? 0 : 1) > MOST_COMPARED)
           return yield* new Rejected({ message: `At most ${MOST_COMPARED} can be compared.` })
-        const made = yield* gather(thread, others, message.text)
-        yield* askEach(threadId, [threadId, ...made], message)
+        const made = yield* gather(thread, others, message?.text ?? thread.title, last, isAlone)
+        if (message) yield* askEach(threadId, isAlone ? made : [threadId, ...made], message)
+        return isAlone ? (made[0] ?? threadId) : threadId
       }).pipe(grouping.withPermit, toTheEnd),
     AskAll: ({ threadId, message }) =>
       Effect.gen(function* () {
@@ -282,6 +333,25 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
               chats.map(({ thread }) => thread),
             )
         yield* askEach(threadId, group, message)
+      }).pipe(grouping.withPermit, toTheEnd),
+    WatchForks: () => SubscriptionRef.changes(forks),
+    MergeFork: ({ model, threadId }) =>
+      Effect.gen(function* () {
+        const fork = (yield* readForks).find((it) => it.threadId === threadId)
+        if (!fork) return yield* new Rejected({ message: 'The chat that this one came from is gone.' })
+        const { main, upTo } = fork
+        yield* threads.mergeFork({ id: threadId, upTo, model }, main, (save) =>
+          save.pipe(
+            Effect.andThen(sql`DELETE FROM forks WHERE threadId = ${threadId}`),
+            Effect.andThen(sql`DELETE FROM compared WHERE threadId = ${threadId}`),
+            sql.withTransaction,
+            Effect.orDie,
+          ),
+        )
+        yield* Effect.andThen(reloadForks, reloadGroups)
+        yield* threads.archive(threadId, true)
+        if ((yield* threads.findThread(main)).archived) yield* threads.archive(main, false)
+        return main
       }).pipe(grouping.withPermit, toTheEnd),
     KeepThread: Effect.fnUntraced(function* ({ threadId }) {
       const others = (yield* groupOf(threadId))?.filter((id) => id !== threadId)

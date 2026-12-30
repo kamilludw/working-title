@@ -398,13 +398,18 @@ const MIGRATIONS = {
       instead TEXT NOT NULL
     )`
     }),
-  '0043_groups': Effect.gen(function* () {
+  '0043_groups_and_forks': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     // `pairs` stays, unused, or an older build could not start any more.
     yield* sql`CREATE TABLE compared (
       threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, groupId TEXT NOT NULL, position INTEGER NOT NULL
     )`
     yield* sql`INSERT INTO compared SELECT one, one, 0 FROM pairs UNION ALL SELECT other, one, 1 FROM pairs`
+    // `upTo`: the last item that a fork has from the chat "main".
+    yield* sql`CREATE TABLE forks (
+      threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+      main TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE, upTo TEXT NOT NULL
+    )`
   }),
 }
 

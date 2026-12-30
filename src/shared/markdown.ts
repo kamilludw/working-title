@@ -124,6 +124,8 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
         by: 'You',
         text: `*Put ${count(content.changes.length, 'file')} ${content.to === null ? 'back again' : `back as before “${content.to}”`}*`,
       }
+    case 'Merged':
+      return { by: 'You', text: `*Merged from the fork with ${content.with}*` }
   }
 }
 

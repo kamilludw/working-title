@@ -11,7 +11,9 @@ import {
 } from '../../shared/rpc/worktrees.ts'
 import { Exec } from '../Exec.ts'
 import { requireRoot } from '../git/changes.ts'
+import { findStart, layStart } from '../git/forks.ts'
 import { git } from '../git/git.ts'
+import { nameSome } from '../git/overwritten.ts'
 import { inTurn } from '../git/turns.ts'
 import { makeGitHub } from '../github/handlers.ts'
 import { FolderEnv, LoginEnv } from '../LoginEnv.ts'
@@ -289,6 +291,7 @@ export const worktreeHandlers = Effect.gen(function* () {
       const branch = yield* Repo.branchFrom(project.path, input).pipe(run)
       if (!from) yield* Repo.requireStart(project.path).pipe(run)
       const folder = from ? yield* threads.folderOf({ projectId: project.id, threadId: from }) : null
+      const files = folder === null ? null : yield* findStart(folder, threadId).pipe(run)
       const start: Repo.StartAt | null =
         folder === null
           ? base === undefined
@@ -296,7 +299,7 @@ export const worktreeHandlers = Effect.gen(function* () {
             : { _tag: 'Branch', name: base }
           : {
               _tag: 'Commit',
-              commit: (yield* git(['rev-parse', 'HEAD'], { cwd: folder }).pipe(run)).trim(),
+              commit: files?.head ?? (yield* git(['rev-parse', 'HEAD'], { cwd: folder }).pipe(run)).trim(),
               isFork: yield* Repo.isStrange(folder).pipe(run),
             }
       const reservation = `${project.path}\0${branch}`
@@ -309,11 +312,22 @@ export const worktreeHandlers = Effect.gen(function* () {
         project,
         branch,
         (onAdd) =>
-          Effect.map(Repo.addWorktree(project.path, branch, onAdd, start), ({ isFork, notices, worktree }) => ({
-            worktree,
-            equip: !isFork,
-            notices: isFork ? [...notices, FROM_FORK] : notices,
-          })),
+          Effect.gen(function* () {
+            const { isFork, notices, worktree } = yield* Repo.addWorktree(project.path, branch, onAdd, start)
+            if (files) yield* layStart(worktree.path, files)
+            const lacks = files?.leftOut ?? []
+            return {
+              worktree,
+              equip: !isFork,
+              notices: [
+                ...notices,
+                ...(isFork ? [FROM_FORK] : []),
+                ...(lacks.length > 0
+                  ? [`Not in this copy: ${nameSome(lacks)}. Too large, not readable, or a repo of its own.`]
+                  : []),
+              ],
+            }
+          }),
         release,
       ).pipe(Effect.onError(() => release))
     }),

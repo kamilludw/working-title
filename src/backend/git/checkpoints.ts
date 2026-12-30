@@ -11,7 +11,7 @@ import { turnOf } from './turns.ts'
 
 const refsOf = (thread: ThreadId) => `refs/hearthside/${thread}`
 /** Item ids come from agents too, so they may hold anything. */
-const refOf = (thread: ThreadId, message: ItemId) => `${refsOf(thread)}/${Buffer.from(message).toString('hex')}`
+export const refOf = (thread: ThreadId, message: ItemId) => `${refsOf(thread)}/${Buffer.from(message).toString('hex')}`
 
 /** Bigger files that git doesn't know yet, such as a database dump, would make every message slow. */
 const MAX_NEW_FILE = 10 * 1024 * 1024
@@ -25,7 +25,7 @@ const WHO = Object.fromEntries(
 )
 /** The user's hooks are for the user's commits. */
 export const QUIET = [...NO_HOOKS, '-c', 'core.fsmonitor=false']
-const paths = (output: string) => output.split('\0').filter((path) => path !== '')
+export const paths = (output: string) => output.split('\0').filter((path) => path !== '')
 const asInput = (paths: ReadonlyArray<string>) => paths.map((path) => `${path}\0`).join('')
 
 /** The message of a checkpoint's commit: all worktrees of a repo see each other's. */
@@ -39,7 +39,7 @@ const About = Schema.fromJsonString(
     at: Schema.optionalKey(Schema.Number),
   }),
 )
-const readAbout = Schema.decodeUnknownEffect(About)
+export const readAbout = Schema.decodeUnknownEffect(About)
 
 /** The repo around a folder: its top folder, the user's index and the newest commit. */
 interface Place {
@@ -48,7 +48,7 @@ interface Place {
   readonly head: string
 }
 /** Null without a repo or before its first commit. All in one call, as this is done at every message. */
-const placeOf = Effect.fnUntraced(function* (cwd: string) {
+export const placeOf = Effect.fnUntraced(function* (cwd: string) {
   const args = ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-path', 'index', 'HEAD']
   const { code, stdout } = yield* tryGit(args, { cwd })
   const [root = '', index = '', head = ''] = stdout.split('\n')
@@ -180,7 +180,7 @@ const commitAll = Effect.fnUntraced(function* (
   const commit = (yield* git([...QUIET, 'commit-tree', tree, '-p', head, '-F', '-'], { cwd: root, env, input })).trim()
   return { commit, env, leftOut, over }
 })
-const snapshot = (place: Place, since: string | null = null) =>
+export const snapshot = (place: Place, since: string | null = null) =>
   commitAll(place, { since }).pipe(
     Effect.map(({ commit, leftOut, over }) => ({ commit, leftOut, over })),
     Effect.scoped,
@@ -359,7 +359,7 @@ export const isStill = Effect.fnUntraced(function* ({ commit, root }: Pick<SeenF
 /** Of what `git diff --raw` says about a path. */
 const SUBMODULE = /^:(\d+ )?160000 /
 const KINDS: Readonly<Record<string, PathChange['kind']>> = { A: 'add', D: 'delete' }
-const changesBetween = Effect.fnUntraced(function* (root: string, from: string, to: string) {
+export const changesBetween = Effect.fnUntraced(function* (root: string, from: string, to: string) {
   const fields = paths(yield* git(['diff', '--no-renames', '--raw', '-z', from, to], { cwd: root }))
   return fields.flatMap((path, index) => {
     const about = fields[index - 1] ?? ''
@@ -374,6 +374,18 @@ const isTaken = async (root: string, path: string, known: ReadonlySet<number>) =
   for await (const { info } of standingAt(root, path)) if (!known.has(info.ino)) return true
   return false
 }
+
+/** Which of the new files among `changes` have something in their way that no snapshot has. */
+export const findTaken = (root: string, changes: ReadonlyArray<PathChange>) =>
+  Effect.promise(async () => {
+    const going = changes.filter(({ kind }) => kind === 'delete')
+    const known = new Set(
+      (await Promise.all(going.map(({ path }) => look(join(root, path))))).map((it) => it?.ino ?? 0),
+    )
+    const added = changes.flatMap(({ kind, path }) => (kind === 'add' ? [path] : []))
+    const taken = await Promise.all(added.map((path) => isTaken(root, path, known)))
+    return added.filter((_, index) => taken[index])
+  })
 
 /** Tells whether a path was there at a checkpoint without being kept. */
 const wasThereIn = ({ ignored, leftOut }: Checkpoint) => {
@@ -392,14 +404,8 @@ const planRestore = Effect.fnUntraced(function* (then: Checkpoint, now: string) 
   const changes = (yield* changesBetween(root, now, commit)).filter(
     ({ kind, path }) => kind !== 'delete' || !wasThere(path),
   )
-  return yield* Effect.promise(async () => {
-    const going = changes.filter(({ kind }) => kind === 'delete')
-    const known = new Set(
-      (await Promise.all(going.map(({ path }) => look(join(root, path))))).map((it) => it?.ino ?? 0),
-    )
-    const taken = await Promise.all(changes.map(({ kind, path }) => kind === 'add' && isTaken(root, path, known)))
-    return changes.filter((_, index) => !taken[index])
-  })
+  const taken = new Set(yield* findTaken(root, changes))
+  return changes.filter(({ path }) => !taken.has(path))
 })
 
 /** The files as they are now, with those of the checkpoint that git ignores by now. */
@@ -429,7 +435,7 @@ export const refuseOthers = (changes: ReadonlyArray<PathChange>, shown: Readonly
 }
 
 /** Deletes the folders that these deleted files leave empty, if they were made after `at`. Never `cwd`: a chat is there. */
-const removeEmptied = async (root: string, cwd: string, deleted: ReadonlyArray<string>, at: number) => {
+export const removeEmptied = async (root: string, cwd: string, deleted: ReadonlyArray<string>, at: number) => {
   const own = `${await realpath(cwd).catch(() => cwd)}/`
   for (const path of deleted)
     for (let folder = dirname(path); folder !== '.'; folder = dirname(folder)) {
@@ -443,6 +449,23 @@ const removeEmptied = async (root: string, cwd: string, deleted: ReadonlyArray<s
       if (!isGone) break
     }
 }
+
+/** Makes these changes in the folder, to the files of a commit or tree. What is staged stays. */
+export const writeFiles = Effect.fnUntraced(function* (root: string, to: string, changes: ReadonlyArray<PathChange>) {
+  const env = yield* ownIndex(root)
+  yield* git([...QUIET, 'read-tree', to], { cwd: root, env })
+  // Deleted first, as a folder may have to make way for a file.
+  for (const { kind, path } of changes)
+    if (kind === 'delete')
+      yield* Effect.tryPromise({
+        try: () => rm(join(root, path), { force: true }),
+        catch: () => new Rejected({ message: `${path} could not be deleted.` }),
+      })
+  const input = asInput(changes.flatMap(({ kind, path }) => (kind === 'delete' ? [] : [path])))
+  // A sparse checkout would skip what is outside of it without a word.
+  const args = ['checkout-index', '-f', '--ignore-skip-worktree-bits', '-z', '--stdin']
+  yield* git([...QUIET, ...args], { cwd: root, env, input })
+}, Effect.scoped)
 
 /**
  * Puts the files back as they were before a message: also those that somebody else changed since, if they are among
@@ -464,21 +487,8 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
     const changes = yield* planRestore(then, now)
     yield* refuseOthers(changes, shown)
     yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
-    const env = yield* ownIndex(root)
-    yield* git([...QUIET, 'read-tree', commit], { cwd: root, env })
+    const exit = yield* Effect.exit(writeFiles(root, commit, changes))
     const going = changes.flatMap(({ kind, path }) => (kind === 'delete' ? [path] : []))
-    const deleted = Effect.forEach(going, (path) =>
-      Effect.tryPromise({
-        try: () => rm(join(root, path), { force: true }),
-        catch: () => new Rejected({ message: `${path} could not be deleted.` }),
-      }),
-    )
-    const input = asInput(changes.flatMap(({ kind, path }) => (kind === 'delete' ? [] : [path])))
-    // A sparse checkout would skip what is outside of it without a word.
-    const args = ['checkout-index', '-f', '--ignore-skip-worktree-bits', '-z', '--stdin']
-    const written = git([...QUIET, ...args], { cwd: root, env, input })
-    // Deleted first, as a folder may have to make way for a file.
-    const exit = yield* Effect.exit(Effect.andThen(deleted, written))
     if (at !== null) yield* Effect.promise(() => removeEmptied(root, cwd, going, at))
     yield* onChanged(changes)
     yield* exit

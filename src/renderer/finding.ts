@@ -28,6 +28,8 @@ const textOf = ({ content }: Item): string => {
       return content.lines.map(drawnText).join('\n')
     case 'FilesRestored':
       return content.to ?? ''
+    case 'Merged':
+      return `Merged from the fork with ${content.with}`
     case 'UserMessage':
       // Without the language of a block, which isn't shown.
       return content.by === undefined

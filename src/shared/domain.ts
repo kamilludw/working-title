@@ -508,6 +508,8 @@ export const ItemContent = Schema.Union([
     to: Schema.NullOr(Schema.String),
     changes: Schema.Array(PathChange),
   }),
+  /** The user merged a fork: what was said there comes after this. The changes are in the folder, not committed. */
+  Schema.TaggedStruct('Merged', { with: Schema.String, changes: Schema.Array(PathChange), joined: Joined }),
 ])
 export type ItemContent = typeof ItemContent.Type
 

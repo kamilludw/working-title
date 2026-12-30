@@ -40,6 +40,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
       return { ...content, output: clip(content.output + delta) }
     case 'FileChange':
     case 'FilesRestored':
+    case 'Merged':
     case 'Plan':
     case 'Answers':
     case 'Subagent':
@@ -132,6 +133,7 @@ export const GOES_ON = 'goes on. It gets what was done meanwhile, but not all th
 export const TOOK_OVER = 'takes over. It gets the messages above, but not what commands and tools returned.'
 /** Null when it is no notice of an agent that comes to the chat. */
 export const joinedIn = (content: ItemContent): Joined | null => {
+  if (content._tag === 'Merged') return content.joined
   if (content._tag !== 'Notice') return null
   if (content.joined) return content.joined
   const to = Provider.literals.find((it) => content.text.startsWith(`${PROVIDER_NAMES[it]} `))
@@ -176,6 +178,18 @@ export const restoredText = ({ changes, to }: Extract<ItemContent, { _tag: 'File
   `The user put the files back as they were before ${to === null ? 'they last did that' : `the message “${to}”`}. Changed by that: ${changes.map(({ path }) => path).join(', ')}`
 
 export const numbered = (lines: ReadonlyArray<string>) => lines.map((line, at) => `${at + 1}. ${line}`).join('\n')
+
+/** Most files of a merge that an agent is told by name. */
+const MOST_NAMED = 100
+const mergedText = ({ changes, with: model }: Extract<ItemContent, { _tag: 'Merged' }>) => {
+  const more = changes.length - MOST_NAMED
+  const names = changes.slice(0, MOST_NAMED).map(({ path }) => path)
+  const files =
+    names.length > 0
+      ? ` What it changed is in your folder now, not committed: ${names.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`
+      : ''
+  return `The user merged a fork of this chat, in which ${model} went on.${files} What was said there:`
+}
 
 const imagesIn = ({ content }: Item) => (content._tag === 'UserMessage' && content.images) || []
 
@@ -225,6 +239,8 @@ const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArr
       return `${agent} had a subagent do${outcome}: ${content.name}${content.result && `\nIt said: ${content.result}`}`
     case 'FilesRestored':
       return restoredText(content)
+    case 'Merged':
+      return mergedText(content)
     case 'Plan':
       return `${agent}’s plan:\n${content.steps.map(({ status, text }) => `- ${text} (${status})`).join('\n')}`
     case 'Proposal':

@@ -26,6 +26,10 @@ export const MOST_COMPARED = 4
 export const Group = Schema.Array(ThreadId)
 export type Group = typeof Group.Type
 
+/** A copy of the thread `main` that can be merged into it. */
+export const Fork = Schema.Struct({ threadId: ThreadId, main: ThreadId })
+export type Fork = typeof Fork.Type
+
 /** Of a GitHub issue. */
 export const Issue = Schema.Struct({ title: Schema.String, body: Schema.String })
 export type Issue = typeof Issue.Type
@@ -72,13 +76,26 @@ export const StartRpc = RpcGroup.make(
   }),
   Rpc.make('WatchGroups', { success: Schema.Array(Group), stream: true }),
   /**
-   * Sends the first message of a thread to other models too, each in a thread like it. In a repo each has a worktree of
-   * its own.
+   * Sends a message of a thread to other models too, each in a thread like it: a new one, or a fork if there was a
+   * conversation. In a repo each has a worktree of its own, a fork's with the files as they are now. `alone`: only the
+   * forks get it, and there needn't be one. Returns the thread to show.
    */
   Rpc.make('Compare', {
-    payload: { threadId: ThreadId, others: Schema.NonEmptyArray(Rival), message: Message },
+    payload: {
+      threadId: ThreadId,
+      others: Schema.NonEmptyArray(Rival),
+      message: Schema.NullOr(Message),
+      alone: Schema.Boolean,
+    },
+    success: ThreadId,
     error: Rejected,
   }),
+  Rpc.make('WatchForks', { success: Schema.Array(Fork), stream: true }),
+  /**
+   * Brings what a fork changed and said to the thread it came from, all of it or nothing, and archives the fork. `model`
+   * is its name. Returns the other thread.
+   */
+  Rpc.make('MergeFork', { payload: { threadId: ThreadId, model: Schema.String }, success: ThreadId, error: Rejected }),
   /** Sends a message to every thread of a group. */
   Rpc.make('AskAll', { payload: { threadId: ThreadId, message: Message }, error: Rejected }),
   /** Ends the group and archives the other threads, which are returned. */

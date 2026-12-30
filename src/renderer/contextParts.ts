@@ -43,7 +43,9 @@ export const estimateParts = (items: ReadonlyArray<Item>, used: number): Readonl
     const isAnswered = (at: number) =>
       items.slice(at).find(({ content }) => !['Notice', 'Check', 'FilesRestored', 'LeftOut'].includes(content._tag))
         ?.content._tag !== 'UserMessage'
-    const joined = items.findLastIndex(({ content }, at) => joinedIn(content) !== null && isAnswered(at))
+    const joined = items.findLastIndex(
+      ({ content }, at) => content._tag !== 'Merged' && joinedIn(content) !== null && isAnswered(at),
+    )
     const hasJoined = joined > forgotten
     // The message that it joined for is before the notice.
     for (const { content } of items.slice(hasJoined ? joined - 1 : forgotten + 1))

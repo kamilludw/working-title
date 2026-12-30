@@ -26,10 +26,12 @@ import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
 import {
   AccountId,
   isActive,
+  ItemId,
   type Message,
   PROVIDER_NAMES,
   type ProjectId,
   type Thread,
+  type ThreadEvent,
   ThreadId,
   UNSET,
 } from '../src/shared/domain.ts'
@@ -43,19 +45,23 @@ const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
 const patiently = Effect.timeout('100 seconds')
 const ASKING = { permission: 'ask', planning: false } as const
 
-/** The handlers on a database of their own, with a repo `shop` and a folder `plain` that is none. */
-const setup = Effect.gen(function* () {
-  const dir = yield* Effect.acquireRelease(
-    Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'start-')))),
-    (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
-  )
+const makeFolder = Effect.acquireRelease(
+  Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'start-')))),
+  (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+)
+
+/** The handlers on a database in `dir`, with a repo `shop` and a folder `plain` that is none. */
+const launch = Effect.fnUntraced(function* (dir: string) {
   const [shop, plain, bin] = [join(dir, 'shop'), join(dir, 'plain'), join(dir, 'bin')]
-  for (const folder of [shop, plain, bin]) mkdirSync(folder)
+  const isFirst = !existsSync(shop)
+  for (const folder of [shop, plain, bin]) mkdirSync(folder, { recursive: true })
   const env = { ...process.env, HOME: dir, PATH: `${bin}:${process.env.PATH}` } as Env
   const git = (cwd: string, ...args: ReadonlyArray<string>) =>
     execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@e', ...args], { cwd, encoding: 'utf8' }).trim()
-  git(shop, 'init', '-qb', 'main')
-  git(shop, 'commit', '-q', '--allow-empty', '-m', 'First')
+  if (isFirst) {
+    git(shop, 'init', '-qb', 'main')
+    git(shop, 'commit', '-q', '--allow-empty', '-m', 'First')
+  }
   /** Says `answer`, and keeps what it was asked. */
   const fakeGh = (answer: string) => {
     writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$@" >> ${dir}/asked\ncat <<'END'\n${answer}\nEND\n`)
@@ -130,7 +136,7 @@ const setup = Effect.gen(function* () {
       if ((yield* othersOf(threadId)).length > 0) return yield* start.AskAll({ threadId, message })
       const { provider } = yield* threads.findThread(threadId)
       const accountId = provider === 'claude' ? CODEX : CLAUDE
-      yield* start.Compare({ threadId, others: [{ accountId, settings: UNSET }], message })
+      yield* start.Compare({ threadId, others: [{ accountId, settings: UNSET }], message, alone: false })
     })
     return {
       ...{ never, choosing, dir, shell, shop, plain, git, fakeGh, images: yield* Images, threads, worktrees, start },
@@ -149,6 +155,7 @@ const setup = Effect.gen(function* () {
     }
   }).pipe(Effect.provideContext(context))
 })
+const setup = Effect.flatMap(makeFolder, launch)
 const branchOf = (git: (cwd: string, ...args: ReadonlyArray<string>) => string, thread: Thread) =>
   thread.worktree && git(thread.worktree.path, 'branch', '--show-current')
 
@@ -195,6 +202,225 @@ describe('commands that never run', () => {
 
       yield* never.DeleteNeverRule({ id: rule.id })
       assert.strictEqual(yield* tried(inShop.id), 'asked')
+    }).pipe(Effect.scoped),
+  )
+})
+
+describe('forks', () => {
+  const [OPUS, SOL] = [
+    { accountId: CLAUDE, settings: { ...UNSET, model: 'opus' } },
+    { accountId: CODEX, settings: { ...UNSET, model: 'sol' } },
+  ]
+  const say = (text: string) => ({ text, images: [] })
+  type App = Effect.Success<typeof setup>
+  /** A chat that has said something, and work in its folder that isn't committed. */
+  const begin = Effect.fnUntraced(function* ({ answered, git, shop, threads }: App, account = CLAUDE) {
+    writeFileSync(join(shop, 'price.txt'), 'one\n')
+    git(shop, 'add', '.')
+    git(shop, 'commit', '-qm', 'Price')
+    const { id: projectId } = yield* threads.addProject(shop)
+    const { id } = yield* threads.createThread(projectId)
+    yield* threads.configureThread(id, account, UNSET)
+    yield* threads.renameThread(id, 'Prices')
+    yield* threads.sendTurn(id, 'first')
+    yield* answered(id)
+    writeFileSync(join(shop, 'price.txt'), 'two\n')
+    writeFileSync(join(shop, 'new.txt'), 'new\n')
+    return id
+  })
+  const until = Effect.fnUntraced(function* ({ said }: App, id: ThreadId, wanted: string) {
+    return yield* Effect.repeat(said(id), {
+      until: (all) => all.some((text) => text.includes(wanted)),
+      schedule: Schedule.spaced('20 millis'),
+    }).pipe(patiently)
+  })
+  const itemsOf = ({ threads }: App, id: ThreadId) =>
+    threads.watch(id).pipe(
+      Stream.runHead,
+      Effect.map((first) => (Option.getOrThrow(first) as Extract<ThreadEvent, { _tag: 'Snapshot' }>).items),
+    )
+
+  for (const [main, rival] of [
+    [CLAUDE, SOL],
+    [CODEX, OPUS],
+    [CLAUDE, OPUS],
+  ] as const)
+    it.live(`go on beside ${main} with ${rival.accountId}, and are merged into it`, () =>
+      Effect.gen(function* () {
+        const dir = yield* makeFolder
+        const scope = yield* Scope.make()
+        const app = yield* launch(dir).pipe(Scope.provide(scope))
+        const { all, answered, git, othersOf, shop, start, threads } = app
+        const one = yield* begin(app, main)
+        const status = git(shop, 'status', '--porcelain')
+        yield* start.Compare({ threadId: one, others: [rival], message: say('second'), alone: false })
+        const [fork = one] = yield* othersOf(one)
+        yield* until(app, one, 'second')
+        const told = yield* until(app, fork, 'second')
+        // It knows what was said, and has the files as they are.
+        assert.match(told.at(-1) ?? '', /<earlier_conversation>.*User: first.*second$/s)
+        const { archived, title, worktree } = yield* answered(fork)
+        assert.deepStrictEqual([archived, title], [false, 'Prices · fork'])
+        const folder = worktree?.path ?? ''
+        assert.strictEqual(readFileSync(join(folder, 'price.txt'), 'utf8'), 'two\n')
+        assert.isTrue(existsSync(join(folder, 'new.txt')))
+        assert.deepStrictEqual(
+          [git(shop, 'status', '--porcelain'), (yield* threads.findThread(one)).worktree],
+          [status, null],
+        )
+        // A new chat follows the main one.
+        assert.strictEqual((yield* threads.createThread((yield* threads.findThread(one)).projectId)).account, main)
+
+        writeFileSync(join(folder, 'price.txt'), 'three\n')
+        assert.strictEqual(yield* start.MergeFork({ threadId: fork, model: 'Rival' }), one)
+        assert.strictEqual(readFileSync(join(shop, 'price.txt'), 'utf8'), 'three\n')
+        assert.deepStrictEqual(yield* othersOf(one), [])
+        assert.isTrue((yield* all).find(({ id }) => id === fork)?.archived)
+        const items = yield* itemsOf(app, one)
+        const at = items.findIndex(({ content }) => content._tag === 'Merged')
+        assert.deepInclude(items[at]?.content, { with: 'Rival', changes: [{ path: 'price.txt', kind: 'update' }] })
+        assert.deepStrictEqual(
+          items.slice(at + 1).map(({ content }) => content._tag),
+          ['UserMessage', 'AgentMessage'],
+        )
+        const again = yield* Effect.flip(start.MergeFork({ threadId: fork, model: 'Rival' }))
+        assert.strictEqual(again.message, 'The chat that this one came from is gone.')
+        yield* Scope.close(scope, Exit.void)
+
+        const later = yield* launch(dir)
+        yield* later.threads.sendTurn(one, 'third')
+        const heard = (yield* until(later, one, 'third')).at(-1) ?? ''
+        assert.match(
+          heard,
+          /<earlier_conversation>\nWhile you were away.*merged a fork of this chat, in which Rival went on\. What it changed is in your folder now, not committed: price\.txt\..*User: second/s,
+        )
+        // Nothing that it knows itself, and its own answer isn't among it.
+        assert.notInclude(heard, ': Echo: second\n')
+        assert.strictEqual((yield* later.threads.findThread(one)).account, main)
+        yield* later.answered(one)
+        yield* later.threads.sendTurn(one, 'fourth')
+        assert.notInclude((yield* until(later, one, 'fourth')).at(-1), 'merged a fork')
+
+        const { changes } = yield* later.threads.previewRestore(one, items[at]?.id ?? ItemId.make(''))
+        yield* later.answered(one)
+        yield* later.threads.restoreFiles(one, items[at]?.id ?? ItemId.make(''), changes)
+        assert.strictEqual(readFileSync(join(shop, 'price.txt'), 'utf8'), 'two\n')
+      }).pipe(Effect.scoped),
+    )
+
+  it.live('can be made alone and without a message, also of a fork, and stay known', () =>
+    Effect.gen(function* () {
+      const dir = yield* makeFolder
+      const scope = yield* Scope.make()
+      const app = yield* launch(dir).pipe(Scope.provide(scope))
+      const { all, git, groups, said, start, threads } = app
+      const one = yield* begin(app)
+      const make = (threadId: ThreadId) =>
+        start
+          .Compare({ threadId, others: [SOL], message: null, alone: true })
+          .pipe(Effect.tap((id) => app.until(id, ({ worktree }) => worktree !== null)))
+      const two = yield* make(one)
+      assert.match(branchOf(git, yield* threads.findThread(two)) ?? '', /prices-sol$/)
+      const three = yield* make(two)
+      assert.deepStrictEqual([yield* groups, yield* said(two)], [[], ['Echo: first']])
+      yield* Scope.close(scope, Exit.void)
+
+      const later = yield* launch(dir)
+      const forks = Effect.map(Stream.runHead(later.start.WatchForks()), Option.getOrThrow)
+      assert.deepStrictEqual(
+        (yield* forks).map(({ main, threadId }) => [threadId, main]),
+        [
+          [two, one],
+          [three, two],
+        ],
+      )
+      const folder = (yield* later.threads.findThread(three)).worktree?.path ?? ''
+      writeFileSync(join(folder, 'late.txt'), '')
+      assert.strictEqual(yield* later.start.MergeFork({ threadId: three, model: 'Sol' }), two)
+      const { worktree } = yield* later.threads.findThread(two)
+      assert.isTrue(existsSync(join(worktree?.path ?? '', 'late.txt')))
+      assert.lengthOf(yield* all, 3)
+      // Without the main chat it is a chat like any other.
+      yield* later.threads.deleteThread(one)
+      const gone = yield* Effect.flip(later.start.MergeFork({ threadId: two, model: 'Sol' }))
+      assert.strictEqual(gone.message, 'The chat that this one came from is gone.')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('wait until nobody works, and lose nothing when they can’t be merged', () =>
+    Effect.gen(function* () {
+      const app = yield* setup
+      const { answered, shop, start, threads } = app
+      const one = yield* begin(app)
+      const fork = yield* start.Compare({ threadId: one, others: [SOL], message: say('go'), alone: true })
+      const { worktree } = yield* answered(fork)
+      const merging = start.MergeFork({ threadId: fork, model: 'Sol' })
+      const refused = Effect.map(Effect.flip(merging), ({ message }) => message)
+      yield* threads.sendTurn(one, 'wait')
+      yield* app.until(one, ({ state }) => state._tag === 'Running')
+      assert.strictEqual(yield* refused, '“Prices” is still working.')
+      const busy = yield* Effect.flip(start.Compare({ threadId: one, others: [SOL], message: say('go'), alone: true }))
+      assert.strictEqual(busy.message, 'This chat is still working.')
+      yield* threads.interrupt(one)
+      yield* app.until(one, ({ state }) => state._tag === 'Idle')
+      yield* threads.sendTurn(fork, 'ask')
+      yield* app.until(fork, ({ state }) => state._tag === 'AwaitingApproval')
+      assert.strictEqual(yield* refused, '“Prices · fork” waits for your answer.')
+      yield* threads.interrupt(fork)
+      yield* app.until(fork, ({ state }) => state._tag === 'Idle')
+
+      writeFileSync(join(worktree?.path ?? '', 'price.txt'), 'theirs\n')
+      writeFileSync(join(shop, 'price.txt'), 'mine\n')
+      const before = yield* itemsOf(app, one)
+      assert.strictEqual(yield* refused, 'Both chats changed price.txt. Nothing was merged.')
+      assert.deepStrictEqual(yield* itemsOf(app, one), before)
+      for (const id of [one, fork]) {
+        const { archived, state } = yield* threads.findThread(id)
+        assert.deepStrictEqual([archived, state._tag], [false, 'Idle'])
+      }
+      writeFileSync(join(shop, 'price.txt'), 'two\n')
+      yield* merging
+      assert.strictEqual(readFileSync(join(shop, 'price.txt'), 'utf8'), 'theirs\n')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('tell the agent of a merge with a message, not when it wakes by itself', () =>
+    Effect.gen(function* () {
+      const app = yield* setup
+      const { answered, start, threads } = app
+      const one = yield* begin(app)
+      yield* threads.sendTurn(one, 'wake a b')
+      yield* until(app, one, 'For now.')
+      yield* app.until(one, ({ background, state }) => background.length > 0 && state._tag === 'Idle')
+      const fork = yield* start.Compare({ threadId: one, others: [SOL], message: say('aside'), alone: true })
+      yield* answered(fork)
+      yield* start.MergeFork({ threadId: fork, model: 'Sol' })
+      yield* threads.stopTask(one, 'build')
+      yield* until(app, one, 'Woke up.')
+      yield* app.until(one, ({ state }) => state._tag === 'Idle')
+      yield* threads.sendTurn(one, 'then')
+      assert.include((yield* until(app, one, 'then')).at(-1), 'merged a fork')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('share a folder that is no repo, where only the talk is merged', () =>
+    Effect.gen(function* () {
+      const app = yield* setup
+      const { answered, othersOf, plain, start, threads } = app
+      const { id: projectId } = yield* threads.addProject(plain)
+      const { id: one } = yield* threads.createThread(projectId)
+      yield* threads.setPermission(one, 'edit')
+      yield* threads.sendTurn(one, 'first')
+      yield* answered(one)
+      const compare = start.Compare({ threadId: one, others: [SOL], message: say('go'), alone: false })
+      assert.include((yield* Effect.flip(compare)).message, 'Both agents would change the same folder.')
+      // Alone it changes nothing at the same time as another.
+      const fork = yield* start.Compare({ threadId: one, others: [SOL], message: say('go'), alone: true })
+      yield* answered(fork)
+      yield* start.MergeFork({ threadId: fork, model: 'Sol' })
+      const merged = (yield* itemsOf(app, one)).find(({ content }) => content._tag === 'Merged')
+      assert.deepInclude(merged?.content, { changes: [] })
+      assert.deepStrictEqual(yield* othersOf(one), [])
     }).pipe(Effect.scoped),
   )
 })
@@ -715,9 +941,6 @@ describe('comparing', () => {
         (yield* all).filter(({ archived }) => archived).map(({ id }) => id),
         [one],
       )
-      const late = yield* Effect.flip(ask('again'))
-      assert.strictEqual(late.message, 'Only a new chat can be compared.')
-      assert.lengthOf(yield* all, 2)
 
       // The branches of the first time are left alone.
       const { id: again } = yield* threads.createThread(projectId)
@@ -1039,6 +1262,7 @@ describe('comparing', () => {
           { accountId: CODEX, settings: { ...UNSET, model: 'sol-5' } },
         ],
         message: { text: 'Fix it', images: [] },
+        alone: false,
       })
       const [low = one, sol = one] = yield* othersOf(one)
       assert.deepStrictEqual(yield* groups, [[one, low, sol]])
@@ -1051,9 +1275,9 @@ describe('comparing', () => {
       assert.deepStrictEqual(sides[1]?.settings, { ...opus, speed: null, ultracode: null })
       const message = { text: 'and tests', images: [] }
       const more = yield* Effect.flip(
-        start.Compare({ threadId: one, others: [{ accountId: CODEX, settings: UNSET }], message }),
+        start.Compare({ threadId: one, others: [{ accountId: CODEX, settings: UNSET }], message, alone: false }),
       )
-      assert.strictEqual(more.message, 'Only a new chat can be compared.')
+      assert.strictEqual(more.message, 'This chat is already compared with another one.')
 
       yield* start.AskAll({ threadId: sol, message })
       for (const id of [one, low, sol])
@@ -1077,9 +1301,9 @@ describe('comparing', () => {
       const { id: one } = yield* threads.createThread(projectId)
       const rival = { accountId: CODEX, settings: UNSET }
       const message = { text: 'go', images: [] }
-      const tooMany = start.Compare({ threadId: one, others: [rival, rival, rival, rival], message })
+      const tooMany = start.Compare({ threadId: one, others: [rival, rival, rival, rival], message, alone: false })
       assert.strictEqual((yield* Effect.flip(tooMany)).message, 'At most 4 can be compared.')
-      yield* start.Compare({ threadId: one, others: [rival, rival], message })
+      yield* start.Compare({ threadId: one, others: [rival, rival], message, alone: false })
       const [two = one, three = one] = yield* othersOf(one)
       yield* Effect.all([one, two, three].map(answered))
       yield* threads.setPermission(two, 'edit')

@@ -635,7 +635,9 @@ export const ThreadView = ({
           accounts={accounts}
           onConfigure={configure}
           onChoose={(others) =>
-            void choosing(askOthers((message) => (client) => client('Compare', { threadId, others, message })))
+            void choosing(
+              askOthers((message) => (client) => client('Compare', { threadId, others, message, alone: false })),
+            )
           }
           onClose={() => setChoosing(null)}
         />

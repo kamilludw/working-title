@@ -398,7 +398,9 @@ const withoutSearch = (db: DatabaseSync) =>
 
 /** The same for migrations 15 and 43. */
 const withoutStart = (db: DatabaseSync) =>
-  db.exec('DROP TABLE templates; DROP TABLE pairs; DROP TABLE compared; ALTER TABLE projects DROP COLUMN branchPattern')
+  db.exec(
+    'DROP TABLE templates; DROP TABLE pairs; DROP TABLE compared; DROP TABLE forks; ALTER TABLE projects DROP COLUMN branchPattern',
+  )
 
 /** The same for migrations 16, 19 and 20. */
 const withoutUsage = (db: DatabaseSync) =>

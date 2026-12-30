@@ -1,4 +1,4 @@
-import type { Item } from '../shared/domain.ts'
+import { type Item, ItemId, type ThreadId } from '../shared/domain.ts'
 import { isCleared, itemsAfter, joinedIn, numbered, restoredText } from '../shared/transcript.ts'
 import type { ThreadRow } from './Store.ts'
 
@@ -9,7 +9,7 @@ import type { ThreadRow } from './Store.ts'
 export const lastKnown = (items: ReadonlyArray<Item>) => {
   const got = items.findLastIndex(({ content, status }) => content._tag === 'UserMessage' && status === 'completed')
   const next = items.findIndex(
-    ({ content }, at) => at > got && /^(UserMessage|FilesRestored|LeftOut)$/.test(content._tag),
+    ({ content }, at) => at > got && /^(UserMessage|FilesRestored|LeftOut|Merged)$/.test(content._tag),
   )
   return items[next - 1]?.id ?? null
 }
@@ -43,6 +43,7 @@ const NOT_OF_A_TURN: ReadonlyArray<Item['content']['_tag']> = [
   'Notice',
   'Check',
   'FilesRestored',
+  'Merged',
   'Answers',
   'Subagent',
   'LeftOut',
@@ -55,7 +56,9 @@ const NOT_OF_A_TURN: ReadonlyArray<Item['content']['_tag']> = [
  * leaves a notice after that message, or after one before it that failed.
  */
 export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cwd: string): ThreadRow['copyOf'] => {
-  const { copyOf, providerThreadId, providerThreadOf } = row
+  const { copyOf, providerThreadId, providerThreadOf, upTo } = row
+  // What came since, such as a merged fork, it has yet to hear.
+  if (upTo !== null && itemsAfter(items, upTo).some(({ id }) => id === items[at]?.id)) return null
   const [message, ...after] = items.slice(at)
   const own = providerThreadId && providerThreadOf && { providerThreadId, account: providerThreadOf, cwd }
   // A copy that was sent nothing has none of its own yet.
@@ -75,6 +78,53 @@ export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cw
   const turn = next === -1 ? after : after.slice(0, next)
   const reply = turn.find(({ content }) => !NOT_OF_A_TURN.includes(content._tag))
   return { ...from, message: message.id, reply: reply?.id ?? null }
+}
+
+/** What a fork adds to the chat that it is merged into. The app's own notices and checks were about the fork. */
+export const saidIn = (fork: ThreadId, items: ReadonlyArray<Item>): ReadonlyArray<Item> => {
+  // How the fork's own agent came is said by the line above all this.
+  const first = items.findIndex(({ content }) => joinedIn(content) !== null)
+  return items.flatMap((item, at): ReadonlyArray<Item> => {
+    // Two agents can give the same id.
+    const id = ItemId.make(`${fork}/${item.id}`)
+    const { content } = item
+    switch (content._tag) {
+      case 'Check':
+      case 'FilesRestored':
+        return []
+      case 'Notice':
+        return at > first && content.joined
+          ? [{ ...item, id, content: { _tag: 'Notice', text: content.text, joined: content.joined } }]
+          : []
+      // The copy for undo is of the fork's folder.
+      case 'Merged':
+        return [{ ...item, id, content: { ...content, changes: [] } }]
+      case 'AgentMessage': {
+        const { asks: _, ...rest } = content
+        return [{ ...item, id, content: rest }]
+      }
+      case 'UserMessage': {
+        const { upTo: _, ...rest } = content
+        return [{ ...item, id, content: rest }]
+      }
+      default:
+        return [{ ...item, id }]
+    }
+  })
+}
+
+/**
+ * What to change in a chat when a fork is merged with the item `line`: its agent hears of all from there on with the next
+ * message, like one that comes back. A conversation that never got a message is told everything.
+ */
+export const toTell = (
+  { providerThreadId, upTo: known }: ThreadRow,
+  before: ReadonlyArray<Item>,
+  line: Item,
+): Partial<ThreadRow> => {
+  if (providerThreadId === null) return {}
+  const upTo = known ?? lastKnown([...before, line])
+  return upTo === null ? { providerThreadId: null, context: null } : { upTo }
 }
 
 /** For the first message in a copy of a chat, which has the files that the first chat went on with. */
