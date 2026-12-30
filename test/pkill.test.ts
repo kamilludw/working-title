@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, assert, beforeEach, describe, it } from 'vitest'
 import { PKILL } from '../src/backend/claude/pkill.ts'
 
@@ -42,10 +42,10 @@ afterEach(() => {
 
 const SLEEPS = 'setTimeout(() => {}, 60_000)'
 /** Starts a program that no longer has a parent, as after the command that started it. */
-const orphan = (chat: string | null, what: string, program = 'node') => {
+const orphan = (chat: string | null, what: string, { program = process.execPath, script = SLEEPS } = {}) => {
   const { stdout } = spawnSync(
     '/bin/bash',
-    ['-c', 'exec -a "$1" "$2" -e "$3" "$4" >/dev/null 2>&1 & echo $!', 'bash', program, process.execPath, SLEEPS, what],
+    ['-c', 'exec "$1" -e "$2" "$3" >/dev/null 2>&1 & echo $!', 'bash', program, script, what],
     { encoding: 'utf8', env: { SECRET: 'hidden', ...(chat !== null && { HEARTHSIDE_STARTED_BY: chat }) } },
   )
   const pid = Number(stdout)
@@ -53,6 +53,16 @@ const orphan = (chat: string | null, what: string, program = 'node') => {
   started.push(pid)
   return pid
 }
+/** A program at `path` in the test's folder. */
+const installed = (path: string) => {
+  const program = join(dir, path)
+  mkdirSync(dirname(program), { recursive: true })
+  // A clone, as Node is large.
+  assert.strictEqual(spawnSync('/bin/cp', ['-c', process.execPath, program]).status, 0)
+  return program
+}
+/** Its variables are then no longer in what `ps` shows. */
+const titled = (title: string) => `process.title = '${title}'; ${SLEEPS}`
 const run = (tool: 'pkill' | 'killall', args: ReadonlyArray<string>, env: Record<string, string> = {}) => {
   rmSync(join(dir, 'killed'), { force: true })
   const { status, stderr, stdout } = spawnSync(join(dir, tool), args, {
@@ -65,9 +75,9 @@ const run = (tool: 'pkill' | 'killall', args: ReadonlyArray<string>, env: Record
   return { killed, status, stdout }
 }
 /** Until all have their own name instead of that of the shell that starts them. */
-const settled = async (count: number) => {
+const settled = async (count: number, pattern = `^[^ ]*(node|/x) -e .*${name}`) => {
   for (let i = 0; i < 200; i++) {
-    const { stdout } = spawnSync('/usr/bin/pgrep', ['-f', `^[^ ]*(node|/x) -e .*${name}`], { encoding: 'utf8' })
+    const { stdout } = spawnSync('/usr/bin/pgrep', ['-f', pattern], { encoding: 'utf8' })
     if (stdout.split('\n').filter(Boolean).length === count) return
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
@@ -79,9 +89,8 @@ describe('pkill for the commands of Claude', () => {
     const mine = orphan('mine', name)
     orphan('mine-too', `${name} other`)
     orphan(null, `${name} nobody`)
-    mkdirSync(join(dir, 'Applications/X.app'), { recursive: true })
     // As `open` leaves it.
-    orphan('mine', `${name} app`, join(dir, 'Applications/X.app/x'))
+    orphan('mine', `${name} app`, { program: installed('Applications/X.app/x') })
     await settled(4)
     const { killed, status, stdout } = run('pkill', ['-f', name])
     assert.deepStrictEqual(killed, [`-TERM ${mine}`])
@@ -97,6 +106,16 @@ describe('pkill for the commands of Claude', () => {
     assert.deepStrictEqual(run('pkill', ['-P', '1', '-f', name]).killed, [`-TERM ${mine}`])
     // Without a chat nothing has its mark.
     assert.deepStrictEqual(run('pkill', ['-f', name], { HEARTHSIDE_STARTED_BY: '' }).killed, [])
+  })
+
+  it('knows what this chat started by its variables, also under a title of its own', async () => {
+    const mine = orphan('mine', name, { script: titled(`${name} next-server`) })
+    orphan('other', name, { script: titled(`${name} other`) })
+    orphan('mine', name, { program: installed('Applications/X.app/x'), script: titled(`${name} app`) })
+    await settled(3, `^${name} `)
+    const { killed, stdout } = run('pkill', ['-f', name])
+    assert.deepStrictEqual(killed, [`-TERM ${mine}`])
+    assert.include(stdout, "Ended 1. Left 2 that are not this chat's:")
   })
 
   it('leaves all when ps fails', async () => {

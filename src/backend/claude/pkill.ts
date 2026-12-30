@@ -5,6 +5,9 @@
  * The chat's own are what comes from its Claude, but for what is in Claude's own process group, as its MCP servers are,
  * and what has the chat's mark in its environment, or a parent with it. Not an installed app: `open` hands the mark on.
  * What nobody can tell, such as when `ps` fails, isn't the chat's.
+ *
+ * Paths and variables come from macOS itself (`sysctl` with `KERN_PROCARGS2`): in `ps`, a program that gives itself a
+ * title, as `next-server` does, has neither.
  */
 export const PKILL = String.raw`#!/bin/sh
 PATH=/usr/bin:/bin
@@ -62,9 +65,14 @@ case $? in
 esac
 
 sorted=$({
-  ps -axo pid=,ppid=,pgid=,comm=
+  ps -axo pid=,ppid=,pgid=
   echo
-  ps -axEww -o pid=,command=
+  ps -axo pid= | perl -ne '
+    BEGIN { $mark = "\0HEARTHSIDE_STARTED_BY=$ENV{HEARTHSIDE_STARTED_BY}\0"; $all = "\0" x (1 << 20) }
+    $size = pack "Q", length $all;
+    next if syscall 202, pack("i3", 1, 49, $_), 3, $all, $size, 0, 0;
+    $isMarked = index(substr($all, 0, unpack "Q", $size), $mark) >= 0;
+    printf "%d %d %s\n", $_, $isMarked, unpack "x4 Z*", $all;'
 } 2>/dev/null | found=$found awk '
   function isOwn(pid,   at, top, apart, marked) {
     for (at = pid; at in parent; at = parent[at]) {
@@ -83,10 +91,12 @@ sorted=$({
   !isTree && $1 > 1 {
     parent[$1] = $2
     group[$1] = $3
-    program[$1] = $0
-    sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, "", program[$1])
   }
-  isTree && chat != "" && index($0 " ", " HEARTHSIDE_STARTED_BY=" chat " ") { marks[$1] }
+  isTree {
+    if ($2 && chat != "") marks[$1]
+    program[$1] = $0
+    sub(/^[0-9]+ [01] /, "", program[$1])
+  }
   END {
     count = split(ENVIRON["found"], pids, "\n")
     for (i = 1; i <= count; i++) print (isOwn(pids[i]) ? "own" : "left"), pids[i]
