@@ -17,11 +17,12 @@ import { BackendStopped } from './BackendStopped.tsx'
 import { Boundary, NotShown } from './Boundary.tsx'
 import { BringIn } from './BringIn.tsx'
 import { followUpsAtom, workspaceAtom } from './backend.ts'
+import { useKeptGoing } from './Care.tsx'
 import { ChatSearch } from './ChatSearch.tsx'
 import { CommandPalette } from './CommandPalette.tsx'
 import { CompareView } from './CompareView.tsx'
 import { errorAtom, useCall } from './call.ts'
-import { canMarkUnread, inOrder, isAsNew, neighbour, nextAfter, nextNeeding, shownProjects } from './chats.ts'
+import { canMarkUnread, inOrder, isAsNew, isUnused, neighbour, nextAfter, nextNeeding, shownProjects } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { hasMenuFocus, openMenu } from './contextMenu.ts'
 import { DayReport } from './DayReport.tsx'
@@ -261,6 +262,7 @@ export const App = () => {
   /** The only chat on screen. Settings hides it, and of two that are compared nothing says which one is meant. */
   const alone = isSettings || rival ? null : openedThread
 
+  const isKeptGoing = useKeptGoing(alone?.id ?? null) !== null
   useLostRows()
   const shortcuts = useShortcuts()
   useAppCommands([
@@ -324,6 +326,18 @@ export const App = () => {
             run: () => archiveThread(alone.id, !alone.archived),
           },
           { id: 'follow-up' as const, run: () => setFollowingUp(alone.id) },
+          ...(isKeptGoing || !(alone.archived || alone.planning || isUnused(alone))
+            ? [
+                {
+                  id: 'keep-going' as const,
+                  title: isKeptGoing ? 'No longer keep going' : 'Keep going',
+                  run: () =>
+                    void call((client) =>
+                      client('KeepGoing', { threadId: alone.id, going: isKeptGoing ? null : { until: null } }),
+                    ),
+                },
+              ]
+            : []),
           { id: 'export' as const, run: () => setExported(alone.id) },
         ]
       : []),

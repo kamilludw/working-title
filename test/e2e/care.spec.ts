@@ -161,3 +161,56 @@ test('the agent gets the news after a stopped turn with one click', async ({ hea
   await goOn.click()
   await expect(chat.getByText('Sent what is new on the pull request to the agent')).toHaveCount(2)
 })
+
+test('words in a message keep the agent going, until nothing is left or you say so', async ({ hearthside }) => {
+  const { page } = hearthside
+  const box = page.getByLabel('Message', { exact: true })
+  const keepGoing = page.getByRole('main').getByRole('switch', { name: /^Keep going/ })
+  await box.fill('The timeout runs until 10')
+  await expect(page.getByLabel('Permissions')).toBeVisible()
+  await expect(keepGoing).toBeHidden()
+
+  await box.fill('todo hold, write b.txt, keep going until 10 am')
+  await expect(page.getByRole('switch', { name: /^Keep going until (\w+ )?10:00$/ })).toBeChecked()
+  await box.press('Enter')
+  const chat = hearthside.transcript()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await expect(keepGoing).toBeChecked()
+  hearthside.goOn()
+  await expect(chat.getByText('Went on with what is left')).toHaveCount(3)
+  await expect(chat.getByText(/^Kept going until \d\d:\d\d, 3 rounds\.$/)).toBeVisible()
+  await expect(keepGoing).toBeHidden()
+
+  // Switched off before it is sent, or while the agent works.
+  await box.fill('todo hello, write c.txt, keep going')
+  await keepGoing.click()
+  await expect(keepGoing).not.toBeChecked()
+  await box.press('Enter')
+  await expect(chat.getByText('hello', { exact: false }).last()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+  await hearthside.send('todo hold, write d.txt, keep going')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await keepGoing.click()
+  await expect(keepGoing).toBeHidden()
+  hearthside.goOn()
+  await expect(chat.getByText('Done at last.')).toHaveCount(2)
+  await expect(chat.getByText('Went on with what is left')).toHaveCount(3)
+
+  // That was about the chat, not about what is written next.
+  await box.fill('keep going')
+  await expect(keepGoing).toBeChecked()
+  await box.fill('')
+
+  // The command does it too. A dev server gets a while first.
+  await hearthside.send('serve')
+  await expect(chat.getByText('It runs.')).toBeVisible()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('keep going')
+  await page.keyboard.press('Enter')
+  await expect(keepGoing).toBeChecked()
+  await expect(page.getByText(/^Goes on by \d\d:\d\d$/)).toBeVisible()
+  await expect(hearthside.sidebar().getByText('Goes on soon').first()).toBeAttached()
+  await page.screenshot({ path: test.info().outputPath('resting.png') })
+  await keepGoing.click()
+  await expect(page.getByText(/^Goes on by/)).toBeHidden()
+})

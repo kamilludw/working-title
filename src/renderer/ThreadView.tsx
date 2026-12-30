@@ -30,7 +30,7 @@ import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
 import { type Call, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
-import { CareSwitches, NewsButton } from './Care.tsx'
+import { CareSwitches, NewsButton, useAskedToKeepGoing } from './Care.tsx'
 import { Composer, renameCommand } from './Composer.tsx'
 import { type Chosen, stillWaiting } from './chosen.ts'
 import { FileDiff } from './Diff.tsx'
@@ -312,6 +312,7 @@ export const ThreadView = ({
     if (title !== null) void call((client) => client('RenameThread', { threadId, title }))
   }
   const active = isActive(thread.state)
+  const askedToKeepGoing = useAskedToKeepGoing(threadId)
   const markSent = () => setSent((sent) => new Set(sent).add(threadId))
   const send = async (message: Message, now: boolean) => {
     const title = renameCommand(message)
@@ -320,13 +321,16 @@ export const ThreadView = ({
       return true
     }
     if (title !== null) return call((client) => client('RenameThread', { threadId, title }))
+    const going = thread.planning ? null : askedToKeepGoing(message.text)
     markSent()
     if (!(await saving.current)) return false
     controls.current?.follow()
     const seen = transcript && seenIn(transcript.items)
-    return call((client) =>
+    const isSent = await call((client) =>
       client('SendTurn', { threadId, message: { ...seen, ...message }, when: now ? 'now' : 'afterTurn' }),
     )
+    if (isSent && going) void call((client) => client('KeepGoing', { threadId, going }))
+    return isSent
   }
   const { asking, card: aside } = useAside(thread, transcript, (message) => send(message, true))
   useForgetChoices(threadId, transcript?.approvals.length === 0 && asking.length === 0)

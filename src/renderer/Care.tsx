@@ -1,7 +1,10 @@
-import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import type { Item, Place, ProjectId, Thread, ThreadId } from '../shared/domain.ts'
+import { useContext, useEffect } from 'react'
+import { type Item, isActive, type Place, type ProjectId, type Thread, type ThreadId } from '../shared/domain.ts'
+import { keepGoingIn, keepGoingLabel } from '../shared/keepGoing.ts'
+import { momentOf } from '../shared/obstacleText.ts'
 import type { Care } from '../shared/rpc/care.ts'
 import { waitingNews } from '../shared/transcript.ts'
 import { Backend } from './backend.ts'
@@ -9,6 +12,7 @@ import { useCall } from './call.ts'
 import { folderAtom } from './files/state.ts'
 import { once } from './once.ts'
 import { Switch } from './Switch.tsx'
+import { draftAtom } from './ui.ts'
 import { whileVisible } from './visible.ts'
 import { SavedInput } from './WorktreeList.tsx'
 
@@ -37,6 +41,53 @@ export const CheckCommand = ({ projectId }: { readonly projectId: ProjectId }) =
 /** No rule of a project allows a push for good, so only one permission does without the question. */
 const aboutPushes = ({ permission }: Thread) => (permission === 'full' ? '' : '. Each push waits for your yes')
 
+/** Whether the message box asks for it, and until when. */
+const askedAtom = Atom.family((id: ThreadId) => Atom.make((get) => keepGoingIn(get(draftAtom(id)), Date.now())))
+/** Whether the user switched off what the message box asks for. */
+const declinedAtom = Atom.family((_: ThreadId) => Atom.make(false).pipe(Atom.keepAlive))
+/** Read as a message goes: whether its words keep the agent going. */
+export const useAskedToKeepGoing = (threadId: ThreadId) => {
+  const registry = useContext(RegistryContext)
+  return (text: string) => (registry.get(declinedAtom(threadId)) ? null : keepGoingIn(text, Date.now()))
+}
+/** How a thread is kept going. Null when it isn't. */
+export const useKeptGoing = (threadId: ThreadId | null) => {
+  const { threads } = useAtomValue(careAtom)
+  return threadId === null ? null : (threads[threadId]?.going ?? null)
+}
+
+const KeepGoing = ({ thread }: { readonly thread: Thread }) => {
+  const { id: threadId, permission, planning, state } = thread
+  const call = useCall()
+  const kept = useKeptGoing(threadId)
+  const asked = useAtomValue(askedAtom(threadId))
+  const [declined, setDeclined] = useAtom(declinedAtom(threadId))
+  const isAsked = asked !== null
+  // What is written next is about something else.
+  useEffect(() => {
+    if (!isAsked) setDeclined(false)
+  }, [isAsked])
+  if (!kept && (!isAsked || planning)) return null
+  const change = (on: boolean) => {
+    setDeclined(isAsked && !on)
+    if (kept) void call((client) => client('KeepGoing', { threadId, going: null }))
+  }
+  return (
+    <>
+      <Switch
+        label={keepGoingLabel((declined ? null : asked?.until) ?? kept?.until ?? null)}
+        title={`Sends the agent on after each turn until nothing is left${(asked ?? kept)?.until == null ? ', for 12 hours at most' : ''}. Its questions wait for you${permission === 'full' ? '' : ', so a night needs Full access'}`}
+        checked={kept !== null || !declined}
+        disabled={false}
+        onChange={change}
+      />
+      {kept?.goesOnBy != null && !isActive(state) && (
+        <span className="self-center">Goes on by {momentOf(kept.goesOnBy)}</span>
+      )}
+    </>
+  )
+}
+
 /** What goes to a thread's agent by itself. Whatever is on can be seen, and switched off, wherever the panels are. */
 export const CareSwitches = ({ thread }: { readonly thread: Thread }) => {
   const { id: threadId, projectId } = thread
@@ -46,6 +97,7 @@ export const CareSwitches = ({ thread }: { readonly thread: Thread }) => {
   const call = useCall()
   return (
     <>
+      <KeepGoing thread={thread} />
       {(command !== undefined || fixing) && (
         <Switch
           label="Fix until it passes"

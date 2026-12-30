@@ -1,4 +1,12 @@
-import { askedAt, isActive, isChecking, needsModel, type Thread, type ThreadId } from '../../shared/domain.ts'
+import {
+  askedAt,
+  isActive,
+  isChecking,
+  isResting,
+  needsModel,
+  type Thread,
+  type ThreadId,
+} from '../../shared/domain.ts'
 import { continuesAt, isTimed, limitOf, stoppedBy, waitingIn } from '../../shared/limits.ts'
 import { BUSY, limitText, OFFLINE, progressOf, signedOutText, wakesText } from '../../shared/obstacleText.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
@@ -24,6 +32,7 @@ export const queuedIn = (thread: Thread) => {
 
 const wordsOf = ({ activity, thread: { provider, queue, state } }: Chat, now: number) => {
   const { failed = false, line = '' } = activity ?? {}
+  if (isResting(state)) return { line: 'Goes on soon…', failed: false }
   if (isChecking(state)) return { line: 'Checking…', failed: false }
   if (state._tag === 'Running' && state.retry) return { line: progressOf(provider, state), failed }
   if (state._tag !== 'Failed' || state.obstacle?._tag === 'CutOff') return { line, failed }

@@ -5,6 +5,7 @@ import {
   askedAt,
   isActive,
   isChecking,
+  isResting,
   isRestoring,
   needsModel,
   type Project,
@@ -43,6 +44,7 @@ const STATUS: Record<ThreadState['_tag'], Status | null> = {
 }
 const RESTORING: Status = { label: 'Putting files back', className: 'bg-muted' }
 const CHECKING: Status = { label: 'Checking', className: 'bg-accent' }
+const RESTING: Status = { label: 'Goes on soon', className: 'bg-accent' }
 const UNREAD: Status = { label: 'Unread', className: 'bg-text' }
 const UNSENT: Status = { label: 'Unsent message', className: 'border border-muted' }
 const LIMITED: Status = { label: 'Plan limit reached', className: 'bg-muted' }
@@ -61,6 +63,7 @@ export const statusOf = (thread: Thread): Status | null => {
   // An agent can wake before that time.
   if (!archived && !isActive(state) && next?.at !== undefined && next.at > Date.now())
     return { label: `Goes on at ${momentOf(next.at)}`, className: 'bg-muted' }
+  if (isResting(state)) return RESTING
   if (isChecking(state)) return CHECKING
   if (isRestoring(state)) return RESTORING
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Limit') return LIMITED

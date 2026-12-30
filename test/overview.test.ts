@@ -60,6 +60,12 @@ describe('the dot of a chat in the sidebar', () => {
   })
 })
 
+it('a chat that rests before its next round is not being checked', () => {
+  const thread = { ...chat, state: { _tag: 'Idle', checking: 'resting' }, unread: null } as unknown as Thread
+  assert.strictEqual(statusOf(thread)?.label, 'Goes on soon')
+  assert.strictEqual(lineOf({ thread, activity: undefined, since: null }, 0).line, 'Goes on soon…')
+})
+
 describe('what a chat does right now', () => {
   let at = 0
   const item = (content: ItemContent, status: Item['status'] = 'completed'): Item => ({
