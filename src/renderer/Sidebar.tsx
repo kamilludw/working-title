@@ -438,6 +438,7 @@ export const Sidebar = (props: {
                 if (activeElement === body || activeElement === currentTarget) addProject.current?.focus()
               }}
             />
+            {/* Not in a box of their own: a list that is empty gives the focus to what is beside it. */}
             {open && (
               <ul data-keep className="pl-3">
                 {threads.map(row)}
