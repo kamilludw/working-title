@@ -19,20 +19,61 @@ const IS_TEST = /[._-](test|spec)\.\w+$|(^|\/)test_(?!and_)\w+(\.py)?$/
 const isGraveProgram = (name: string) => !IS_TEST.test(name) && isGrave(basename(name))
 
 /** These reach others whatever they are given. */
-const PUBLISHES = /^(np|now|vercel|surge|gh-pages|semantic-release|ngrok|localtunnel|sendmail|mail)$/
+const PUBLISHES =
+  /^(np|now|vercel|surge|gh-pages|semantic-release|ngrok|localtunnel|sendmail|mailx?|mutt|msmtp|slackcat|twurl|s?ftp|dropdb)$/
 /** Their first words say what they do. Of any other program those can be files or texts, so only its own name counts. */
 const SAYS_IT = new Set([
   ...TWO_WORDS,
-  ...'aws gcloud az kubectl helm argocd terraform tofu pulumi cdk serverless sls fly flyctl netlify heroku wrangler firebase supabase eas railway gradlew mvnw mise fastlane cap kamal twine gem glab gt hub pod vsce ovsx lerna changeset prisma drizzle-kit'.split(
+  ...'gcloud az argocd cdk serverless sls fly flyctl netlify heroku wrangler firebase supabase eas railway gradlew mvnw mise task fastlane cap kamal twine hatch flit goreleaser gem gt hub pod podman gsutil vsce ovsx lerna changeset prisma drizzle-kit'.split(
     ' ',
   ),
 ])
+/** What these are only asked. Anything else may change what others use. */
+const ONLY_ASKS: ReadonlyMap<string, RegExp> = new Map([
+  [
+    'kubectl',
+    /^(get|describe|logs|top|explain|version|config|api-\w+|cluster-info|diff|auth|port-forward|wait|events|kustomize|exec|rollout (status|history))\b/,
+  ],
+  [
+    'helm',
+    /^(template|lint|list|ls|get|show|search|status|history|repo|dep\w*|version|env|pull|package|create|test|diff)\b/,
+  ],
+  ...'terraform tofu terragrunt'
+    .split(' ')
+    .map(
+      (name) =>
+        [
+          name,
+          /^(plan|init|fmt|validate|output|show|graph|providers|version|get|console|test|workspace (list|show|select)|state (list|show|pull)|run-all (plan|init|validate|output))\b/,
+        ] as const,
+    ),
+  ['pulumi', /^(preview|config|login|logs|new|about|whoami|version|install|stack( (ls|output|select|init))?$)/],
+  [
+    'aws',
+    /^(configure|sso|sts|help)\b|^[\w-]+ (get|list|describe|batch-get|query|scan|head|lookup|search|filter|start-query|tail|ls|wait|presign|simulate|validate|update-kubeconfig|help)/,
+  ],
+])
+/** Where these say what they do differs, so here it goes by what changes something. */
+const CLOUDS = /^(gcloud|az|fly|flyctl|heroku|railway)$/
+const CHANGES = /^(create|update|set|unset|scale|restart|stop|launch|up|cp|mv|rsync)$/
+/** Options of these before what they are to do, with a value. */
+const ASKED_WITH =
+  /^(-n|--(namespace|context|kube-context|kubeconfig|cluster|profile|region|output|query|endpoint-url|terragrunt-working-dir))$/
+/** An address on this Mac, which no other person uses. */
+const IS_HERE =
+  /^(https?:\/\/)?((\w[\w-]*\.)*(localhost|test)|127\.[\d.]+|0\.0\.0\.0|\[::1\]|host\.docker\.internal)?(:[\w${}]+)?([/?]|$)/
+const DROPS = /\b(drop\w*|truncate|delete\s+from|delete(One|Many)|flush(all|db))\b/i
+/** On another machine only these are sure to change nothing. */
+const LOOKS =
+  /^(cat|tail|head|less|ls|ll|pwd|e?grep|rg|wc|du|df|free|uptime|ps|w|who|whoami|id|uname|hostname|date|echo|printenv|stat|file|which|cd|test|\[|sort|uniq|awk|cut|tr|jq|diff|(sed -n.*)|sleep|exit|true|journalctl|((sudo )?systemctl (status|is-|list-|show|cat).*)|((sudo )?docker (compose )?(ps|logs|inspect|images|stats|version|info)\b.*)|(git (status|log|diff|show|rev-parse)\b.*))$/
+/** Options of ssh with a value. */
+const SSH_VALUE = /^-[BbcDEeFIiJLlmOoPpQRSWw]$/
 /** They start what follows, be it a program or a script. */
 const STARTS =
   /^(npm|pnpm|yarn|bun|npx|bunx|pnpx|uvx|uv|poetry|bundle|deno|node|tsx|ts-node|python3?|ruby|perl|php|(ba|z|da|k)?sh)$/
 const STEPS_TO_IT = /^(run|run-script|exec|x|dlx|task)$/
 /** They run what they are given as text. */
-const RUNS_TEXT = /^(eval|ssh|watch|parallel|su|script|osascript)$/
+const RUNS_TEXT = /^(eval|watch|parallel|su|script|osascript|trap|tmux|screen)$/
 const GIT_RUNS = /^(submodule|rebase|bisect|filter-branch)$/
 /** Options of git before its command that take the next word. */
 const GIT_VALUE = /^(-[Cc]|--(git-dir|work-tree|namespace|exec-path|config-env))$/
@@ -50,7 +91,7 @@ const GIT_LOSES = /^(clean|reset|checkout|switch|restore|rm|stash)$/
 const isOption = (word: string) => word.startsWith('-')
 const plain = (words: Words) => words.filter((word) => !isOption(word))
 
-/** Whether it does more on GitHub than read, or may. */
+/** Whether it does more on GitHub or GitLab than read, or may. */
 const writesOnGitHub = (args: Words) => {
   const [topic = '', action = ''] = plain(args.filter((_, at) => !/^(-R|--repo)$/.test(args[at - 1] ?? '')))
   if (topic === 'api') {
@@ -60,8 +101,8 @@ const writesOnGitHub = (args: Words) => {
   }
   return (
     !/^(search|status|help|)$/.test(topic) &&
-    !/^(view|list|status|checks|diff|watch|download)$/.test(action) &&
-    !/^(pr checkout|repo clone)$/.test(`${topic} ${action}`)
+    !/^(view|list|status|checks|diff|watch|download|trace|lint)$/.test(action) &&
+    !/^([pm]r checkout|repo clone)$/.test(`${topic} ${action}`)
   )
 }
 
@@ -85,9 +126,44 @@ const inGit = (args: Words, at: string | null) => {
 const placeOf = (word: string, at: string | null) =>
   at === null || /^[~-]|[${`]/.test(word) ? null : resolve(at, word)
 
+/** Whether something is sent to another place than this Mac. */
+const sends = (name: string, args: Words) => {
+  const places = args.filter((arg) => /^(https?:|localhost|127\.|:\d)/.test(arg))
+  if (places.length > 0 && places.every((place) => IS_HERE.test(place))) return false
+  const line = args.join(' ')
+  if (name === 'curl') {
+    // Those before it in the same word have no value.
+    const method = /(?:^| )(?:-[sSfLkivgN]*X|--request)[ =]?(\w+)/.exec(line)?.[1]
+    if (method !== undefined) return !/^(get|head|options)$/i.test(method)
+    const hasBody = args.some((arg) => /^(-[sSfLkivgN]*[dFT]|--(data|json|form|upload-file))/.test(arg))
+    return hasBody && !args.some((arg) => /^(-[sSfLkivgN]*G|--get)$/.test(arg))
+  }
+  if (name === 'wget') return /(^| )--(post-|body-|method[ =](?!get|head))/i.test(line)
+  return args.some((arg) => /^(post|put|patch|delete|[\w-]+:?=.*)$/i.test(arg))
+}
+
+/** Whether files go to another machine: its place is the last, not one that is followed by where they go to. */
+const copiesAway = (args: Words, isAway: RegExp) =>
+  args.some((arg, at) => isAway.test(arg) && !/^(?!--)./.test(args[at + 1] ?? ''))
+
+/** Whether it may change something on another machine. */
+const changesElsewhere = (args: Words) => {
+  let at = 0
+  for (; isOption(args[at] ?? ''); at++) if (SSH_VALUE.test(args[at] ?? '')) at++
+  const [host = '', ...rest] = args.slice(at)
+  const line = rest.join(' ')
+  // It gets what to run from what is piped, but for a tunnel and a look at one's key.
+  if (line === '') return !(args.some((arg) => /^-\w*[NVG]$/.test(arg)) || host.startsWith('git@'))
+  if (/>(?!&|\s*\/dev\/null)/.test(line)) return true
+  return startedIn(line).some(
+    (words) => !LOOKS.test(nameOf(words[0] ?? '')) && !LOOKS.test(words.join(' ').replace(/\n/g, ' ')),
+  )
+}
+
 /** Whether a command, by what it is called, reaches others or loses what no Undo brings back. */
 const reaches = ([program = '', ...args]: Words): boolean => {
-  const name = nameOf(program)
+  // Such as `vercel@latest`.
+  const name = nameOf(program).replace(/(?<=.)@.*/, '')
   if (name.startsWith('$') || PUBLISHES.test(name) || isGraveProgram(name)) return !DELETES.test(name)
   const rest = plain(args)
   if (name === 'git') {
@@ -96,10 +172,28 @@ const reaches = ([program = '', ...args]: Words): boolean => {
     if (GIT_ALSO_SENDS.test(git.command)) return git.rest.some((arg) => /^(push|dcommit|submit)$/.test(arg))
     // The user's own may be among them: all worktrees share one stash.
     if (git.command === 'stash') return /^(drop|clear)$/.test(plain(git.rest)[0] ?? '')
+    // The same for branches, and for what only the reflog has.
+    if (git.command === 'branch')
+      return git.rest.some((arg) => /^(-[a-z]*D|--force)$/.test(arg)) && /D|--delete/.test(git.rest.join(' '))
+    if (git.command === 'reflog') return /^(expire|delete)$/.test(git.rest[0] ?? '')
+    if (git.command === 'gc') return git.rest.some((arg) => /^--prune=(now|all)$/.test(arg))
     if (GIT_RUNS.test(git.command)) return hasReaching(git.rest)
     return GIT_SENDS.test(git.command) || (git.command !== '' && !GIT_KNOWN.has(git.command))
   }
-  if (name === 'gh') return writesOnGitHub(args)
+  if (/^(gh|glab)$/.test(name)) return writesOnGitHub(args)
+  if (name === 'ssh') return changesElsewhere(args)
+  if (/^(curl|wget|https?|xhs?)$/.test(name)) return sends(name, args)
+  if (/^(scp|rsync|rclone)$/.test(name)) return copiesAway(args, /^(rsync:\/\/|[\w.@$-]+:)/)
+  if (name === 'ansible-playbook') return !args.some((arg) => /^(-C|--(check|syntax-check|list-\w+))$/.test(arg))
+  if (/^(psql|mysql|mariadb|mongosh|redis-cli)$/.test(name)) return args.some((arg) => DROPS.test(arg))
+  if (name === 'osascript' && args.some((arg) => /\bsend\b/i.test(arg))) return true
+  const asks = ONLY_ASKS.get(name)
+  if (asks) {
+    if (args.includes('--endpoint-url') && args.some((arg) => IS_HERE.test(arg))) return false
+    const asked = plain(args.filter((_, at) => !ASKED_WITH.test(args[at - 1] ?? ''))).join(' ')
+    if (name === 'aws' && /^s3 (cp|sync)\b/.test(asked)) return copiesAway(args, /^s3:/)
+    return asked !== '' && !asks.test(asked)
+  }
   if (RUNS_TEXT.test(name)) return hasReaching(args)
   if (name === 'find') return args.some((arg, at) => /^-(exec|ok)(dir)?$/.test(arg) && hasReaching(args.slice(at + 1)))
   // It reads what to run from what was piped or written after it.
@@ -111,7 +205,19 @@ const reaches = ([program = '', ...args]: Words): boolean => {
       if (reaches(inner)) return true
     }
   }
-  if (name === 'docker' && args.includes('--push')) return true
+  if (/^(docker|podman)$/.test(name)) {
+    if (args.includes('--push')) return true
+    // With its data.
+    if (rest.includes('down') && args.some((arg) => /^(-v|--volumes)$/.test(arg))) return true
+  }
+  if (name === 'gsutil' && /^(cp|mv|rsync)$/.test(rest[0] ?? '')) return copiesAway(args, /^gs:/)
+  if (CLOUDS.test(name) && !/^(config|account) set\b/.test(rest.join(' '))) {
+    if (rest.slice(0, 5).some((word) => partsOf(word).some((part) => CHANGES.test(part)))) return true
+  }
+  if (name === 'fastlane' && /^(beta|testflight|pilot|deliver|supply)$/.test(rest.at(-1) ?? '')) return true
+  if (/^p?npm$/.test(name) && /^(deprecate|dist-tag|owner|access)$/.test(rest[0] ?? ''))
+    return !/^(ls|list)$/.test(rest[1] ?? '')
+  if (/(^| )prisma(@\S+)? migrate reset\b/.test([name, ...rest].join(' '))) return true
   return SAYS_IT.has(name) && rest.slice(0, 4).some((word) => !word.includes('/') && isGraveProgram(word))
 }
 /** The same for words that may hold a command, from any of them on. */
@@ -120,13 +226,18 @@ const hasReaching = (words: Words): boolean => words.some((_, at) => startedIn(w
 /** These take words as text or names. Any other may start what its words say, such as `caffeinate git push`. */
 const TAKES_TEXT =
   /^(git|gh|echo|printf|cat|less|head|tail|e?grep|fgrep|rg|ag|sed|awk|jq|test|\[|which|type|whereis|command|man|tldr|brew|apt|apt-get|open|touch|mkdir|ls|wc|diff)$/
-const STARTED = /^(git|gh|hub|glab|npm|pnpm|yarn|bun|npx|docker|kubectl|rm|rmdir|unlink|shred|trash)$/
+const STARTED =
+  /^(git|gh|hub|glab|npm|pnpm|yarn|bun|npx|docker|podman|kubectl|scp|rsync|psql|mysql|dropdb|redis-cli|rm|rmdir|unlink|shred|trash|rimraf)$/
+/** The same behind `--`, as in `aws-vault exec prod -- terraform apply`. By themselves these may be the name of a package. */
+const STARTED_LAST = /^(helm|terraform|tofu|pulumi|aws|make|curl|ssh)$/
+const isStarted = (word: string, before = '') =>
+  STARTED.test(nameOf(word)) || (before === '--' && STARTED_LAST.test(nameOf(word)))
 const withStarted = (words: Words): ReadonlyArray<Words> =>
   TAKES_TEXT.test(nameOf(words[0] ?? ''))
     ? [words]
-    : [words, ...words.flatMap((word, at) => (at > 0 && STARTED.test(nameOf(word)) ? [words.slice(at)] : []))]
+    : [words, ...words.flatMap((word, at) => (at > 0 && isStarted(word, words[at - 1]) ? [words.slice(at)] : []))]
 
-const DELETES = /^(rm|rmdir|unlink|shred|trash|srm)$/
+const DELETES = /^(rm|rmdir|unlink|shred|trash|srm|rimraf)$/
 /** What a folder of git has. */
 const IN_GIT = [
   '',
@@ -160,7 +271,11 @@ const losesFrom = ([program = '', ...args]: Words, at: string | null): ReadonlyA
   const end = args.indexOf('--')
   const files = end === -1 ? plain(args) : [...plain(args.slice(0, end)), ...args.slice(end + 1)]
   // Without any it gets them from `xargs`.
-  if (DELETES.test(name)) return files.length === 0 && !args.includes('--help') ? [null] : places(files)
+  if (DELETES.test(name)) {
+    // As the name of a package, not of a program.
+    if (files.length === 0 && (name === 'rimraf' || args.includes('--help'))) return []
+    return files.length === 0 ? [null] : places(files)
+  }
   if (name === 'mv') return places(files.slice(0, -1))
   if (name === 'rsync') return args.some((arg) => arg.startsWith('--del')) ? places(files.slice(-1)) : []
   if (name === 'find') {
@@ -225,7 +340,7 @@ export const heldIn = async (line: string, at: string | null, folder: string): P
     const places = here.flatMap((from) => losesFrom(words, from))
     if (reaches(words) || (await Promise.all(places.map(isOutside))).includes(true)) return words.join(' ')
     if (RUNS_TEXT.test(nameOf(program)))
-      for (const from of nameOf(program) === 'ssh' ? [null] : here)
+      for (const from of here)
         for (const index of args.keys()) {
           const held = await heldIn(args.slice(index).join(' '), from, folder)
           if (held !== null) return held
