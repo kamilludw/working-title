@@ -10,6 +10,7 @@ import {
   type FileStyle,
   FilesRpc,
   type FileVersion,
+  isPage,
   NO_STYLE,
   opensOutside,
   type SaveResult,
@@ -205,6 +206,12 @@ export const filesHandlers = Effect.gen(function* () {
     return path
   })
   const noLonger = (path: string) => new Rejected({ message: `${path} is no longer there.` })
+  /** Where it is, links followed. */
+  const locateWritten = Effect.fnUntraced(function* (of: Written) {
+    const path = yield* writtenPath(of)
+    const find = () => toReadAnywhere(path).catch((error) => Promise.reject(isGone(error) ? noLonger(path) : error))
+    return yield* io(path, find)
+  })
 
   return FilesRpc.of({
     WatchFolder: ({ path, place }) =>
@@ -252,7 +259,10 @@ export const filesHandlers = Effect.gen(function* () {
       inFolder(place, (root) =>
         io(path, () => toRead(root, path)).pipe(
           // Where a link leads counts, not its name.
-          Effect.filterOrFail(opensOutside, () => new Rejected({ message: `${path} can’t be opened in another app.` })),
+          Effect.filterOrFail(
+            (real) => opensOutside(real) || isPage(real),
+            () => new Rejected({ message: `${path} can’t be opened in another app.` }),
+          ),
           Effect.flatMap(desktop.open),
         ),
       ),
@@ -263,11 +273,12 @@ export const filesHandlers = Effect.gen(function* () {
       if (content._tag === 'Missing') return yield* noLonger(path)
       return yield* new Rejected({ message: `${path}: ${content._tag === 'Image' ? 'Not a text file.' : content.why}` })
     }),
-    RevealWritten: Effect.fnUntraced(function* (of) {
-      const path = yield* writtenPath(of)
-      const find = () => toReadAnywhere(path).catch((error) => Promise.reject(isGone(error) ? noLonger(path) : error))
-      yield* Effect.flatMap(io(path, find), desktop.reveal)
-    }),
+    RevealWritten: (of) => Effect.flatMap(locateWritten(of), desktop.reveal),
+    OpenWritten: (of) =>
+      locateWritten(of).pipe(
+        Effect.filterOrFail(isPage, (real) => new Rejected({ message: `${real} is not a web page.` })),
+        Effect.flatMap(desktop.open),
+      ),
     ListFiles: ({ place }) =>
       inFolder(place, listFiles).pipe(
         Effect.map((files) => files.join('\0')),

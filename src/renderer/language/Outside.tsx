@@ -20,8 +20,10 @@ export const Outside = (props: {
   readonly mayFocus?: () => boolean
   readonly onClose: () => void
   readonly onReveal?: () => void
+  /** There for a web page. */
+  readonly onOpenPage?: () => void
 }) => {
-  const { file, label, mayFocus, onClose, onReveal, place } = props
+  const { file, label, mayFocus, onClose, onOpenPage, onReveal, place } = props
   const folder = useAtomValue(folderAtom(place))
   const parent = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -49,6 +51,7 @@ export const Outside = (props: {
           {shorten(folder, file.path)}
         </span>
         <span className="flex-1 text-muted">Read-only</span>
+        {onOpenPage && <IconButton icon="globe" label="Open in browser" title="Open in browser" onClick={onOpenPage} />}
         {onReveal && (
           <IconButton icon="external" label="Reveal in Finder" title="Reveal in Finder" onClick={onReveal} />
         )}

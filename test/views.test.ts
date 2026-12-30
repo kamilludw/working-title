@@ -110,18 +110,18 @@ it.live('reads a file as the base branch or a commit has it', () =>
   }).pipe(Effect.scoped, Effect.provide(Tools)),
 )
 
-it.live('opens only documents in other apps, wherever a link leads', () =>
+it.live('opens only documents and pages in other apps, wherever a link leads', () =>
   Effect.gen(function* () {
     const root = yield* folder
     const opened: Array<string> = []
-    for (const name of ['a.pdf', 'run.command']) writeFileSync(join(root, name), '')
-    symlinkSync('run.command', join(root, 'link.pdf'))
+    for (const name of ['a.pdf', 'a.html', 'run.command']) writeFileSync(join(root, name), '')
+    for (const name of ['link.pdf', 'link.html']) symlinkSync('run.command', join(root, name))
     const place = { projectId: ProjectId.make('p'), threadId: null }
     yield* Effect.gen(function* () {
       const { OpenOutside } = yield* filesHandlers
       const open = (path: string) => Effect.exit(OpenOutside({ place, path }) as Effect.Effect<void, unknown>)
-      assert.isTrue(Exit.isSuccess(yield* open('a.pdf')))
-      for (const path of ['run.command', 'link.pdf', '../a.pdf', 'gone.pdf'])
+      for (const path of ['a.pdf', 'a.html']) assert.isTrue(Exit.isSuccess(yield* open(path)), path)
+      for (const path of ['run.command', 'link.pdf', 'link.html', '../a.pdf', 'gone.pdf'])
         assert.isTrue(Exit.isFailure(yield* open(path)), path)
     }).pipe(
       Effect.provide(Watch.layer),
@@ -133,6 +133,6 @@ it.live('opens only documents in other apps, wherever a link leads', () =>
         open: (path) => Effect.sync(() => void opened.push(path)),
       }),
     )
-    assert.deepStrictEqual(opened, [join(root, 'a.pdf')])
+    assert.deepStrictEqual(opened, [join(root, 'a.pdf'), join(root, 'a.html')])
   }).pipe(Effect.scoped, Effect.provide(Tools)),
 )

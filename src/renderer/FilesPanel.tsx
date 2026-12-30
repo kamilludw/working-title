@@ -1,6 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
+import { isPage } from '../shared/rpc/files.ts'
 import { walkTabs } from './arrows.ts'
 import { Boundary, NotShown } from './Boundary.tsx'
 import { useCall } from './call.ts'
@@ -178,6 +179,7 @@ const HalfView = (props: {
   const setTabs = useAtomSet(tabsAtom(folder))
   const preview = useAtomValue(previewAtom(inHalf(side, file)))
   const { run } = useFileActions(place)
+  const call = useCall()
   useHalfCommands([
     { id: 'close-file', run: () => void buffers.close(shown) },
     { id: 'close-others', run: () => buffers.closeAll(shown) },
@@ -226,6 +228,14 @@ const HalfView = (props: {
         </div>
         <HistoryButtons place={place} path={shown} />
         <OutlineButton file={file} path={shown} />
+        {isPage(shown) && (
+          <IconButton
+            icon="globe"
+            label="Open in browser"
+            title="Open in browser"
+            onClick={() => void call((client) => client('OpenOutside', { place, path: shown }))}
+          />
+        )}
         <PreviewToggle key={`${side} ${file}`} drawn={inHalf(side, file)} path={shown} />
       </div>
       <Boundary of={`${file} ${preview}`} instead={(why) => <NotShown why={why} />}>
@@ -283,6 +293,7 @@ const WrittenFile = ({ place }: { readonly place: Place }) => {
       mayFocus={file.mayFocus}
       onClose={() => setWritten(null)}
       onReveal={() => void call((client) => client('RevealWritten', file.of))}
+      {...(isPage(file.path) && { onOpenPage: () => void call((client) => client('OpenWritten', file.of)) })}
     />
   )
 }

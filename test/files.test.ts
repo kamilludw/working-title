@@ -879,6 +879,34 @@ describe('a file that an agent changed outside the folder', () => {
   })
   const threadId = ThreadId.make('t')
 
+  it.live('opens in the browser when it is a page, wherever a link leads', () =>
+    Effect.gen(function* () {
+      const [page, script, link] = ['page.html', 'run.command', 'link.html'].map((name) => join(home, name)) as [
+        string,
+        string,
+        string,
+      ]
+      for (const path of [page, script]) writeFileSync(path, '')
+      symlinkSync(script, link)
+      const opened: Array<string> = []
+      const { OpenWritten } = yield* filesHandlers.pipe(
+        Effect.provideService(Threads, {
+          peek: () => Effect.succeed({ items: [at('completed', page, script, link)], approvals: [] }),
+        } as unknown as Threads['Service']),
+        Effect.provideService(Desktop, {
+          trash: () => Effect.void,
+          reveal: () => Effect.void,
+          open: (path) => Effect.sync(() => void opened.push(path)),
+        }),
+      )
+      const of = (index: number) => ({ threadId, itemId: ItemId.make('completed'), index })
+      yield* OpenWritten(of(0))
+      for (const index of [1, 2])
+        assert.strictEqual((yield* Effect.flip(OpenWritten(of(index)))).message, `${script} is not a web page.`)
+      assert.deepStrictEqual(opened, [page])
+    }).pipe(provided),
+  )
+
   it.live('is read by the change that names it, never by a path', () =>
     Effect.gen(function* () {
       const outside = (name: string) => join(home, name)

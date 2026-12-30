@@ -27,6 +27,9 @@ export const opensOutside = (path: string) =>
     path,
   )
 
+/** Whether a file is a web page, which a browser shows as its author meant it. */
+export const isPage = (path: string) => /\.html?$/i.test(path)
+
 /** Stands for the exact bytes of a file. */
 export const FileVersion = Schema.String.pipe(Schema.brand('FileVersion'))
 export type FileVersion = typeof FileVersion.Type
@@ -172,7 +175,7 @@ export const FilesRpc = RpcGroup.make(
   /** Files and folders. They can be put back from the Trash. */
   Rpc.make('TrashFile', { payload: at, error: Rejected }),
   Rpc.make('RevealFile', { payload: at, error: Rejected }),
-  /** In the app that the system has for it. Only for `opensOutside`. */
+  /** In the app that the system has for it, but a page in the browser. Only for `opensOutside` and `isPage`. */
   Rpc.make('OpenOutside', { payload: at, error: Rejected }),
   /** For what an agent wrote outside the place's folder, where nothing can be opened by its path. */
   Rpc.make('ReadWritten', {
@@ -181,6 +184,8 @@ export const FilesRpc = RpcGroup.make(
     error: Rejected,
   }),
   Rpc.make('RevealWritten', { payload: Written, error: Rejected }),
+  /** In the browser. Only for `isPage`. */
+  Rpc.make('OpenWritten', { payload: Written, error: Rejected }),
   /** Every file that git doesn't ignore, separated by `\0`: as one text, tens of thousands arrive at once. */
   Rpc.make('ListFiles', { payload: { place: Place }, success: Schema.String, error: Rejected }),
   /** What a search finds, now and whenever that changes. One that fails can work after the next change, as when a build makes its folder again. */

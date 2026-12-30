@@ -782,6 +782,58 @@ test('a file that an agent wrote outside the project opens from its change, to r
   await expect(page.getByRole('alert')).toContainText('report.md is no longer there.')
 })
 
+/** What would open in the browser is only written down. */
+const catchPages = ({ app }: Hearthside) =>
+  app.evaluate(({ app }) => {
+    const opened: Array<ReadonlyArray<string>> = []
+    Object.assign(globalThis, { opened })
+    app.getApplicationInfoForProtocol = async () => ({ path: '/Browser.app', name: 'Browser', icon: null as never })
+    const processes = process.getBuiltinModule('node:child_process')
+    Object.assign(processes, {
+      execFile: (
+        file: string,
+        args: ReadonlyArray<string>,
+        _: unknown,
+        done: (...all: ReadonlyArray<unknown>) => void,
+      ) => {
+        opened.push([file, ...args])
+        done(null, '', '')
+      },
+    })
+    process.getBuiltinModule('node:module').syncBuiltinESMExports()
+  })
+const pages = ({ app }: Hearthside) =>
+  app.evaluate(() => (globalThis as unknown as { opened: ReadonlyArray<ReadonlyArray<string>> }).opened)
+
+test('a page that an agent made opens in the browser', async ({ hearthside }) => {
+  const { page } = hearthside
+  await catchPages(hearthside)
+  hearthside.write('docs/queues.html', '<h1>Queues</h1>\n')
+  const inBrowser = (path: string) => ['/usr/bin/open', '-a', '/Browser.app', path]
+  await hearthside.send('say See `docs/queues.html` and `src/a.ts`.')
+  const reply = hearthside.transcript()
+  await expect(reply.getByRole('button', { name: 'src/a.ts' })).toHaveCount(1)
+  const globe = reply.getByRole('button', { name: /in browser$/ })
+  await expect(globe).toHaveCount(1)
+  await globe.click()
+  await expect.poll(() => pages(hearthside)).toEqual([inBrowser(join(hearthside.project, 'docs/queues.html'))])
+
+  await reply.getByRole('button', { name: 'docs/queues.html', exact: true }).click()
+  await expect(editor(hearthside)).toContainText('<h1>')
+  await panel(hearthside).getByRole('button', { name: 'Open in browser' }).click()
+  await expect.poll(async () => (await pages(hearthside)).length).toBe(2)
+
+  const path = join(hearthside.home, 'written.html')
+  await hearthside.send(`outside ${path}`)
+  await page.getByText(`Changed ${path}`).click()
+  await page.getByRole('button', { name: `Open ${path} in browser` }).click()
+  await expect.poll(async () => (await pages(hearthside)).at(-1)).toEqual(inBrowser(path))
+  await page.getByRole('button', { name: path, exact: true }).click()
+  const file = panel(hearthside).getByRole('region', { name: 'File', exact: true })
+  await file.getByRole('button', { name: 'Open in browser' }).click()
+  await expect.poll(async () => (await pages(hearthside)).length).toBe(4)
+})
+
 test('a file outside the project takes the keyboard only when it is opened', async ({ hearthside }) => {
   const { page } = hearthside
   const path = join(hearthside.home, 'report.md')

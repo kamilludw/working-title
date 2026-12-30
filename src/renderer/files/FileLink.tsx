@@ -2,9 +2,10 @@ import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { createContext, type ReactNode, useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
-import type { Written } from '../../shared/rpc/files.ts'
+import { isPage, type Written } from '../../shared/rpc/files.ts'
 import { askForFocus } from '../areas.ts'
 import { useCall } from '../call.ts'
+import { Icon } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
 import { placeAtom, showPanelAtom } from '../ui.ts'
 import { candidates, fileIn, type Location, relativeTo, shorten } from './links.ts'
@@ -41,6 +42,20 @@ const LinkButton = (props: {
   </button>
 )
 
+/** After a link to a page. Smaller than an `IconButton`, which would push the lines of a text apart. */
+const PageButton = (props: { readonly path: string; readonly onOpen: () => void }) =>
+  isPage(props.path) && (
+    <button
+      type="button"
+      aria-label={`Open ${props.path} in browser`}
+      title="Open in browser"
+      className="ml-1 cursor-pointer align-[-2px] text-muted hover:text-text"
+      onClick={props.onOpen}
+    >
+      <Icon name="globe" />
+    </button>
+  )
+
 const PlaceLink = (props: LinkTo & { readonly place: Place }) => {
   const { place } = props
   const registry = useContext(RegistryContext)
@@ -51,22 +66,32 @@ const PlaceLink = (props: LinkTo & { readonly place: Place }) => {
     base === '' || props.text.startsWith('/') ? null : fileIn(folder, `${base}/${props.text}`, props.isAddress)
   const location = own ?? fileIn(folder, props.text, props.isAddress)
   if (location === null) return props.children
-  const open = ({ line, path }: Location) =>
+  /** The user chooses where several files can be meant. */
+  const withFile = ({ line, path }: Location, use: (path: string) => void) =>
     call((client) =>
       client('ListFiles', { place }).pipe(
         Effect.tap((files) =>
           Effect.sync(() => {
             const [first = path, ...others] = candidates(files.split('\0'), path)
-            if (others.length === 0) openFile(place, first, line)
+            if (others.length === 0) use(first)
             else registry.set(quickOpenAtom, line === undefined ? path : `${path}:${line}`)
           }),
         ),
       ),
     )
+  const openPage = (path: string) => void call((client) => client('OpenOutside', { place, path }))
   return (
-    <LinkButton path={location.path} className={props.className} onOpen={() => open(location)}>
-      {props.children}
-    </LinkButton>
+    <>
+      <LinkButton
+        path={location.path}
+        className={props.className}
+        onOpen={() => withFile(location, (path) => openFile(place, path, location.line))}
+      >
+        {props.children}
+      </LinkButton>
+      {/* What stands by itself has no room for it. */}
+      {props.className === undefined && <PageButton path={location.path} onOpen={() => withFile(location, openPage)} />}
+    </>
   )
 }
 
@@ -122,8 +147,11 @@ export const WrittenLink = (props: {
     )
   }
   return (
-    <LinkButton path={path} onOpen={open}>
-      {children}
-    </LinkButton>
+    <>
+      <LinkButton path={path} onOpen={open}>
+        {children}
+      </LinkButton>
+      <PageButton path={path} onOpen={() => void call((client) => client('OpenWritten', of))} />
+    </>
   )
 }

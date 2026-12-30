@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { extname, join, normalize, sep } from 'node:path'
@@ -35,6 +36,7 @@ import { appendToLog, logFileIn } from '../shared/logFile.ts'
 import { fileNameFor } from '../shared/markdown.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
 import { hasNoRoom } from '../shared/room.ts'
+import { isPage } from '../shared/rpc/files.ts'
 import { acceleratorOf } from '../shared/shortcuts.ts'
 import { makeAttention } from './attention.ts'
 import { makeAwake } from './awake.ts'
@@ -82,6 +84,17 @@ const pageCrashes: Array<number> = []
 /** Whether that is why the backend is gone. */
 let diskFull = false
 
+/** In the browser, also where macOS opens such files in an editor. */
+const openPage = async (path: string) => {
+  const browser = await app.getApplicationInfoForProtocol('https://')
+  return new Promise<string>((resolve) => {
+    // Without the app's variables, which the browser would start with.
+    execFile('/usr/bin/open', ['-a', browser.path, path], { env: {} }, (error, _, said) =>
+      resolve(error ? said.trim() || error.message : ''),
+    )
+  })
+}
+
 /** Each resolves to what went wrong, or an empty text. */
 const DESKTOP: Readonly<Record<DesktopRequest['action'], (path: string) => Promise<string>>> = {
   trash: async (path) => {
@@ -92,7 +105,7 @@ const DESKTOP: Readonly<Record<DesktopRequest['action'], (path: string) => Promi
     shell.showItemInFolder(path)
     return ''
   },
-  open: (path) => shell.openPath(path),
+  open: (path) => (isPage(path) ? openPage(path) : shell.openPath(path)),
 }
 
 const startBackend = () => {
