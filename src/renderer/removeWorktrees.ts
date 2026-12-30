@@ -90,8 +90,11 @@ export const offerRemoval = Effect.fnUntraced(function* (
   const { projectId } = first
   const listed = yield* client('ListWorktrees', { projectId })
   const { threads } = AsyncResult.getOrElse(registry.get(workspaceAtom), () => ({ threads: [] }))
+  // A fork without a worktree of its own works in that of the chat it came from.
+  const isUsed = (path: string) =>
+    threads.some((it) => it.worktree?.path === path && !it.archived && !gone.some(({ id }) => id === it.id))
   const unwanted = yield* Effect.forEach(
-    listed.filter((it) => paths.has(it.path) && !it.gone && it.fixed === null),
+    listed.filter((it) => paths.has(it.path) && !it.gone && it.fixed === null && !isUsed(it.path)),
     (worktree) =>
       Effect.map(inspectWorktree(client, projectId, worktree.path), (state) => ({
         worktree,
