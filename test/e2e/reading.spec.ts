@@ -62,6 +62,36 @@ test('nothing but you moves a long answer once its turn is over', async ({ heart
   await expect(log.getByText('Woke up.')).toBeInViewport()
 })
 
+test('an answer that only “Working…” left no room is followed again after its turn', async ({ hearthside }) => {
+  const send = async () => {
+    await hearthside.send('grow 13 end')
+    await expect(part(hearthside, 13)).toBeAttached()
+  }
+  await send()
+  hearthside.goOn()
+  await expect(stop(hearthside)).toBeHidden()
+  const [width = 0, height = 0] = await hearthside.app.evaluate(
+    ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getSize() ?? [],
+  )
+  const free = await hearthside
+    .transcript()
+    .evaluate((log) => (log.parentElement?.getBoundingClientRect().bottom ?? 0) - log.getBoundingClientRect().bottom)
+  // Then its first line is 4 px further down than where it is held.
+  await resize(hearthside, width, Math.round(height - free - (await placeOf(hearthside, 1)) + 12 + 4))
+
+  await hearthside.newThread()
+  await send()
+  await expect(jump(hearthside)).toBeVisible()
+  await beginsAtTop(hearthside)
+  hearthside.goOn()
+  await expect(stop(hearthside)).toBeHidden()
+  await expect.poll(() => placeOf(hearthside, 1)).toBe(16)
+  await hearthside.page.getByLabel('Message', { exact: true }).fill('line\n'.repeat(12))
+  await expect(part(hearthside, 1)).not.toBeInViewport()
+  await expect(part(hearthside, 13)).toBeInViewport()
+  await expect(jump(hearthside)).toBeHidden()
+})
+
 test('an answer that fits stays at its end when what you type leaves it less room', async ({ hearthside }) => {
   await resize(hearthside, 1200, 560)
   await hearthside.send('grow 9')
