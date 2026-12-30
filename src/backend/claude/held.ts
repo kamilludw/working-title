@@ -35,7 +35,7 @@ const SAYS_IT = new Set([
 const ONLY_ASKS: ReadonlyMap<string, RegExp> = new Map([
   [
     'kubectl',
-    /^(get|describe|logs|top|explain|version|config|api-\w+|cluster-info|diff|auth|port-forward|wait|events|kustomize|exec|rollout (status|history))\b/,
+    /^(get|describe|logs|top|explain|version|config|api-\w+|cluster-info|diff|auth|port-forward|wait|events|kustomize|rollout (status|history))\b/,
   ],
   [
     'helm',
@@ -68,7 +68,7 @@ const IS_HERE =
 const DROPS = /\b(drop\w*|truncate|delete\s+from|delete(One|Many)|flush(all|db))\b/i
 /** On another machine only these are sure to change nothing. */
 const LOOKS =
-  /^(cat|tail|head|less|ls|ll|pwd|e?grep|rg|wc|du|df|free|uptime|ps|w|who|whoami|id|uname|hostname|date|echo|printenv|stat|file|which|cd|test|\[|sort|uniq|awk|cut|tr|jq|diff|(sed -n.*)|sleep|exit|true|journalctl|((sudo )?systemctl (status|is-|list-|show|cat).*)|((sudo )?docker (compose )?(ps|logs|inspect|images|stats|version|info)\b.*)|(git (status|log|diff|show|rev-parse)\b.*))$/
+  /^(cat|tail|head|less|ls|ll|pwd|e?grep|rg|wc|du|df|free|uptime|ps|w|who|whoami|id|uname|hostname|date|echo|env|printenv|stat|file|which|cd|test|\[|sort|uniq|awk|cut|tr|jq|diff|(sed -n.*)|sleep|exit|true|journalctl|((sudo )?systemctl (status|is-|list-|show|cat).*)|((sudo )?docker (compose )?(ps|logs|inspect|images|stats|version|info)\b.*)|(git (status|log|diff|show|rev-parse)\b.*))$/
 /** Options of ssh with a value. */
 const SSH_VALUE = /^-[BbcDEeFIiJLlmOoPpQRSWw]$/
 /** What follows these is for them alone: which tests to run, or the names of packages. */
@@ -181,7 +181,21 @@ const sends = (name: string, args: Words) => {
 const copiesAway = (args: Words, isAway: RegExp) =>
   args.some((arg, at) => isAway.test(arg) && !/^(?!--)./.test(args[at + 1] ?? ''))
 
-/** Whether it may change something on another machine. */
+/** Whether a line may change something on the other machine that runs it. */
+const changesThere = (line: string) =>
+  />(?!&|\s*\/dev\/null)/.test(line) ||
+  startedIn(line).some(
+    (words) => !LOOKS.test(nameOf(words[0] ?? '')) && !LOOKS.test(words.join(' ').replace(/\n/g, ' ')),
+  )
+
+/** What `kubectl exec` runs, or the text that it gives to a shell. */
+const runInPod = (args: Words) => {
+  const words = args.slice(args.indexOf('--') + 1)
+  const flag = SHELL.test(nameOf(words[0] ?? '')) ? words.findIndex((word) => /^-\w*c$/.test(word)) : -1
+  return flag === -1 ? words.join(' ') : (words[flag + 1] ?? '')
+}
+
+/** The same for what ssh is given. */
 const changesElsewhere = (args: Words) => {
   let at = 0
   for (; isOption(args[at] ?? ''); at++) if (SSH_VALUE.test(args[at] ?? '')) at++
@@ -189,10 +203,7 @@ const changesElsewhere = (args: Words) => {
   const line = rest.join(' ')
   // It gets what to run from what is piped, but for a tunnel and a look at one's key.
   if (line === '') return !(args.some((arg) => /^-\w*[NVG]$/.test(arg)) || host.startsWith('git@'))
-  if (/>(?!&|\s*\/dev\/null)/.test(line)) return true
-  return startedIn(line).some(
-    (words) => !LOOKS.test(nameOf(words[0] ?? '')) && !LOOKS.test(words.join(' ').replace(/\n/g, ' ')),
-  )
+  return changesThere(line)
 }
 
 /** Whether a command, by what it is called, reaches others or loses what no Undo brings back. */
@@ -243,6 +254,7 @@ const reaches = ([program = '', ...args]: Words): boolean => {
     if (args.includes('--endpoint-url') && args.some((arg) => IS_HERE.test(arg))) return false
     const asked = plain(args.filter((_, at) => !ASKED_WITH.test(args[at - 1] ?? ''))).join(' ')
     if (name === 'aws' && /^s3 (cp|sync)\b/.test(asked)) return copiesAway(args, /^s3:/)
+    if (name === 'kubectl' && /^exec\b/.test(asked)) return changesThere(runInPod(args))
     return asked !== '' && !asks.test(asked)
   }
   if (RUNS_TEXT.test(name)) return hasReaching(args)

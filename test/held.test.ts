@@ -159,6 +159,12 @@ describe('what waits for the user while nobody is there', () => {
     `node -e "require('child_process').execSync('npm publish')"`,
     "gh api graphql -f query='mutation { addComment }'",
     'gh api graphql -F query=@ask.graphql',
+    "kubectl exec web-0 -- sh -c 'rm -rf /data/*'",
+    'kubectl exec deploy/web -- php artisan migrate --force',
+    'kubectl -n web exec -it web-0 -c app -- bin/rails db:migrate',
+    "kubectl exec web-0 -- bash -c 'redis-cli flushall'",
+    "kubectl exec deploy/web -- sh -c 'echo x > /app/config'",
+    'kubectl exec web-0 -- env A=1 bin/migrate',
   ])('holds %s', async (line) => {
     expect(await held(line)).not.toBeNull()
   })
@@ -373,6 +379,9 @@ describe('what waits for the user while nobody is there', () => {
     'rm -rf "$PWD/dist"',
     'rm -rf $(pwd)/dist',
     'cd "$(git rev-parse --show-toplevel)" && rm -rf dist',
+    'kubectl exec web-0 -- cat /app/config',
+    "kubectl exec web-0 -- sh -c 'ls /app 2>&1 | head'",
+    'kubectl exec web-0 -- env',
   ])('lets %s through', async (line) => {
     expect(await held(line)).toBeNull()
   })
