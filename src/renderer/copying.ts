@@ -70,7 +70,7 @@ const plainIn = (range: Range): ReadonlyArray<Element | string> => {
 /** Without the letters that only a formula's look has: a search for x doesn't find 𝑥. */
 const TYPED = new CSSStyleSheet()
 TYPED.replaceSync('mi { text-transform: none }')
-const textOf = (selection: Selection) => {
+export const textOf = (selection: Selection) => {
   document.adoptedStyleSheets.push(TYPED)
   const text = selection.toString()
   document.adoptedStyleSheets.pop()

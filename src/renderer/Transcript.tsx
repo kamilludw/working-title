@@ -18,6 +18,7 @@ import {
 import { flushSync } from 'react-dom'
 import type { Item, ItemId, ThreadId, Worked } from '../shared/domain.ts'
 import { useAppCommands } from './commands.ts'
+import { textOf } from './copying.ts'
 import { FindBar } from './FindBar.tsx'
 import { FinishLine } from './FinishLine.tsx'
 import { WrittenContext } from './files/FileLink.tsx'
@@ -27,9 +28,11 @@ import { foldWork, isWork, keyOf, piecesOf, type Work } from './finishedWork.ts'
 import { Icon } from './Icon.tsx'
 import { RowView } from './ItemView.tsx'
 import { forget, wasOpened } from './opened.ts'
+import { asQuote } from './review.ts'
 import { afterReply, comesLate, endOfTurn, isReply, ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
 import { StayContext } from './stay.ts'
 import { revealChatAtom, type Target, targetAtom } from './ui.ts'
+import { useHandToChat } from './useGit.ts'
 import { WorkLine } from './WorkLine.tsx'
 
 /** The row at the top, and how far below the top edge it starts. */
@@ -143,6 +146,14 @@ const centre = (range: Range) => {
 }
 
 const isElsewhere = () => document.activeElement?.closest('.cm-editor, [data-screen]') != null
+
+/** What is selected, if that begins in the chat. */
+const quotable = () => {
+  const selection = getSelection()
+  if (!selection || selection.isCollapsed || selection.toString().trim() === '') return null
+  const { startContainer: at } = selection.getRangeAt(0)
+  return (at instanceof Element ? at : at.parentElement)?.closest('[role=log]') ? selection : null
+}
 
 export interface TranscriptControls {
   /** The user sent something: goes to the end, stays there, and folds the work before it. */
@@ -446,6 +457,15 @@ export const Transcript = ({
       },
     },
   ])
+  const hand = useHandToChat()
+  const quote = () => {
+    const selection = quotable()
+    if (selection) hand(threadId, asQuote(textOf(selection)))
+  }
+  useAppCommands([
+    { id: 'send-selection', title: 'Quote', when: () => quotable() !== null, keysOnly: true, run: quote },
+  ])
+  useEffect(() => window.bridge.onQuote(quote), [threadId])
   const openWorkWith = (item: ItemId) => {
     const row = rows[rowAt(rows, item)]
     if (row && isWork(row)) setOpened((opened) => new Set(opened).add(item))

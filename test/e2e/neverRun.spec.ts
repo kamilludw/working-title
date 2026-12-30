@@ -103,7 +103,7 @@ test('copy what is selected in a step', async ({ hearthside }) => {
   const line = steps(hearthside.transcript()).last().getByText('cat src/rates.ts')
   await line.selectText()
   const menu = await chooseFrom(hearthside, 'Copy', () => line.click({ button: 'right', position: { x: 12, y: 8 } }))
-  expect(menu).toEqual(['Copy', '', 'Never Run “cat”…'])
+  expect(menu).toEqual(['Copy', 'Quote', '', 'Look Up', '', 'Never Run “cat”…'])
   expect(await app.evaluate(() => Object.hasOwn(globalThis, 'hasCopied'))).toBe(true)
   expect(await page.evaluate(() => String(getSelection()))).toBe('cat src/rates.ts')
   await expect(page.getByRole('form', { name: 'Never run' })).toBeHidden()

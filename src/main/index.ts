@@ -24,6 +24,7 @@ import {
   Tray,
   type UtilityProcess,
   utilityProcess,
+  type WebContents,
 } from 'electron'
 import type { DesktopReply, DesktopRequest } from '../backend/Desktop.ts'
 import type { Bridge, RemovedWorktree } from '../preload/index.ts'
@@ -45,7 +46,7 @@ import { type GitQuestion, wordsFor } from './gitQuestions.ts'
 import icon from './icon.png?asset'
 import { makeQuickAsk } from './quickAsk.ts'
 import { makeQuit } from './quit.ts'
-import { isOutside, textMenuOf } from './textMenu.ts'
+import { type Clicked, isOutside, textMenuOf } from './textMenu.ts'
 import trayIcon from './trayIcon.png?asset'
 import trayIconDot from './trayIconDot.png?asset'
 import { makeWindowState } from './windowState.ts'
@@ -408,6 +409,38 @@ const addMenu = () =>
     ]),
   )
 
+/** A terminal's hidden text field and a file that is only to read look like any other text field from here. */
+const ABOUT_FOCUS = `(() => {
+  const selection = getSelection()
+  const at = selection.rangeCount > 0 ? selection.getRangeAt(0).startContainer : null
+  return {
+    isTerminal: document.activeElement?.matches('.xterm-helper-textarea') === true,
+    isReadOnly: document.activeElement?.matches('[aria-readonly=true]') === true,
+    isInChat: (at instanceof Element ? at : at?.parentElement)?.closest('[role=log]') != null,
+  }
+})()`
+/** What a right-click offers to do with text. */
+const textItems = async (contents: WebContents, clicked: Omit<Clicked, 'isInChat' | 'isTerminal'>) => {
+  const { isInChat, isReadOnly, isTerminal } = await contents.executeJavaScript(ABOUT_FOCUS)
+  return textMenuOf(
+    { ...clicked, isEditable: clicked.isEditable && !isReadOnly, isTerminal, isInChat },
+    // Not Electron's roles: they act on the main window when Quick ask was clicked.
+    {
+      cut: () => contents.cut(),
+      copy: () => contents.copy(),
+      paste: () => contents.paste(),
+      selectAll: () => contents.selectAll(),
+      quote: () => contents.send('quote'),
+      replaceMisspelling: (word) => contents.replaceMisspelling(word),
+      learnSpelling: (word) => contents.session.addWordToSpellCheckerDictionary(word),
+      openLink: (url) => void shell.openExternal(url),
+      copyLink: (url) => clipboard.writeText(url),
+      lookUp: process.platform === 'darwin' ? () => contents.showDefinitionForSelection() : null,
+    },
+    acceleratorOf(shortcuts['send-selection']),
+  )
+}
+
 /** Every window has the same sandbox and preload, and never leaves its page. */
 const makeWindow = (page: string, options: BrowserWindowConstructorOptions) => {
   const made = new BrowserWindow({
@@ -430,24 +463,7 @@ const makeWindow = (page: string, options: BrowserWindowConstructorOptions) => {
   })
   // Not where the page shows a menu of its own, as Electron doesn't tell of those.
   made.webContents.on('context-menu', async (_, clicked) => {
-    const contents = made.webContents
-    // A terminal's hidden text field and a file that is only to read look like any other text field from here.
-    const [isTerminal, isReadOnly] = await contents.executeJavaScript(
-      "['.xterm-helper-textarea', '[aria-readonly=true]'].map((kind) => document.activeElement?.matches(kind) === true)",
-    )
-    const isEditable = clicked.isEditable && !isReadOnly
-    const canCut = clicked.editFlags.canCut && !isTerminal
-    // Not Electron's roles: they act on the main window when Quick ask was clicked.
-    const items = textMenuOf(
-      { ...clicked, isEditable, editFlags: { ...clicked.editFlags, canCut } },
-      {
-        cut: () => contents.cut(),
-        copy: () => contents.copy(),
-        paste: () => contents.paste(),
-        replaceMisspelling: (word) => contents.replaceMisspelling(word),
-        copyLink: (url) => clipboard.writeText(url),
-      },
-    )
+    const items = await textItems(made.webContents, clicked)
     if (items.length > 0 && !made.isDestroyed()) Menu.buildFromTemplate(items).popup({ window: made })
   })
   void made.loadURL(page)
@@ -837,11 +853,21 @@ ipcMain.handle('item-menu', (event, actions: ReadonlyArray<ItemAction>, at: Poin
   isOurs(event) && window ? choose(window, at, actions, (action) => ITEM_ACTIONS[action]) : null,
 )
 
-ipcMain.handle('never-run-menu', (event, commands: ReadonlyArray<string>, isSelected: boolean, at: Point) => {
+ipcMain.handle('never-run-menu', async (event, commands: ReadonlyArray<string>, selectionText: string, at: Point) => {
   if (!isOurs(event) || !window) return null
   // This menu is there instead of that of text.
-  const copy = isSelected ? [{ label: 'Copy', click: () => event.sender.copy() }, { type: 'separator' } as const] : []
-  return choose(window, at, commands, (command) => `Never Run “${command}”…`, copy)
+  const editFlags = { canCut: false, canCopy: selectionText !== '', canPaste: false, canSelectAll: false }
+  const step = {
+    dictionarySuggestions: [],
+    editFlags,
+    isEditable: false,
+    linkURL: '',
+    misspelledWord: '',
+    selectionText,
+  }
+  const items = await textItems(event.sender, step)
+  const before = items.length > 0 ? [...items, { type: 'separator' } as const] : []
+  return choose(window, at, commands, (command) => `Never Run “${command}”…`, before)
 })
 
 const FILE_MENU = {

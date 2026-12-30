@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   addToDraft,
+  asQuote,
   findQuote,
   follow,
   forPullRequest,
@@ -116,6 +117,9 @@ describe('review comments', () => {
     expect(addToDraft(' \n', 'x')).toBe('x\n\n')
     expect(addToDraft('Do this\n', 'x\n')).toBe('Do this\n\nx\n\n')
     expect(addToDraft(addToDraft('', 'x'), 'y')).toBe('x\n\ny\n\n')
+  })
+  it('quotes every line of what is answered', () => {
+    expect(asQuote('\n\na\n\n  b\n')).toBe('> a\n>\n>   b')
   })
   it('keeps what ends it at the end, once', () => {
     expect(addToDraft('', 'x', 'Push.')).toBe('x\n\nPush.\n\n')

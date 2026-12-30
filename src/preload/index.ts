@@ -60,6 +60,8 @@ const bridge = {
   onOpenThread: listenTo<[ThreadId]>('open-thread'),
   /** The same for a folder, dropped on the app or opened with it. */
   onOpenFolder: listenTo<[string]>('open-folder', 'all'),
+  /** The user picked Quote for what is selected in the chat. */
+  onQuote: listenTo<[]>('quote'),
   /** Whether the window fills the screen, where macOS hides its buttons. */
   onFullScreen: listenTo<[boolean]>('full-screen'),
   /** When somebody last touched the Mac, once nobody is there. Null when somebody is back. */
@@ -133,9 +135,9 @@ const bridge = {
   /** Shows the right-click menu of a project or thread where that was clicked. Null when nothing was chosen. */
   itemMenu: (actions: ReadonlyArray<ItemAction>): Promise<ItemAction | null> =>
     ipcRenderer.invoke('item-menu', actions, clicked),
-  /** The same for a step, with what the user may want agents never to run, and Copy if text in it is selected. Resolves to the one that was chosen. */
-  neverRunMenu: (commands: ReadonlyArray<string>, isSelected: boolean): Promise<string | null> =>
-    ipcRenderer.invoke('never-run-menu', commands, isSelected, clicked),
+  /** The same for a step, with what the user may want agents never to run, and what can be done with the text in it that is selected. Resolves to the one that was chosen. */
+  neverRunMenu: (commands: ReadonlyArray<string>, selected: string): Promise<string | null> =>
+    ipcRenderer.invoke('never-run-menu', commands, selected, clicked),
   /** In Finder, or whatever the system uses. Resolves to what went wrong, or null. */
   openFolder: (path: string): Promise<string | null> => ipcRenderer.invoke('open-folder', path),
   /** Shows the right-click menu of a file or folder where that was clicked. */

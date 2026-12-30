@@ -94,6 +94,14 @@ export const toMessage = (comments: ReadonlyArray<ReviewComment>, prefix: string
       }),
   ].join('\n')
 
+/** What the user answers to, for the message box. */
+export const asQuote = (text: string) =>
+  text
+    .trim()
+    .split('\n')
+    .map((line) => `> ${line}`.trimEnd())
+    .join('\n')
+
 /**
  * Puts something for the agent after what is already in the message box, with room below for what the user has to say.
  * `end` goes below all of it, once.
