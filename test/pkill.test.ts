@@ -147,28 +147,45 @@ describe('pkill for the commands of Claude', () => {
       )
   })
 
-  it('takes what Claude’s commands run for the chat’s, but not its MCP servers', async () => {
+  it('takes what Claude’s commands run for the chat’s, but not its MCP servers, what they start, or an app', async () => {
+    const app = installed('Applications/X.app/x')
+    const tool = installed('Applications/Xcode.app/Contents/Developer/usr/bin/x')
+    const start = `const { spawn } = require('node:child_process')
+const start = (program, script, detached) => {
+  const child = spawn(program, ['-e', script, '${name}'], { detached, stdio: ['ignore', 'pipe', 'ignore'] })
+  console.log(child.pid)
+  child.stdout.pipe(process.stdout)
+}
+`
+    const node = process.execPath
+    const starts = (program: string, script: string, detached: boolean) =>
+      `start(${JSON.stringify(program)}, ${JSON.stringify(script)}, ${detached})\n`
+    const server = `${start}${starts(node, SLEEPS, true)}${SLEEPS}`
     const claude = spawn(
-      process.execPath,
+      node,
       [
         '-e',
-        `const { spawn } = require('node:child_process')
-const start = (what, detached) => spawn(process.execPath, ['-e', ${JSON.stringify(SLEEPS)}, '${name} ' + what], { detached }).pid
-console.log(start('command', true), start('server', false))
-${SLEEPS}`,
+        `${start}${starts(node, SLEEPS, true)}${starts(tool, SLEEPS, true)}${starts(app, SLEEPS, true)}${starts(node, server, false)}${SLEEPS}`,
       ],
       { detached: true },
     )
-    const pids = await new Promise<string>((resolve) => claude.stdout.once('data', (data) => resolve(String(data))))
-    const [command = 0, server = 0] = pids.split(' ').map(Number)
-    started.push(claude.pid ?? 0, command, server)
+    started.push(claude.pid ?? 0)
+    const pids = await new Promise<Array<number>>((resolve) => {
+      let said = ''
+      claude.stdout.on('data', (data) => {
+        said += data
+        const lines = said.split('\n').slice(0, -1)
+        if (lines.length === 5) resolve(lines.map(Number))
+      })
+    })
+    started.push(...pids)
     const { killed, stdout } = run('pkill', ['-f', name], {
       CLAUDE_PID: String(claude.pid),
       HEARTHSIDE_STARTED_BY: 'x',
     })
-    assert.deepStrictEqual(killed, [`-TERM ${command}`])
-    // Claude's own name has it too here.
-    assert.include(stdout, 'Ended 1. Left 2')
+    assert.sameMembers(killed, [`-TERM ${pids[0]}`, `-TERM ${pids[1]}`])
+    // The app, the server, what that started, and Claude, whose script has the name too here.
+    assert.include(stdout, 'Ended 2. Left 4')
   })
 
   it('names five at most', async () => {

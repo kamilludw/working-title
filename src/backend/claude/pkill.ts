@@ -2,8 +2,9 @@
  * What `pkill` and `killall` are for the commands of a chat's Claude: they end what fits and this chat started, and name
  * the rest. All on the usual output, as Claude often hides the other one.
  *
- * The chat's own are what comes from its Claude, but for what is in Claude's own process group, as its MCP servers are,
- * and what has the chat's mark in its environment, or a parent with it. Not an installed app: `open` hands the mark on.
+ * The chat's own are what comes from its Claude, but for its MCP servers, which are in Claude's own process group, and all
+ * they start, and what has the chat's mark in its environment, or a parent with it. Not an installed app or what comes
+ * from one: `open` hands the mark on.
  * What nobody can tell, such as when `ps` fails, isn't the chat's.
  *
  * Paths and variables come from macOS itself (`sysctl` with `KERN_PROCARGS2`): in `ps`, a program that gives itself a
@@ -74,14 +75,16 @@ sorted=$({
     $isMarked = index(substr($all, 0, unpack "Q", $size), $mark) >= 0;
     printf "%d %d %s\n", $_, $isMarked, unpack "x4 Z*", $all;'
 } 2>/dev/null | found=$found awk '
-  function isOwn(pid,   at, top, apart, marked) {
+  function isOwn(pid,   at, below, marked) {
     for (at = pid; at in parent; at = parent[at]) {
-      if (at == claude) return apart
-      if (group[at] != group[claude]) apart = 1
+      if (at == claude) return below && group[below] != group[claude]
+      if (!(at in program)) return 0
+      # What is in Xcode for developers, such as its Python, is no app.
+      if (program[at] ~ /(^|\/)Applications\// && program[at] !~ /\/Contents\/Developer\//) return 0
       if (at in marks) marked = 1
-      top = at
+      below = at
     }
-    return at == 1 && marked && program[top] !~ /(^|\/)Applications\//
+    return at == 1 && marked
   }
   BEGIN {
     claude = ENVIRON["CLAUDE_PID"]
