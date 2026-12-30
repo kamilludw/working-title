@@ -22,10 +22,12 @@ import { Exec } from '../src/backend/Exec.ts'
 import { create, filesHandlers, move, readContent, readNow, saveText } from '../src/backend/files/files.ts'
 import { listFiles, listFolder } from '../src/backend/files/list.ts'
 import { isInside, toChange, toRead } from '../src/backend/files/paths.ts'
+import { findReplaceable } from '../src/backend/files/replace.ts'
 import { search } from '../src/backend/files/search.ts'
 import { following, Watcher } from '../src/backend/files/Watcher.ts'
 import { recase } from '../src/backend/git/recase.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { filesNaming } from '../src/backend/language/uses.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { unreadable } from '../src/backend/unreadable.ts'
 import { Watch } from '../src/backend/Watch.ts'
@@ -35,6 +37,7 @@ import {
   type FileNow,
   type FolderEntry,
   type SaveResult,
+  type SearchFolder,
   type SearchMatch,
   type SearchResult,
   WHOLE,
@@ -562,6 +565,35 @@ describe('search', () => {
       const [first] = (yield* search(root, WHOLE, 'price', plain)).matches
       assert.deepStrictEqual(first?.ranges, [[6, 11]])
       assert.match((yield* Effect.flip(found('(', { regex: true }))).message, /parenthesis/)
+    }).pipe(Effect.provide(tools)),
+  )
+
+  it.effect('finds what git ignores but has all the same, as quick open does', () =>
+    Effect.gen(function* () {
+      write('a.ts', 'price\n')
+      write('lib/café one.ts', 'price\n')
+      write('lib/away.ts', 'price\n')
+      git('init', '-q')
+      commit()
+      write('.gitignore', 'lib/\n')
+      write('lib/new.ts', 'price\n')
+      // Left out of a sparse checkout: git would search what it has of it.
+      git('update-index', '--skip-worktree', 'lib/away.ts')
+      rmSync(join(root, 'lib/away.ts'))
+      const [all, own] = [['a.ts', 'lib/café one.ts'], ['lib/café one.ts']]
+      const pathsOf = (folder: SearchFolder) =>
+        Effect.map(search(root, folder, 'price', plain), ({ matches }) => matches.map(({ path }) => path))
+      assert.deepStrictEqual(yield* pathsOf(WHOLE), all)
+      assert.deepStrictEqual(yield* pathsOf({ path: 'lib', ignored: false }), own)
+      const { files } = yield* findReplaceable(root, WHOLE, 'price', plain)
+      assert.deepStrictEqual(
+        files.map(({ path }) => path),
+        all,
+      )
+      assert.deepStrictEqual(yield* filesNaming(root, ['price']), all)
+      write('lib/café one.ts', 'price\n'.repeat(3_000))
+      const { capped, matches } = yield* search(root, WHOLE, 'price', plain)
+      assert.deepStrictEqual([capped, matches.length], [true, 2_000])
     }).pipe(Effect.provide(tools)),
   )
 

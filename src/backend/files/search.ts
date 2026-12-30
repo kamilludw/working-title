@@ -57,6 +57,16 @@ const marked = Effect.fnUntraced(function* (found: ReadonlyArray<Found>, query: 
   return found.map(({ at, line, path, text }, index) => matchIn(path, line, text, [[at, at], ...(ranges[index] ?? [])]))
 })
 
+/**
+ * The files that git has although it ignores their names, which `git grep --untracked` leaves out. Not those it takes
+ * from the index instead of the folder, as in a sparse checkout.
+ */
+export const trackedButIgnored = (cwd: string) =>
+  Effect.map(
+    tryGit(['ls-files', '-v', '-z', '-c', '-i', '--exclude-standard', '--', '.'], { cwd }),
+    ({ stdout }) => new Set(stdout.split('\0').flatMap((entry) => (/^[HM] /.test(entry) ? [entry.slice(2)] : []))),
+  )
+
 export const search = Effect.fn('files.search')(function* (
   root: string,
   folder: SearchFolder,
@@ -70,15 +80,11 @@ export const search = Effect.fn('files.search')(function* (
   const cwd = yield* Effect.tryPromise({ try: () => toRead(root, folder.path), catch: rejected(folder.path) })
   const env = yield* yield* LoginEnv
   const inGit = (yield* tryGit(['rev-parse', '--is-inside-work-tree'], { cwd })).code === 0
-  const args = [
+  const argsFor = (where: ReadonlyArray<string>) => [
     '--no-pager',
     ...['-c', 'core.quotePath=false'],
     ...['grep', '--no-color', '--column', '--no-full-name', '--no-heading', '--no-break', '-n', '-z', '-I'],
-    ...(folder.ignored
-      ? ['--no-index']
-      : inGit
-        ? ['--untracked', '--no-recurse-submodules']
-        : ['--no-index', '--exclude-standard']),
+    ...where,
     ...(options.matchCase ? [] : ['-i']),
     ...(options.wholeWord ? ['-w'] : []),
     options.regex ? '-P' : '-F',
@@ -86,35 +92,55 @@ export const search = Effect.fn('files.search')(function* (
     ...(inGit || folder.ignored ? [] : [':(exclude,glob)**/node_modules/**']),
   ]
   // In C, git takes a letter such as `ø` for two, and doesn't know its capital.
-  const { capped, found } = yield* Effect.callback<Lines, Rejected>((resume) => {
-    const child = spawn(realGit(env), args, { cwd, env: { ...env, LC_ALL: 'en_US.UTF-8' }, timeout: 60_000 })
-    const found: Array<Found> = []
-    let [rest, said] = ['', '']
-    const finish = (result: Effect.Effect<Lines, Rejected>) => {
-      child.kill()
-      resume(result)
-    }
-    const add = (line: string) => {
-      const one = parse(line)
-      if (one) found.push({ ...one, path: join(folder.path, one.path) })
-      return found.length < MAX_MATCHES
-    }
-    child.stdout.setEncoding('latin1').on('data', (chunk: string) => {
-      const lines = (rest + chunk).split('\n')
-      rest = lines.pop() ?? ''
-      if (found.length < MAX_MATCHES && !lines.every(add)) finish(Effect.succeed({ found, capped: true }))
+  const grep = (where: ReadonlyArray<string>, room: number, only: ReadonlySet<string> | null) =>
+    Effect.callback<Lines, Rejected>((resume) => {
+      const child = spawn(realGit(env), argsFor(where), {
+        cwd,
+        env: { ...env, LC_ALL: 'en_US.UTF-8' },
+        timeout: 60_000,
+      })
+      const found: Array<Found> = []
+      let [rest, said] = ['', '']
+      const finish = (result: Effect.Effect<Lines, Rejected>) => {
+        child.kill()
+        resume(result)
+      }
+      const add = (line: string) => {
+        const one = parse(line)
+        if (one && (only === null || only.has(one.path))) found.push({ ...one, path: join(folder.path, one.path) })
+        return found.length < room
+      }
+      child.stdout.setEncoding('latin1').on('data', (chunk: string) => {
+        const lines = (rest + chunk).split('\n')
+        rest = lines.pop() ?? ''
+        if (found.length < room && !lines.every(add)) finish(Effect.succeed({ found, capped: true }))
+      })
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        said += chunk
+      })
+      child.on('error', (error) => finish(new Rejected({ message: `git could not be started: ${error.message}` })))
+      child.on('close', (code, signal) => {
+        // 1 means that nothing was found.
+        if (code === 0 || code === 1) finish(Effect.succeed({ found, capped: false }))
+        else if (signal) finish(new Rejected({ message: 'The search took too long.' }))
+        else finish(new Rejected({ message: said.trim().replace(/^fatal: (?:command line, |-e option, )?/, '') }))
+      })
+      return Effect.sync(() => child.kill())
     })
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-      said += chunk
-    })
-    child.on('error', (error) => finish(new Rejected({ message: `git could not be started: ${error.message}` })))
-    child.on('close', (code, signal) => {
-      // 1 means that nothing was found.
-      if (code === 0 || code === 1) finish(Effect.succeed({ found, capped: false }))
-      else if (signal) finish(new Rejected({ message: 'The search took too long.' }))
-      else finish(new Rejected({ message: said.trim().replace(/^fatal: (?:command line, |-e option, )?/, '') }))
-    })
-    return Effect.sync(() => child.kill())
-  })
-  return { matches: yield* marked(found, query, options), capped } satisfies SearchResult
+  const first = yield* grep(
+    folder.ignored
+      ? ['--no-index']
+      : inGit
+        ? ['--untracked', '--no-recurse-submodules']
+        : ['--no-index', '--exclude-standard'],
+    MAX_MATCHES,
+    null,
+  )
+  const left = inGit && !folder.ignored && !first.capped ? yield* trackedButIgnored(cwd) : new Set<string>()
+  const more = left.size > 0 ? yield* grep(['--no-recurse-submodules'], MAX_MATCHES - first.found.length, left) : null
+  const found = [...first.found, ...(more?.found ?? [])]
+  return {
+    matches: yield* marked(found, query, options),
+    capped: first.capped || more?.capped === true,
+  } satisfies SearchResult
 })

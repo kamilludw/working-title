@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Position } from '../../shared/rpc/language.ts'
+import { trackedButIgnored } from '../files/search.ts'
 import { tryGit } from '../git/git.ts'
 import { CODE } from './known.ts'
 
@@ -52,20 +53,26 @@ export const spread = (files: ReadonlyArray<string>, max = MAX_FILES) => {
   return { files: [...first, ...others].slice(0, max), cut: files.length > max }
 }
 
-/** Those of `files` that git finds something in, but not those it ignores. */
+/** Those of `files` that git finds something in, but not those it ignores, unless it has them all the same. */
 const filesWith = Effect.fnUntraced(function* (cwd: string, find: ReadonlyArray<string>, files: ReadonlyArray<string>) {
   const inGit = (yield* tryGit(['rev-parse', '--is-inside-work-tree'], { cwd })).code === 0
-  const { code, stderr, stdout } = yield* tryGit(
-    [
-      ...['grep', '-l', '-z', '-I', '--no-full-name', '--no-color'],
-      ...(inGit ? ['--untracked', '--no-recurse-submodules'] : ['--no-index', '--exclude-standard']),
-      ...[...find, '--', ...files, ':(exclude,glob)**/node_modules/**'],
-    ],
-    { cwd },
-  )
-  // 1 means that nothing was found.
-  if (code > 1) return yield* new Rejected({ message: stderr.trim() })
-  return stdout.split('\0').filter(Boolean)
+  const grep = Effect.fnUntraced(function* (...where: ReadonlyArray<string>) {
+    const { code, stderr, stdout } = yield* tryGit(
+      [
+        ...['grep', '-l', '-z', '-I', '--no-full-name', '--no-color', ...where],
+        ...[...find, '--', ...files, ':(exclude,glob)**/node_modules/**'],
+      ],
+      { cwd },
+    )
+    // 1 means that nothing was found.
+    if (code > 1) return yield* new Rejected({ message: stderr.trim() })
+    return stdout.split('\0').filter(Boolean)
+  })
+  if (!inGit) return yield* grep('--no-index', '--exclude-standard')
+  const found = yield* grep('--untracked', '--no-recurse-submodules')
+  const left = yield* trackedButIgnored(cwd)
+  if (left.size === 0) return found
+  return [...found, ...(yield* grep('--no-recurse-submodules')).filter((path) => left.has(path))]
 })
 
 /** Whether TypeScript has more than one package here. */
