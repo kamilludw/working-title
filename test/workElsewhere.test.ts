@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
@@ -261,6 +261,9 @@ describe('a chat whose work went on in another repo', () => {
     }).pipe(Effect.scoped),
   )
 
+  const refsOf = (cwd: string) =>
+    execFileSync('git', ['for-each-ref', '--format=%(refname)'], { cwd, encoding: 'utf8' })
+
   it.live('no longer hears of the pull request that it left, also when GitHub was just asked', () =>
     Effect.gen(function* () {
       const { app, folder, gitHub, till } = yield* start()
@@ -342,6 +345,42 @@ exec '${git}' "$@"
       yield* threads.sendTurn(fork.id, 'hello')
       yield* idle(fork.id)
       for (const chat of [id, fork.id]) assert.match(yield* last(chat), /^Echo: /)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('knows the repos that it left or refused by where they are now', () =>
+    Effect.gen(function* () {
+      const { app: first, folder, launch, till } = yield* start()
+      const [id, refusing] = [yield* first.newThread, yield* first.newThread]
+      for (const chat of [id, refusing]) {
+        yield* first.threads.sendTurn(chat, `elsewhere ${till} first`)
+        yield* isAt(first, chat, 'Asks')
+      }
+      yield* first.threads.answerMove(id, 'go')
+      yield* first.threads.answerMove(refusing, 'dismiss')
+      assert.include(refsOf(folder), id)
+      yield* first.quit
+
+      const app = yield* launch
+      const { projectId: other } = yield* thread(app, id)
+      // One of them is open by then.
+      yield* app.itemsOf(id)
+      const [shop, there] = [join(folder, '../shop-now'), join(folder, '../till-now')]
+      renameSync(folder, shop)
+      renameSync(till, there)
+      yield* app.threads.moveProject((yield* thread(app, refusing)).projectId, shop)
+      yield* app.threads.moveProject(other, there)
+      yield* app.threads.sendTurn(refusing, `elsewhere ${there} second`)
+      yield* app.idle(refusing)
+      assert.isNull((yield* thread(app, refusing)).moveLine)
+      yield* app.threads.deleteThread(id)
+      yield* app
+        .until(
+          Effect.sync(() => refsOf(shop)),
+          (all) => !all.includes(id),
+        )
+        .pipe(Effect.timeout('10 seconds'))
+      yield* app.quit
     }).pipe(Effect.scoped),
   )
 })

@@ -564,7 +564,7 @@ export class Store extends Context.Service<
     readonly addProject: (project: Project) => Effect.Effect<void>
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void>
     /** The agents' conversations in its folder stay behind. */
-    readonly moveProject: (id: ProjectId, path: string) => Effect.Effect<void>
+    readonly moveProject: (id: ProjectId, from: string, path: string) => Effect.Effect<void>
     /** For the same folder under another name: its threads keep their conversations. */
     readonly respellProject: (id: ProjectId, path: string) => Effect.Effect<void>
     /** The command that prepares every new worktree of a project. */
@@ -873,8 +873,11 @@ export class Store extends Context.Service<
           ),
         renameProject: (id, name) =>
           sql`UPDATE projects SET name = ${name} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
-        moveProject: (id, path) =>
+        moveProject: (id, from, path) =>
           sql`UPDATE projects SET path = ${path} WHERE id = ${id}`.pipe(
+            // Whole texts only, so not the folders in it.
+            Effect.andThen(sql`UPDATE threads SET moves = replace(moves, ${JSON.stringify(from)}, ${JSON.stringify(path)})
+              WHERE moves IS NOT NULL`),
             Effect.andThen(sql`UPDATE threads SET providerThreadId = NULL, context = NULL, upTo = NULL, away = '{}'
               WHERE projectId = ${id} AND worktree IS NULL`),
             sql.withTransaction,

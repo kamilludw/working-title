@@ -2962,11 +2962,14 @@ export class Threads extends Context.Service<
             if (threads.some((thread) => !stays(thread) && isActive(thread.state)))
               return yield* new Rejected({ message: 'A chat is still working in this project.' })
             yield* memory.move(from, path)
-            yield* store.moveProject(id, path)
+            yield* store.moveProject(id, from, path)
+            const relocated = <A>(value: A): A =>
+              JSON.parse(JSON.stringify(value).replaceAll(JSON.stringify(from), () => JSON.stringify(path)))
             forgotten = forgotten.map(([id, folder]) => [id, folder === from ? path : folder] as const)
             yield* saveForgotten
             yield* Effect.forkIn(sweep(path), scope)
             for (const thread of live.values()) {
+              thread.row = { ...thread.row, moves: relocated(thread.row.moves) }
               if (stays(thread.row)) continue
               // First, or what is lost would be saved with the old one.
               thread.row = { ...thread.row, ...ELSEWHERE }
@@ -2975,7 +2978,11 @@ export class Threads extends Context.Service<
             yield* SubscriptionRef.update(workspace, (w) => ({
               ...w,
               projects: w.projects.map((project) => (project.id === id ? { ...project, path } : project)),
-              threads: w.threads.map((thread) => (stays(thread) ? thread : { ...thread, context: null, away: {} })),
+              threads: w.threads.map((thread) => ({
+                ...thread,
+                moveLine: relocated(thread.moveLine),
+                ...(!stays(thread) && { context: null, away: {} }),
+              })),
             }))
           },
           opening.withPermit,
