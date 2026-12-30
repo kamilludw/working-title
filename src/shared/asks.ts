@@ -64,17 +64,25 @@ const answeredBy = (items: ReadonlyArray<Item>, at: number) => {
   return others.length === 0 ? question : undefined
 }
 
+/** Whether it is only a copy: it didn't arrive, and the next message that did repeats it, or there is none. */
+const isCopy = (items: ReadonlyArray<Item>, at: number) => {
+  const [item, ...later] = items.slice(at)
+  if (item?.content._tag !== 'UserMessage' || item.status === 'completed') return false
+  const arrived = later.find(({ content, status }) => content._tag === 'UserMessage' && status === 'completed')
+  return arrived?.content._tag !== 'UserMessage' || arrived.content.text.includes(item.content.text)
+}
+
 /** The user's own words in a chat, without the agent's: its reviewer is not to take over what it assumed. */
-export const askedFor = (items: ReadonlyArray<Item>) => {
+export const askedFor = (all: ReadonlyArray<Item>) => {
+  // A copy answers nothing, but keeps its place: what was typed after it can name it as the last thing seen.
+  const items = all.map(
+    (item, at): Item => (isCopy(all, at) ? { ...item, content: { _tag: 'Notice', text: '' } } : item),
+  )
   const [first = '', ...later] = items
     .flatMap(({ content }, at) => {
       if (content._tag === 'Answers')
         return content.answers.flatMap(({ answer, question }) => (answer ? [`${oneLine(question)} → ${answer}`] : []))
       if (content._tag !== 'UserMessage' || !isOwnWords(content) || TO_THE_AGENT.has(content.text.trim())) return []
-      // One that didn't arrive is told with the next that does, unless that repeats it.
-      const arrived = items.slice(at).find((item) => item.content._tag === 'UserMessage' && item.status === 'completed')
-      if (arrived?.content._tag !== 'UserMessage') return []
-      if (arrived.content !== content && arrived.content.text.includes(content.text)) return []
       const text = content.text.trim()
       const question = answeredBy(items, at)
       return question && text !== '' ? [`${oneLine(question.text)} → ${text}`] : [text]

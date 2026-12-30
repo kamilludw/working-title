@@ -167,6 +167,14 @@ describe('what a reviewer is told that the user asked for', () => {
     expect(askedFor([first, asked, said('3', 'In May', '1'), said('4', 'No')])).toBe(
       'Move users\n\nIn May\n\nDrop the old table? → No',
     )
+    // Sent again after it failed, or typed again after a Stop.
+    const failed = { ...said('3', 'No', '2'), status: 'failed' } as const
+    const stopped = { ...said('3', 'No'), status: 'interrupted' } as const
+    const answered = 'Move users\n\nDrop the old table? → No'
+    expect(askedFor([first, asked, failed, said('4', 'No', '2')])).toBe(answered)
+    expect(askedFor([first, asked, stopped, said('4', 'No', '3')])).toBe(answered)
+    // This one only reached the agent with the next.
+    expect(askedFor([first, asked, failed, said('4', 'Thanks')])).toBe(`${answered}\n\nThanks`)
     // These come with their questions.
     expect(askedFor([asking('1', 'A?', 'B?'), said('2', 'A?\nyes\n\nB?\nno')])).toBe('A?\nyes\n\nB?\nno')
   })
