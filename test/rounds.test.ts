@@ -157,6 +157,22 @@ describe('a chat that is kept going', () => {
         yield* app.quit
       }))
 
+  test('waits with what Claude asks an hour into its work, also as the first question', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const { care, threads } = app
+      const id = yield* app.newThread
+      yield* threads.configureThread(id, AccountId.make('claude'), UNSET)
+      yield* care.KeepGoing({ threadId: id, going: { until: null } })
+      yield* threads.queueMessage(id, { text: 'ask after 60', images: [], leaves: true }, 'afterTurn')
+      yield* app.until(threads.findThread(id), ({ state }) => state._tag === 'Running')
+      yield* moment
+      yield* TestClock.adjust('1 hour')
+      const chat = yield* app.until(threads.peek(id), (chat) => chat?.approvals[0]?._tag === 'Questions')
+      assert.notProperty(chat?.approvals[0], 'skipsAt')
+      yield* app.quit
+    }))
+
   test('ends after two rounds that change nothing, but not while something runs', ({ launch }) =>
     Effect.gen(function* () {
       const app = yield* launch

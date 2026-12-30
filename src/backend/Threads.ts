@@ -185,7 +185,7 @@ const IDLE = 30 * 60_000
 const ASK_FIRST = `<before_you_start>
 The user leaves for hours right after this message. Look around briefly (at most 6 reads), then, before you start, use AskUserQuestion once: at most three questions in one card, only choices that are the user's to make: where a sensible owner could go either way, where another choice later would mean doing much of the work again or would surprise them, and that the repo's docs don't answer. Not how you will write the code. Each question at most 15 words, two options of at most 6 words. If there is nothing like that, ask nothing and start.
 </before_you_start>`
-/** How long such questions wait for somebody to touch them. */
+/** How long after the message such questions can come, and then wait for somebody to touch them. */
 const ALONE = 5 * 60_000
 
 const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) ?? ''
@@ -281,8 +281,8 @@ interface Turn {
   at: 'starting' | 'connected' | 'sent'
   /** Done once the user stops it before the agent has the message, so that nobody waits for that agent. */
   readonly calledOff: Deferred.Deferred<void>
-  /** Whether the next questions skip themselves, as the user leaves. */
-  asksFirst: boolean
+  /** Until when questions skip themselves, as the user leaves. Null when they wait, as those after the first do. */
+  asksUntil: number | null
 }
 
 /** Everything known about a thread that has been opened since launch. */
@@ -1308,7 +1308,7 @@ export class Threads extends Context.Service<
             if (thread.session) thread.session.inTurn = true
             // Not earlier: a conversation without a turn can't be resumed.
             yield* saveProviderThread(thread)
-            thread.turn ??= { at: 'sent', calledOff: yield* Deferred.make<void>(), asksFirst: false }
+            thread.turn ??= { at: 'sent', calledOff: yield* Deferred.make<void>(), asksUntil: null }
             // The agent's own, just before it gets the message.
             if (thread.turn.at !== 'sent') return
             yield* markReceived(thread)
@@ -1336,6 +1336,8 @@ export class Threads extends Context.Service<
             const { images, text, upTo } = message
             thread.handed.delete(event.id)
             thread.steering.delete(event.id)
+            // The user is back.
+            if (thread.turn) thread.turn.asksUntil = null
             yield* setHalted(thread.row.id, false)
             thread.startedAt = Date.now()
             const content = {
@@ -1443,11 +1445,12 @@ export class Threads extends Context.Service<
             const asked = yield* withProject(thread, event)
             if (asked === null) return
             const { turn } = thread
-            const isTimed = turn?.asksFirst === true && asked._tag === 'Questions' && asked.by === undefined
-            const skipsAt = isTimed && { skipsAt: (yield* Clock.currentTimeMillis) + ALONE }
+            const now = yield* Clock.currentTimeMillis
+            const isTimed = turn != null && now < (turn.asksUntil ?? 0) && asked._tag === 'Questions' && !asked.by
+            const skipsAt = isTimed && { skipsAt: now + ALONE }
             yield* emit(thread, { _tag: 'ApprovalAdded', approval: asLegible({ ...asked, ...skipsAt }) })
             if (isTimed) {
-              turn.asksFirst = false
+              turn.asksUntil = null
               yield* Effect.forkIn(skipUntouched(thread, asked.id), thread.scope)
             }
             return yield* refreshRunning(thread)
@@ -1768,7 +1771,7 @@ export class Threads extends Context.Service<
             isCopy ? FILES_AS_NOW : null,
             ...(missed?.texts ?? []),
             isNew ? null : news,
-            turn.asksFirst ? ASK_FIRST : null,
+            turn.asksUntil ? ASK_FIRST : null,
           ].filter((text) => text !== null)
           const files = [...new Set([...attached, ...(missed?.images ?? []), ...added])].map((image) =>
             images.pathOf(row.id, image),
@@ -1839,7 +1842,8 @@ export class Threads extends Context.Service<
       ) {
         const { images, text, upTo } = message
         const asksFirst = message.leaves === true && thread.row.provider === 'claude'
-        const turn: Turn = { at: 'starting', calledOff: yield* Deferred.make<void>(), asksFirst }
+        const asksUntil = asksFirst ? (yield* Clock.currentTimeMillis) + ALONE : null
+        const turn: Turn = { at: 'starting', calledOff: yield* Deferred.make<void>(), asksUntil }
         thread.turn = turn
         thread.held = !isAttended && thread.row.queue.length > 0
         thread.stopRequested = thread.stopped = false

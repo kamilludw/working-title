@@ -1144,6 +1144,30 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('lets questions wait once the user is back with another message', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready, steering } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      steering.works = true
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* threads.queueMessage(id, { text: 'a', images: [], leaves: true }, 'afterTurn')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* threads.queueMessage(id, { text: 'b', images: [] }, 'now')
+      const [joined] = (yield* threads.findThread(id)).queue
+      if (!joined) return assert.fail('not queued')
+      yield* emit({ _tag: 'Steered', id: joined.id })
+      yield* emit({
+        _tag: 'ApprovalRequested',
+        approval: { _tag: 'Questions', id: ApprovalId.make('1'), questions: [] },
+      })
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      assert.notProperty((yield* threads.peek(id))?.approvals[0], 'skipsAt')
+    }),
+  )
+
   it.live('starts over when the provider never began the first turn', () =>
     Effect.gen(function* () {
       const { calls, dir, launch, ready } = yield* setup
