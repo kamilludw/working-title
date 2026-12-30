@@ -175,6 +175,9 @@ describe('what waits for the user while nobody is there', () => {
     'cat drop.sql | psql shop',
     'mysql shop < drop.sql',
     "echo 'FLUSHALL' | redis-cli",
+    'make lint typecheck test build deploy',
+    'pnpm turbo run lint typecheck test build deploy',
+    './gradlew clean check assemble test publish',
   ])('holds %s', async (line) => {
     expect(await held(line)).not.toBeNull()
   })
@@ -396,6 +399,7 @@ describe('what waits for the user while nobody is there', () => {
     'rsync -av host:/srv/ ./x -e ssh',
     'psql shop <<SQL\nselect 1;\nSQL',
     'psql -l && git commit -m "drop the old table"',
+    'make lint typecheck test build docs',
   ])('lets %s through', async (line) => {
     expect(await held(line)).toBeNull()
   })

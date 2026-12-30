@@ -299,12 +299,11 @@ const reaches = ([program = '', ...args]: Words): boolean => {
   if (/^p?npm$/.test(name) && /^(deprecate|dist-tag|owner|access)$/.test(rest[0] ?? ''))
     return !/^(ls|list)$/.test(rest[1] ?? '')
   if (/(^| )prisma(@\S+)? migrate reset\b/.test([name, ...rest].join(' '))) return true
-  const last = TAKES_TASKS.test(name)
-    ? -1
-    : rest.findIndex((word) => TAKES_NAMES.test(word) || partsOf(word).some((part) => RUNS_TESTS.test(part)))
+  const takesTasks = TAKES_TASKS.test(name)
+  const last = rest.findIndex((word) => TAKES_NAMES.test(word) || partsOf(word).some((part) => RUNS_TESTS.test(part)))
   return (
     SAYS_IT.has(name) &&
-    rest.slice(0, last === -1 ? 4 : last + 1).some((word) => {
+    rest.slice(0, takesTasks ? undefined : last === -1 ? 4 : last + 1).some((word) => {
       // Of a task of a module in Gradle, `:deploy:test`.
       const own = word.startsWith(':') ? word.slice(word.lastIndexOf(':') + 1) : word
       return !own.includes('/') && !IS_DATA.test(own) && isGraveProgram(own)
