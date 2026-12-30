@@ -227,6 +227,34 @@ describe('a chat that is kept going', () => {
       yield* app.quit
     }))
 
+  test('no longer waits once the user wants a plan first', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo serve, write b.txt')
+      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Idle' && state.checking === 'resting')
+      yield* app.threads.setPlanning(id, true)
+      yield* TestClock.adjust('5 seconds')
+      yield* app.until(isAwake(app), (is) => !is)
+      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Idle' && !state.checking)
+      assert.lengthOf(app.told(), 1)
+      yield* app.threads.setPlanning(id, false)
+      yield* TestClock.adjust('20 minutes')
+      yield* moment
+      assert.strictEqual(yield* rounds(app, id), 0)
+      yield* app.threads.setPlanning(id, true)
+      yield* app.quit
+      // Nor does a restart make it wait.
+      const next = yield* launch
+      yield* TestClock.adjust('5 seconds')
+      yield* next.until(isAwake(next), (is) => !is)
+      yield* next.threads.setPlanning(id, false)
+      yield* TestClock.adjust('5 minutes')
+      yield* moment
+      assert.strictEqual(yield* rounds(next, id), 0)
+      assert.isTrue(yield* isOn(next, id))
+      yield* next.quit
+    }))
+
   test('is no longer once it is switched off or put away', ({ launch }) =>
     Effect.gen(function* () {
       const app = yield* launch

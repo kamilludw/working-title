@@ -120,13 +120,20 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
   const afterTurn = Effect.fnUntraced(function* (id: ThreadId) {
     const before = goingOf(id)
     const thread = yield* threads.findThread(id)
-    if (!before || thread.archived || thread.planning || isActive(thread.state)) return false
+    if (!before || thread.archived || isActive(thread.state)) return false
     const going: Going = { ...before, next: { _tag: 'AfterTurn' } }
     yield* store.save(id, { going })
+    if (thread.planning) return false
     const waits = yield* go(thread, going, yield* Clock.currentTimeMillis)
     if (waits && thread.state._tag === 'Idle') yield* threads.unsettle(id, 'resting')
     return waits
   })
+
+  /** A plan is for the user to answer, so nothing is due any more. */
+  const stopWaiting = (id: ThreadId, going: Going) =>
+    Effect.suspend(() =>
+      goingOf(id) === going ? store.save(id, { going: { ...going, next: { _tag: 'AfterTurn' } } }) : Effect.void,
+    ).pipe(acting.withPermit, Effect.as(false))
 
   const end = (id: ThreadId) =>
     store.save(id, { going: null }).pipe(acting.withPermit, Effect.andThen(threads.settle(id)))
@@ -147,8 +154,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
       if (!going || !mayGo || archived || isActive(state) || isChecking(id)) continue
       // Only the end of a turn says what is next, but the time can be over without one.
       if (going.next._tag === 'AfterTurn' && now < going.until) continue
-      if (planning && now < going.until) continue
-      yield* go(thread, going, now).pipe(
+      yield* (planning && now < going.until ? stopWaiting(id, going) : go(thread, going, now)).pipe(
         Effect.flatMap((waits) => (waits ? Effect.void : threads.settle(id))),
         Effect.catchCause((cause) => Effect.logWarning('a chat was not kept going', cause)),
       )
