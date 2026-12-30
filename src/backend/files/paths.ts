@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises'
+import { readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { Rejected } from '../../shared/rejected.ts'
 
@@ -32,13 +32,19 @@ export const toReadAnywhere = async (path: string) => {
   return real
 }
 
-/** The real path of something that may not be there yet, in folders that may not be there yet. */
-const realOf = async (path: string): Promise<string> => {
+/** The real path of something that may not be there yet, in folders that may not be there yet, also where a link leads. */
+const realOf = async (path: string, links = 0): Promise<string> => {
   try {
     return await realpath(path)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(path) === path) throw error
-    return join(await realOf(dirname(path)), basename(path))
+    const there = join(await realOf(dirname(path), links), basename(path))
+    const target = await readlink(there).catch(() => null)
+    if (target === null) return there
+    // As many as macOS follows. It ends most circles itself, but not one through a folder that is missing.
+    if (links === 32) throw new Rejected({ message: `There are too many links at ${there}.` })
+    // Not put together with `join`: a `..` after a link starts from where that leads.
+    return realOf(isAbsolute(target) ? target : `${dirname(there)}${sep}${target}`, links + 1)
   }
 }
 

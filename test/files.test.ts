@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -144,6 +145,41 @@ describe('text files', () => {
     assert.strictEqual(mixed.text, 'a\r\nb\nc\rd\n')
     await saveText(root, 'mixed.txt', `${mixed.text}e`, mixed.version)
     assert.strictEqual(read('mixed.txt'), 'a\r\nb\nc\rd\ne')
+  })
+
+  it('are saved through a link whose file was deleted, but not outside or in git’s own', async () => {
+    git('init', '-q')
+    mkdirSync(join(root, 'docs'))
+    symlinkSync('../AGENTS.md', join(root, 'docs/CLAUDE.md'))
+    symlinkSync('docs/CLAUDE.md', join(root, 'chain.md'))
+    symlinkSync('docs', join(root, 'in'))
+    for (const path of ['docs/CLAUDE.md', 'chain.md', 'in/CLAUDE.md']) {
+      assert.strictEqual((await saveText(root, path, path, null))._tag, 'Saved', path)
+      assert.strictEqual(read('AGENTS.md'), path)
+      // Somebody put it back.
+      assert.strictEqual((await saveText(root, path, 'x', null))._tag, 'Changed', path)
+      rmSync(join(root, 'AGENTS.md'))
+    }
+    assert.strictEqual(readlinkSync(join(root, 'docs/CLAUDE.md')), '../AGENTS.md')
+
+    mkdirSync(join(root, 'docs/deep'))
+    symlinkSync('docs/deep', join(root, 'deep'))
+    symlinkSync('deep/../new.md', join(root, 'back.md'))
+    assert.strictEqual((await saveText(root, 'back.md', 'back', null))._tag, 'Saved')
+    assert.deepStrictEqual([read('back.md'), read('docs/new.md')], ['back', 'back'])
+
+    symlinkSync('../new.md', join(root, 'out.md'))
+    symlinkSync('../new', join(root, 'out'))
+    symlinkSync('.git/hooks/new', join(root, 'hook'))
+    symlinkSync('circle', join(root, 'circle'))
+    for (const path of ['out.md', 'out/new.md', 'hook'])
+      await refused(saveText(root, path, 'x', null), /link to somewhere outside/)
+    await refused(create(root, 'out/new.md', 'file'), /link to somewhere outside/)
+    // The system's look at it never gets as far as the circle.
+    symlinkSync('gone/../round', join(root, 'round'))
+    for (const path of ['circle', 'round']) await refused(saveText(root, path, 'x', null), /too many links|ELOOP/)
+    assert.deepStrictEqual([existsSync(join(home, 'new.md')), existsSync(join(home, 'new'))], [false, false])
+    assert.isFalse(existsSync(join(root, '.git/hooks/new')))
   })
 
   it('get back what an empty, a deleted or a half converted file can’t tell', async () => {
