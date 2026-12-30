@@ -2148,8 +2148,7 @@ export class Threads extends Context.Service<
               Effect.provideService(Exec, exec),
               Effect.catchCause((cause) => Effect.logWarning('checkpoints not copied', cause)),
             )
-          yield* store.saveThread(fork)
-          yield* store.saveItems(fork.id, items.map(interruptIfRunning).map(asHistory))
+          yield* store.addThread(fork, items.map(interruptIfRunning).map(asHistory))
           const thread: Thread = { ...forWindow(fork), state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
@@ -2179,8 +2178,10 @@ export class Threads extends Context.Service<
             unreadFrom: null,
             away: {},
           } as const
-          yield* store.saveThread({ ...row, providerThreadId, sharedSeen: null, upTo: null, copyOf: null })
-          yield* store.saveItems(row.id, items.map(interruptIfRunning))
+          yield* store.addThread(
+            { ...row, providerThreadId, sharedSeen: null, upTo: null, copyOf: null },
+            items.map(interruptIfRunning),
+          )
           const thread: Thread = { ...row, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread

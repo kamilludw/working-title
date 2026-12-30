@@ -457,6 +457,8 @@ export class Store extends Context.Service<
     /** With its threads. */
     readonly deleteProject: (id: ProjectId) => Effect.Effect<void>
     readonly saveThread: (thread: ThreadRow) => Effect.Effect<void>
+    /** One that has a history already: both or neither. */
+    readonly addThread: (thread: ThreadRow, items: ReadonlyArray<Item>) => Effect.Effect<void>
     readonly deleteThread: (id: ThreadId) => Effect.Effect<void>
     readonly saveItems: (threadId: ThreadId, items: ReadonlyArray<Item>) => Effect.Effect<void>
     /** Adds what is new in a running total to a turn, which is named after its message. */
@@ -588,6 +590,26 @@ export class Store extends Context.Service<
         // With more than are listed, some of these have an item too, and are left out below.
         return [...found, ...byName]
       })
+      const saveThread = (thread: ThreadRow) =>
+        encodeThread(thread).pipe(
+          Effect.flatMap(
+            (row) =>
+              sql`INSERT INTO threads ${sql.insert(row)} ON CONFLICT (id) DO UPDATE SET ${sql.update(row, ['id'])}`,
+          ),
+          Effect.asVoid,
+          Effect.orDie,
+        )
+      const saveItems = (threadId: ThreadId, items: ReadonlyArray<Item>) =>
+        Effect.forEach(
+          items,
+          Effect.fnUntraced(function* (item) {
+            const json = yield* encodeItem(item)
+            const at = item.at ?? (yield* Clock.currentTimeMillis)
+            yield* sql`INSERT INTO items ${sql.insert({ threadId, id: item.id, json, at })}
+              ON CONFLICT (threadId, id) DO UPDATE SET json = excluded.json`
+          }),
+          { discard: true },
+        ).pipe(sql.withTransaction, Effect.orDie)
       return Store.of({
         accounts: sql`SELECT * FROM accounts ORDER BY rowid`.pipe(Effect.flatMap(decodeAccounts), Effect.orDie),
         addAccount: (account) => sql`INSERT INTO accounts ${sql.insert(account)}`.pipe(Effect.asVoid, Effect.orDie),
@@ -726,15 +748,9 @@ export class Store extends Context.Service<
             Effect.asVoid,
             Effect.orDie,
           ),
-        saveThread: (thread) =>
-          encodeThread(thread).pipe(
-            Effect.flatMap(
-              (row) =>
-                sql`INSERT INTO threads ${sql.insert(row)} ON CONFLICT (id) DO UPDATE SET ${sql.update(row, ['id'])}`,
-            ),
-            Effect.asVoid,
-            Effect.orDie,
-          ),
+        saveThread,
+        addThread: (thread, items) =>
+          Effect.andThen(saveThread(thread), saveItems(thread.id, items)).pipe(sql.withTransaction, Effect.orDie),
         deleteThread: (id) =>
           sql`DELETE FROM items WHERE threadId = ${id}`.pipe(
             Effect.andThen(sql`DELETE FROM threads WHERE id = ${id}`),
@@ -742,17 +758,7 @@ export class Store extends Context.Service<
             Effect.asVoid,
             Effect.orDie,
           ),
-        saveItems: (threadId, items) =>
-          Effect.forEach(
-            items,
-            Effect.fnUntraced(function* (item) {
-              const json = yield* encodeItem(item)
-              const at = item.at ?? (yield* Clock.currentTimeMillis)
-              yield* sql`INSERT INTO items ${sql.insert({ threadId, id: item.id, json, at })}
-                ON CONFLICT (threadId, id) DO UPDATE SET json = excluded.json`
-            }),
-            { discard: true },
-          ).pipe(sql.withTransaction, Effect.orDie),
+        saveItems,
         countTokens: Effect.fnUntraced(
           function* (turn, { conversation, first, total }) {
             const [before] = yield* decodeTotals(

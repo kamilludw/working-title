@@ -2579,6 +2579,41 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('leaves no empty chat behind when a fork or a conversation brought in can’t be saved', () =>
+    Effect.gen(function* () {
+      const { dir, launch, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const { threads } = first
+      const id = yield* newThread(threads, dir)
+      yield* chat(rest, threads, id, 'a')
+      const last = (yield* snapshot(threads, id)).items.at(-1)?.id ?? assert.fail()
+      const { projectId } = yield* threads.findThread(id)
+      const account = { id: CLAUDE, provider: 'claude', kind: 'own', name: 'Claude' } as const
+      const conversation = {
+        providerThreadId: 'theirs',
+        title: 'Old',
+        worktree: null,
+        items: [reply('completed', 'b')],
+      }
+      const disk = breaking(dir)
+      disk.fail('items')
+      const failed = [
+        yield* Effect.exit(threads.forkThread(id, last)),
+        yield* Effect.exit(threads.adoptThread(projectId, account, conversation)),
+      ]
+      assert.isTrue(failed.every(Exit.isFailure))
+      disk.mend()
+      yield* first.quit
+      const again = yield* launch
+      const [now] = yield* Stream.runCollect(Stream.take(again.threads.workspace, 1))
+      assert.deepStrictEqual(
+        now?.threads.map((thread) => thread.id),
+        [id],
+      )
+    }),
+  )
+
   it.live('hands its own messages to an agent that no longer has the conversation', () =>
     Effect.gen(function* () {
       const { calls, dir, forgotten, launch, ready, ...rest } = yield* setup
