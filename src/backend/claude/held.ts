@@ -95,6 +95,9 @@ const CODE_REACHES =
 /** They start what follows, be it a program or a script. */
 const STARTS =
   /^(npm|pnpm|yarn|bun|npx|bunx|pnpx|uvx|uv|pipx|poetry|bundle|deno|node|tsx|ts-node|python3?|ruby|perl|php|(ba|z|da|k)?sh)$/
+/** Options of some of them before the script, with a value. */
+const LOADS = /^(node|tsx|ts-node|bun|uv)$/
+const LOADED = /^(-r|--(require|import|loader|experimental-loader|preload|env-file|env-file-if-exists))$/
 const STEPS_TO_IT = /^(run|run-script|exec|x|dlx|task)$/
 /** They run what they are given as text. */
 const RUNS_TEXT = /^(eval|watch|parallel|su|script|osascript|trap|tmux|screen)$/
@@ -211,9 +214,10 @@ const changesElsewhere = (args: Words) => {
 }
 
 /** Whether a command, by what it is called, reaches others or loses what no Undo brings back. */
-const reaches = ([program = '', ...args]: Words): boolean => {
+const reaches = ([program = '', ...given]: Words): boolean => {
   // Such as `vercel@latest`.
   const name = nameOf(program).replace(/(?<=.)@.*/, '')
+  const args = LOADS.test(name) ? given.filter((_, at) => !LOADED.test(given[at - 1] ?? '')) : given
   const rest = plain(
     args.filter((arg, at) => {
       const before = args[at - 1] ?? ''

@@ -180,6 +180,10 @@ describe('what waits for the user while nobody is there', () => {
     './gradlew clean check assemble test publish',
     'nx run-many --target=deploy',
     'npx nx run-many --targets=build,deploy',
+    'node -r dotenv/config scripts/deploy.js',
+    'node --env-file .env scripts/deploy.mjs',
+    'tsx --env-file .env scripts/publish.ts',
+    `node -r dotenv/config -e "require('child_process').execSync('npm publish')"`,
   ])('holds %s', async (line) => {
     expect(await held(line)).not.toBeNull()
   })
@@ -403,6 +407,7 @@ describe('what waits for the user while nobody is there', () => {
     'psql -l && git commit -m "drop the old table"',
     'make lint typecheck test build docs',
     'nx run-many --target=build',
+    'node -r dotenv/config scripts/seed.js',
   ])('lets %s through', async (line) => {
     expect(await held(line)).toBeNull()
   })
