@@ -45,6 +45,7 @@ const isStep = (item: Item) => {
     case 'Answers':
     case 'Notice':
     case 'LeftOut':
+    case 'Slept':
     case 'FilesRestored':
     case 'Merged':
       return false

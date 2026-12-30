@@ -69,6 +69,7 @@ describe('finished work', () => {
       item('it', { _tag: 'Answers', answers: [] }),
       item('it', { _tag: 'Notice', text: 'x' }),
       item('it', { _tag: 'LeftOut', lines: ['x'] }),
+      item('it', { _tag: 'Slept', from: 0, until: 1 }),
       item('it', { _tag: 'UserMessage', text: 'x', during: true }),
       item('it', { _tag: 'Check', command: 'x', output: '' }, undefined, 'failed'),
       item('it', { _tag: 'Command', command: 'x', output: '' }, undefined, 'running'),
