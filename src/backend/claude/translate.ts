@@ -340,8 +340,10 @@ export const makeConversation = (
   /** Messages for the running turn that Claude has yet to read. It does so even if it is idle first. */
   const steered = new Set<QueuedId>()
   let failure: Failure | null = null
-  /** Whether Claude said last that its work in this turn is done. After a Stop it doesn't, though nothing failed. */
+  /** Whether Claude said last that its work in this turn is done. */
   let isDone = false
+  /** Whether the user stopped this turn. Claude says nothing of it when only background work was still going on. */
+  let isStopped = false
   /** What was wrong with the newest message of this turn. */
   let error: SDKAssistantMessage['error']
   /** Only told when it changes, so it stays for later turns. */
@@ -407,10 +409,11 @@ export const makeConversation = (
     if (active) {
       plan.forgetFinished()
       planId = null
-      isDone = false
+      isDone = isStopped = false
       return [{ _tag: 'TurnStarted' }]
     }
-    const ticked = isDone && refusal === null && planId !== null && plan.finish() ? [planned(planId)] : []
+    const endedWell = isDone && !isStopped && refusal === null
+    const ticked = endedWell && planId !== null && plan.finish() ? [planned(planId)] : []
     const end: ProviderEvent = { _tag: 'TurnEnded', failure: refusal === null ? failure : { reason: refusal } }
     refusal = failure = null
     error = undefined
@@ -870,6 +873,9 @@ export const makeConversation = (
     /** What it was given with `steer` and has yet to read. */
     unread: (): ReadonlyArray<QueuedId> => [...steered],
     receive,
+    stopped: () => {
+      isStopped = true
+    },
     subagent: (id: string | undefined) => (id === undefined ? undefined : subagents.get(id)),
     /** So that a declined tool isn't shown as failed. */
     declined: (id: ApprovalId) => void declined.add(id),

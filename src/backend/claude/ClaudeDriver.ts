@@ -272,6 +272,7 @@ export const openSession = Effect.fnUntraced(function* (
   let applied = JSON.stringify(flagSettings(UNSET))
   let isPlanning = false
   const stop = Effect.tryPromise(async () => {
+    conversation.stopped()
     // Or it would go on with these.
     for (const id of conversation.unread()) await (claude as Query & Untyped).cancelAsyncMessage(id)
     // Its turn may have ended meanwhile, and the next one begun.

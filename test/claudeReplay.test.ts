@@ -471,6 +471,47 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('leaves the last step after a Stop while Claude, done with its reply, waits for background work', () =>
+    Effect.gen(function* () {
+      const { launcher, say } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const events = yield* listen(session)
+      const said = { parent_tool_use_id: null, session_id: 's', uuid: 'u' }
+      const input = { steps: ['Review'] }
+      const reply = [
+        {
+          ...{ type: 'assistant', ...said },
+          message: { id: 'm', content: [{ type: 'tool_use', id: 't', name: 'mcp__hearthside__steps', input }] },
+        },
+        {
+          ...{ type: 'user', ...said },
+          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'Shown' }] },
+        },
+        { type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed', result: '', ...said },
+      ]
+      const plans = () =>
+        events.flatMap((event) =>
+          event._tag === 'ItemUpdated' && event.item.content._tag === 'Plan'
+            ? event.item.content.steps.map(({ status }) => status)
+            : [],
+        )
+      yield* session.sendTurn('hi', UNSET, [])
+      say(running, init, ...reply)
+      yield* settle
+      yield* session.interrupt
+      // Claude has no second result for it.
+      say(system('task_notification', { task_id: 'w', tool_use_id: 'w', status: 'stopped', summary: 'Look' }), idle)
+      yield* settle
+      assert.strictEqual(events.at(-1)?._tag, 'TurnEnded')
+      assert.deepStrictEqual(plans(), ['running'])
+      // The next turn must not inherit it.
+      yield* session.sendTurn('again', UNSET, [])
+      say(running, init, ...reply, idle)
+      yield* settle
+      assert.deepStrictEqual(plans(), ['running', 'running', 'completed'])
+    }),
+  )
+
   it.effect('gets images beside the text, which it need not have', () =>
     Effect.gen(function* () {
       const dir = yield* Effect.acquireRelease(
