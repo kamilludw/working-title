@@ -1308,6 +1308,72 @@ describe('Claude edge cases', () => {
   )
 })
 
+describe('a question to Claude on the side', () => {
+  const earlier = [{ question: 'Why?', answer: 'Because.' }]
+  const asking = Effect.fnUntraced(function* (answer: () => object, silent = '') {
+    const claude = scripted(undefined, silent, { side_question: answer })
+    const session = yield* openSession(OPTIONS, claude.launcher, null, [])
+    const events = yield* listen(session)
+    const asked = () => claude.sent.flatMap(({ request }) => (request?.subtype === 'side_question' ? [request] : []))
+    return { ...claude, session, events, asked }
+  })
+
+  // It is missing from the SDK's types, so only this tells when an update takes it away.
+  it.effect('is answered beside the turn, and knows the earlier ones', () =>
+    Effect.gen(function* () {
+      const { asked, events, say, session } = yield* asking(() => ({ response: 'Port 5173.', synthetic: false }))
+      assert.strictEqual(yield* session.askSide('What is 48213?', earlier), 'Port 5173.')
+      const history = [{ question: 'Why?', response: 'Because.' }]
+      assert.deepStrictEqual(asked(), [{ subtype: 'side_question', question: 'What is 48213?', history }])
+      say(running, init)
+      yield* settle
+      const before = events.length
+      yield* session.askSide('And now?', [])
+      // Or Claude may do what the turn is about instead of answering.
+      assert.match(String(asked()[1]?.question), /^The request above is being handled .* Answer only this: And now\?$/)
+      yield* settle
+      assert.lengthOf(events, before)
+    }),
+  )
+
+  it.effect('says why there is no answer', () =>
+    Effect.gen(function* () {
+      const why = Effect.fnUntraced(function* (answer: () => object) {
+        const { session } = yield* asking(answer)
+        return (yield* Effect.flip(session.askSide('What?', []))).message
+      })
+      // As Claude 2.1.358 says it.
+      const tool =
+        "(Side questions can't run tools. Claude tried to call Bash instead of answering directly. Try rephrasing or ask in the main conversation.)"
+      assert.strictEqual(yield* why(() => ({ response: tool, synthetic: true })), 'Claude needs a tool to answer that.')
+      const refused = { response: '(API error: 400 The model refused.)', synthetic: true }
+      assert.strictEqual(yield* why(() => refused), 'API error: 400 The model refused.')
+      assert.strictEqual(yield* why(() => ({ response: null })), 'Claude gave no answer.')
+      assert.strictEqual(yield* why(() => new Error('Unknown request')), 'Unknown request')
+    }),
+  )
+
+  it.effect('is given up after a minute, or when nobody waits for it, and the turn goes on', () =>
+    Effect.gen(function* () {
+      const { interrupts, say, sent, session } = yield* asking(() => ({}), 'side_question')
+      say(running, init)
+      const cancelled = () => sent.filter(({ type }) => type === 'control_cancel_request').length
+      const late = yield* Effect.forkChild(Effect.flip(session.askSide('What?', [])), { startImmediately: true })
+      yield* settle
+      yield* TestClock.adjust('1 minute')
+      assert.strictEqual((yield* Fiber.join(late)).message, 'Claude didn’t answer within a minute.')
+      yield* settle
+      assert.strictEqual(cancelled(), 1)
+      const closed = yield* Effect.forkChild(session.askSide('What?', []), { startImmediately: true })
+      yield* settle
+      yield* Fiber.interrupt(closed)
+      yield* settle
+      assert.strictEqual(cancelled(), 2)
+      assert.strictEqual(interrupts(), 0)
+    }),
+  )
+})
+
 describe('a draft of Claude', () => {
   const request = { instructions: 'Be short.', text: 'What changed?', settings: { ...UNSET, model: 'haiku' } }
   /** Answers the message with the result. */

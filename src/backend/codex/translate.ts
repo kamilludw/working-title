@@ -289,7 +289,7 @@ const Refusal = Schema.Union([
 ])
 const refusalIn = Schema.decodeUnknownOption(Schema.fromJsonString(Refusal))
 /** Codex passes on what a service answers as it came, which is often JSON around a sentence. */
-const reasonIn = (message: string) =>
+export const reasonIn = (message: string) =>
   refusalIn(message).pipe(
     Option.map((it) => ('error' in it ? it.error.message : 'message' in it ? it.message : it.detail)),
     Option.getOrElse(() => message),

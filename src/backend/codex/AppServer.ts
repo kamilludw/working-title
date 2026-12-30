@@ -50,7 +50,13 @@ export interface Transport {
 
 export interface AppServer extends Pick<Transport, 'kill'> {
   readonly version: string | null
-  readonly request: <A>(method: string, params: unknown, result: Schema.Decoder<A>) => Effect.Effect<A, ProviderError>
+  /** `cancel` is the method that calls it off, for when nobody waits for the answer any more. */
+  readonly request: <A>(
+    method: string,
+    params: unknown,
+    result: Schema.Decoder<A>,
+    cancel?: string,
+  ) => Effect.Effect<A, ProviderError>
   readonly reply: (id: RequestId, reply: Reply) => Effect.Effect<void>
   /** Everything Codex sends about one thread and its subagents, from this call on, until the scope closes. */
   readonly subscribe: (threadId: string) => Effect.Effect<Stream.Stream<Incoming, ProviderError>, never, Scope.Scope>
@@ -134,7 +140,7 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
   const server: Omit<AppServer, 'version'> = {
     reply,
     kill: transport.kill,
-    request: (method, params, result) =>
+    request: (method, params, result, cancel) =>
       Effect.gen(function* () {
         if (gone) return yield* gone
         const id = nextId++
@@ -146,7 +152,12 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
             Effect.logWarning(`Codex did not answer ${method}`),
             new ProviderError({ message: 'Codex didn’t answer. Try again.' }),
           ),
-        ).pipe(Effect.ensuring(Effect.sync(() => pending.delete(id))))
+        ).pipe(
+          Effect.onInterrupt(() =>
+            cancel === undefined ? Effect.void : send({ id: nextId++, method: cancel, params: { requestId: id } }),
+          ),
+          Effect.ensuring(Effect.sync(() => pending.delete(id))),
+        )
         return yield* Schema.decodeUnknownEffect(result)(answer).pipe(
           Effect.tapError(() => Effect.logWarning(`Codex gave an unexpected answer to ${method}`)),
           Effect.mapError(

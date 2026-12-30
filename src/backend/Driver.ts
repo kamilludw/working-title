@@ -19,6 +19,7 @@ import {
   type QueuedId,
   type Retry,
   type Settings,
+  type SideAnswer,
   type SignInStep,
   type Skill,
   type Timer,
@@ -155,6 +156,11 @@ export interface Session {
   readonly interrupt: Effect.Effect<void, ProviderError>
   readonly respond: (id: ApprovalId, answer: Answer) => Effect.Effect<void, ProviderError>
   readonly stopTask: (id: string) => Effect.Effect<void, ProviderError>
+  /**
+   * Answers from what the agent knows, also while it works, and leaves nothing in the conversation. `earlier`: what was
+   * asked so before, oldest first.
+   */
+  readonly askSide: (question: string, earlier: ReadonlyArray<SideAnswer>) => Effect.Effect<string, ProviderError>
   /** Whether something would be lost with the session between two turns: a command or a timer the agent left running. */
   readonly isNeeded: Effect.Effect<boolean>
   /**

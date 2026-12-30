@@ -48,6 +48,7 @@ import { endOfOutput } from './longOutput.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
 import { writeShell } from './shell.ts'
+import { answerIn, besideTurn, type SideReply } from './sideQuestion.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
 import { askedOnlyInCodex, linkSkills } from './skills.ts'
 import { ASK_PLAINLY, type Ask, makeConversation, PLAN_SHOWN, proposalOf, translateAsk } from './translate.ts'
@@ -80,6 +81,14 @@ interface Untyped {
   readonly cancelAsyncMessage: (id: string) => Promise<boolean>
   /** The end of what a command has printed so far. No request to Claude's service. */
   readonly getTaskOutput: (id: string) => Promise<unknown>
+  /** Asks beside the conversation. Without tools, and it can't see the reply that is being written. */
+  readonly askSideQuestion: (
+    question: string,
+    options: {
+      readonly history: ReadonlyArray<{ readonly question: string; readonly response: string }>
+      readonly signal: AbortSignal
+    },
+  ) => Promise<SideReply>
 }
 
 const picturesFrom = (images: ReadonlyArray<string>) =>
@@ -419,6 +428,23 @@ export const openSession = Effect.fnUntraced(function* (
         emit([{ _tag: 'ApprovalResolved', id }])
       }),
     stopTask: (id) => Effect.tryPromise({ try: () => claude.stopTask(id), catch: failed }),
+    askSide: (question, earlier) => {
+      const history = earlier.map(({ answer, question }) => ({ question, response: answer }))
+      const asked = sent || conversation.isOpen() ? besideTurn(question) : question
+      return within(
+        Effect.tryPromise({
+          try: (signal) => (claude as Query & Untyped).askSideQuestion(asked, { history, signal }),
+          catch: failed,
+        }),
+        60_000,
+        () => new ProviderError({ message: 'Claude didn’t answer within a minute.' }),
+      ).pipe(
+        Effect.flatMap((reply) => {
+          const answer = answerIn(reply)
+          return typeof answer === 'string' ? Effect.succeed(answer) : answer
+        }),
+      )
+    },
     isNeeded: Effect.sync(() => hasSetOne || timer !== null || conversation.hasBackground()),
     isAwaiting: Effect.suspend(() => {
       const outputs = conversation.outputs()

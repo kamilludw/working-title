@@ -2403,6 +2403,86 @@ describe('a question that Codex asks as it goes on', () => {
   })
 })
 
+describe('a question to Codex on the side', () => {
+  const asking = Effect.fnUntraced(function* (answer: unknown) {
+    const codex = yield* scripted({ ...signedIn, 'thread/sample': answer })
+    const session = yield* openSession(codex.server, PARAMS, null, [])
+    const { events } = yield* listen(session)
+    yield* codex.push(started)
+    yield* settle
+    const prompts = () => codex.requests('thread/sample').map(({ params }) => String(params?.prompt))
+    return { ...codex, session, events, prompts }
+  })
+  const answered = { text: 'Port 5173.', responseId: 'r', sourceTurnId: '1' }
+
+  it.effect('is answered beside the turn and after it, and knows the earlier ones', () =>
+    Effect.gen(function* () {
+      const { events, prompts, push, requests, session } = yield* asking(answered)
+      const before = events.length
+      assert.strictEqual(yield* session.askSide('What is 48213?', []), 'Port 5173.')
+      const [{ params: { prompt, ...params } = {} } = {}] = requests('thread/sample')
+      assert.deepStrictEqual(params, { threadId: 't', expectedTurnId: '1', allowInProgressTurn: true, effort: 'low' })
+      assert.match(String(prompt), /^Answer from what is already in this conversation\..*\n\nWhat is 48213\?$/s)
+      assert.lengthOf(events, before)
+      yield* push(completed)
+      yield* settle
+      yield* session.askSide('And now?', [{ question: 'Why?', answer: 'Because.' }])
+      assert.strictEqual(requests('thread/sample')[1]?.params?.expectedTurnId, '1')
+      assert.match(prompts()[1] ?? '', /Why\?\n+Because\.\n+And now\?$/)
+    }),
+  )
+
+  it.effect('leaves out the oldest of what doesn’t fit, which Codex counts in bytes', () =>
+    Effect.gen(function* () {
+      const { prompts, session } = yield* asking(answered)
+      const earlier = ['first', 'second', 'third'].map((question) => ({ question, answer: '’'.repeat(600) }))
+      yield* session.askSide('And now?', earlier)
+      const [prompt = ''] = prompts()
+      assert.isAtMost(Buffer.byteLength(prompt), 4_000)
+      assert.notInclude(prompt, 'first')
+      assert.include(prompt, 'second')
+      assert.include(prompt, 'third')
+      const error = yield* Effect.flip(session.askSide('’'.repeat(1_400), []))
+      assert.strictEqual(error.message, 'That is too long for Codex to answer on the side.')
+      assert.lengthOf(prompts(), 1)
+    }),
+  )
+
+  it.effect('says why there is no answer', () =>
+    Effect.gen(function* () {
+      const why = Effect.fnUntraced(function* (answer: unknown) {
+        const { session } = yield* asking(answer)
+        return (yield* Effect.flip(session.askSide('What?', []))).message
+      })
+      assert.strictEqual(yield* why({ ...answered, text: null }), 'Codex needs a tool to answer that.')
+      const refused = new Error('{"error":{"message":"The model refused."}}')
+      assert.strictEqual(yield* why(refused), 'The model refused.')
+      const { server } = yield* scripted({ ...signedIn, 'thread/resume': signedIn['thread/start'] })
+      const session = yield* openSession(server, PARAMS, 't', [])
+      const error = yield* Effect.flip(session.askSide('What?', []))
+      assert.strictEqual(error.message, 'Codex hasn’t begun yet.')
+    }),
+  )
+
+  it.effect('is given up after 30 seconds, or when nobody waits for it, and the turn goes on', () =>
+    Effect.gen(function* () {
+      const { requests, session } = yield* asking(SILENCE)
+      const cancelled = () => requests('thread/sample/cancel').map(({ params }) => params?.requestId)
+      const ids = () => requests('thread/sample').map(({ id }) => id)
+      const late = yield* Effect.forkChild(Effect.flip(session.askSide('What?', [])))
+      yield* settle
+      yield* TestClock.adjust('30 seconds')
+      assert.strictEqual((yield* Fiber.join(late)).message, 'Codex didn’t answer within 30 seconds.')
+      const closed = yield* Effect.forkChild(session.askSide('What?', []))
+      yield* settle
+      yield* Fiber.interrupt(closed)
+      assert.lengthOf(ids(), 2)
+      assert.deepStrictEqual(cancelled(), ids())
+      assert.lengthOf(requests('turn/interrupt'), 0)
+    }),
+  )
+})
+
 describe('a draft of Codex', () => {
   const request = { instructions: 'Be short.', text: 'What changed?', settings: { ...UNSET, model: 'luna' } }
   const own = { 'config/read': { config: { mcp_servers: { mail: { command: 'mail' } } } } }

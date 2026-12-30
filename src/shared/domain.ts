@@ -253,6 +253,10 @@ export type BackgroundTask = typeof BackgroundTask.Type
 export const Printed = Schema.Struct({ id: Schema.String, line: Schema.String, at: Schema.Number })
 export type Printed = typeof Printed.Type
 
+/** A question that was asked beside the conversation, which knows nothing of it. */
+export const SideAnswer = Schema.Struct({ question: Schema.String, answer: Schema.String })
+export type SideAnswer = typeof SideAnswer.Type
+
 /** What an agent set to go on by itself later: the soonest of those, in milliseconds. Null when it doesn't say when. */
 export const Timer = Schema.Struct({ at: Schema.NullOr(Schema.Number) })
 export type Timer = typeof Timer.Type

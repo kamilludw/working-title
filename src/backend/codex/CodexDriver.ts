@@ -7,6 +7,7 @@ import type { ApprovalId, ItemId, QueuedId } from '../../shared/domain.ts'
 import { MAX_KEPT } from '../../shared/images.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { APP_SERVER, pastProxies } from '../appTools/access.ts'
+import { within } from '../awakeTime.ts'
 import { askedOnlyInClaude, findClaudeSkills } from '../claude/skills.ts'
 import { nestedInstructions } from '../context/nestedInstructions.ts'
 import { projectServers } from '../context/projectServers.ts'
@@ -45,6 +46,7 @@ import { forkConversation, listConversations, readConversation } from './history
 import { catalogOf, type Runtime } from './localModels.ts'
 import { effortOf, listModels, turnSettings } from './models.ts'
 import { makeRunning } from './running.ts'
+import { sidePrompt } from './sideQuestion.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
 import { listSkills, messageInput, refusedSkills, withoutRepos } from './skills.ts'
 import { makeSubagents } from './subagents.ts'
@@ -56,6 +58,7 @@ import {
   MCP_STATUS,
   makeHalves,
   REROUTED,
+  reasonIn,
   SIGNED_OUT,
   tokensUsed,
   translateNotification,
@@ -72,6 +75,8 @@ const ThreadStarted = Schema.Struct({
 })
 const Turn = Schema.Struct({ turn: Schema.Struct({ id: Schema.String }) })
 const isTurn = Schema.is(Turn)
+/** Null when Codex wanted a tool instead, which it can't have there. */
+const Sampled = Schema.Struct({ text: Schema.optionalKey(Schema.NullOr(Schema.String)) })
 const isInterrupted = Schema.is(Schema.Struct({ turn: Schema.Struct({ status: Schema.Literal('interrupted') }) }))
 
 const Configured = Schema.Struct({
@@ -217,6 +222,8 @@ export const openSession = Effect.fnUntraced(function* (
     ),
   )
   let turnId: string | null = null
+  /** Also once that is over. */
+  let newestTurn: string | null = null
   let stopWanted = false
   let hasGoal = false
   /** Not once Codex made the conversation shorter: the introduction is gone with the messages. */
@@ -405,7 +412,7 @@ export const openSession = Effect.fnUntraced(function* (
     }
     if (event?._tag === 'TurnStarted' && isTurn(message.params)) {
       // Only now: `turn/interrupt` fails between the answer to `turn/start` and this message.
-      turnId = message.params.turn.id
+      turnId = newestTurn = message.params.turn.id
       open = true
       if (stopWanted) yield* Effect.forkIn(Effect.ignore(stop(turnId)), scope)
       if (held !== null) {
@@ -634,6 +641,25 @@ export const openSession = Effect.fnUntraced(function* (
         return server.reply(waiting.requestId, waiting.ask.answer(answer))
       }),
     stopTask: (processId) => running.terminate(processId),
+    askSide: Effect.fnUntraced(function* (question, earlier) {
+      if (newestTurn === null) return yield* new ProviderError({ message: 'Codex hasn’t begun yet.' })
+      const prompt = sidePrompt(question, earlier)
+      if (prompt === null)
+        return yield* new ProviderError({ message: 'That is too long for Codex to answer on the side.' })
+      const { text } = yield* within(
+        server.request(
+          'thread/sample',
+          { threadId: thread.id, prompt, expectedTurnId: newestTurn, allowInProgressTurn: true, effort: 'low' },
+          Sampled,
+          'thread/sample/cancel',
+        ),
+        30_000,
+        () => new ProviderError({ message: 'Codex didn’t answer within 30 seconds.' }),
+      ).pipe(
+        Effect.mapError(({ message }) => new ProviderError({ message: reasonIn(message.replace(/^Codex: /, '')) })),
+      )
+      return text || (yield* new ProviderError({ message: 'Codex needs a tool to answer that.' }))
+    }),
     isNeeded: running.look.pipe(
       Effect.map((all) => all.length > 0),
       Effect.orElseSucceed(() => true),

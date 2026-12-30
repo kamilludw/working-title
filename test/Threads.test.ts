@@ -216,6 +216,11 @@ const setup = Effect.gen(function* () {
           interrupt: Effect.sync(() => void calls.push('interrupt')),
           ...(plan.told && { usage: plan.told }),
           stopTask: (task) => Effect.sync(() => void calls.push(`stop ${task}`)),
+          askSide: (question, earlier) =>
+            Effect.suspend(() => {
+              calls.push(`aside ${[...earlier.map(({ answer }) => answer), question].join(' ')}`)
+              return question === 'fail' ? new ProviderError({ message: 'Needs a tool.' }) : Effect.succeed('Yes.')
+            }),
           isNeeded: Effect.suspend(() => Effect.map(leftRunning.looking, () => leftRunning.is)),
           respond: (id, answer) => Effect.sync(() => void calls.push(`respond ${id} ${JSON.stringify(answer)}`)),
         }

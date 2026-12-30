@@ -160,6 +160,7 @@ const play = Effect.fnUntraced(
                 }),
               interrupt: Effect.void,
               stopTask: () => Effect.void,
+              askSide: () => Effect.succeed(''),
               isNeeded: Effect.succeed(false),
               respond: () => Effect.void,
             }
