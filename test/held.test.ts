@@ -165,6 +165,10 @@ describe('what waits for the user while nobody is there', () => {
     "kubectl exec web-0 -- bash -c 'redis-cli flushall'",
     "kubectl exec deploy/web -- sh -c 'echo x > /app/config'",
     'kubectl exec web-0 -- env A=1 bin/migrate',
+    'rsync -avz dist/ host:/srv -e "ssh -p 22"',
+    'rsync dist/ me@host:/srv -avz --delete',
+    'scp dist.tgz host:/srv -r',
+    'gsutil cp x gs://b -r',
   ])('holds %s', async (line) => {
     expect(await held(line)).not.toBeNull()
   })
@@ -382,6 +386,8 @@ describe('what waits for the user while nobody is there', () => {
     'kubectl exec web-0 -- cat /app/config',
     "kubectl exec web-0 -- sh -c 'ls /app 2>&1 | head'",
     'kubectl exec web-0 -- env',
+    'aws s3 cp s3://bucket/x -',
+    'rsync -av host:/srv/ ./x -e ssh',
   ])('lets %s through', async (line) => {
     expect(await held(line)).toBeNull()
   })

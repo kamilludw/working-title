@@ -177,9 +177,9 @@ const sends = (name: string, args: Words) => {
   return args.some((arg) => /^(post|put|patch|delete|[\w-]+:?=.*)$/i.test(arg))
 }
 
-/** Whether files go to another machine: its place is the last, not one that is followed by where they go to. */
+/** Whether files go to another machine: its place is the last, not one that is followed by where they go to, or `-`. */
 const copiesAway = (args: Words, isAway: RegExp) =>
-  args.some((arg, at) => isAway.test(arg) && !/^(?!--)./.test(args[at + 1] ?? ''))
+  args.some((arg, at) => isAway.test(arg) && !/^([^-]|-$)/.test(args[at + 1] ?? ''))
 
 /** Whether a line may change something on the other machine that runs it. */
 const changesThere = (line: string) =>
