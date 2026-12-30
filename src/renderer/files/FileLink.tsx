@@ -97,8 +97,12 @@ const PlaceLink = (props: LinkTo & { readonly place: Place }) => {
   const base = useContext(LinkBase)
   const folder = useAtomValue(folderAtom(place))
   const own = base === '' || /^~?\//.test(props.text) ? null : fileIn(folder, `${base}/${props.text}`, props.isAddress)
-  const location = own ?? fileIn(folder, props.text, props.isAddress)
   const written = useContext(WrittenContext)
+  const said = parseLocation(props.text)
+  // By the text, as `location` has only a name for a path to the top of the folder too.
+  const named = writtenNamed(written, folder, said.path)
+  // What was written is a file, whatever its name.
+  const location = own ?? fileIn(folder, props.text, props.isAddress) ?? (named && said)
   const openWritten = useOpenWritten(place)
   if (location === null) {
     // Until the folder is known, `WrittenLink` draws this again.
@@ -121,9 +125,7 @@ const PlaceLink = (props: LinkTo & { readonly place: Place }) => {
           Effect.sync(() => {
             const all = files.split('\0')
             const [first = path, ...others] = candidates(all, path)
-            // By the text: a path to the top of the folder is also only a name by now.
-            const elsewhere = all.includes(first) ? null : writtenNamed(written, folder, parseLocation(props.text).path)
-            if (elsewhere) use.written(elsewhere)
+            if (named && !all.includes(first)) use.written(named)
             else if (others.length === 0) use.own(first)
             else registry.set(quickOpenAtom, line === undefined ? path : `${path}:${line}`)
           }),

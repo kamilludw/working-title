@@ -806,6 +806,23 @@ test('a file that an agent wrote outside the project opens from its reply', asyn
   await expect(file).toBeHidden()
 })
 
+test('the name of any file that an agent wrote outside the project opens it', async ({ hearthside }) => {
+  const path = join(hearthside.home, 'results.csv')
+  const reply = hearthside.transcript()
+  const link = reply.getByRole('button', { name: 'results.csv:1', exact: true })
+  await hearthside.send(`outside ${path}`)
+  await expect(reply).toContainText('It is there.')
+  await hearthside.send('say In `results.csv:1`, not `other.csv`.')
+  await expect(reply.getByRole('code').filter({ hasText: 'other.csv' })).toBeVisible()
+  await expect(reply.getByRole('button', { name: 'other.csv' })).toHaveCount(0)
+  await link.click()
+  await expect(editor(hearthside)).toHaveText(`outside ${path}`)
+  // The project's own comes first.
+  hearthside.write('docs/results.csv', 'own\n')
+  await link.click()
+  await expect(editor(hearthside)).toHaveText('own')
+})
+
 test('the path of a file that git ignores opens it, not one of its name elsewhere', async ({ hearthside }) => {
   const { page } = hearthside
   const own = join(hearthside.project, 'report.md')
