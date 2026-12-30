@@ -1453,7 +1453,7 @@ export class Threads extends Context.Service<
               // Stop can come just after the turn before it had ended.
               thread.stopped = false
               thread.startedAt = Date.now()
-              thread.held = thread.row.queue.length > 0
+              thread.held = thread.row.queue.length > 0 && !queuesForCheck(stateOf(thread.row.id))
               const now = yield* Clock.currentTimeMillis
               thread.wokenAt = now
               const from = (isChecking(stateOf(thread.row.id)) ? thread.row.worked?.from : undefined) ?? now

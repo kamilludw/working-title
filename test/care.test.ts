@@ -817,6 +817,37 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'still go before what is queued when the agent wakes by itself meanwhile',
+    () =>
+      Effect.gen(function* () {
+        const [failed, passed] = ['check failed', 'check completed']
+        for (const [then, story] of [
+          ['true', [passed]],
+          ['test -e fixes.txt', [failed, 'check', passed]],
+        ] as const) {
+          const { folder, launch } = yield* setup
+          const go = join(folder, '..', 'go')
+          const app = yield* launch
+          yield* app.care.SetCheckCommand({ projectId: app.projectId, command: `${waitFor(go)}; ${then}` })
+          const id = yield* app.newThread
+          yield* app.care.SetFixing({ threadId: id, on: true })
+          yield* app.threads.sendTurn(id, 'wake a.txt')
+          yield* app.lastly(id, 'check running')
+          yield* app.threads.queueMessage(id, { text: 'open the PR', images: [] }, 'afterTurn')
+          yield* app.threads.stopTask(id, 'build')
+          yield* app.until(app.itemsOf(id), (all) => JSON.stringify(all).includes('Woke up.'))
+          yield* app.lastly(id, 'check running')
+          writeFileSync(go, '')
+          yield* app.settled
+          assert.deepStrictEqual(yield* app.story(id), ['user', 'check interrupted', ...story, 'user'])
+          assert.isEmpty((yield* app.threads.findThread(id)).queue)
+          yield* app.quit
+        }
+      }),
+    120_000,
+  )
+
+  it.live(
     'queue what is sent meanwhile, but for what is to go at once',
     () =>
       Effect.gen(function* () {
