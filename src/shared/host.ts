@@ -7,6 +7,8 @@ export interface BusyChat {
   /** The name of its project. Null for a chat without one. */
   readonly project: string | null
   readonly needsYou: boolean
+  /** Not for one that ended with a question. */
+  readonly hasTurn: boolean
 }
 
 export const shorten = (text: string, length: number) => (text.length > length ? `${text.slice(0, length)}…` : text)

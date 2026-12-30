@@ -454,7 +454,7 @@ describe('what the user hears about', () => {
       })
       assert.deepStrictEqual(busy(), {
         _tag: 'BusyChats',
-        chats: [{ threadId, title: 'approve this', project: basename(dir), needsYou: true }],
+        chats: [{ threadId, title: 'approve this', project: basename(dir), needsYou: true, hasTurn: true }],
         working: false,
         onBattery: false,
       })

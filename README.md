@@ -73,7 +73,7 @@ Every feature, and why it is there: [FEATURES.md](FEATURES.md). The main keys:
 | ⌘⇧P | all pull requests that wait for you |
 | F6, ⇧F6 | next and previous part of the window |
 | ⌘, | settings, where you can change these |
-| ⌘W, ⌘Q | close to the menu bar (agents keep working), quit |
+| ⌘W, ⌘Q | close to the menu bar (agents keep working), quit (asks while a chat is at work) |
 
 Good to know:
 

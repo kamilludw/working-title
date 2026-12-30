@@ -80,6 +80,7 @@ export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat>
     title: thread.title,
     project: projectOf({ projects }, thread),
     needsYou,
+    hasTurn: isActive(thread.state) || isChecking(thread.state),
   })
   const waiting = threads.flatMap((thread) => {
     const since = askedAt(thread.state)

@@ -1,7 +1,7 @@
 // Loaded before the app: nothing else gives a test the icon in the menu bar and the notifications.
 const childProcess = require('node:child_process')
 const { syncBuiltinESMExports } = require('node:module')
-const { app, BrowserWindow, clipboard, globalShortcut, Notification, powerMonitor, Tray } = require('electron')
+const { app, BrowserWindow, clipboard, dialog, globalShortcut, Notification, powerMonitor, Tray } = require('electron')
 
 const { on } = Tray.prototype
 Tray.prototype.on = function (...args) {
@@ -46,6 +46,24 @@ Notification.prototype.close = function () {
   globalThis.notifications = globalThis.notifications.filter((other) => other !== this)
 }
 
+// Every test ends with a quit, so that question has an answer of its own, whatever a test puts in place of the others.
+globalThis.quits = []
+globalThis.quitAnswer = 'Quit Now'
+let { showMessageBox } = dialog
+Object.defineProperty(dialog, 'showMessageBox', {
+  get:
+    () =>
+    async (...args) => {
+      const options = args.at(-1)
+      if (!options.buttons?.includes('Quit Now')) return showMessageBox.apply(dialog, args)
+      globalThis.quits.push({ message: options.message, detail: options.detail, onWindow: args.length > 1 })
+      return { response: options.buttons.indexOf(globalThis.quitAnswer), checkboxChecked: false }
+    },
+  set: (other) => {
+    showMessageBox = other
+  },
+})
+
 // Nor should a test go by the real battery.
 globalThis.charge = 100
 const { execFile } = childProcess
@@ -80,6 +98,7 @@ if (!process.env.HEARTHSIDE_SHOW_TESTS) {
     else full.delete(this)
     setTimeout(() => this.isDestroyed() || this.emit(on ? 'enter-full-screen' : 'leave-full-screen'), 50)
   }
+  app.focus = () => {}
   // Quick ask is a panel, which gets the keys of whoever uses this computer even while another app is in front.
   BrowserWindow.prototype.show = function () {
     this.showInactive()

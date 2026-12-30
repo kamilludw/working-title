@@ -32,18 +32,19 @@ import { VERSION } from '../shared/build.ts'
 import { type Shortcuts, shortcutsWith } from '../shared/commands.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import { type General, QUICK_ASK_KEYS } from '../shared/general.ts'
-import { DISK_FULL, PAGE_GONE, type ToMain } from '../shared/host.ts'
+import { DISK_FULL, fullTitle, PAGE_GONE, shorten, type ToMain } from '../shared/host.ts'
 import { appendToLog, logFileIn } from '../shared/logFile.ts'
 import { fileNameFor } from '../shared/markdown.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
 import { hasNoRoom } from '../shared/room.ts'
 import { isPage } from '../shared/rpc/files.ts'
 import { acceleratorOf } from '../shared/shortcuts.ts'
-import { makeAttention } from './attention.ts'
+import { IN_MENU, makeAttention } from './attention.ts'
 import { chargeIn, makeAwake } from './awake.ts'
 import { type GitQuestion, wordsFor } from './gitQuestions.ts'
 import icon from './icon.png?asset'
 import { makeQuickAsk } from './quickAsk.ts'
+import { makeQuit } from './quit.ts'
 import { isOutside, textMenuOf } from './textMenu.ts'
 import trayIcon from './trayIcon.png?asset'
 import trayIconDot from './trayIconDot.png?asset'
@@ -202,6 +203,7 @@ const hideWindow = (closing: BrowserWindow) => {
 const showWindow = () => {
   // It could do nothing any more.
   if (quitting) return
+  quit.callOff()
   if (window?.isMinimized()) window.restore()
   if (window) {
     if (window.webContents.isCrashed()) window.webContents.reload()
@@ -271,6 +273,40 @@ const attention = makeAttention({
     showWaiting()
   },
   onToDo: awake.setToDo,
+  onTurns: (chats) => quit.setChats(chats),
+})
+const quit = makeQuit({
+  ask: async (chats) => {
+    const one = chats.length === 1
+    const more = chats.length - IN_MENU
+    const names = chats
+      .slice(0, IN_MENU)
+      .map(({ needsYou, project, title }) => fullTitle(project, shorten(title, 60)) + (needsYou ? ' (needs you)' : ''))
+    const options: Electron.MessageBoxOptions = {
+      type: 'question',
+      message: one ? '1 chat isn’t done yet' : `${chats.length} chats aren’t done yet`,
+      detail: `${[...names, ...(more > 0 ? [`${more} more…`] : [])].join('\n')}\n\nQuit When Done closes the window. Opening it again calls that off.`,
+      buttons: ['Quit When Done', 'Cancel', 'Quit Now'],
+      defaultId: 0,
+      cancelId: 1,
+    }
+    // On a window that is out of sight nobody could answer it.
+    const parent = window?.isVisible() && !window.isMinimized() ? window : null
+    app.focus({ steal: true })
+    const { response } = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))
+    return (['whenDone', 'cancel', 'now'] as const)[response] ?? 'cancel'
+  },
+  closeWindow: () => window?.close(),
+  leave: () => {
+    quitting = true
+    attention.reset()
+    // Hiding a full screen window leaves a black screen behind.
+    for (const open of BrowserWindow.getAllWindows()) if (!open.isFullScreen()) open.hide()
+    void stopBackend().then(() => {
+      isBackendDown = true
+      app.quit()
+    })
+  },
 })
 const quickAsk = makeQuickAsk({
   makeWindow: (options) => makeWindow(QUICK_PAGE, options),
@@ -293,9 +329,16 @@ const addTray = () => {
   tray = new Tray(trayImage())
   tray.setToolTip('Hearthside')
   tray.on('click', showWindow)
-  tray.on('right-click', () =>
+  tray.on('right-click', () => {
+    const waitsFor = quit.waitsFor()
     tray?.popUpContextMenu(
       Menu.buildFromTemplate([
+        ...(waitsFor === null
+          ? []
+          : [
+              { label: `Quits when ${waitsFor === 1 ? '1 chat is' : `${waitsFor} chats are`} done`, enabled: false },
+              { type: 'separator' } as const,
+            ]),
         ...attention.menu(),
         { label: 'Open', click: showWindow },
         quickAsk.menuItem(),
@@ -307,10 +350,10 @@ const addTray = () => {
           enabled: window !== null && !isHidden(),
           click: () => window?.close(),
         },
-        { label: 'Quit', accelerator: 'Cmd+Q', click: () => app.quit() },
+        { label: waitsFor === null ? 'Quit' : 'Quit Now', accelerator: 'Cmd+Q', click: () => app.quit() },
       ]),
-    ),
-  )
+    )
+  })
 }
 
 const zoom = (by: -1 | 0 | 1) => window && windowState.zoom(window, by)
@@ -883,15 +926,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', (event) => {
     if (isBackendDown) return
     event.preventDefault()
-    if (quitting) return
-    quitting = true
-    attention.reset()
-    // Hiding a full screen window leaves a black screen behind.
-    for (const open of BrowserWindow.getAllWindows()) if (!open.isFullScreen()) open.hide()
-    void stopBackend().then(() => {
-      isBackendDown = true
-      app.quit()
-    })
+    quit.ask()
   })
   void app.whenReady().then(() => {
     session.defaultSession.setPermissionRequestHandler((_, __, allow) => allow(false))
@@ -902,6 +937,7 @@ if (!app.requestSingleInstanceLock()) {
     awake.setOn(windowState.stayAwake())
     powerMonitor.on('on-ac', awake.look)
     powerMonitor.on('on-battery', awake.look)
+    powerMonitor.on('shutdown', quit.shutdown)
     startBackend()
     openWindow()
     quickAsk.setShortcut(windowState.quickAsk())

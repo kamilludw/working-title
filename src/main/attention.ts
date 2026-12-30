@@ -4,7 +4,7 @@ import { type Answer, type BusyChat, fullTitle, shorten, type ToMain } from '../
 import type { ToDo } from './awake.ts'
 
 /** More would push the rest of the menu out of sight. */
-const IN_MENU = 8
+export const IN_MENU = 8
 const DECISIONS = [
   { decision: 'accept', text: 'Allow once' },
   { decision: 'decline', text: 'Decline' },
@@ -19,6 +19,8 @@ export const makeAttention = (app: {
   /** How many chats wait for an answer. */
   readonly onWaiting: (count: number) => void
   readonly onToDo: (toDo: ToDo) => void
+  /** The chats that a quit would cut off. */
+  readonly onTurns: (chats: ReadonlyArray<BusyChat>) => void
 }) => {
   let chats: ReadonlyArray<BusyChat> = []
   /** Also keeps them from being collected as garbage, and their clicks with them. */
@@ -84,6 +86,7 @@ export const makeAttention = (app: {
     const waiting = chats.filter(({ needsYou }) => needsYou).length
     app.onWaiting(waiting)
     app.onToDo({ ...toDo, chats: chats.length - waiting })
+    app.onTurns(chats.filter(({ hasTurn }) => hasTurn))
   }
 
   return {
