@@ -123,6 +123,16 @@ describe('a failure that a pipe hides', () => {
       'ls | xargs grep failed',
       "cat > notes.md <<'EOF'\nvitest run; tsc\nEOF\ncat notes.md",
       'cat run.log # not npx tsc',
+      'if [[ -f run.log && $a == b ]]; then cat run.log; fi',
+      'while read -r f; do cat "$f"; done < list',
+      'set -o pipefail; tail run.log',
+      'timeout 20 tail -f run.log; timeout -k 5 2m tail -f run.log',
+      'ps aux | grep vitest; tail run.log',
+      'tail -5 run.log || :',
+      'command -v rg && /usr/bin/tail run.log',
+      'i=0; until [ $i = 3 ]; do i=$((i+1)); [ -f run.log ] || continue; tac run.log; break; done',
+      'git stash list; git ls-files; cat run.log',
+      'case $X in a) cat run.log;; esac',
     ])
       expect([line, hiddenFailure(line, red, 'tests')]).toEqual([line, null])
     for (const line of [
@@ -131,6 +141,8 @@ describe('a failure that a pipe hides', () => {
       'cat a.txt\nnpx tsc | head',
       'CI=1 npm test & wait; cat run.log',
       'OUT=$(npm test 2>&1); echo "$OUT"',
+      'set -o pipefail; timeout 60 npm test | tail',
+      'if [[ -f a ]]; then /usr/bin/make test; fi | tail',
     ])
       expect([line, hiddenFailure(line, red)]).toEqual([line, 'tests'])
   })
