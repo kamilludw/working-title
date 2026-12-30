@@ -3,6 +3,7 @@ import { commentOf, keyOf, nextOpen, pathsFor, spotOf, stateOf, titleOf } from '
 import { type Item, ItemId } from '../src/shared/domain.ts'
 import { type Finding, findingsIn, readable, reported, toFindings, withoutBlock } from '../src/shared/findings.ts'
 import { toMarkdown } from '../src/shared/markdown.ts'
+import { handOver } from '../src/shared/transcript.ts'
 
 const block = (json: string) => `Mostly fine.\n\n\`\`\`findings\n${json}\n\`\`\``
 const one = { file: 'src/a.ts', line: 12, code: 'return 1', summary: 'Wrong', failure_scenario: 'With 2.' }
@@ -122,6 +123,16 @@ describe('findings that Claude reports', () => {
         ['C', 'fixed'],
       ],
     ])
+  })
+  it('say what became of them also in a list', () => {
+    const all = (['fixed', 'no_change_needed', 'skipped'] as const).map((is) =>
+      finding({ failure: '', ...outcome(is) }),
+    )
+    const items = [card('a', all)]
+    const lines = ['fixed', 'needs no change', 'left open'].map((is) => `- \`src/a.ts:12\` (${is}): Wrong`).join('\n')
+    expect(toMarkdown({ title: 'Review', items }, { full: false })).toContain(lines)
+    // The last one is what the other agent is about to get.
+    expect(handOver([...items, step], { from: 'claude', to: 'codex', since: null })?.text).toContain(lines)
   })
   it('make a card of their own without an outcome, or when no card has them', () => {
     const items = [card('a', [finding()]), step]

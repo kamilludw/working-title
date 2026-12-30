@@ -110,16 +110,20 @@ export const countOf = ({ length }: ReadonlyArray<Finding>) =>
   length === 0 ? 'No findings' : `${length} ${length === 1 ? 'finding' : 'findings'}`
 export const placeOf = ({ file, line }: Pick<Finding, 'file' | 'line'>) => (line === null ? file : `${file}:${line}`)
 
+/** What Claude says became of one. */
+export const OUTCOMES = { fixed: 'fixed', no_change_needed: 'needs no change', skipped: 'left open' } as const
+
 /** The findings as a list, for whoever doesn't get the card. */
 export const listOf = (findings: ReadonlyArray<Finding>) =>
   findings.length === 0
     ? 'No findings.'
     : findings
-        .map((finding) =>
-          [`- \`${placeOf(finding).replaceAll('`', '')}\`: ${finding.summary}`, finding.failure]
-            .filter((line) => line !== '')
-            .join('\n  '),
-        )
+        .map((finding) => {
+          const { failure, outcome, summary } = finding
+          const became = outcome ? ` (${OUTCOMES[outcome.is]})` : ''
+          const first = `- \`${placeOf(finding).replaceAll('`', '')}\`${became}: ${summary}`
+          return failure === '' ? first : `${first}\n  ${failure}`
+        })
         .join('\n')
 /** An agent's text with a list instead of the block. */
 export const readable = (text: string) => {

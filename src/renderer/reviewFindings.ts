@@ -1,4 +1,4 @@
-import { countOf, type Finding } from '../shared/findings.ts'
+import { countOf, type Finding, OUTCOMES } from '../shared/findings.ts'
 import { findNearest, type ReviewComment } from './review.ts'
 
 /** What the user made of a finding. */
@@ -11,7 +11,6 @@ const keyAfter = (at: number, times: number) => (times === 0 ? `${at}` : `${at} 
 export const keyOf = (findings: ReadonlyArray<Finding>, at: number) => keyAfter(at, findings[at]?.outcome?.times ?? 0)
 
 const STATES = { fix: 'to fix', dismissed: 'dismissed' } as const
-const OUTCOMES = { fixed: 'fixed', no_change_needed: 'needs no change' } as const
 export const stateOf = (findings: ReadonlyArray<Finding>, decisions: Decisions, at: number) => {
   const decision = decisions[keyOf(findings, at)]
   if (decision) return STATES[decision]
