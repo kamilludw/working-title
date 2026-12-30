@@ -281,6 +281,47 @@ describe('a second answer', () => {
     }),
   )
   run(
+    'waits for the end of what the first is at',
+    Effect.gen(function* () {
+      const { agent, app, ask, main, other, pause, pending, result } = yield* play
+      agent.codex = 'hangs'
+      agent.verdict = verdict('different')
+      yield* ask
+      yield* app().until(
+        Effect.sync(() => agent.given.length),
+        (count) => count === 1,
+      )
+      const endCodex = agent.end
+      agent.claude = 'hangs'
+      yield* app().threads.sendTurn(main, 'and now?')
+      yield* app().until(
+        Effect.sync(() => agent.end),
+        (end) => end !== endCodex,
+      )
+      const before = app().told().length
+      agent.codex = LOOKED
+      yield* endCodex
+      yield* app().until(other, ({ archived }) => archived)
+      yield* pause
+      assert.deepStrictEqual(yield* result, [])
+      assert.deepStrictEqual(
+        (yield* pending).map(({ isAnswered }) => isAnswered),
+        [true],
+      )
+      assert.deepStrictEqual(app().told().slice(before), [])
+
+      agent.claude = [{ _tag: 'AgentMessage', text: 'Now it rains.' }]
+      yield* agent.end
+      yield* app().until(pending, (all) => all.length === 0)
+      yield* app().settled
+      const line = 'Codex says otherwise: the cart'
+      assert.deepStrictEqual(yield* result, [line])
+      const last = (yield* app().itemsOf(main)).at(-1)?.content
+      assert.strictEqual(last?._tag === 'Notice' ? last.text : null, line)
+      assert.deepStrictEqual(app().told().slice(before), ['Now it rains.', line])
+    }),
+  )
+  run(
     'comes after a failure or a restart, once it goes on',
     Effect.gen(function* () {
       const { agent, app, ask, other, pause, pending, restart, result } = yield* play
@@ -297,6 +338,29 @@ describe('a second answer', () => {
       yield* app().settled
       assert.deepStrictEqual(yield* result, ['Codex says the same: the cart'])
       assert.isTrue((yield* other).archived)
+    }),
+  )
+  run(
+    'is told after a restart in the middle of the turn that it waits for',
+    Effect.gen(function* () {
+      const { agent, app, ask, main, pending, restart, result } = yield* play
+      agent.codex = 'hangs'
+      agent.verdict = verdict('same')
+      yield* ask
+      yield* app().until(
+        Effect.sync(() => agent.given.length),
+        (count) => count === 1,
+      )
+      const endCodex = agent.end
+      agent.claude = 'hangs'
+      yield* app().threads.sendTurn(main, 'and now?')
+      agent.codex = LOOKED
+      yield* endCodex
+      yield* app().until(pending, ([first]) => first?.isAnswered === true)
+      assert.deepStrictEqual(yield* result, [])
+      yield* restart
+      yield* app().until(pending, (all) => all.length === 0)
+      assert.deepStrictEqual(yield* result, ['Codex says the same: the cart'])
     }),
   )
   run(

@@ -1,12 +1,14 @@
-import { Effect, Fiber, Schema, Semaphore, SubscriptionRef } from 'effect'
+import { Effect, Fiber, FiberMap, Schema, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { SqlClient } from 'effect/sql'
 import {
   type Catalog,
   type Item,
   isActive,
   isChecking,
+  mayGoOn,
   PROVIDER_NAMES,
   type Settings,
+  type Thread,
   ThreadId,
 } from '../../shared/domain.ts'
 import { isOwnWords } from '../../shared/limits.ts'
@@ -25,7 +27,7 @@ const Pending = Schema.Struct({
   question: Schema.String,
   /** What `main` said to it. */
   answer: Schema.String,
-  /** Set until the two are compared, which a quit can cut off. */
+  /** Set until `main` says how the two compare, which a quit can cut off. */
   isAnswered: Schema.BooleanFromBit,
 })
 type Pending = typeof Pending.Type
@@ -45,6 +47,8 @@ const lookedAnywhere = (items: Items) =>
   items.some(({ content, status }) => LOOKS.includes(content._tag) && status !== 'declined')
 const hasTheirWords = (items: Items) =>
   items.some(({ content }) => content._tag === 'Answers' || (content._tag === 'UserMessage' && isOwnWords(content)))
+
+const isAtWork = ({ state }: Thread) => isActive(state) || mayGoOn(state)
 
 /** Has the other agent answer a question too without the answer that there is, and tells how the two compare. */
 export const makeSecondAnswers = Effect.fnUntraced(function* (
@@ -118,30 +122,48 @@ export const makeSecondAnswers = Effect.fnUntraced(function* (
     )
   })
 
+  const telling = yield* FiberMap.make<ThreadId>()
+  /** Once `main` is at rest: in the middle of a turn nobody would find it, or hear of it. */
+  const tell = Effect.fnUntraced(function* ({ main, threadId }: Pending, text: string) {
+    while (isAtWork(yield* threads.findThread(main))) {
+      yield* threads.workspace.pipe(
+        Stream.filter((workspace) => !workspace.threads.some((thread) => thread.id === main && isAtWork(thread))),
+        Stream.runHead,
+      )
+      // The end of that turn is news of its own, which goes first.
+      yield* Effect.sleep('1 second')
+    }
+    // It can be told while the two are compared once more, as the user wrote on.
+    if (!pendingIn(threadId)) return
+    yield* threads
+      .tell(main, text, { chat: threadId })
+      .pipe(
+        Effect.andThen(sql`DELETE FROM second_answers WHERE threadId = ${threadId}`),
+        Effect.andThen(reload),
+        Effect.uninterruptible,
+      )
+  })
+  const quietly = <A, E>(work: Effect.Effect<A, E>) =>
+    Effect.catchCause(work, (cause) => Effect.logWarning('a second answer may be missing', cause))
+
   const end = Effect.fnUntraced(function* (id: ThreadId) {
     const pending = pendingIn(id)
     if (!pending) return
     yield* sql`UPDATE second_answers SET isAnswered = 1 WHERE threadId = ${id}`
+    yield* reload
     const itemsSince = Effect.map(itemsOf(id), (items) =>
       items.slice(
         items.findLastIndex(({ content }) => content._tag === 'UserMessage' && content.text === pending.question) + 1,
       ),
     )
     const text = yield* compare(pending, yield* itemsSince)
-    yield* threads
-      .tell(pending.main, text, { chat: id })
-      .pipe(
-        Effect.andThen(sql`DELETE FROM second_answers WHERE threadId = ${id}`),
-        Effect.andThen(reload),
-        Effect.uninterruptible,
-      )
+    yield* FiberMap.run(telling, id, quietly(tell(pending, text)))
     // Comparing took a while.
     const { archived, state } = yield* threads.findThread(id)
     if (archived || isActive(state) || threads.isLookedAt(id) || hasTheirWords(yield* itemsSince)) return
     yield* threads.archive(id, true)
   })
-  const endQuietly = (id: ThreadId) =>
-    Effect.catchCause(end(id), (cause) => Effect.logWarning('a second answer may be missing', cause))
+  const endQuietly = (id: ThreadId) => quietly(end(id))
 
   // What a quit kept from being compared. The start doesn’t wait for it.
   yield* Effect.forEach(

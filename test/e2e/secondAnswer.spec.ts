@@ -62,3 +62,19 @@ test('see how far the other agent is, and go on meanwhile', async ({ hearthside 
   await ask(hearthside)
   await expect(line(hearthside)).toHaveText('Codex needs your answer to go on with the same question')
 })
+
+test('the result waits for the end of what the first agent is at', async ({ hearthside }) => {
+  await hearthside.send('hold')
+  hearthside.goOn()
+  await expect(hearthside.transcript()).toContainText('Done at last.')
+  await ask(hearthside)
+  await expect(line(hearthside)).toHaveText('Codex is working on the same question…')
+  await hearthside.send('wait')
+  hearthside.goOn()
+  await expect(line(hearthside)).toHaveText('Codex has answered the same question')
+  const result = 'Codex, without opening a file: '
+  await expect(hearthside.transcript()).not.toContainText(result)
+  await hearthside.page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(hearthside.transcript()).toContainText(result)
+  await expect(line(hearthside)).toBeHidden()
+})

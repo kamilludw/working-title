@@ -15,8 +15,9 @@ const watchedAtom = Backend.runtime
   .pipe(Atom.keepAlive)
 const NONE: ReadonlyArray<SecondAnswer> = []
 
-const progressOf = ({ provider, state, worked }: Thread) => {
+const progressOf = ({ provider, state, worked }: Thread, isAnswered: boolean) => {
   const agent = PROVIDER_NAMES[provider]
+  if (isAnswered) return `${agent} has answered the same question`
   if (askedAt(state) !== null) return `${agent} needs your answer to go on with the same question`
   // A new one is idle for a moment.
   const works = isActive(state) || isChecking(state) || (state._tag === 'Idle' && worked === null)
@@ -36,9 +37,13 @@ export const SecondAnswerLine = ({
   const call = useCall()
   const { id: threadId, provider, state } = thread
   const all = AsyncResult.isSuccess(workspace) ? workspace.value : null
-  const answering = all?.threads.find(
-    ({ archived, id }) => !archived && watched.some((it) => it.main === threadId && it.threadId === id),
-  )
+  const pending = watched.find(({ isAnswered, main, threadId: id }) => {
+    if (main !== threadId) return false
+    const chat = all?.threads.find((it) => it.id === id)
+    // It is put away at once, but what came of it waits for the end of this chat's turn.
+    return chat && (isAnswered || !chat.archived)
+  })
+  const answering = pending && all?.threads.find(({ id }) => id === pending.threadId)
   const other = all && otherAgent(all, provider)
   const isOffered =
     other &&
@@ -68,7 +73,7 @@ export const SecondAnswerLine = ({
       className="mx-auto w-full max-w-3xl pr-[25px] pb-2 pl-5 text-xs text-muted *:items-center"
     >
       <WithPlace place={{ threadId: answering.id, itemId: null }}>
-        <p className="truncate">{progressOf(answering)}</p>
+        <p className="truncate">{progressOf(answering, pending.isAnswered)}</p>
       </WithPlace>
     </section>
   )

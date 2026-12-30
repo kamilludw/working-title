@@ -25,8 +25,13 @@ export const Care = Schema.Struct({
 })
 export type Care = typeof Care.Type
 
-/** A chat that answers the question of `main` too, without its answer, for as long as there is no result. */
-export const SecondAnswer = Schema.Struct({ threadId: ThreadId, main: ThreadId })
+/** A chat that answers the question of `main` too, without its answer, until `main` says how the two compare. */
+export const SecondAnswer = Schema.Struct({
+  threadId: ThreadId,
+  main: ThreadId,
+  /** `main` may still be at work, or the two are being compared. */
+  isAnswered: Schema.Boolean,
+})
 export type SecondAnswer = typeof SecondAnswer.Type
 
 export const CareRpc = RpcGroup.make(
