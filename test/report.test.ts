@@ -267,6 +267,9 @@ describe('what was done on a day', () => {
         assert.deepStrictEqual(yield* chats(DAY), ['b'])
         yield* say('a', 'third', at(10))
         assert.deepStrictEqual(yield* chats(DAY), ['b', 'a'])
+        // Merged into the first, it still was said here.
+        yield* say('d', 'a/third', at(10))
+        assert.deepStrictEqual(yield* chats(DAY), ['b', 'a'])
         // Without the first, its copy is all there is of that day.
         yield* sql`DELETE FROM items WHERE threadId = 'd'`
         yield* sql`DELETE FROM threads WHERE id = 'd'`
