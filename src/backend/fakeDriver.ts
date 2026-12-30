@@ -626,10 +626,10 @@ const driver = (provider: Provider): ProviderDriver => ({
                 return Effect.delay(Effect.succeed(text), later ? '30 seconds' : 0)
               })
             : question.endsWith('for ever')
-            ? Effect.never
-            : question.endsWith('in the file')
-              ? new ProviderError({ message: `${PROVIDER_NAMES[provider]} needs a tool to answer that.` })
-              : Effect.succeed(`Aside ${earlier.length + 1}: ${question}`),
+              ? Effect.never
+              : question.endsWith('in the file')
+                ? new ProviderError({ message: `${PROVIDER_NAMES[provider]} needs a tool to answer that.` })
+                : Effect.succeed(`Aside ${earlier.length + 1}: ${question}`),
         isNeeded: Effect.sync(() => isServing),
         respond: (_, decision) =>
           Effect.gen(function* () {

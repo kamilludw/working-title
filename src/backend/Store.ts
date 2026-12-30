@@ -391,7 +391,7 @@ const MIGRATIONS = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE care ADD COLUMN going TEXT`
   }),
-  '0044_never_run': Effect.gen(function* () {
+  '0042_never_run': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`CREATE TABLE never_rules (
       id TEXT PRIMARY KEY, projectId TEXT REFERENCES projects(id) ON DELETE CASCADE, command TEXT NOT NULL,
