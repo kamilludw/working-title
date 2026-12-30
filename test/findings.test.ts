@@ -98,6 +98,31 @@ describe('findings that Claude reports', () => {
       [{ ...a, ...outcome('fixed') }, b],
     ])
   })
+  it('go to the one that they fit best, whatever comes first', () => {
+    const after = (before: ReadonlyArray<Finding>, again: ReadonlyArray<Finding>) =>
+      reported([card('a', before), step], card('b', again)).flatMap(({ content }) =>
+        content._tag === 'Findings' ? [content.findings.map((it) => [it.summary, it.outcome?.is])] : [],
+      )
+    const about = (summary: string, line: number | null, is?: 'fixed' | 'skipped') =>
+      finding({ summary, line, ...(is && outcome(is)) })
+    // Two on one line, and the first is put in other words.
+    expect(after([about('A', 1), about('B', 1)], [about('B, or so', 1, 'fixed'), about('A', 1, 'skipped')])).toEqual([
+      [
+        ['A', 'skipped'],
+        ['B', 'fixed'],
+      ],
+    ])
+    // Without a line, only the words tell.
+    expect(
+      after([about('A', null), about('B', null)], [about('C', null, 'fixed'), about('A', null, 'skipped')]),
+    ).toEqual([
+      [
+        ['A', 'skipped'],
+        ['B', undefined],
+        ['C', 'fixed'],
+      ],
+    ])
+  })
   it('make a card of their own without an outcome, or when no card has them', () => {
     const items = [card('a', [finding()]), step]
     for (const it of [card('b', [finding()]), card('b', [finding({ file: 'z', ...outcome('fixed') })]), card('b', [])])

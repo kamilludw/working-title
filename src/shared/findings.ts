@@ -139,22 +139,23 @@ export const withoutBlock = (text: string) => {
   }
 }
 
+/** The surest first. Two without a line are not on the same one. */
 const isSame: ReadonlyArray<(a: Finding, b: Finding) => boolean> = [
   (a, b) => a.line === b.line && a.summary === b.summary,
-  (a, b) => a.line === b.line,
   (a, b) => a.summary === b.summary,
+  (a, b) => a.line !== null && a.line === b.line,
 ]
 /** The findings of a card after some were reported again. Null when it has none of those. */
 const withOutcomes = (card: ReadonlyArray<Finding>, again: ReadonlyArray<Finding>) => {
   const told = new Map<number, Finding>()
-  const others: Array<Finding> = []
-  for (const it of again) {
-    const at = isSame
-      .map((isIt) => card.findIndex((one, at) => !told.has(at) && one.file === it.file && isIt(one, it)))
-      .find((at) => at >= 0)
-    if (at === undefined) others.push(it)
-    else told.set(at, it)
-  }
+  let others = again
+  // All of them each time, or one could take the place of another that fits better.
+  for (const isIt of isSame)
+    others = others.filter((it) => {
+      const at = card.findIndex((one, at) => !told.has(at) && one.file === it.file && isIt(one, it))
+      if (at >= 0) told.set(at, it)
+      return at < 0
+    })
   if (told.size === 0) return null
   const after = card.map((one, at): Finding => {
     const outcome = told.get(at)?.outcome
