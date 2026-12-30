@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -15,7 +16,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Fiber, Layer, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
@@ -26,6 +27,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { isFromFork, markAsFork, readHead } from '../src/backend/worktrees/head.ts'
 import { copyIncluded, reaches } from '../src/backend/worktrees/include.ts'
 import * as Repo from '../src/backend/worktrees/repo.ts'
+import { Rejected } from '../src/shared/rejected.ts'
 import { Commit } from '../src/shared/rpc/git.ts'
 import { branchIn } from '../src/shared/rpc/worktrees.ts'
 import { ticketIn } from '../src/shared/ticket.ts'
@@ -586,6 +588,93 @@ describe('worktrees', () => {
         yield* copyIncluded(join(shop, 'apps/web'), other)
         for (const name of ['.env', 'apps/web/.env.local', 'secret/key.json'])
           assert.isTrue(existsSync(join(other, name)), name)
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('brings a folder that is listed as a whole over in one step', () =>
+    Effect.gen(function* () {
+      const { add, git, shop, tools, write } = yield* setup
+      write(shop, {
+        '.gitignore': 'node_modules\nw\ncache/\n',
+        '.worktreeinclude': 'node_modules/\ndata/\ncache/\n',
+        'node_modules/zod/index.js': 'zod',
+        'apps/web/node_modules/a/index.js': 'a',
+        'data/w/kept': '',
+        'data/new': 'not ignored',
+        'cache/python/pyvenv.cfg': '',
+        'cache/b': '',
+      })
+      symlinkSync('zod', join(shop, 'node_modules/link'))
+      yield* Effect.gen(function* () {
+        const exec = yield* Exec
+        const cloned: Array<string> = []
+        /** `osascript` as it is, or something else instead. */
+        const copy = (path: string, instead?: (run: ReturnType<typeof exec.run>) => ReturnType<typeof exec.run>) =>
+          copyIncluded(shop, path).pipe(
+            Effect.provideService(Exec, {
+              run: (command, args, options) => {
+                const run = exec.run(command, args, options)
+                if (command !== 'osascript') return run
+                cloned.push(
+                  ...args
+                    .filter((arg) => arg.startsWith(shop) && !arg.includes('/.git/'))
+                    .map((arg) => arg.slice(shop.length + 1)),
+                )
+                return instead ? instead(run) : run
+              },
+            }),
+          )
+        const arrived = (path: string) => {
+          for (const name of [
+            'node_modules/zod/index.js',
+            'apps/web/node_modules/a/index.js',
+            'data/w/kept',
+            'cache/b',
+          ])
+            assert.isTrue(existsSync(join(path, name)), name)
+          for (const name of ['data/new', 'cache/python']) assert.isFalse(existsSync(join(path, name)), name)
+          assert.strictEqual(readlinkSync(join(path, 'node_modules/link')), 'zod')
+        }
+        const nothingLeft = (path: string) =>
+          assert.isEmpty(
+            readdirSync(git(path, 'rev-parse', '--absolute-git-dir')).filter((it) => /hearthside/.test(it)),
+          )
+        const path = yield* add('x')
+        yield* copy(path)
+        arrived(path)
+        nothingLeft(path)
+        assert.sameMembers(cloned.splice(0), ['node_modules/', 'apps/web/node_modules/'])
+
+        // As on a disk that has no clones.
+        const other = yield* add('y')
+        yield* copy(other, () => Effect.succeed({ code: 0, stdout: '-1 -1', stderr: '' }))
+        arrived(other)
+        nothingLeft(other)
+        const broken = yield* add('z')
+        yield* copy(broken, () => Effect.fail(new Rejected({ message: 'osascript took too long' })))
+        arrived(broken)
+
+        // One that is there already keeps what it has.
+        const own = yield* add('own')
+        write(own, { 'node_modules/zod/index.js': 'mine' })
+        cloned.length = 0
+        yield* copy(own)
+        arrived(own)
+        assert.strictEqual(readFileSync(join(own, 'node_modules/zod/index.js'), 'utf8'), 'mine')
+        assert.deepStrictEqual(cloned, ['apps/web/node_modules/'])
+
+        // Stopped in the middle.
+        const stopped = yield* add('stopped')
+        const begun = yield* Deferred.make<void>()
+        const copying = yield* Effect.forkChild(
+          copy(stopped, (run) => Effect.andThen(Effect.andThen(run, Deferred.succeed(begun, undefined)), Effect.never)),
+        )
+        yield* Deferred.await(begun)
+        yield* Fiber.interrupt(copying)
+        for (const name of ['node_modules', 'apps/web/node_modules'])
+          assert.isFalse(existsSync(join(stopped, name)), name)
+        nothingLeft(stopped)
       }).pipe(Effect.provide(tools))
     }),
   )

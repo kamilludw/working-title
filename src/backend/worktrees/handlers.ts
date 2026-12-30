@@ -190,6 +190,8 @@ export const worktreeHandlers = Effect.gen(function* () {
       if (!equip) return { worktree, notices, stopped }
       yield* step('Copying files', worktree.path)
       const copied = yield* copyIncluded(cwd, worktree.path).pipe(
+        Effect.provideService(Exec, exec),
+        canStop,
         Effect.map((left) =>
           left.length === 0
             ? null

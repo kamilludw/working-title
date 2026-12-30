@@ -257,7 +257,7 @@ export const WherePicker = ({
           <IconButton
             icon="stop"
             label="Stop"
-            title={`Stop ${making.step === 'Setting up' ? 'the setup' : 'the checkout'}. Messages wait then`}
+            title={`Stop ${making.step === 'Setting up' ? 'the setup' : making.step === 'Copying files' ? 'copying' : 'the checkout'}. Messages wait then`}
             onClick={() => void call((client) => client('StopWorktree', { threadId: thread.id }))}
           />
         )}

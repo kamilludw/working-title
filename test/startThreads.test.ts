@@ -704,6 +704,32 @@ describe('worktrees', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('can be stopped while files are copied, and are set up then', () =>
+    Effect.gen(function* () {
+      const { dir, notices, shop, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const begun = join(dir, 'begun')
+      writeFileSync(join(dir, 'bin/osascript'), `#!/bin/sh\n${hang(begun)}\n`, { mode: 0o755 })
+      writeFileSync(join(shop, '.gitignore'), 'node_modules\n')
+      writeFileSync(join(shop, '.worktreeinclude'), 'node_modules/\n')
+      mkdirSync(join(shop, 'node_modules'))
+      writeFileSync(join(shop, 'node_modules/a.js'), '')
+      yield* worktrees.SetSetup({ projectId, command: 'touch ready' })
+      const { id } = yield* threads.createThread(projectId)
+      yield* worktrees.CreateWorktree({ threadId: id, branch: 'two' })
+      yield* threads.queueMessage(id, { text: 'go', images: [] }, 'afterTurn')
+      yield* eventually(() => existsSync(begun))
+      yield* worktrees.StopWorktree({ threadId: id })
+      yield* until(id, ({ worktree }) => worktree !== null)
+      assert.isFalse(isAlive(pidIn(begun)))
+      assert.isFalse(existsSync(`${shop}-two/node_modules`))
+      assert.isTrue(existsSync(`${shop}-two/ready`))
+      yield* Effect.sleep('200 millis')
+      assert.deepStrictEqual(yield* notices(id), ['Could not copy what .worktreeinclude lists. It was stopped.'])
+      assert.lengthOf((yield* threads.findThread(id)).queue, 1)
+    }).pipe(Effect.scoped),
+  )
+
   it.live('hold up no other project with a checkout hook that hangs, and stay when that is stopped', () =>
     Effect.gen(function* () {
       const { dir, git, notices, shop, threads, until, worktrees } = yield* setup

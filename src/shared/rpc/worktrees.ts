@@ -33,8 +33,8 @@ export const Making = Schema.Struct({
   path: Schema.NullOr(Schema.String),
 })
 export type Making = typeof Making.Type
-/** The steps that run a command of the user's, such as a hook, which may never end. */
-export const mayHang = ({ step }: Making) => step === 'Checking out' || step === 'Setting up'
+/** The steps that can take long: copying, and a command of the user's, such as a hook, which may never end. */
+export const mayHang = ({ step }: Making) => step !== 'Fetching'
 
 export const Folders = Schema.Struct({
   /** By path, for the folder of every project and thread. */
@@ -142,7 +142,7 @@ export const WorktreesRpc = RpcGroup.make(
     },
     error: Rejected,
   }),
-  /** Ends the checkout or the setup of the worktree that is being made. If there is a folder the thread gets it, but what is queued waits. */
+  /** Ends the checkout, the copying or the setup of the worktree that is being made. If there is a folder the thread gets it, but what is queued waits. */
   Rpc.make('StopWorktree', { payload: { threadId: ThreadId } }),
   /** Lets a thread work in another folder: a worktree, or the project's when `path` is null. */
   Rpc.make('MoveThread', { payload: { threadId: ThreadId, path: Schema.NullOr(Schema.String) }, error: Rejected }),

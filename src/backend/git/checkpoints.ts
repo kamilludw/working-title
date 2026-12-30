@@ -93,12 +93,17 @@ const isRepo = (path: string) => path.endsWith('/')
 const isAmong = (path: string, listed: ReadonlyArray<string>) =>
   listed.some((other) => (other.endsWith('/') ? path.startsWith(other) : path === other))
 
+/**
+ * Without the folders that aren't meant as a whole, in what `git ls-files --directory` lists. One that only has such files,
+ * but isn't one itself, comes just before what is in it.
+ */
+export const onlyWhole = (listed: ReadonlyArray<string>) =>
+  listed.filter((path, index) => !(path.endsWith('/') && listed[index + 1]?.startsWith(path)))
+
 /** What git ignores: whole folders, or files by themselves. */
 const listIgnored = Effect.fnUntraced(function* (root: string, env: Record<string, string>) {
   const args = ['ls-files', '-oiz', '--exclude-standard', '--directory']
-  const listed = paths(yield* git(args, { cwd: root, env }))
-  // A folder that only has ignored files, but isn't ignored itself, comes just before what is in it.
-  return listed.filter((path, index) => !(path.endsWith('/') && listed[index + 1]?.startsWith(path)))
+  return onlyWhole(paths(yield* git(args, { cwd: root, env })))
 })
 
 /** How much there is to keep of a new file. Null when it is too big, or can't be read: git would give up on all files. */
