@@ -96,6 +96,8 @@ const reaches = ([program = '', ...args]: Words): boolean => {
     const git = inGit(args, '/')
     if (git === null) return true
     if (GIT_ALSO_SENDS.test(git.command)) return git.rest.some((arg) => /^(push|dcommit|submit)$/.test(arg))
+    // The user's own may be among them: all worktrees share one stash.
+    if (git.command === 'stash') return /^(drop|clear)$/.test(plain(git.rest)[0] ?? '')
     if (GIT_RUNS.test(git.command)) return hasReaching(git.rest)
     return GIT_SENDS.test(git.command) || (git.command !== '' && !GIT_KNOWN.has(git.command))
   }
