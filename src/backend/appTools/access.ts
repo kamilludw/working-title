@@ -13,7 +13,15 @@ export interface AppAccess {
   readonly url: string
   /** Proves which chat it is. Only the agent itself may have it, not the commands that it runs. */
   readonly token: string
+  readonly hook: {
+    /** Where Codex asks, with the same token, before it runs a command. */
+    readonly url: string
+    /** Decides what it is told from now on. */
+    readonly answerWith: (answer: Hook) => void
+  }
 }
+/** Takes what the agent says of the command, and gives what it wants to hear, both in its own form. */
+export type Hook = (input: unknown) => Promise<object>
 
 /** Or the user's proxy would get what agents ask this computer, with the token in it. */
 export const pastProxies = (env: Env): Env => {

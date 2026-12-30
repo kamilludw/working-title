@@ -12,6 +12,7 @@ import { makeConversation } from '../src/backend/claude/translate.ts'
 import { readUsage } from '../src/backend/claude/usage.ts'
 import type { ProviderEvent, Session } from '../src/backend/Driver.ts'
 import { ApprovalId, ItemId, QueuedId, UNSET } from '../src/shared/domain.ts'
+import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 import { STARTED } from '../src/shared/transcript.ts'
 import { fakeClaude, type Json, type Line, OPTIONS } from './fakeClaude.ts'
 import { claudeScenario, runTurn, STEERED, steerScenario } from './scenario.ts'
@@ -1149,7 +1150,7 @@ describe('Claude edge cases', () => {
         const session = yield* openSession(OPTIONS, launcher, null, [])
         yield* session.sendTurn('one', UNSET, [], [], planning)
         const [, callback_id] =
-          /"PreToolUse":\[\{"matcher":"Bash","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+          /"PreToolUse":\[\{"matcher":"Bash\|Monitor","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
         const call = { tool_name: 'Bash', tool_use_id: 'a', cwd: '/', tool_input: { command } }
         const input = { hook_event_name: 'PreToolUse', ...call }
         say({ type: 'control_request', request_id: 'h', request: { subtype: 'hook_callback', callback_id, input } })
@@ -1159,6 +1160,67 @@ describe('Claude edge cases', () => {
       assert.strictEqual(yield* decided(true, 'echo x > a'), 'ask')
       assert.isUndefined(yield* decided(true, 'ls 2>&1'))
       assert.isUndefined(yield* decided(false, 'echo x > a'))
+    }),
+  )
+
+  it.effect('refuses a command that the user said never to run, from the moment that they did', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const rule = {
+        id: NeverRuleId.make('r'),
+        projectId: null,
+        command: 'pnpm format',
+        instead: 'Format only the files you changed.',
+      }
+      let rules = [rule]
+      const session = yield* openSession(
+        { ...OPTIONS, permissionMode: 'bypassPermissions' as const },
+        launcher,
+        null,
+        [],
+        Effect.sync(() => rules),
+      )
+      const events = yield* listen(session)
+      const [, callback_id] =
+        /"PreToolUse":\[\{"matcher":"Bash\|Monitor","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+      const use = Effect.fnUntraced(function* (id: string, tool_name: string, more: object = {}) {
+        const tool_input = { command: 'pnpm run format' }
+        const input = { hook_event_name: 'PreToolUse', tool_name, tool_use_id: id, cwd: '/', tool_input, ...more }
+        say({
+          type: 'assistant',
+          message: { id: 'm', content: [{ type: 'tool_use', id, name: tool_name, input: tool_input }] },
+          parent_tool_use_id: null,
+          session_id: 's',
+          uuid: id,
+        })
+        say({ type: 'control_request', request_id: id, request: { subtype: 'hook_callback', callback_id, input } })
+        yield* settle
+        const answer = JSON.stringify(sent.at(-1))
+        const content = [{ type: 'tool_result', tool_use_id: id, content: 'Blocked by hook', is_error: true }]
+        say({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: 's', uuid: id })
+        yield* settle
+        const step = events.findLast((event) => event._tag === 'ItemUpdated')
+        return { answer, item: step?._tag === 'ItemUpdated' ? step.item : null }
+      })
+      say(running)
+      yield* settle
+      const why = 'rule: never run “pnpm format”. Instead: Format only the files you changed. Nothing in this line ran.'
+      for (const [id, tool] of [
+        ['a', 'Bash'],
+        ['b', 'Monitor'],
+      ] as const) {
+        const { answer, item } = yield* use(id, tool)
+        assert.include(answer, '"permissionDecision":"deny"')
+        assert.include(answer, `The user’s ${why}`)
+        assert.strictEqual(item?.status, 'declined')
+        assert.deepInclude(item?.content, { output: `Your ${why}` })
+      }
+      assert.include((yield* use('c', 'Bash', { agent_id: 'helper' })).answer, '"permissionDecision":"deny"')
+      rules = []
+      const { answer, item } = yield* use('d', 'Bash')
+      assert.notInclude(answer, 'permissionDecision')
+      assert.strictEqual(item?.status, 'failed')
+      assert.isEmpty(events.filter(({ _tag }) => _tag === 'ApprovalRequested' || _tag === 'Notice'))
     }),
   )
 
@@ -1196,7 +1258,7 @@ describe('Claude edge cases', () => {
       const session = yield* openSession(OPTIONS, launcher, null, [])
       const events = yield* listen(session)
       const [, callback_id] =
-        /"PreToolUse":\[\{"matcher":"Bash","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+        /"PreToolUse":\[\{"matcher":"Bash\|Monitor","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
       const hook = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'a', cwd: '/r/docs' }
       const ask = (tool_use_id: string) => ({
         type: 'control_request',

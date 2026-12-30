@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import type { Hook } from './access.ts'
 
 export interface Tool {
   readonly name: string
@@ -25,6 +26,10 @@ export interface Client {
 }
 
 type Id = string | number
+interface Admitted extends Client {
+  readonly running: Map<Id, AbortController>
+  hook: Hook
+}
 interface Message {
   readonly id?: Id
   readonly method: string
@@ -35,6 +40,9 @@ const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26']
 const MAX_BODY = 1024 * 1024
 /** Clients give up on an answer that shows no sign of life. The user may take long to agree. */
 const SIGN_OF_LIFE = 15_000
+
+/** Where an agent asks before each command. */
+const HOOK = '/hook'
 
 const hash = (text: string) => createHash('sha256').update(text).digest()
 
@@ -71,7 +79,7 @@ const bodyOf = async (request: IncomingMessage) => {
  */
 export const startMcpServer = async () => {
   /** By the hash of the token. */
-  const clients = new Map<string, Client & { readonly running: Map<Id, AbortController> }>()
+  const clients = new Map<string, Admitted>()
 
   const clientOf = ({ headers }: IncomingMessage) => {
     const given = hash(/^Bearer (.+)$/.exec(headers.authorization ?? '')?.[1] ?? '')
@@ -92,6 +100,10 @@ export const startMcpServer = async () => {
     if (!/^application\/json\b/.test(request.headers['content-type'] ?? '')) return refuse(415)
     const body = await bodyOf(request)
     if (body === null) return refuse(413)
+    if (request.url === HOOK) {
+      const said = await client.hook(JSON.parse(body))
+      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(said))
+    }
     const message = messageIn(body)
     if (!message) return refuse(400)
 
@@ -154,14 +166,19 @@ export const startMcpServer = async () => {
   const { address, port } = server.address() as AddressInfo
   return {
     url: `http://${address}:${port}/mcp`,
-    /** Returns the client's token, and what makes it worthless. */
+    hookUrl: `http://${address}:${port}${HOOK}`,
+    /** Returns the client's token, what decides on its commands, and what makes the token worthless. */
     admit: (client: Client) => {
       const token = randomBytes(32).toString('base64url')
       const key = hash(token).toString('hex')
       const running = new Map<Id, AbortController>()
-      clients.set(key, { ...client, running })
+      const admitted: Admitted = { ...client, running, hook: async () => ({}) }
+      clients.set(key, admitted)
       return {
         token,
+        answerWith: (hook: Hook) => {
+          admitted.hook = hook
+        },
         dismiss: () => {
           clients.delete(key)
           for (const call of running.values()) call.abort()

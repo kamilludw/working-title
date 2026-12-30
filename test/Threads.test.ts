@@ -414,6 +414,9 @@ const withoutWork = (db: DatabaseSync) =>
   db.exec(`DROP TABLE ports; DROP INDEX items_by_time;
     ALTER TABLE projects DROP COLUMN ports; ALTER TABLE projects DROP COLUMN ticketAddress`)
 
+/** The same for migration 44. */
+const withoutRules = (db: DatabaseSync) => db.exec('DROP TABLE never_rules')
+
 describe('Threads', () => {
   it.live('rejects bad input with a message', () =>
     Effect.gen(function* () {
@@ -1230,6 +1233,7 @@ describe('Threads', () => {
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules; ALTER TABLE projects DROP COLUMN setup')
       old.exec('DROP TABLE asides; DROP TABLE follow_ups')
       withoutWork(old)
+      withoutRules(old)
       withoutUsage(old)
       withoutCare(old)
       withoutStart(old)
@@ -3295,6 +3299,7 @@ describe('Threads', () => {
       old.exec('ALTER TABLE projects DROP COLUMN setup')
       old.exec('DROP TABLE asides; DROP TABLE follow_ups')
       withoutWork(old)
+      withoutRules(old)
       withoutUsage(old)
       withoutCare(old)
       withoutStart(old)

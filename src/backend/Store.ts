@@ -21,6 +21,7 @@ import {
   Worktree,
 } from '../shared/domain.ts'
 import { hasNoRoom } from '../shared/room.ts'
+import { NeverRule, type NeverRuleId } from '../shared/rpc/neverRun.ts'
 import { fold, isLong } from '../shared/search.ts'
 import { dayOf, usedSince } from '../shared/usage.ts'
 import { backUpBefore } from './backup.ts'
@@ -99,6 +100,7 @@ const Setting = Schema.Struct({ key: Schema.String, value: Schema.String })
 const decodeTotals = Schema.decodeUnknownEffect(Schema.Array(TokenUse))
 const decodeFound = Schema.decodeUnknownEffect(Schema.Array(Found))
 const decodeSettings = Schema.decodeUnknownEffect(Schema.Array(Setting))
+const decodeNeverRules = Schema.decodeUnknownEffect(Schema.Array(NeverRule))
 const decodeGrants = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ name: Grant })))
 const decodeAccounts = Schema.decodeUnknownEffect(Schema.Array(Account))
 const ProjectRow = Schema.Struct({ ...Project.fields, allowed: Schema.fromJsonString(Project.fields.allowed) })
@@ -389,6 +391,13 @@ const MIGRATIONS = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE care ADD COLUMN going TEXT`
   }),
+  '0044_never_run': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE never_rules (
+      id TEXT PRIMARY KEY, projectId TEXT REFERENCES projects(id) ON DELETE CASCADE, command TEXT NOT NULL,
+      instead TEXT NOT NULL
+    )`
+  }),
 }
 
 /**
@@ -444,6 +453,10 @@ export class Store extends Context.Service<
     readonly setGrant: (grant: Grant, on: boolean) => Effect.Effect<void>
     readonly projects: Effect.Effect<ReadonlyArray<Project>>
     readonly setAllowed: (id: ProjectId, allowed: ReadonlyArray<string>) => Effect.Effect<void>
+    /** Of all projects, by command. */
+    readonly neverRules: Effect.Effect<ReadonlyArray<NeverRule>>
+    readonly saveNeverRule: (rule: NeverRule) => Effect.Effect<void>
+    readonly deleteNeverRule: (id: NeverRuleId) => Effect.Effect<void>
     /** Reads all that every agent was told of the memory: for one chat there is `thread`. */
     readonly threads: Effect.Effect<ReadonlyArray<ThreadRow>>
     readonly thread: (id: ThreadId) => Effect.Effect<ThreadRow | undefined>
@@ -650,6 +663,14 @@ export class Store extends Context.Service<
           Effect.flatMap(decodeProjects),
           Effect.orDie,
         ),
+        neverRules: sql`SELECT * FROM never_rules ORDER BY command COLLATE NOCASE`.pipe(
+          Effect.flatMap(decodeNeverRules),
+          Effect.orDie,
+        ),
+        saveNeverRule: (rule) =>
+          sql`INSERT INTO never_rules ${sql.insert(rule)}
+            ON CONFLICT (id) DO UPDATE SET ${sql.update(rule, ['id'])}`.pipe(Effect.asVoid, Effect.orDie),
+        deleteNeverRule: (id) => sql`DELETE FROM never_rules WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         asides: sql<{ id: ThreadId }>`SELECT other AS id FROM pairs UNION SELECT threadId FROM asides`.pipe(
           Effect.map((rows) => rows.map(({ id }) => id)),
           Effect.orDie,

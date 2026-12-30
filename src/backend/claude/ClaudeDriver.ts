@@ -14,6 +14,7 @@ import {
 import { Clock, Context, Effect, Queue, Schedule, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, type ContextFill, type ItemId, isRefusal, type Timer, UNSET } from '../../shared/domain.ts'
+import { refusal, refusedBy } from '../../shared/neverRun.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import { within } from '../awakeTime.ts'
@@ -24,6 +25,8 @@ import {
   type DraftRequest,
   type Home,
   missingFrom,
+  type NeverRules,
+  NO_RULES,
   orNotRead,
   type ProviderDriver,
   ProviderError,
@@ -130,6 +133,7 @@ export const openSession = Effect.fnUntraced(function* (
   launcher: Launcher,
   resume: string | null,
   notices: ReadonlyArray<string>,
+  neverRules: NeverRules = NO_RULES,
 ) {
   const scope = yield* Effect.scope
   const sessionId = resume ?? randomUUID()
@@ -176,15 +180,22 @@ export const openSession = Effect.fnUntraced(function* (
         ...options.hooks,
         PreToolUse: [
           {
-            matcher: 'Bash',
+            matcher: 'Bash|Monitor',
             hooks: [
               async (told) => {
                 if (told.hook_event_name !== 'PreToolUse') return {}
                 folders.set(told.tool_use_id, told.cwd)
-                // To Claude that is an edit, so a yes to those would cover it, although a plan changes nothing yet.
-                if (!isPlanning || !mayFillFile(String(Object(told.tool_input).command))) return {}
-                const permissionDecisionReason = 'It may write to a file, although Claude is only planning.'
                 const { hook_event_name: hookEventName } = told
+                const command = String(Object(told.tool_input).command)
+                const rule = refusedBy(await Effect.runPromise(neverRules), command)
+                if (rule !== null) {
+                  conversation.refused(told.tool_use_id, refusal(rule, 'Your'))
+                  const permissionDecisionReason = refusal(rule, 'The user’s')
+                  return { hookSpecificOutput: { hookEventName, permissionDecision: 'deny', permissionDecisionReason } }
+                }
+                // To Claude that is an edit, so a yes to those would cover it, although a plan changes nothing yet.
+                if (!isPlanning || told.tool_name !== 'Bash' || !mayFillFile(command)) return {}
+                const permissionDecisionReason = 'It may write to a file, although Claude is only planning.'
                 return { hookSpecificOutput: { hookEventName, permissionDecision: 'ask', permissionDecisionReason } }
               },
             ],
@@ -502,6 +513,7 @@ export const make = (folder: string) =>
       grants,
       home,
       isStrange,
+      neverRules,
       permission,
       resume,
       title,
@@ -540,7 +552,7 @@ export const make = (folder: string) =>
         title,
       }
       const notices = [...context.notices, ...mcp.notices, ...skipped]
-      return yield* openSession(options, yield* makeLauncher, resume, notices).pipe(
+      return yield* openSession(options, yield* makeLauncher, resume, notices, neverRules).pipe(
         Effect.mapError((error) =>
           resume !== null && error.message.startsWith('No conversation found')
             ? new ProviderError({ message: error.message, isLost: true })

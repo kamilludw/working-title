@@ -31,13 +31,13 @@ export const layer = (start = startMcpServer) =>
         admit: Effect.fnUntraced(
           function* (thread) {
             if (served === null) return null
-            const { admit, url } = yield* server
+            const { admit, hookUrl, url } = yield* server
             const client = { tools: served.tools, call: served.call(thread) }
-            const { token } = yield* Effect.acquireRelease(
+            const { answerWith, token } = yield* Effect.acquireRelease(
               Effect.sync(() => admit(client)),
               ({ dismiss }) => Effect.sync(dismiss),
             )
-            return { url, token }
+            return { url, token, hook: { url: hookUrl, answerWith } }
           },
           Effect.catch((error) => Effect.as(Effect.logWarning('agents get no tools of the app', error), null)),
         ),

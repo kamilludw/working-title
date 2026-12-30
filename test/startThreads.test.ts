@@ -16,12 +16,22 @@ import { Effect, Exit, Fiber, Layer, Option, Schedule, Scope, Stream } from 'eff
 import { Exec } from '../src/backend/Exec.ts'
 import { Images } from '../src/backend/Images.ts'
 import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { neverRunHandlers } from '../src/backend/neverRun.ts'
 import { Store } from '../src/backend/Store.ts'
 import { startHandlers } from '../src/backend/start/handlers.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { worktreeHandlers } from '../src/backend/worktrees/handlers.ts'
 import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
-import { AccountId, PROVIDER_NAMES, type Thread, type ThreadId, UNSET } from '../src/shared/domain.ts'
+import {
+  AccountId,
+  isActive,
+  PROVIDER_NAMES,
+  type ProjectId,
+  type Thread,
+  type ThreadId,
+  UNSET,
+} from '../src/shared/domain.ts'
+import type { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 import { pretending } from './agents.ts'
 import { pageOf, rawPullRequest } from './fakeGh.ts'
 
@@ -108,8 +118,9 @@ const setup = Effect.gen(function* () {
         }),
       )
     const pairs = Effect.map(Stream.runHead(start.WatchPairs()), Option.getOrThrow)
+    const never = yield* neverRunHandlers
     return {
-      ...{ choosing, dir, shell, shop, plain, git, fakeGh, images: yield* Images, threads, worktrees, start },
+      ...{ never, choosing, dir, shell, shop, plain, git, fakeGh, images: yield* Images, threads, worktrees, start },
       ...{ all, until, answered, said, notices, pairs, quit: Scope.close(scope, Exit.void) },
     }
   }).pipe(Effect.provideContext(context))
@@ -119,6 +130,50 @@ const branchOf = (git: (cwd: string, ...args: ReadonlyArray<string>) => string, 
 
 const eventually = (is: () => boolean) =>
   Effect.sync(is).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }), patiently)
+
+describe('commands that never run', () => {
+  it.live('are refused in the chats of their project, or in all, without a question', () =>
+    Effect.gen(function* () {
+      const { never, plain, shop, threads, until } = yield* setup
+      const rules = Effect.map(Stream.runHead(never.WatchNeverRules()), Option.getOrThrow)
+      const save = (projectId: ProjectId | null, command: string, id: NeverRuleId | null = null) =>
+        never.SaveNeverRule({ id, projectId, command, instead: 'Ask me' })
+      const [here, there] = [yield* threads.addProject(shop), yield* threads.addProject(plain)]
+      const inShop = yield* threads.createThread(here.id)
+      const elsewhere = yield* threads.createThread(there.id)
+      /** What became of `pnpm format` in a chat: refused, or asked about. */
+      const tried = Effect.fnUntraced(function* (id: ThreadId) {
+        yield* threads.sendTurn(id, 'approve run pnpm format')
+        // An answer that is still to come would be of the message before.
+        yield* until(id, ({ state }) => isActive(state))
+        const { state } = yield* until(id, ({ state }) => state._tag === 'AwaitingApproval' || state._tag === 'Idle')
+        const [first] = yield* threads.watch(id).pipe(Stream.take(1), Stream.runCollect)
+        const items = first?._tag === 'Snapshot' ? first.items : []
+        const step = items.findLast(({ content }) => content._tag === 'Command')
+        if (state._tag === 'Idle') return step?.content._tag === 'Command' ? step.content.output : null
+        yield* threads.interrupt(id)
+        yield* until(id, ({ state }) => state._tag === 'Idle')
+        return 'asked'
+      })
+      const REFUSED = 'Your rule: never run “pnpm format”. Instead: Ask me. Nothing in this line ran.'
+
+      assert.include((yield* Effect.flip(save(here.id, 'a && b'))).message, 'Write one command')
+      yield* save(here.id, ' pnpm format ')
+      assert.strictEqual(yield* tried(inShop.id), REFUSED)
+      assert.strictEqual(yield* tried(elsewhere.id), 'asked')
+
+      const [rule] = yield* rules
+      if (!rule) return assert.fail('no rule')
+      assert.strictEqual(rule.command, 'pnpm format')
+      yield* save(null, 'pnpm format', rule.id)
+      assert.lengthOf(yield* rules, 1)
+      assert.strictEqual(yield* tried(elsewhere.id), REFUSED)
+
+      yield* never.DeleteNeverRule({ id: rule.id })
+      assert.strictEqual(yield* tried(inShop.id), 'asked')
+    }).pipe(Effect.scoped),
+  )
+})
 
 describe('templates', () => {
   it.live('are for one project or for all, and go with their project', () =>

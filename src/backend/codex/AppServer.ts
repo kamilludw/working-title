@@ -228,13 +228,18 @@ const KILL = { killSignal: 'SIGTERM', forceKillAfter: '3 seconds' } as const
  * Runs `codex app-server`. Closing the scope stops it, and it then stops the commands it runs. Those have process
  * groups of their own, so they outlive a Codex that crashes or has to be force-killed.
  */
-export const spawnTransport = Effect.fnUntraced(function* (binary: string, cwd: string, env: Env) {
+export const spawnTransport = Effect.fnUntraced(function* (
+  binary: string,
+  cwd: string,
+  env: Env,
+  args: ReadonlyArray<string> = [],
+) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const record = yield* (yield* AgentProcesses).recorder
   const failed = (error: { readonly message: string }) => new ProviderError({ message: `Codex: ${error.message}` })
 
   const child = yield* spawner
-    .spawn(ChildProcess.make(binary, ['app-server'], { cwd, env, ...KILL }))
+    .spawn(ChildProcess.make(binary, ['app-server', ...args], { cwd, env, ...KILL }))
     .pipe(Effect.mapError(failed))
   yield* record(child.pid)
 

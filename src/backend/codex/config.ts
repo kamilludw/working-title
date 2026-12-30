@@ -88,7 +88,7 @@ export const translateProjectServers = (servers: SharedContext['mcpServers']) =>
 }
 
 /** The variable that Codex finds the token of the app's own server in. */
-const APP_TOKEN = 'HEARTHSIDE_TOKEN'
+export const APP_TOKEN = 'HEARTHSIDE_TOKEN'
 /** Adds that server to the user's. */
 export const withAppTools = <Servers extends Translated>(servers: Servers, tools: AppAccess | null) => ({
   ...servers,

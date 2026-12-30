@@ -344,6 +344,8 @@ export const makeConversation = (
   /** What Claude warned of in this turn. */
   const warned = new Set<string>()
   const declined = new Set<string>()
+  /** Commands that a rule of the user's stopped, with what to say of it. */
+  const refused = new Map<string, string>()
   const failedServers = new Set<string>()
   /** What each subagent was given to do. Kept, as one may ask in a later turn. */
   const subagents = new Map<string, string>()
@@ -406,6 +408,7 @@ export const makeConversation = (
     quiet.clear()
     reporting.clear()
     declined.clear()
+    refused.clear()
     warned.clear()
     return [end]
   }
@@ -576,6 +579,9 @@ export const makeConversation = (
         planId ??= `${part.tool_use_id}/plan`
         return [updated(planId, 'running', { _tag: 'Plan', steps })]
       }
+      const why = refused.get(part.tool_use_id)
+      if (part.is_error && why !== undefined)
+        return [updated(part.tool_use_id, 'declined', withResult(tool, why, undefined))]
       if (part.is_error && declined.has(part.tool_use_id)) return [updated(part.tool_use_id, 'declined', tool)]
       if (part.is_error && message.tool_use_result === REJECTED) return [updated(part.tool_use_id, 'interrupted', tool)]
       const result = withResult(tool, toText(part.content), message.tool_use_result, end)
@@ -827,6 +833,8 @@ export const makeConversation = (
     subagent: (id: string | undefined) => (id === undefined ? undefined : subagents.get(id)),
     /** So that a declined tool isn't shown as failed. */
     declined: (id: ApprovalId) => void declined.add(id),
+    /** The same for one that never came to a question. */
+    refused: (id: string, why: string) => void refused.set(id, why),
   }
 }
 

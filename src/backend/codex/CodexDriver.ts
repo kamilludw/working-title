@@ -5,8 +5,9 @@ import { Context, Effect, Exit, Queue, RcMap, Schedule, Schema, Stream } from 'e
 import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId, QueuedId } from '../../shared/domain.ts'
 import { MAX_KEPT } from '../../shared/images.ts'
+import { refusal, refusedBy } from '../../shared/neverRun.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
-import { APP_SERVER, pastProxies } from '../appTools/access.ts'
+import { APP_SERVER, type AppAccess, pastProxies } from '../appTools/access.ts'
 import { within } from '../awakeTime.ts'
 import { askedOnlyInClaude, findClaudeSkills } from '../claude/skills.ts'
 import { nestedInstructions } from '../context/nestedInstructions.ts'
@@ -17,6 +18,8 @@ import {
   type Home,
   isClearing,
   missingFrom,
+  type NeverRules,
+  NO_RULES,
   orNotRead,
   type ProviderDriver,
   ProviderError,
@@ -45,6 +48,7 @@ import {
 import { forkConversation, listConversations, readConversation } from './history.ts'
 import { catalogOf, type Runtime } from './localModels.ts'
 import { effortOf, listModels, turnSettings } from './models.ts'
+import { commandAhead, hookArgs, refuse, trustedHooks } from './neverRun.ts'
 import { makeRunning } from './running.ts'
 import { sidePrompt } from './sideQuestion.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
@@ -55,6 +59,7 @@ import {
   type FileChanges,
   GOAL_CHANGED,
   isActiveGoal,
+  itemId,
   MCP_STATUS,
   makeHalves,
   REROUTED,
@@ -154,6 +159,9 @@ export const openSession = Effect.fnUntraced(function* (
   /** Goes before the first message. */
   intro: ReadonlyArray<string> = [],
   isStrange = false,
+  neverRules: NeverRules = NO_RULES,
+  /** What lets the app decide on its commands. Null when nothing does. */
+  hook: AppAccess['hook'] | null = null,
 ) {
   const scope = yield* Effect.scope
   const hasPlan = 'model_provider' in params.config ? false : yield* requireSignIn(server)
@@ -308,6 +316,29 @@ export const openSession = Effect.fnUntraced(function* (
   const own = yield* Queue.make<ProviderEvent>()
   const tell = (text: string) => Queue.offer(own, { _tag: 'Notice', text })
 
+  hook?.answerWith(async (input) => {
+    const ahead = commandAhead(input)
+    if (ahead === null) return {}
+    const { agent_id: by, tool_input, tool_use_id, turn_id } = ahead
+    const { command } = tool_input
+    const rule = refusedBy(await Effect.runPromise(neverRules), command)
+    if (rule === null) return {}
+    // Codex says nothing of a command that it didn't run.
+    const content = { _tag: 'Command', command, output: refusal(rule, 'Your') } as const
+    const refused = (status: 'running' | 'declined') =>
+      ({ _tag: 'ItemUpdated', item: { id: itemId(turn_id, tool_use_id), status, content } }) as const
+    // Of a subagent only what it begins is shown.
+    const event = by === undefined ? refused('declined') : subagents.did({ threadId: by }, refused('running'))
+    if (event && open) Queue.offerUnsafe(own, event)
+    return refuse(refusal(rule, 'The user’s'))
+  })
+  let isWarned = false
+  const warn = Effect.gen(function* () {
+    if (isWarned || (yield* neverRules).length === 0) return
+    isWarned = true
+    yield* tell('This chat’s agent can’t be held to the commands that you said never to run.')
+  })
+
   const stopGoal = Effect.suspend(() => {
     if (!hasGoal) return Effect.void
     hasGoal = false
@@ -387,6 +418,10 @@ export const openSession = Effect.fnUntraced(function* (
     const isSignedOut = message.method === MCP_STATUS && JSON.stringify(message.params).includes(SIGNED_OUT)
     const told = translateNotification(message.method, message.params, isSignedOut ? yield* ourServers : [])
     const event = yield* readable(told, !message.subagent)
+    if (message.method === 'item/started' && event?._tag === 'ItemUpdated' && event.item.content._tag === 'Command') {
+      // The hook gave no answer, or Codex went on without it.
+      if (refusedBy(yield* neverRules, event.item.content.command)) yield* warn
+    }
     if (event?._tag === 'ItemUpdated' && event.item.content._tag === 'FileChange')
       changes.set(event.item.id, event.item.content.changes)
     if (event?._tag === 'ApprovalResolved') asks.delete(event.id)
@@ -564,6 +599,7 @@ export const openSession = Effect.fnUntraced(function* (
     sendTurn: (text, settings, before, images = [], planning = false) =>
       Effect.gen(function* () {
         stopWanted = false
+        if (hook === null) yield* warn
         if (isShortening(text) && !(yield* hasOwnCompact)) return yield* shorten(text, before, images)
         const input = [
           ...[...(introduced ? [] : intro), ...before].map((text) => ({ type: 'text', text, text_elements: [] })),
@@ -718,11 +754,12 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     isStrange: boolean,
     needs: ReadonlyArray<string>,
     extra: Env = {},
+    args: ReadonlyArray<string> = [],
   ) {
     const env = yield* login
     const binary = yield* locate(CODEX, env)
     const server = yield* AppServer.make(
-      yield* AppServer.spawnTransport(binary, cwd, { ...envOf(env, home, needs), ...extra }),
+      yield* AppServer.spawnTransport(binary, cwd, { ...envOf(env, home, needs), ...extra }, args),
     )
     // An added account gets the project's skills, not those the user has for Claude.
     const skills = yield* Effect.promise(() => findClaudeSkills(isStrange ? null : cwd, homedir(), home === null))
@@ -819,26 +856,34 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       return [...skills.map(({ description, name }) => ({ name, description })), COMPACT]
     }, Effect.scoped),
     start: Effect.fn('CodexDriver.start')(
-      function* ({ cwd, env: extra, grants, home, isStrange, permission, resume, tools }) {
+      function* ({ cwd, env: extra, grants, home, isStrange, neverRules, permission, resume, tools }) {
         const env = yield* login
         const runtime = findRuntime && (yield* findRuntime)
         const { context, mcp: servers, notices } = yield* load(cwd, home, isStrange)
         const mcp = withAppTools(servers, tools)
         // Its own process. In a shared one the conversation stays loaded when the session closes, and then its subagents
         // and what was allowed "for this session" survive a change to a stricter permission.
-        const server = yield* startServer(cwd, home, isStrange, mcp.needs, {
-          ...extra,
-          ...mcp.env,
-          ...(tools && pastProxies(env)),
-        })
+        const variables = { ...extra, ...mcp.env, ...(tools && pastProxies(env)) }
+        const server = yield* startServer(cwd, home, isStrange, mcp.needs, variables, tools ? hookArgs(tools) : [])
+        const hooks = tools && (yield* trustedHooks(server, cwd, tools))
         const projects = isStrange ? { config: {}, notices: [] } : yield* addProjects(server, cwd, context.mcpServers)
         const all = { ...mcp, config: { ...projects.config, ...mcp.config } }
         const given = threadParams(cwd, context, all, permission, grants, runtime, isStrange)
         const own = permission === 'edit' ? withOwnFolders(server, given) : Effect.succeed(given)
-        const params = yield* isStrange ? withoutRepos(server, given) : own
+        const chosen = yield* isStrange ? withoutRepos(server, given) : own
+        const params = hooks === null ? chosen : { ...chosen, config: { ...chosen.config, hooks } }
         const intro = introFor(context.memoryDir, permission, grants, tools)
         const said = [...mcp.notices, ...projects.notices, ...notices]
-        const session = yield* openSession(server, params, resume, said, intro, isStrange)
+        const session = yield* openSession(
+          server,
+          params,
+          resume,
+          said,
+          intro,
+          isStrange,
+          neverRules,
+          hooks && (tools?.hook ?? null),
+        )
         // One that goes on said so when it was new.
         if (resume !== null) return session
         const refused = Effect.orElseSucceed(refusedSkills(server, cwd, isStrange), () => [])

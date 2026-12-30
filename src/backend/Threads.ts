@@ -1531,6 +1531,9 @@ export class Threads extends Context.Service<
             home,
             permission,
             grants,
+            neverRules: Effect.map(store.neverRules, (all) =>
+              all.filter((rule) => rule.projectId === null || rule.projectId === projectId),
+            ),
             env: { ...(yield* ports.envOf(projectId, cwd)), HEARTHSIDE_CHAT: thread.row.id },
             resume: account.id === providerThreadOf ? providerThreadId : null,
             title: thread.row.title,

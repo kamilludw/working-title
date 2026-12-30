@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -7,12 +8,15 @@ import { NodeServices } from '@effect/platform-node'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Layer, Schedule, Stream } from 'effect'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
+import { AppTools } from '../src/backend/appTools/access.ts'
+import { layer as appTools } from '../src/backend/appTools/layer.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
 import { findRuntime } from '../src/backend/codex/localModels.ts'
-import type { Cut, Session } from '../src/backend/Driver.ts'
+import type { Cut, ProviderEvent, Session, SessionConfig } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
-import { ItemId, QueuedId, UNSET } from '../src/shared/domain.ts'
+import { ItemId, QueuedId, ThreadId, UNSET } from '../src/shared/domain.ts'
+import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 
 interface Seen {
   readonly url: string
@@ -22,7 +26,17 @@ interface Seen {
 }
 
 /** Answers like a runtime, once `ready` says so. */
-const runtime = (answers: Readonly<Record<string, unknown>>, ready = Promise.resolve()) =>
+const runtime = (
+  answers: Readonly<Record<string, unknown>>,
+  ready = Promise.resolve(),
+  /** What its model does. */
+  does = (_: string): object => ({
+    type: 'message',
+    role: 'assistant',
+    id: 'm',
+    content: [{ type: 'output_text', text: 'Hi from here' }],
+  }),
+) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
       const seen: Array<Seen> = []
@@ -33,11 +47,10 @@ const runtime = (answers: Readonly<Record<string, unknown>>, ready = Promise.res
           seen.push({ url, login: headers.authorization, model: body && JSON.parse(body).model, body })
         if (url === '/v1/responses') {
           await ready
-          const content = [{ type: 'output_text', text: 'Hi from here' }]
           const usage = { input_tokens: 10, output_tokens: 3, total_tokens: 13 }
           for (const event of [
             { type: 'response.created', response: { id: 'r' } },
-            { type: 'response.output_item.done', item: { type: 'message', role: 'assistant', id: 'm', content } },
+            { type: 'response.output_item.done', item: does(body) },
             { type: 'response.completed', response: { id: 'r', usage } },
           ])
             response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
@@ -107,7 +120,7 @@ const codexWith = (url: string) =>
       CodexDriver.make(findRuntime([{ name: 'Fake', url, context: '/ps' }])),
       services,
     )
-    const start = (resume: string | null) =>
+    const start = (resume: string | null, more: Partial<SessionConfig> = {}) =>
       Effect.provide(
         driver.start({
           cwd: dir,
@@ -118,10 +131,12 @@ const codexWith = (url: string) =>
           permission: 'ask',
           grants: [],
           tools: null,
+          ...more,
         }),
         services,
       )
     return {
+      dir,
       models: driver.models(dir, home),
       session: start(null),
       start,
@@ -159,6 +174,82 @@ describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
         )
       }).pipe(Effect.scoped),
     120_000,
+  )
+
+  it.live(
+    'is refused what the user said never to run, also in subagents, for as long as they say so',
+    () =>
+      Effect.gen(function* () {
+        const call = (name: string, input: object, more = {}) => {
+          const id = randomUUID()
+          return { type: 'function_call', id, call_id: id, name, arguments: JSON.stringify(input), ...more }
+        }
+        const { seen, url } = yield* runtime(list('small:1'), Promise.resolve(), (body) => {
+          const said: ReadonlyArray<{ type: string; content?: ReadonlyArray<{ text?: string }> }> =
+            JSON.parse(body).input
+          const last = said.at(-1)
+          const text = last?.content?.at(-1)?.text ?? ''
+          if (text === 'delegate') return call('spawn_agent', { message: 'run' }, { namespace: 'multi_agent_v1' })
+          if (text === 'run') return call('exec_command', { cmd: 'touch made; pnpm run format' })
+          return { type: 'message', role: 'assistant', id: 'm', content: [{ type: 'output_text', text: 'Done' }] }
+        })
+        const codex = yield* codexWith(url)
+        const made = join(codex.dir, 'made')
+        const rule = { id: NeverRuleId.make('r'), projectId: null, command: 'pnpm format', instead: 'Leave it.' }
+        let rules = [rule]
+        const neverRules = Effect.sync(() => rules)
+        const app = yield* Layer.build(appTools())
+        const tools = yield* Effect.gen(function* () {
+          const { admit, serve } = yield* AppTools
+          serve([], () => async () => ({ content: [], isError: false }))
+          return yield* admit(ThreadId.make('t'))
+        }).pipe(Effect.provide(app))
+        const why = 'rule: never run “pnpm format”. Instead: Leave it. Nothing in this line ran.'
+        /** What became of it, and every event of the turn. */
+        const turn = Effect.fnUntraced(function* (session: Session, text: string) {
+          yield* session.sendTurn(text, UNSET, [])
+          const events = yield* session.events.pipe(
+            Stream.takeUntil(({ _tag }) => _tag === 'TurnEnded' || _tag === 'ApprovalRequested'),
+            Stream.runCollect,
+          )
+          assert.isEmpty(events.filter(({ _tag }) => _tag === 'ApprovalRequested'))
+          return events
+        })
+        const steps = (events: ReadonlyArray<ProviderEvent>) =>
+          events.flatMap((event) =>
+            event._tag === 'ItemUpdated' && event.item.content._tag === 'Command' && event.item.status !== 'running'
+              ? [{ status: event.item.status, output: event.item.content.output }]
+              : [],
+          )
+        const refused = [{ status: 'declined', output: `Your ${why}` }]
+
+        for (const permission of ['ask', 'edit', 'full'] as const) {
+          const session = yield* codex.start(null, { permission, neverRules, tools })
+          assert.deepStrictEqual(steps(yield* turn(session, 'run')), refused, permission)
+          assert.include(seen.at(-1)?.body, `The user’s ${why}`)
+        }
+        const id = yield* Effect.gen(function* () {
+          const session = yield* codex.start(null, { permission: 'full', neverRules, tools })
+          const delegated = JSON.stringify(yield* turn(session, 'delegate'))
+          assert.include(delegated, '"steps":["touch made; pnpm run format"]')
+          return session.providerThreadId
+        }).pipe(Effect.scoped)
+        const session = yield* codex.start(id, { permission: 'full', neverRules, tools })
+        assert.deepStrictEqual(steps(yield* turn(session, 'run')), refused)
+        assert.isFalse(existsSync(made))
+        rules = []
+        assert.strictEqual(steps(yield* turn(session, 'run'))[0]?.status, 'failed')
+        assert.isTrue(existsSync(made))
+
+        // Without the app's server, or when that doesn't answer, nothing can hold it to them.
+        rules = [rule]
+        for (const access of [null, tools && { ...tools, token: 'wrong' }]) {
+          const free = yield* codex.start(null, { permission: 'full', neverRules, tools: access })
+          const says = (yield* turn(free, 'run')).flatMap((event) => (event._tag === 'Notice' ? [event.text] : []))
+          assert.include(says, 'This chat’s agent can’t be held to the commands that you said never to run.')
+        }
+      }).pipe(Effect.scoped),
+    240_000,
   )
 
   it.live(

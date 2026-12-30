@@ -43,6 +43,7 @@ import { type Env, LoginEnv } from './LoginEnv.ts'
 import { languageHandlers } from './language/handlers.ts'
 import { describeError, makeLogger } from './log.ts'
 import { Memory } from './Memory.ts'
+import { neverRunHandlers } from './neverRun.ts'
 import { overviewHandlers } from './overview/handlers.ts'
 import { Preferences } from './Preferences.ts'
 import { readProjectContext } from './projectContext.ts'
@@ -131,6 +132,7 @@ const handlers = BackendRpc.toLayer(
       ...(yield* careHandlers),
       ...(yield* ticketHandlers),
       ...(yield* reportHandlers),
+      ...(yield* neverRunHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),

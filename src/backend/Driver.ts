@@ -27,6 +27,7 @@ import {
   type UsageLimit,
 } from '../shared/domain.ts'
 import type { Conversation, ConversationId } from '../shared/rpc/bringIn.ts'
+import type { NeverRule } from '../shared/rpc/neverRun.ts'
 import type { AppAccess } from './appTools/access.ts'
 import type { Places } from './bringIn/places.ts'
 import type { Env, LoginEnv, ShellAnswer } from './LoginEnv.ts'
@@ -175,6 +176,9 @@ export interface Session {
 /** The folder where an added account's agent keeps its login, settings and conversations. Null: the user's own. */
 export type Home = string | null
 
+export type NeverRules = Effect.Effect<ReadonlyArray<NeverRule>>
+export const NO_RULES: NeverRules = Effect.succeed([])
+
 export interface SessionConfig {
   readonly cwd: string
   /** Whether the code there is a stranger's, so that nothing of it may run by itself. */
@@ -185,6 +189,8 @@ export interface SessionConfig {
   readonly title: string
   readonly permission: Permission
   readonly grants: ReadonlyArray<Grant>
+  /** What it may never run, whatever the permission says. Asked before each command, as the user can change them any time. */
+  readonly neverRules?: NeverRules
   /** Variables for this folder and chat only. */
   readonly env?: Env
   /** The app's own tools. Null when it has none. */

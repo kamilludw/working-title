@@ -104,6 +104,26 @@ describe('the MCP server', () => {
     expect(new URL(server.url).hostname).toBe('127.0.0.1')
   })
 
+  it('decides on a command as its agent is told to, and else says nothing', async () => {
+    const { answerWith, token } = admit()
+    const ask = async (token: string) => {
+      const { hostname, port } = new URL(server.hookUrl)
+      return new Promise<{ status: number; text: string }>((resolve, reject) => {
+        const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` }
+        request({ hostname, port, path: '/hook', method: 'POST', headers }, async (response) => {
+          resolve({ status: response.statusCode ?? 0, text: (await response.toArray()).join('') })
+        })
+          .on('error', reject)
+          .end('{"command":"ls"}')
+      })
+    }
+    expect(await ask(token)).toEqual({ status: 200, text: '{}' })
+    answerWith(async (input) => ({ heard: input }))
+    expect(await ask(token)).toEqual({ status: 200, text: '{"heard":{"command":"ls"}}' })
+    expect((await ask(admit().token)).text).toBe('{}')
+    expect((await ask('x')).status).toBe(401)
+  })
+
   it('knows which agent asks', async () => {
     const [one, two] = [admit(async () => done('one')), admit(async () => done('two'))]
     const call = rpc('tools/call', { name: 'follow_up' })
@@ -178,7 +198,8 @@ describe('a server that can’t start', () => {
 
 describe('how agents get the tools', () => {
   const context = { instructions: 'Be brief.', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
-  const tools = { url: 'http://127.0.0.1:1/mcp', token: 'secret' }
+  const hook = { url: 'http://127.0.0.1:1/hook', answerWith: () => {} }
+  const tools = { url: 'http://127.0.0.1:1/mcp', token: 'secret', hook }
 
   it('gives them to Claude, which leaves the question to the app', () => {
     const own = { command: 'x' }
