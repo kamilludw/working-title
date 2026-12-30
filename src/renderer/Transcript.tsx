@@ -23,11 +23,14 @@ import { FinishLine } from './FinishLine.tsx'
 import { WrittenContext } from './files/FileLink.tsx'
 import { writtenBy } from './files/links.ts'
 import { finderFor, rangesIn, termFor } from './finding.ts'
+import { foldWork, isWork, keyOf, piecesOf, type Work } from './finishedWork.ts'
 import { Icon } from './Icon.tsx'
 import { RowView } from './ItemView.tsx'
+import { forget, wasOpened } from './opened.ts'
 import { afterReply, comesLate, endOfTurn, isReply, ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
 import { StayContext } from './stay.ts'
 import { revealChatAtom, type Target, targetAtom } from './ui.ts'
+import { WorkLine } from './WorkLine.tsx'
 
 /** The row at the top, and how far below the top edge it starts. */
 interface Reading {
@@ -54,6 +57,10 @@ const startOfReply = (items: ReadonlyArray<Item>, from: ItemId | null): Reading 
   const reply = replyAtEnd(items, from)
   return reply && { key: reply.id, offset: ABOVE, mayFit: true }
 }
+
+/** Where a row is, or the one that an item has joined. Work that is open has its items too, before their own rows. */
+const rowAt = (rows: ReadonlyArray<Row>, key: string | undefined) =>
+  key === undefined ? -1 : rows.findLastIndex((row) => row.key === key || row.items.some(({ id }) => id === key))
 
 const below = ({ clientHeight, scrollHeight, scrollTop }: Element) => scrollHeight - scrollTop - clientHeight
 const isAtEnd = (element: Element) => below(element) < 40
@@ -136,7 +143,7 @@ const centre = (range: Range) => {
 const isElsewhere = () => document.activeElement?.closest('.cm-editor, [data-screen]') != null
 
 export interface TranscriptControls {
-  /** Goes to the end, and stays there. */
+  /** The user sent something: goes to the end, stays there, and folds the work before it. */
   readonly follow: () => void
 }
 
@@ -171,22 +178,26 @@ export const Transcript = ({
   const scroller = useRef<HTMLDivElement>(null)
   const log = useRef<HTMLDivElement>(null)
   const whenNear = useWhenNear(scroller)
-  const rows = useMemo(() => toRows(items), [items])
+  const pieces = useMemo(() => piecesOf(toRows(items)), [items])
+  const [reading] = useState(() => {
+    if (opensAt === 'end') return null
+    return opensAt === 'before' ? (readings.get(threadId) ?? null) : startOfReply(items, opensAt.replyTo)
+  })
+  /** The work that folds: what was over when the chat was opened, or when the user sent a message. */
+  const [finished, setFinished] = useState<ReadonlySet<string>>(() => new Set(pieces.slice(0, -1).map(keyOf)))
+  /** An item of each finished work that is open. */
+  const [opened, setOpened] = useState<ReadonlySet<string>>(
+    () => new Set([...items.map(({ id }) => id).filter(wasOpened), ...(reading ? [reading.key] : [])]),
+  )
+  const rows = useMemo(() => foldWork(items, pieces, finished, opened), [items, pieces, finished, opened])
   const to = settled ? (worked?.to ?? null) : null
   const end = useMemo(() => (to === null ? -1 : endOfTurn(rows, to)), [rows, to])
   const written = useMemo(() => writtenBy(items, threadId), [items, threadId])
   // The items change with every word that streams in, and all links would be drawn again.
   const links = useMemo(() => written, [JSON.stringify([...written])])
 
-  const [reading] = useState(() => {
-    if (opensAt === 'end') return null
-    return opensAt === 'before' ? (readings.get(threadId) ?? null) : startOfReply(items, opensAt.replyTo)
-  })
   // Its row may have joined the one before it.
-  const rowOfReading = useMemo(
-    () => rows.findIndex(({ items }) => items.some(({ id }) => id === reading?.key)),
-    [rows, reading],
-  )
+  const rowOfReading = useMemo(() => rowAt(rows, reading?.key), [rows, reading])
   /** Until the user moves: rows above it only get their real height once they are near. `top` is where that led to. */
   const held = useRef(reading && { ...reading, top: 0 })
   const following = useRef(reading === null)
@@ -200,12 +211,16 @@ export const Transcript = ({
   const compared = useRef<Item | null>(null)
   /** What the user has seen the end of, or was held already. No reply among them is held. */
   const [passed] = useState(() => new Set(items.map(({ id }) => id)))
+  const newestPiece = useRef('')
   const setFollowing = (on: boolean) => {
     if (on && !following.current && newest.current) passed.add(newest.current.id)
     held.current = null
     readings.delete(threadId)
     following.current = on
     setAway(!on)
+    // Whoever reads the newest work would see it fold when a message that waits goes.
+    const { current: piece } = newestPiece
+    if (!on) setFinished((finished) => (finished.has(piece) ? finished.difference(new Set([piece])) : finished))
   }
   const goToEnd = () => {
     const element = scroller.current
@@ -218,7 +233,25 @@ export const Transcript = ({
     setFollowing(true)
     goToEnd()
   }
-  useImperativeHandle(controls, () => ({ follow }))
+  const foldFinished = () => {
+    // While it works, what is sent waits for the end, and the user may read by then.
+    setFinished(new Set((working ? pieces.slice(0, -1) : pieces).map(keyOf)))
+    const open = log.current?.querySelectorAll<HTMLElement>(':scope > [data-key]:has(details[open])') ?? []
+    setOpened(
+      new Set([
+        ...rows.filter((row) => isWork(row) && row.isOpen).map(({ items: [{ id }] }) => id),
+        // Several in one row are only open there, and what isn't near isn't there.
+        ...[...open].flatMap(({ dataset }) => dataset.key ?? []),
+        ...items.map(({ id }) => id).filter(wasOpened),
+      ]),
+    )
+  }
+  useImperativeHandle(controls, () => ({
+    follow: () => {
+      follow()
+      foldFinished()
+    },
+  }))
   const goBack = () => {
     const element = scroller.current
     const row = held.current && log.current?.querySelector(`:scope > [data-key="${CSS.escape(held.current.key)}"]`)
@@ -247,11 +280,14 @@ export const Transcript = ({
     goBack()
     setAway(below(element) >= 1)
   }
+  useLayoutEffect(() => {
+    const newest = pieces.at(-1)
+    newestPiece.current = newest ? keyOf(newest) : ''
+  }, [pieces])
   // It may have gone meanwhile, with a message that was taken back.
   useLayoutEffect(() => {
     if (!held.current || rows.length === 0) return
-    const { key } = held.current
-    const row = rows.find(({ items }) => items.some(({ id }) => id === key))
+    const row = rows[rowAt(rows, held.current.key)]
     if (row) held.current = { ...held.current, key: row.key }
     else follow()
   }, [rows])
@@ -313,6 +349,16 @@ export const Transcript = ({
     if (opens) return
     // This may be the end again. Not when only nearly: following would move it by the rest.
     requestAnimationFrame(() => scroller.current && below(scroller.current) < 1 && setFollowing(true))
+  }, [])
+
+  const toggle = useCallback((work: Work) => {
+    const { isOpen, items } = work
+    const ids = items.map(({ id }) => id)
+    stay(!isOpen)
+    if (isOpen) forget(ids)
+    flushSync(() =>
+      setOpened((opened) => (isOpen ? opened.difference(new Set<string>(ids)) : new Set(opened).add(items[0].id))),
+    )
   }, [])
 
   /** The open item that this commit takes out, as it joins a row that draws it anew, and where it was. */
@@ -385,16 +431,26 @@ export const Transcript = ({
       },
     },
   ])
-  const rowOf = (item: ItemId | undefined) =>
-    item === undefined ? -1 : rows.findIndex((row) => row.items.some(({ id }) => id === item))
-  const rowOfMatch = useMemo(() => rowOf(match?.item), [rows, match?.item])
+  const openWorkWith = (item: ItemId) => {
+    const row = rows[rowAt(rows, item)]
+    if (row && isWork(row)) setOpened((opened) => new Set(opened).add(item))
+  }
+  const matched = match && `${match.item} ${match.nth}`
+  const [lastMatched, setLastMatched] = useState<string | null>(null)
+  // Not in an effect, as for `useOpen`. Once for each match, so that the user can still close it.
+  if (matched !== lastMatched) {
+    setLastMatched(matched)
+    if (match) openWorkWith(match.item)
+  }
+  const rowOfMatch = useMemo(() => rowAt(rows, match?.item), [rows, match?.item])
 
   /** What the user chose elsewhere, such as in the search of all chats. */
   const [target, setTarget] = useAtom(targetAtom)
   const [shown, setShown] = useState<Target | null>(null)
-  const rowOfShown = useMemo(() => rowOf(shown?.itemId), [rows, shown])
-  if (target?.threadId === threadId && target !== shown && rowOf(target.itemId) >= 0) {
+  const rowOfShown = useMemo(() => rowAt(rows, shown?.itemId), [rows, shown])
+  if (target?.threadId === threadId && target !== shown && rowAt(rows, target.itemId) >= 0) {
     setShown(target)
+    openWorkWith(target.itemId)
     if (target.query !== undefined) {
       const item = items.find(({ id }) => id === target.itemId)
       const term = item ? termFor(item, target.query) : null
@@ -406,7 +462,7 @@ export const Transcript = ({
   const place = (scroller: Element, log: Element) => {
     const { current: last } = stepped
     // Rows get their real height just after they are gone to, which moves what is in sight.
-    if (last && (last.top === scroller.scrollTop || Date.now() - last.at < 1_000)) return rowOf(last.item)
+    if (last && (last.top === scroller.scrollTop || Date.now() - last.at < 1_000)) return rowAt(rows, last.item)
     const reading = readingIn(scroller, log)
     const at = rows.findIndex(({ key }) => key === reading?.key)
     // Its start is out of sight.
@@ -522,25 +578,31 @@ export const Transcript = ({
             <WrittenContext value={links}>
               {rows.map((row, at) => (
                 <Fragment key={row.key}>
-                  <LazyRow
-                    row={row}
-                    threadId={threadId}
-                    eager={
-                      at >= rows.length - EAGER ||
-                      [rowOfMatch, rowOfShown, rowOfReading].some((row) => row >= 0 && Math.abs(at - row) < EAGER)
-                    }
-                    revealed={
-                      at === rowOfMatch && match
-                        ? match.item
-                        : at === rowOfShown && shown && !shown.passing
-                          ? shown.itemId
-                          : null
-                    }
-                    whenNear={whenNear}
-                    keep={keep}
-                    working={working}
-                    late={comesLate(rows, at)}
-                  />
+                  {isWork(row) ? (
+                    <div data-key={row.key}>
+                      <WorkLine work={row} onToggle={toggle} />
+                    </div>
+                  ) : (
+                    <LazyRow
+                      row={row}
+                      threadId={threadId}
+                      eager={
+                        at >= rows.length - EAGER ||
+                        [rowOfMatch, rowOfShown, rowOfReading].some((row) => row >= 0 && Math.abs(at - row) < EAGER)
+                      }
+                      revealed={
+                        at === rowOfMatch && match
+                          ? match.item
+                          : at === rowOfShown && shown && !shown.passing
+                            ? shown.itemId
+                            : null
+                      }
+                      whenNear={whenNear}
+                      keep={keep}
+                      working={working}
+                      late={comesLate(rows, at)}
+                    />
+                  )}
                   {at === end && worked && to !== null && <FinishLine from={worked.from} to={to} />}
                 </Fragment>
               ))}

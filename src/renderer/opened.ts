@@ -3,6 +3,11 @@ import type { ItemId } from '../shared/domain.ts'
 
 /** Items that are open, also once they join a row, which draws them anew. */
 const opened = new Set<ItemId>()
+export const wasOpened = (id: ItemId) => opened.has(id)
+/** For what is folded away with something open in it. */
+export const forget = (of: ReadonlyArray<ItemId>) => {
+  for (const id of of) opened.delete(id)
+}
 
 /** Whether an item is open, which is remembered. `isRevealed` opens it. The user can still close it. */
 export const useOpen = (of: ReadonlyArray<ItemId>, isRevealed: boolean) => {
@@ -24,7 +29,7 @@ export const useOpen = (of: ReadonlyArray<ItemId>, isRevealed: boolean) => {
   const toggle = (open: boolean) => {
     setOpen(open)
     if (open) remember()
-    else for (const id of of) opened.delete(id)
+    else forget(of)
   }
   return [open, toggle] as const
 }

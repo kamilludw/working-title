@@ -190,6 +190,10 @@ test('words in a message keep the agent going, until nothing is left or you say 
   await box.press('Enter')
   await expect(chat.getByText('hello', { exact: false }).last()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+  // All rounds are one piece of work, which folds up to its last reply.
+  await expect(chat.getByText('Went on with what is left')).toHaveCount(0)
+  await chat.getByRole('button', { name: 'Worked', expanded: false }).click()
+  await expect(chat.getByText('Went on with what is left')).toHaveCount(3)
   await hearthside.send('todo hold, write d.txt, keep going')
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
   await keepGoing.click()

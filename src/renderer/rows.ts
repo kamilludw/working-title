@@ -107,24 +107,49 @@ export const onlyStep = (items: ReadonlyArray<Item>) => {
   return another ? undefined : step
 }
 
-/** Like "Ran 6 commands, read 3 files". Thoughts only count when there is nothing else. */
+/**
+ * Like "Ran 6 commands, read 3 files". What was only said or thought counts when there is nothing else, and a kind of
+ * step that isn't named here as a tool.
+ */
 export const summaryOf = (items: ReadonlyArray<Item>) => {
-  let [commands, searches, others] = [0, 0, 0]
-  const files = new Set<string>()
-  for (const { content } of items) {
-    if (content._tag === 'Command') commands++
-    else if (content._tag !== 'Tool') continue
-    else if (content.name.startsWith('Read ')) files.add(content.name)
-    else if (/^(Grep|Glob|WebSearch|Web search)\b/.test(content.name)) searches++
-    else others++
-  }
+  let [commands, searches, subagents, others] = [0, 0, 0, 0]
+  const read = new Set<string>()
+  const changed = new Set<string>()
+  for (const { content, status } of items)
+    switch (content._tag) {
+      case 'Command':
+        commands++
+        break
+      case 'FileChange':
+        if (status === 'completed') for (const { path } of content.changes) changed.add(path)
+        break
+      case 'Subagent':
+        subagents++
+        break
+      case 'Tool':
+        if (content.name.startsWith('Read ')) read.add(content.name)
+        else if (/^(Grep|Glob|WebSearch|Web search)\b/.test(content.name)) searches++
+        else others++
+        break
+      case 'AgentMessage':
+      case 'Check':
+      case 'Plan':
+      case 'Reasoning':
+      case 'UserMessage':
+        break
+      default:
+        others++
+    }
   const text = [
     commands > 0 && `ran ${count(commands, 'command', 'commands')}`,
-    files.size > 0 && `read ${count(files.size, 'file', 'files')}`,
+    read.size > 0 && `read ${count(read.size, 'file', 'files')}`,
+    changed.size > 0 && `changed ${count(changed.size, 'file', 'files')}`,
     searches > 0 && `searched ${searches === 1 ? 'once' : `${searches} times`}`,
     others > 0 && `used ${count(others, 'tool', 'tools')}`,
+    subagents > 0 && `started ${count(subagents, 'subagent', 'subagents')}`,
   ]
     .filter(Boolean)
     .join(', ')
-  return text === '' ? 'Thought' : text.charAt(0).toUpperCase() + text.slice(1)
+  if (text === '') return items.every(({ content }) => content._tag === 'Reasoning') ? 'Thought' : 'Worked'
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }
