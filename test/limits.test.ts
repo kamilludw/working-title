@@ -475,6 +475,34 @@ describe('going on after a limit', () => {
     }),
   )
 
+  it.effect('does not hold back how a command ended once the limit is over, or is about another account', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      yield* TestClock.setTime(Date.now())
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const late = yield* start(dir, `limit ${-13 * 3600}`)
+        const away = yield* start(dir, 'limit 3600')
+        const switched = yield* start(dir, 'limit 18000')
+        for (const id of [late, away, switched]) {
+          yield* until(id, 'Failed')
+          yield* threads.continueAfterLimit(id)
+        }
+        yield* threads.archive(away, true)
+        yield* TestClock.adjust('2 hours')
+        yield* threads.archive(away, false)
+        yield* threads.configureThread(switched, AccountId.make('codex'), UNSET)
+        const ran = { command: 'git status', code: 0 }
+        for (const id of [late, away, switched]) {
+          assert.strictEqual((yield* threads.findThread(id)).queue[0]?.text, GO_ON.text)
+          yield* threads.tellRan(id, { text: 'It succeeded.', images: [], ran }, yield* threads.haltsOf(id))
+          assert.deepStrictEqual((yield* threads.findThread(id)).queue, [], id === switched ? 'switched' : 'over')
+          yield* until(id, 'Idle')
+        }
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+
   it.effect('goes once, also when the app quits just then', () =>
     Effect.gen(function* () {
       const dir = yield* temporary
