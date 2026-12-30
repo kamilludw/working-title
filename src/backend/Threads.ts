@@ -169,7 +169,7 @@ const realOf = (path: string) => Effect.promise(() => realpath(path).catch(() =>
  */
 const ELSEWHERE = { providerThreadId: null, context: null, upTo: null, away: {} }
 /** For the window, while a check decides. */
-const unsettled = (checking: true | 'resting') => ({ unread: null, state: { _tag: 'Idle', checking } }) as const
+const unsettled = (checking: true | 'resting') => ({ _tag: 'Idle', checking }) as const
 /** For the window, and so that nothing else begins, while files are put back. */
 const RESTORING = { _tag: 'Starting', restoring: true } as const
 /** For the window, once an agent is gone. */
@@ -1164,7 +1164,8 @@ export class Threads extends Context.Service<
         const isDone = failure === null && !stopped && !(wokenAt !== null && halted.has(id))
         const patch =
           isDone && workingSince !== null && !thread.row.archived && isDecided(thread.row)
-            ? unsettled(true)
+            ? // What was unread before stays so until it is read.
+              { state: unsettled(true) }
             : {
                 unread,
                 state: endedAs(failure, thread.row),
@@ -2618,7 +2619,7 @@ export class Threads extends Context.Service<
           }),
         unsettle: Effect.fn('Threads.unsettle')(function* (id, how) {
           yield* open(id)
-          yield* patchThread(id, unsettled(how))
+          yield* patchThread(id, { unread: null, state: unsettled(how) })
         }),
         settle,
         tell: Effect.fn('Threads.tell')(function* (id, text, newsOf) {

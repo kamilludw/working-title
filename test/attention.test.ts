@@ -1032,6 +1032,8 @@ describe('what the user hears about', () => {
         }),
         /** Of the turn that is about to end. */
         check: Effect.suspend(() => show({ _tag: 'Idle', checking: true }, unread, [task])),
+        /** The user has seen the chat, whose check goes on. */
+        readDuringCheck: show({ _tag: 'Idle', checking: true }, null, [task]),
         /** Nothing else happens but that. */
         leave: (background: Thread['background']) => show({ _tag: 'Idle' }, unread, background),
         serveOnly: () => {
@@ -1070,6 +1072,17 @@ describe('what the user hears about', () => {
         assert.deepStrictEqual(told(), [])
         yield* turn('All pass.', { left: [] })
         assert.deepStrictEqual(told(), ['All pass.'])
+      }),
+    )
+
+    it.effect('goes once the chat is read, also while its check runs', () =>
+      Effect.gen(function* () {
+        const { check, readDuringCheck, turn, withdrawn } = yield* started
+        yield* turn('The tests run.', { by: 'you' })
+        yield* check
+        assert.isFalse(withdrawn())
+        yield* readDuringCheck
+        assert.isTrue(withdrawn())
       }),
     )
 

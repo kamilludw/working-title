@@ -62,8 +62,7 @@ const newsIn = (thread: Thread) => {
   if (state._tag === 'AwaitingApproval') return `question ${state.approvalId}`
   if (askedAtWork(state) !== null) return `question ${askedAtWork(state)}`
   if (needsModel(thread)) return 'model'
-  // Whether it is finished is for the check to say.
-  if (isChecking(state) || unread === null) return null
+  if (unread === null) return null
   return `finished ${unread}`
 }
 
@@ -305,8 +304,6 @@ export const layer = (main: MainPort) =>
         const news = newsIn(thread)
         const before = told.get(thread.id) ?? null
         if (news === before) return
-        // Claude went on by itself, and what the check says replaces it.
-        if (isChecking(thread.state) && before?.startsWith('finished')) return
         yield* FiberMap.remove(late, thread.id)
         const known = thread.background.length > 0 ? yield* threads.peek(thread.id) : null
         if (news !== null && known && isStep(thread, known.items, known.wokenAt)) {

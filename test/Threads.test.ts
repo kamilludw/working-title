@@ -1598,6 +1598,35 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('stays unread while a turn that the agent began itself is checked, until it is read', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      const { unread } = yield* threads.findThread(id)
+      assert.isNotNull(unread)
+      yield* threads.decideBy(() => true)
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      const checking = { _tag: 'Idle', checking: true } as const
+      assert.deepInclude(yield* threads.findThread(id), { state: checking, unread })
+      yield* threads.look([id], true)
+      assert.deepInclude(yield* threads.findThread(id), { state: checking, unread: null })
+      yield* threads.look([], true)
+      yield* threads.settle(id)
+      assert.isNotNull((yield* threads.findThread(id)).unread)
+      yield* quit
+    }),
+  )
+
   it.live('shows the rest of a chat with something a newer version made, and leaves that as it is', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup
