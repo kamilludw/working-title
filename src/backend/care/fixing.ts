@@ -17,12 +17,12 @@ const fixingBy = (item: Item) => {
 }
 
 /** What came after the last message that wasn't about a check, nor sent by itself after a limit. */
-const roundsOf = (items: ReadonlyArray<Item>, since: number) => {
+const roundsOf = (items: ReadonlyArray<Item>) => {
   const start = items.findLastIndex((item) => {
     const message = messageIn(item)
     return message !== null && fixingBy(item) === null && message.by !== 'limit'
   })
-  return items.slice(start + 1).filter(({ at = 0 }) => at >= since)
+  return items.slice(start + 1)
 }
 
 /** What it says apart from how long it took, and when, which is never the same. */
@@ -41,7 +41,7 @@ export const afterFailure = (items: ReadonlyArray<Item>, since: number): AfterFa
   const last = checkIn(items)
   if (last?.status !== 'failed') return null
   const { command, output } = last.content
-  const rounds = roundsOf(items, since)
+  const rounds = roundsOf(items).filter(({ at = 0 }) => at >= since)
   // With a file back that was gone, it may well fail as at first.
   const sinceAsked = rounds.slice(rounds.findLastIndex((item) => fixingBy(item) === 'gone') + 1)
   const isRepeated = sinceAsked.some(
@@ -56,13 +56,15 @@ export const afterFailure = (items: ReadonlyArray<Item>, since: number): AfterFa
 
 /** What there is to know once a check passes that had failed. Null when it doesn't, or the agent was never sent after it. */
 export const fixedIn = (items: ReadonlyArray<Item>, since: number) => {
-  const rounds = roundsOf(items, since)
-  const first = rounds.find((item) => fixingBy(item) === 'check')
+  const rounds = roundsOf(items)
+  const start = rounds.findIndex((item) => fixingBy(item) === 'check' && (item.at ?? 0) >= since)
+  const first = rounds[start]
   if (!first || rounds.findLast(({ content }) => content._tag === 'Check')?.status !== 'completed') return null
+  // Also from before the switch was on: that is what the agent was sent then.
   const printed = rounds
     .flatMap(({ content, status }) => (content._tag === 'Check' && status === 'failed' ? [content.output] : []))
     .join('\n')
-  return { first: first.id, printed, isAsked: rounds.some((item) => fixingBy(item) === 'gone') }
+  return { first: first.id, printed, isAsked: rounds.slice(start).some((item) => fixingBy(item) === 'gone') }
 }
 /** Whether a check printed the name of a file, with or without its folder. */
 export const isNamed = (path: string, printed: string) =>

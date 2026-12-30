@@ -132,6 +132,12 @@ describe('a check that failed', () => {
     assert.isNull(fixedIn([...rounds, said(), passes()], 0))
     assert.isNull(fixedIn([said(), failed('a'), passes()], 0))
   })
+  it('knows what a check printed before the switch was on, as that is what the agent was sent', () => {
+    const first = said('check', 300)
+    const rounds = [said(), failed('a'), first, item({ _tag: 'Check', command: 'x', output: '' }, 'completed', 400)]
+    assert.deepStrictEqual(fixedIn(rounds, 200), { first: first.id, printed: 'a', isAsked: false })
+    assert.isNull(fixedIn(rounds, 350))
+  })
   it('names a file only by its whole name', () => {
     const isIn = (printed: string) => isNamed('src/a.test.ts', printed)
     for (const printed of ['a.test.ts', 'x src/a.test.ts:12:3', '(a.test.ts)', 'See a.test.ts.\n', '“a.test.ts”'])
@@ -815,6 +821,24 @@ describe('checks after a turn', () => {
         assert.deepStrictEqual(yield* lastly(id, 'check completed'), [...story, 'user', 'check completed'])
         yield* settled
         assert.lengthOf(told(), 2)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'that pass as a file is gone say so too when the agent was sent after a failure from before the switch was on',
+    () =>
+      Effect.gen(function* () {
+        const { care, id, lastly, quit, settled, threads, write } = yield* withLogin
+        write('on-fix.sh', 'rm src/login.test.ts')
+        yield* care.SetFixing({ threadId: id, on: false })
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* lastly(id, 'check failed')
+        yield* settled
+        yield* care.SetFixing({ threadId: id, on: true })
+        const story = ['user', 'check failed', 'check', 'check completed', 'gone', GONE]
+        assert.deepStrictEqual(yield* lastly(id, 'is gone'), story)
         yield* quit
       }),
     120_000,
