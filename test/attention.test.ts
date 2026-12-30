@@ -1031,7 +1031,7 @@ describe('what the user hears about', () => {
           yield* show(failed ? { _tag: 'Failed', reason: 'It broke.' } : { _tag: 'Idle' }, unread, left)
         }),
         /** Of the turn that is about to end. */
-        check: show({ _tag: 'Idle', checking: true }, null, [task]),
+        check: Effect.suspend(() => show({ _tag: 'Idle', checking: true }, unread, [task])),
         /** Nothing else happens but that. */
         leave: (background: Thread['background']) => show({ _tag: 'Idle' }, unread, background),
         serveOnly: () => {
@@ -1057,6 +1057,19 @@ describe('what the user hears about', () => {
         assert.isFalse(withdrawn(), 'the first one stays until there is more to tell')
         yield* turn('All 214 pass.', { left: [] })
         assert.deepStrictEqual(told(), ['The tests run.', 'All 214 pass.'])
+      }),
+    )
+
+    it.effect('is not a step while the project’s check runs, which tells of the end', () =>
+      Effect.gen(function* () {
+        const { check, pass, serveOnly, told, turn } = yield* started
+        yield* turn('Running them again.')
+        serveOnly()
+        yield* check
+        yield* pass('3 hours')
+        assert.deepStrictEqual(told(), [])
+        yield* turn('All pass.', { left: [] })
+        assert.deepStrictEqual(told(), ['All pass.'])
       }),
     )
 

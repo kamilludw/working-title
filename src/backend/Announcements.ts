@@ -262,8 +262,8 @@ export const layer = (main: MainPort) =>
           const isOnly = busyChats(all).filter(({ needsYou }) => needsYou).length === 1
           if (isOnly && threads.seesQuestions()) return yield* asSeen
         } else {
-          // An earlier turn, once it goes on after a question.
-          if (!finished || isActive(thread.state)) return
+          // An earlier turn, once it goes on after a question. Whether it is finished is for the check to say.
+          if (!finished || isActive(thread.state) || isChecking(thread.state)) return
           if (threads.isSetUnread(thread)) return
         }
         // Deleted since, perhaps.
