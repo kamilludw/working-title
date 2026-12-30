@@ -1,0 +1,216 @@
+/** Tools whose first argument says what they do. */
+export const TWO_WORDS = new Set(
+  'npm pnpm yarn bun npx bunx pnpx uvx git gh cargo go just make docker uv poetry dotnet mvn gradle swift bundle rake composer deno turbo nx rails mix'.split(
+    ' ',
+  ),
+)
+
+/** What the user said never to run, and what to do instead, which may be nothing. */
+interface Rule {
+  readonly command: string
+  readonly instead: string
+}
+
+/** With what each takes a value. What follows those is the command. */
+const WRAPPERS: ReadonlyMap<string, string> = new Map([
+  ['sudo', 'CDRTUghprtu'],
+  ['xargs', 'EIJLPRSadns'],
+  ['env', 'CPSu'],
+  ['timeout', 'ks'],
+  ['nice', 'n'],
+  ...'command exec nohup time builtin'.split(' ').map((name) => [name, ''] as const),
+])
+/** What a shell reads before a command. */
+const BEFORE = new Set('if then elif else while until do ! {'.split(' '))
+/** What starts no program. */
+const SYNTAX = new Set('for case select function done fi esac in } [ [[ ]] :'.split(' '))
+const SHELL = /^(ba|z|da|k)?sh$/
+const ASSIGNMENT = /^\w+\+?=/
+/** In front of the task of `git`, `pnpm` and `docker compose`, these have a value. Others that do may hide a task. */
+const TAKES_VALUE = /^(-[CFcf]|--(filter|dir|prefix|cwd|git-dir|work-tree|project-directory))$/
+/** Those that run the same script with `run` before it. */
+const SCRIPTS = /^(npm|pnpm|yarn|bun|turbo|composer)$/
+
+const nameOf = (program: string) => program.replace(/^.*\//, '')
+
+/** What a command starts, without what goes before it. */
+const started = (words: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const [first = ''] = words
+  if (BEFORE.has(first) || ASSIGNMENT.test(first)) return started(words.slice(1))
+  const valued = WRAPPERS.get(nameOf(first))
+  if (valued === undefined) return words
+  let at = 1
+  for (let word = words[at]; word?.startsWith('-'); word = words[at])
+    at += /^-\w$/.test(word) && valued.includes(word.slice(1)) ? 2 : 1
+  // How long.
+  return started(words.slice(nameOf(first) === 'timeout' ? at + 1 : at))
+}
+
+/** Every command that a shell would start for a line, as far as the line itself says it. */
+const read = (line: string): ReadonlyArray<ReadonlyArray<string>> => {
+  const found: Array<Array<string>> = []
+  /** The ends of texts that begin on the next line. */
+  let texts: Array<{ readonly end: string; readonly indented: boolean }> = []
+  let at = 0
+
+  const skipTexts = () => {
+    for (const { end, indented } of texts)
+      while (at < line.length) {
+        const next = line.indexOf('\n', at)
+        const row = line.slice(at, next === -1 ? line.length : next)
+        at = next === -1 ? line.length : next + 1
+        if ((indented ? row.replace(/^\t+/, '') : row) === end) break
+      }
+    texts = []
+  }
+
+  /** Reads commands until `close`, or the end. */
+  const commands = (close: string | null) => {
+    let words: Array<string> = []
+    let word: string | null = null
+    /** What the word that comes is, when it isn't one of the command. */
+    let redirect: 'file' | 'text' | 'indented text' | null = null
+    const endWord = () => {
+      if (word === null) return
+      if (redirect === null) {
+        if (words.length === 0) found.push(words)
+        words.push(word)
+      } else if (redirect !== 'file') texts.push({ end: word, indented: redirect === 'indented text' })
+      word = redirect = null
+    }
+    const endCommand = () => {
+      endWord()
+      words = []
+    }
+    const inner = (end: string) => {
+      word = `${word ?? ''}$`
+      commands(end)
+    }
+    while (at < line.length) {
+      const char = line.charAt(at++)
+      if (char === close) return endCommand()
+      const rest = line.slice(at - 1, at + 2)
+      if (char === '\\') {
+        if (line[at] !== '\n') word = (word ?? '') + (line[at] ?? '')
+        at++
+      } else if (char === "'") {
+        const end = line.indexOf("'", at)
+        word = (word ?? '') + line.slice(at, end === -1 ? undefined : end)
+        at = end === -1 ? line.length : end + 1
+      } else if (char === '"') {
+        word ??= ''
+        while (at < line.length && line[at] !== '"') {
+          const next = line.charAt(at++)
+          if (next === '\\') word += line.charAt(at++)
+          else if (next === '`') inner('`')
+          else if (next === '$' && line[at] === '(') {
+            at++
+            inner(')')
+          } else word += next
+        }
+        at++
+      } else if (char === '`') inner('`')
+      else if (/^[$<>]\(/.test(rest)) {
+        at++
+        inner(')')
+      } else if (/^(&>|[<>])/.test(rest)) {
+        // The number of a stream belongs to it.
+        if (word !== null && /^\d$/.test(word)) word = null
+        endWord()
+        const [sign = ''] = /^(<<<|<<-|<<|&?>>|&>|[<>][&>|]?)/.exec(rest) ?? []
+        at += sign.length - 1
+        redirect = sign === '<<' ? 'text' : sign === '<<-' ? 'indented text' : 'file'
+      } else if (char === '(') {
+        // A list, not commands.
+        const isList = word !== null && /^\w+\+?=$/.test(word)
+        const before = found.length
+        if (!isList) endCommand()
+        commands(')')
+        if (isList) found.splice(before)
+      } else if (char === '#' && word === null) {
+        const end = line.indexOf('\n', at)
+        at = end === -1 ? line.length : end
+      } else if (char === '\n') {
+        endCommand()
+        skipTexts()
+      } else if (/[;&|)]/.test(char)) endCommand()
+      else if (/\s/.test(char)) endWord()
+      else word = (word ?? '') + char
+    }
+    endCommand()
+  }
+  commands(null)
+
+  return found.flatMap((words) => {
+    const command = started(words)
+    const [program = '', ...args] = command
+    if (!SHELL.test(nameOf(program))) return command.length > 0 ? [command] : []
+    const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg))
+    const isLine =
+      flag !== -1 && args.slice(0, flag).every((arg, at) => arg.startsWith('-') || /^-\w*o$/.test(args[at - 1] ?? ''))
+    return isLine ? read(args[flag + 1] ?? '') : [command]
+  })
+}
+
+const isOption = (word: string) => /^[-+]/.test(word)
+const isRun = (program: string, word: string) => SCRIPTS.test(program) && /^run(-script)?$/.test(word)
+
+/** Whether a command does what the words of a rule say. */
+const does = ([program = '', ...args]: ReadonlyArray<string>, [wanted = '', ...rest]: ReadonlyArray<string>) => {
+  const name = nameOf(program)
+  if (name !== nameOf(wanted)) return false
+  const end = args.indexOf('--')
+  const own = end === -1 ? args : args.slice(0, end)
+  if (!rest.filter(isOption).every((option) => own.some((arg) => arg === option || arg.startsWith(`${option}=`))))
+    return false
+  const tasks = rest.filter((word) => !isOption(word))
+  const wantedTasks = tasks.filter((word, index) => index === tasks.length - 1 || !isRun(name, word))
+  let at = 0
+  return wantedTasks.every((task) => {
+    for (; at < own.length; at++) {
+      const word = own[at] ?? ''
+      const before = own[at - 1] ?? ''
+      if (TAKES_VALUE.test(before)) continue
+      if (word === task) {
+        at++
+        return true
+      }
+      // After an option it may be the value of that.
+      if (!isOption(word) && !isOption(before) && !isRun(name, word)) return false
+    }
+    return false
+  })
+}
+
+/** The rule that a line breaks, if it is sure to. */
+export const refusedBy = <A extends Rule>(rules: ReadonlyArray<A>, line: string): A | null => {
+  if (rules.length === 0) return null
+  const commands = read(line)
+  return rules.find(({ command }) => commands.some((words) => does(words, read(command)[0] ?? []))) ?? null
+}
+
+/** Whether what the user typed names a command, and only one. */
+export const isRule = (command: string) => {
+  const [words, ...more] = read(command)
+  return words !== undefined && more.length === 0 && /^[\w./@~]/.test(words[0] ?? '')
+}
+
+/** Why a line didn't run: for its agent, or for the user. */
+export const refusal = ({ command, instead }: Rule, whose: 'Your' | 'The user’s') => {
+  const words = instead.trim()
+  const then = words === '' ? '' : ` Instead: ${words}${/[.!?…]$/.test(words) ? '' : '.'}`
+  return `${whose} rule: never run “${command}”.${then} Nothing in this line ran.`
+}
+
+const PLAIN = /^[\w@][\w@.:/+-]*$/
+const MOST = 5
+/** What a rule could name of a line: its first programs, each with its task where that says what it does. */
+export const commandsIn = (line: string): ReadonlyArray<string> => {
+  const names = read(line).flatMap(([program = '', ...args]) => {
+    const name = nameOf(program)
+    if (!PLAIN.test(name) || SYNTAX.has(name)) return []
+    const task = args.find((word, at) => !isOption(word) && !TAKES_VALUE.test(args[at - 1] ?? '') && !isRun(name, word))
+    return [TWO_WORDS.has(name) && task !== undefined && PLAIN.test(task) ? `${name} ${task}` : name]
+  })
+  return [...new Set(names)].slice(0, MOST)
+}

@@ -1,12 +1,7 @@
 import { basename, isAbsolute, resolve } from 'node:path'
+import { TWO_WORDS } from '../shared/neverRun.ts'
 import { isInside } from './files/paths.ts'
 
-/** Tools whose first argument says what they do. */
-const TWO_WORDS = new Set(
-  'npm pnpm yarn bun npx bunx pnpx uvx git gh cargo go just make docker uv poetry dotnet mvn gradle swift bundle rake composer deno turbo nx rails mix'.split(
-    ' ',
-  ),
-)
 /** Arguments of those that only say that something else follows. */
 const WRAPPERS = new Set('run run-script exec x dlx tool compose workspace pip nuget cache self'.split(' '))
 /** Tools that do one thing. */
