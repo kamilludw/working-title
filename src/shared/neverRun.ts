@@ -38,24 +38,27 @@ const PATTERN = /(?!\s*esac\b)[^)]*\)/y
 
 const nameOf = (program: string) => program.replace(/^.*\//, '')
 
-/** What a command starts, without what goes before it. */
-const started = (words: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const [first = ''] = words
+/** A command, then what that starts, and so on: `sudo rm a`, `rm a`. */
+type Chain = ReadonlyArray<ReadonlyArray<string>>
+
+const started = (words: ReadonlyArray<string>): Chain => {
+  const [first] = words
+  if (first === undefined) return []
   if (BEFORE.has(first) || ASSIGNMENT.test(first)) return started(words.slice(1))
   const valued = WRAPPERS.get(nameOf(first))
-  if (valued === undefined) return words
+  if (valued === undefined) return [words]
   let at = 1
   for (let word = words[at]; word?.startsWith('-'); word = words[at]) {
     // Only looks it up.
-    if (nameOf(first) === 'command' && /v/i.test(word)) return words
+    if (nameOf(first) === 'command' && /v/i.test(word)) return [words]
     at += /^-\w$/.test(word) && valued.includes(word.slice(1)) ? 2 : 1
   }
   // How long.
-  return started(words.slice(nameOf(first) === 'timeout' ? at + 1 : at))
+  return [words, ...started(words.slice(nameOf(first) === 'timeout' ? at + 1 : at))]
 }
 
-/** Every command that a shell would start for a line, as far as the line itself says it. */
-const read = (line: string): ReadonlyArray<ReadonlyArray<string>> => {
+/** The commands that a shell reads in a line, in their own words. */
+const parse = (line: string): ReadonlyArray<ReadonlyArray<string>> => {
   const found: Array<Array<string>> = []
   /** The ends of texts that begin on the next line. */
   let texts: Array<{ readonly end: string; readonly indented: boolean }> = []
@@ -175,16 +178,20 @@ const read = (line: string): ReadonlyArray<ReadonlyArray<string>> => {
   }
   commands(null)
 
-  return found.flatMap((words) => {
-    const command = started(words)
-    const [program = '', ...args] = command
-    if (!SHELL.test(nameOf(program))) return command.length > 0 ? [command] : []
-    const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg))
+  return found
+}
+
+/** Every command that a shell would start for a line, as far as the line itself says it. */
+const read = (line: string): ReadonlyArray<Chain> =>
+  parse(line).flatMap((words) => {
+    const chain = started(words)
+    const [program = '', ...args] = chain.at(-1) ?? []
+    const flag = SHELL.test(nameOf(program)) ? args.findIndex((arg) => /^-[a-z]*c$/.test(arg)) : -1
     const isLine =
       flag !== -1 && args.slice(0, flag).every((arg, at) => arg.startsWith('-') || /^-\w*o$/.test(args[at - 1] ?? ''))
-    return isLine ? read(args[flag + 1] ?? '') : [command]
+    const inner = isLine ? read(args[flag + 1] ?? '') : []
+    return inner.length > 0 ? inner.map((of) => [...chain, ...of]) : [chain]
   })
-}
 
 const isOption = (word: string) => /^[-+]/.test(word)
 const isRun = (program: string, word: string) => SCRIPTS.test(program) && /^run(-script)?$/.test(word)
@@ -226,14 +233,15 @@ const does = ([program = '', ...args]: ReadonlyArray<string>, [wanted = '', ...w
 /** The rule that a line breaks, if it is sure to. */
 export const refusedBy = <A extends Rule>(rules: ReadonlyArray<A>, line: string): A | null => {
   if (rules.length === 0) return null
-  const commands = read(line)
-  return rules.find(({ command }) => commands.some((words) => does(words, read(command)[0] ?? []))) ?? null
+  const commands = read(line).flat()
+  return rules.find(({ command }) => commands.some((words) => does(words, parse(command)[0] ?? []))) ?? null
 }
 
 /** Whether what the user typed names a command, and only one. */
 export const isRule = (command: string) => {
-  const [words, ...more] = read(command)
-  return words !== undefined && more.length === 0 && /^[\w./@~]/.test(words[0] ?? '')
+  const [words, ...more] = parse(command)
+  const first = words?.[0] ?? ''
+  return more.length === 0 && /^[\w./@~]/.test(first) && !BEFORE.has(first) && !ASSIGNMENT.test(first)
 }
 
 /** Why a line didn't run: for its agent, or for the user. */
@@ -247,7 +255,8 @@ const PLAIN = /^[\w@][\w@.:/+-]*$/
 const MOST = 5
 /** What a rule could name of a line: its first programs, each with its task where that says what it does. */
 export const commandsIn = (line: string): ReadonlyArray<string> => {
-  const names = read(line).flatMap(([program = '', ...args]) => {
+  const names = read(line).flatMap((chain) => {
+    const [program = '', ...args] = chain.at(-1) ?? []
     const name = nameOf(program)
     if (!PLAIN.test(name) || SYNTAX.has(name)) return []
     const task = args.find((word, at) => !isOption(word) && !takesValue(args[at - 1] ?? '') && !isRun(name, word))

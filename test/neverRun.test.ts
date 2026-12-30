@@ -170,9 +170,33 @@ describe('a rule for a command that never runs', () => {
       'The user’s rule: never run “pnpm format”. Nothing in this line ran.',
     )
   })
+  it('can name what starts another command, and then means only that', () => {
+    for (const [command, line] of [
+      ['sudo', 'cd web && sudo -u me rm build'],
+      ['sudo', 'env A=1 sudo rm build'],
+      ['sudo rm', 'sudo -n rm build'],
+      ['xargs rm', 'ls | xargs -n 1 rm'],
+      ['time', 'time ls'],
+      ['env', 'env'],
+      ['bash', "bash -c 'ls'"],
+      ["bash -c 'rm build'", "bash -c 'rm build'"],
+      ['rm', "sudo bash -c 'sudo rm build'"],
+    ] as const)
+      expect(refuses(command, line), `${command}: ${line}`).toBe(true)
+    for (const [command, line] of [
+      ['sudo rm', 'rm build'],
+      ['sudo rm', 'sudo ls rm'],
+      ['sudo rm', 'sudo ls; rm build'],
+      ["bash -c 'rm build'", 'rm build'],
+      ['b', 'PATH=/a/b ls'],
+    ] as const)
+      expect(refuses(command, line), `${command}: ${line}`).toBe(false)
+  })
   it('has to be one command', () => {
-    expect(['pnpm format', 'git push --force', 'sudo rm', './deploy.sh'].map(isRule)).toEqual([true, true, true, true])
-    expect(['', ' ', 'a && b', '--force', 'A=1', '$(x)', '$x', '# x'].map(isRule)).toEqual(Array(8).fill(false))
+    const rules = ['pnpm format', 'git push --force', 'sudo rm', 'sudo', './deploy.sh', "bash -c 'a && b'"]
+    expect(rules.filter((rule) => !isRule(rule))).toEqual([])
+    const others = ['', ' ', 'a && b', '--force', 'A=1', 'A=1 a', 'if a', '$(x)', '$x', '# x']
+    expect(others.filter(isRule)).toEqual([])
   })
 })
 
@@ -186,7 +210,8 @@ describe('the commands of a line', () => {
       'pkill',
     ])
     expect(commandsIn('a; b; a; c; d; e; f')).toEqual(['a', 'b', 'c', 'd', 'e'])
-    expect(commandsIn("sudo bash -c 'git -C x push'")).toEqual(['git push'])
+    expect(commandsIn("sudo bash -c 'git -C x push; ls'")).toEqual(['git push', 'ls'])
+    expect(commandsIn('A=1 sudo -u me rm a; sudo; A=1')).toEqual(['rm', 'sudo'])
     expect(commandsIn('for x in 1 2; do ./go.sh $x; done; [ -f a ] && pnpm $x')).toEqual(['go.sh', 'pnpm'])
     expect(commandsIn('$PROGRAM a; # nothing')).toEqual([])
   })
