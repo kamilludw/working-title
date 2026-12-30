@@ -67,3 +67,30 @@ export const steerScenario = Effect.fnUntraced(function* (session: Session, text
   const respond: Session['respond'] = (id, answer) => Effect.andThen(session.respond(id, answer), steer)
   return yield* runTurn({ ...session, respond }, text, 'accept')
 })
+
+/** Stops the first of two subagents once both run a command. */
+export const stopSubagentScenario = Effect.fnUntraced(function* (
+  session: Session,
+  text: 'delegate twice' | 'delegate twice behind',
+) {
+  const tasks = new Map<string, string>()
+  let asked = 0
+  const events = session.events.pipe(
+    Stream.tap((event) =>
+      Effect.sync(() => {
+        if (event._tag !== 'ItemUpdated' || event.item.content._tag !== 'Subagent') return
+        const { name, task } = event.item.content
+        if (task !== undefined) tasks.set(name, task)
+      }),
+    ),
+  )
+  const respond: Session['respond'] = (id, answer) =>
+    Effect.andThen(
+      session.respond(id, answer),
+      Effect.suspend(() =>
+        // Gives the commands time to start.
+        ++asked === 2 ? Effect.delay(session.stopTask(tasks.get('Long') ?? ''), '1 second') : Effect.void,
+      ),
+    )
+  return yield* runTurn({ ...session, events, respond }, text, 'accept')
+})

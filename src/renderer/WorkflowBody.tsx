@@ -1,10 +1,8 @@
 import { useAtomValue } from '@effect/atom-react'
 import type { ReactNode } from 'react'
 import { agentsIn, type Workflow } from '../shared/workflow.ts'
-import { lengthOf } from './finish.ts'
+import { lengthOf, MINUTE } from './finish.ts'
 import { nowAtom } from './now.ts'
-
-const MINUTE = 60_000
 
 const Agent = (props: { readonly name: string; readonly state: ReactNode; readonly children: ReactNode }) => (
   <li className="flex items-baseline gap-3">

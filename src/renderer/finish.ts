@@ -1,7 +1,7 @@
 import type { Worked } from '../shared/domain.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 
-const MINUTE = 60_000
+export const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 /** Nobody waits that long without doing something else. */
 const LONG = 10 * MINUTE

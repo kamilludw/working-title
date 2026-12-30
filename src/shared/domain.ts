@@ -535,6 +535,10 @@ export const ItemContent = Schema.Union([
     prompt: Schema.String,
     steps: Schema.Array(Schema.String),
     result: Schema.String,
+    /** Only when it wasn't the chat's. */
+    model: Schema.optionalKey(Schema.String),
+    /** What to stop it by, while it runs. */
+    task: Schema.optionalKey(Schema.String),
   }),
   /** Many agents that a script of the agent's has started. */
   Schema.TaggedStruct('Workflow', {

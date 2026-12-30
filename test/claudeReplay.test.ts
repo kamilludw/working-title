@@ -16,7 +16,7 @@ import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 import { STARTED } from '../src/shared/transcript.ts'
 import { progressOf } from '../src/shared/workflow.ts'
 import { fakeClaude, type Json, type Line, OPTIONS } from './fakeClaude.ts'
-import { claudeScenario, runTurn, STEERED, steerScenario } from './scenario.ts'
+import { claudeScenario, runTurn, STEERED, steerScenario, stopSubagentScenario } from './scenario.ts'
 import { soon } from './soon.ts'
 
 const FIXTURES = join(import.meta.dirname, 'fixtures')
@@ -158,6 +158,34 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-steer-suba
       const subagent = summary(events).filter((line) => line.startsWith('Subagent') && line !== 'Subagent running')
       assert.deepStrictEqual(subagent, ['Subagent completed Reply to subagent wait'])
       assert.include(summary(events), `Steered ${STEERED}`)
+      assert.strictEqual(summary(events).at(-1), 'TurnEnded ok')
+    }).pipe(Effect.scoped, soon),
+  )
+
+for (const [file, text] of [
+  ['claude-2.1.358-stop-subagent.jsonl', 'delegate twice'],
+  ['claude-2.1.358-stop-subagent-behind.jsonl', 'delegate twice behind'],
+] as const)
+  it.live(`${file}: one of two subagents is stopped, and the other reports`, () =>
+    Effect.gen(function* () {
+      const session = yield* openSession(OPTIONS, replay(file).launcher, null, [])
+      const events = yield* stopSubagentScenario(session, text)
+      const last = new Map(
+        events.flatMap((event) =>
+          event._tag === 'ItemUpdated' && event.item.content._tag === 'Subagent'
+            ? [[event.item.content.name, { status: event.item.status, ...event.item.content }] as const]
+            : [],
+        ),
+      )
+      const subagent = { _tag: 'Subagent' as const }
+      assert.deepStrictEqual(last.get('Long'), {
+        ...{ ...subagent, status: 'interrupted', name: 'Long', prompt: 'subagent long' },
+        ...{ steps: ['sleep 40; touch never'], result: '', model: 'Haiku 5.5' },
+      })
+      assert.deepStrictEqual(last.get('Short'), {
+        ...{ ...subagent, status: 'completed', name: 'Short', prompt: 'subagent short' },
+        ...{ steps: ['sleep 6; touch short'], result: 'Reply to subagent short' },
+      })
       assert.strictEqual(summary(events).at(-1), 'TurnEnded ok')
     }).pipe(Effect.scoped, soon),
   )

@@ -718,6 +718,7 @@ describe('Claude items', () => {
           type: 'system',
           subtype: 'task_started',
           tool_use_id: 'a',
+          task_id: 'a1',
           task_type: 'local_agent',
           is_backgrounded: true,
         }),
@@ -733,6 +734,7 @@ describe('Claude items', () => {
     )
     expect(agent.map((i) => [i.status, i.content])).toEqual([
       ['running', { _tag: 'Subagent', name: 'Look around', prompt: 'p', steps: [], result: '' }],
+      ['running', { _tag: 'Subagent', name: 'Look around', prompt: 'p', steps: [], result: '', task: 'a1' }],
       ['completed', { _tag: 'Subagent', name: 'Look around', prompt: 'p', steps: [], result: 'Report' }],
     ])
   })
@@ -754,6 +756,42 @@ describe('Claude items', () => {
       ['a', ['ls', 'Read /a']],
     ])
     expect(agent.at(-1)).toMatchObject({ status: 'completed', content: { result: 'Report' } })
+  })
+  it('names the model of a subagent when it isn’t the chat’s', () => {
+    const inside = (model: string) =>
+      message({
+        type: 'assistant',
+        parent_tool_use_id: 'a',
+        message: { id: 'm', model, content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { command: 'ls' } }] },
+      })
+    const modelsWith = (...models: ReadonlyArray<string>) =>
+      items(
+        feed(
+          message({ type: 'system', subtype: 'init', mcp_servers: [], model: 'claude-opus-5-6' }),
+          toolUse('a', 'Agent', { description: 'Look', prompt: 'p' }),
+          ...models.map(inside),
+          toolResult('a', 'Report'),
+        ),
+      ).map(({ content }) => content._tag === 'Subagent' && content.model)
+    expect(modelsWith('claude-haiku-5-5')).toEqual([undefined, 'Haiku 5.5', 'Haiku 5.5'])
+    expect(modelsWith('claude-opus-5-6', '<synthetic>')).toEqual([undefined, undefined, undefined, undefined])
+  })
+  it('says “stopped” of a subagent that the user stopped, with its steps and no report', () => {
+    const about = (subtype: string, value: object) =>
+      message({ type: 'system', subtype, tool_use_id: 'a', task_id: 'a1', ...value })
+    const step = { ...toolUse('t', 'Bash', { command: 'ls' }), parent_tool_use_id: 'a' } as SDKMessage
+    const stopped = about('task_notification', { status: 'stopped', summary: 'Look' })
+    const last = (...messages: ReadonlyArray<SDKMessage>) =>
+      items(feed(toolUse('a', 'Agent', { description: 'Look', prompt: 'p' }), ...messages)).at(-1)
+    const over = {
+      id: 'a',
+      status: 'interrupted',
+      content: { _tag: 'Subagent', name: 'Look', prompt: 'p', steps: ['ls'], result: '' },
+    }
+    const started = (is_backgrounded: boolean) => about('task_started', { task_type: 'local_agent', is_backgrounded })
+    const refused = toolResult('a', '[Request interrupted by user for tool use]', { is_error: true })
+    expect(last(started(false), step, stopped, refused)).toEqual(over)
+    expect(last(started(true), toolResult('a', 'internal metadata'), step, stopped)).toEqual(over)
   })
   it('leaves out that Claude looks up its own tools, unless that fails', () => {
     const search = toolUse('s', 'ToolSearch', { query: 'select:ExitPlanMode' })

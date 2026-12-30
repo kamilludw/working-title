@@ -15,17 +15,18 @@ import { commandsIn } from '../shared/neverRun.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { newestLine, printed } from '../shared/printed.ts'
 import { isWaiting, numbered } from '../shared/transcript.ts'
-import { progressOf, type Workflow } from '../shared/workflow.ts'
+import { progressOf } from '../shared/workflow.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
 import { FileDiff } from './Diff.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
+import { lengthOf, MINUTE } from './finish.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { InlineCode } from './InlineCode.tsx'
 import { MessageActions } from './MessageActions.tsx'
 import { NeverRunHere, neverRunFromAtom } from './NeverRun.tsx'
-import { todayAtom } from './now.ts'
+import { nowAtom, todayAtom } from './now.ts'
 import { useOpen } from './opened.ts'
 import { partsOf, startOf } from './ownText.ts'
 import { PassOn } from './PassOn.tsx'
@@ -286,47 +287,42 @@ const CheckView = (props: {
   )
 }
 
-/** Many agents that the agent has started. The chat's own Stop would end the reply too. */
-const WorkflowView = (props: {
-  readonly item: Item
-  readonly content: Workflow
-  readonly revealed: boolean
+/** What the agent has started, with a Stop of its own: the chat's would end the reply too. */
+const WithStop = (props: {
   readonly threadId: ThreadId
+  readonly label: string
+  /** Only there while it runs. */
+  readonly task: string | undefined
+  readonly children: ReactNode
 }) => {
-  const { content, item, revealed, threadId } = props
-  const { name, task } = content
+  const { children, label, task, threadId } = props
   const call = useCall()
   return (
     <div className="flex items-start gap-2">
-      <div className="min-w-0 flex-1">
-        <Details
-          status={item.status}
-          of={[item.id]}
-          revealed={revealed}
-          className="px-3 py-2"
-          summary={
-            <>
-              <span data-repeated className="shrink-0 text-muted">
-                Workflow
-              </span>
-              <span className={nameLook(true)}>{name}</span>
-              <span data-repeated className="flex-1 truncate text-muted tabular-nums">
-                {progressOf(content, item.status)}
-              </span>
-            </>
-          }
-        >
-          <WorkflowBody {...content} />
-        </Details>
-      </div>
-      {item.status === 'running' && task !== undefined && (
+      <div className="min-w-0 flex-1">{children}</div>
+      {task !== undefined && (
         <IconButton
           icon="stop"
-          label="Stop the workflow"
+          label={label}
           onClick={() => void call((client) => client('StopTask', { threadId, id: task }))}
         />
       )}
     </div>
+  )
+}
+
+/** Its model when that isn't the chat's, and how long it has been at work. */
+const SubagentFacts = (props: { readonly model: string | undefined; readonly since: number | undefined }) => {
+  const { model, since } = props
+  const now = useAtomValue(nowAtom)
+  const taken = now - (since ?? now)
+  const facts = [model, taken >= MINUTE && lengthOf(taken)].filter(Boolean)
+  return (
+    facts.length > 0 && (
+      <span data-repeated className="shrink-0 text-muted tabular-nums">
+        {facts.join(' · ')}
+      </span>
+    )
   )
 }
 
@@ -527,29 +523,53 @@ const ItemView = ({
         </Details>
       )
     case 'Subagent': {
-      const { name, prompt, result, steps } = content
-      const now = status === 'running' ? steps.at(-1) : undefined
+      const { model, name, prompt, result, steps, task } = content
+      const isRunning = status === 'running'
+      const now = isRunning ? steps.at(-1) : undefined
       return (
-        <Details
-          {...details}
-          summary={
-            <>
-              <span data-repeated className="shrink-0 text-muted">
-                Subagent
-              </span>
-              <span className={nameLook(Boolean(now))}>{name}</span>
-              {now && <Now>{now}</Now>}
-            </>
-          }
-        >
-          {prompt && <p className="max-h-40 overflow-auto text-xs whitespace-pre-wrap text-muted">{prompt}</p>}
-          {steps.length > 0 && <Output>{steps.join('\n')}</Output>}
-          {result && <Prose keepsLines text={result} />}
-        </Details>
+        <WithStop threadId={threadId} label="Stop the subagent" task={task}>
+          <Details
+            {...details}
+            summary={
+              <>
+                <span data-repeated className="shrink-0 text-muted">
+                  Subagent
+                </span>
+                <span className={nameLook(Boolean(now))}>{name}</span>
+                <SubagentFacts model={model} since={isRunning ? item.at : undefined} />
+                {now && <Now>{now}</Now>}
+              </>
+            }
+          >
+            {prompt && <p className="max-h-40 overflow-auto text-xs whitespace-pre-wrap text-muted">{prompt}</p>}
+            {steps.length > 0 && <Output>{steps.join('\n')}</Output>}
+            {result && <Prose keepsLines text={result} />}
+          </Details>
+        </WithStop>
       )
     }
     case 'Workflow':
-      return <WorkflowView item={item} content={content} revealed={revealed} threadId={threadId} />
+      return (
+        <WithStop threadId={threadId} label="Stop the workflow" task={content.task}>
+          <Details
+            {...details}
+            className="px-3 py-2"
+            summary={
+              <>
+                <span data-repeated className="shrink-0 text-muted">
+                  Workflow
+                </span>
+                <span className={nameLook(true)}>{content.name}</span>
+                <span data-repeated className="flex-1 truncate text-muted tabular-nums">
+                  {progressOf(content, status)}
+                </span>
+              </>
+            }
+          >
+            <WorkflowBody {...content} />
+          </Details>
+        </WithStop>
+      )
     case 'Tool':
       return (
         <Details {...details} summary={<StepLine content={content} />}>

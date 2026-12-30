@@ -189,6 +189,7 @@ const driver = (provider: Provider): ProviderDriver => ({
       let wakeUp: Effect.Effect<void> = Effect.void
       let isServing = false
       let endWorkflow: Effect.Effect<void> = Effect.void
+      let endSubagent: Effect.Effect<void> = Effect.void
       let isWaiting = false
       /** What comes after the first of two answers. */
       let afterFirst: Effect.Effect<unknown> | null = null
@@ -474,10 +475,21 @@ const driver = (provider: Provider): ProviderDriver => ({
                   item: {
                     id: own,
                     status,
-                    content: { _tag: 'Subagent', name: 'Count the files', prompt: 'How many?', steps, result },
+                    content: {
+                      ...{ _tag: 'Subagent', name: 'Count the files', prompt: 'How many?', steps, result },
+                      model: 'Haiku 5.5',
+                      ...(status === 'running' && { task: 'helper' }),
+                    },
                   },
                 })
                 yield* emit(at('running', []), at('running', ['ls']), at('running', ['ls', 'wc -l files.txt']))
+                if (message === 'delegate a long one') {
+                  endSubagent = Effect.andThen(
+                    emit(at('interrupted', ['ls', 'wc -l files.txt'])),
+                    finish('I go on without it.'),
+                  )
+                  return
+                }
                 const done = emit(at('completed', ['ls', 'wc -l files.txt'], 'There are **3** files.'))
                 yield* Effect.forkIn(Effect.delay(Effect.andThen(done, finish('Three.')), '3 seconds'), scope)
                 return
@@ -732,6 +744,7 @@ const driver = (provider: Provider): ProviderDriver => ({
         stopTask: (task) =>
           Effect.suspend(() => {
             if (task === 'flow') return endWorkflow
+            if (task === 'helper') return endSubagent
             isServing = false
             return Effect.andThen(emit({ _tag: 'BackgroundChanged', tasks: [] }), wakeUp)
           }),

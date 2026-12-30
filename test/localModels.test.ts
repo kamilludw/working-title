@@ -256,6 +256,71 @@ describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
   )
 
   it.live(
+    'goes on with one subagent after the other was stopped with its command',
+    () =>
+      Effect.gen(function* () {
+        const call = (name: string, input: object, more = {}) => {
+          const id = randomUUID()
+          return { type: 'function_call', id, call_id: id, name, arguments: JSON.stringify(input), ...more }
+        }
+        const { url } = yield* runtime(list('small:1'), Promise.resolve(), (body) => {
+          const input: ReadonlyArray<{ type: string; output?: unknown; content?: ReadonlyArray<{ text?: string }> }> =
+            JSON.parse(body).input
+          const from = input.findLastIndex(({ content }) => /^(delegate|long|short)$/.test(content?.at(-1)?.text ?? ''))
+          const text = input[from]?.content?.at(-1)?.text
+          const outputs = input.slice(from + 1).filter(({ type }) => type === 'function_call_output')
+          const agent = (name: string, input: object) => call(name, input, { namespace: 'multi_agent_v1' })
+          if (text === 'delegate' && outputs.length < 2)
+            return agent('spawn_agent', { message: outputs.length === 0 ? 'long' : 'short' })
+          if (text === 'delegate' && outputs.length === 2)
+            return agent('wait_agent', {
+              targets: [JSON.parse(String(outputs[1]?.output)).agent_id],
+              timeout_ms: 60_000,
+            })
+          if (text === 'long' && outputs.length === 0)
+            return call('exec_command', { cmd: 'sleep 40; touch never', yield_time_ms: 30_000 })
+          if (text === 'short' && outputs.length === 0)
+            return call('exec_command', { cmd: 'sleep 5; touch short', yield_time_ms: 30_000 })
+          return {
+            type: 'message',
+            role: 'assistant',
+            id: 'm',
+            content: [{ type: 'output_text', text: `${text} done` }],
+          }
+        })
+        const codex = yield* codexWith(url)
+        const session = yield* codex.start(null, { permission: 'full' })
+        yield* session.sendTurn('delegate', UNSET, [])
+        const events: Array<ProviderEvent> = []
+        yield* session.events.pipe(
+          Stream.takeUntil(({ _tag }) => _tag === 'TurnEnded'),
+          Stream.runForEach((event) =>
+            Effect.suspend(() => {
+              events.push(event)
+              if (event._tag !== 'ItemUpdated' || event.item.content._tag !== 'Subagent') return Effect.void
+              const { steps, task } = event.item.content
+              return event.item.status === 'running' && steps[0]?.startsWith('sleep 40')
+                ? Effect.asVoid(Effect.forkScoped(Effect.delay(session.stopTask(task ?? ''), '1 second')))
+                : Effect.void
+            }),
+          ),
+        )
+        const ends = events.flatMap((event) =>
+          event._tag === 'ItemUpdated' && event.item.content._tag === 'Subagent' && event.item.status !== 'running'
+            ? [[event.item.content.prompt, event.item.status, event.item.content.result]]
+            : [],
+        )
+        assert.deepStrictEqual(ends, [
+          ['long', 'interrupted', ''],
+          ['short', 'completed', 'short done'],
+        ])
+        assert.include(JSON.stringify(events), 'delegate done')
+        assert.isTrue(existsSync(join(codex.dir, 'short')))
+      }).pipe(Effect.scoped),
+    120_000,
+  )
+
+  it.live(
     'goes on with the copy of a conversation with a local model',
     () =>
       Effect.gen(function* () {

@@ -1,6 +1,5 @@
 import { changeLine, type ItemContent } from '../shared/domain.ts'
-
-export type Subagent = Extract<ItemContent, { _tag: 'Subagent' }>
+import type { Subagent } from '../shared/subagent.ts'
 
 /** The whole item is stored and sent again with every step. */
 const MOST_STEPS = 200

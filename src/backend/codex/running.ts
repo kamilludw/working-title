@@ -139,8 +139,9 @@ export const makeRunning = (
       terminals
         .filter(({ itemId: id }) => id === undefined || commands.get(id)?.isOld !== false)
         .map(({ command, processId }) => ({ id: processId, name: bare(command) })),
-    /** For the user. */
-    terminate: Effect.fnUntraced(function* (processId: string) {
+    /** For the user: a command that was left running, or a subagent with the commands that it began. */
+    stop: Effect.fnUntraced(function* (processId: string) {
+      if (subagents.has(processId)) return yield* Effect.asVoid(endSubagent(processId))
       const id = terminals.find((it) => it.processId === processId)?.itemId
       const step = id === undefined ? undefined : commands.get(id)?.step
       // Before Codex answers, as it can tell of the end first.

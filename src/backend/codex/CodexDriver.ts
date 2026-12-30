@@ -222,7 +222,8 @@ export const openSession = Effect.fnUntraced(function* (
     Effect.orElseSucceed(() => []),
   )
   const changes = new Map<ItemId, FileChanges>()
-  const subagents = makeSubagents()
+  let modelNow = model
+  const subagents = makeSubagents(() => modelNow)
   const halfBefore = makeHalves()
   const running = makeRunning(server, thread.id, scope, (threadId) =>
     Effect.andThen(
@@ -599,6 +600,7 @@ export const openSession = Effect.fnUntraced(function* (
     sendTurn: (text, settings, before, images = [], planning = false) =>
       Effect.gen(function* () {
         stopWanted = false
+        modelNow = settings.model ?? model
         if (hook === null) yield* warn
         if (isShortening(text) && !(yield* hasOwnCompact)) return yield* shorten(text, before, images)
         const input = [
@@ -677,7 +679,7 @@ export const openSession = Effect.fnUntraced(function* (
         asks.delete(id)
         return server.reply(waiting.requestId, waiting.ask.answer(answer))
       }),
-    stopTask: (processId) => running.terminate(processId),
+    stopTask: running.stop,
     askSide: Effect.fnUntraced(function* (question, earlier) {
       if (newestTurn === null) return yield* new ProviderError({ message: 'Codex hasn’t begun yet.' })
       const prompt = sidePrompt(question, earlier)

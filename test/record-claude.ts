@@ -19,7 +19,7 @@ import type { ProviderError, Session } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { parseVersion } from '../src/backend/locate.ts'
-import { claudeScenario, runTurn, steerScenario } from './scenario.ts'
+import { claudeScenario, runTurn, steerScenario, stopSubagentScenario } from './scenario.ts'
 
 const binary = process.argv[2]
 if (!binary) throw new Error('usage: node test/record-claude.ts <claude binary>')
@@ -79,6 +79,42 @@ const SCRIPTS: Record<string, ReadonlyArray<ReadonlyArray<Block>>> = {
       }),
     ],
   ],
+  'delegate twice': [
+    [
+      use('long', 'Agent', {
+        description: 'Long',
+        prompt: 'subagent long',
+        subagent_type: 'general-purpose',
+        run_in_background: false,
+        model: 'haiku',
+      }),
+      use('short', 'Agent', {
+        description: 'Short',
+        prompt: 'subagent short',
+        subagent_type: 'general-purpose',
+        run_in_background: false,
+      }),
+    ],
+  ],
+  'delegate twice behind': [
+    [
+      use('long', 'Agent', {
+        description: 'Long',
+        prompt: 'subagent long',
+        subagent_type: 'general-purpose',
+        run_in_background: true,
+        model: 'haiku',
+      }),
+      use('short', 'Agent', {
+        description: 'Short',
+        prompt: 'subagent short',
+        subagent_type: 'general-purpose',
+        run_in_background: true,
+      }),
+    ],
+  ],
+  'subagent long': [[use('long-run', 'Bash', { command: 'sleep 40; touch never', description: 'Wait' })]],
+  'subagent short': [[use('short-run', 'Bash', { command: 'sleep 6; touch short', description: 'Wait' })]],
   'subagent wait': [
     [use('nap', 'Bash', { command: 'sleep 6; touch late', description: 'Wait' })],
     [use('look', 'Read', { file_path: join(cwd, 'late') })],
@@ -89,7 +125,7 @@ interface Message {
   readonly role: string
   readonly content: string | ReadonlyArray<{ readonly type: string; readonly text?: string }>
 }
-const respond = (res: ServerResponse, messages: ReadonlyArray<Message>) => {
+const respond = (res: ServerResponse, model: string, messages: ReadonlyArray<Message>) => {
   const texts = ({ content, role }: Message) =>
     role !== 'user' ? [] : typeof content === 'string' ? [content] : content.map((block) => block.text ?? '')
   const known = [...Object.keys(SCRIPTS), 'hang', 'fail', 'more']
@@ -107,7 +143,7 @@ const respond = (res: ServerResponse, messages: ReadonlyArray<Message>) => {
   const event = (type: string, data: object = {}) =>
     res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
   const usage = { input_tokens: 1, output_tokens: 1 }
-  const message = { type: 'message', role: 'assistant', model: 'fake', content: [], stop_reason: null, usage }
+  const message = { type: 'message', role: 'assistant', model, content: [], stop_reason: null, usage }
   event('message_start', { message: { id: `msg_${nextMessage++}`, ...message } })
   const blocks =
     prompt === 'hang' ? [text('thinking forever')] : (SCRIPTS[prompt]?.[steps] ?? [text(`Reply to ${prompt}`)])
@@ -134,9 +170,11 @@ const server = createServer((req, res) => {
   req.on('data', (chunk) => {
     body += chunk
   })
-  req.on('end', () =>
-    /^\/v1\/messages(\?|$)/.test(req.url ?? '') ? respond(res, JSON.parse(body).messages) : res.writeHead(404).end(),
-  )
+  req.on('end', () => {
+    if (!/^\/v1\/messages(\?|$)/.test(req.url ?? '')) return res.writeHead(404).end()
+    const { messages, model } = JSON.parse(body)
+    return respond(res, model, messages)
+  })
 }).listen(0, '127.0.0.1')
 await new Promise((resolve) => server.once('listening', resolve))
 
@@ -233,10 +271,22 @@ const program = Effect.gen(function* () {
   const resumed = yield* record('resume', id, (session) => runTurn(session, 'more', 'decline'))
   const steered = yield* record('steer', null, (session) => steerScenario(session, 'run long'))
   const joined = yield* record('steer-subagent', null, (session) => steerScenario(session, 'delegate and wait'))
+  const [waited, behind] = [
+    yield* record('stop-subagent', null, (session) => stopSubagentScenario(session, 'delegate twice')),
+    yield* record('stop-subagent-behind', null, (session) => stopSubagentScenario(session, 'delegate twice behind')),
+  ]
   const workflow = yield* record('workflow', null, (session) => runTurn(session, 'workflow', 'accept'))
   console.log(
     JSON.stringify(
-      { ...events, resumed: resumed.events, steered: steered.events, joined: joined.events, workflow: workflow.events },
+      {
+        ...events,
+        resumed: resumed.events,
+        steered: steered.events,
+        joined: joined.events,
+        workflow: workflow.events,
+        waited: waited.events,
+        behind: behind.events,
+      },
       null,
       1,
     ),
@@ -244,7 +294,7 @@ const program = Effect.gen(function* () {
 })
 await Effect.runPromise(
   program.pipe(
-    Effect.timeout('60 seconds'),
+    Effect.timeout('120 seconds'),
     Effect.provide(
       AgentProcesses.layer(join(root, 'agents')).pipe(
         Layer.provideMerge(NodeServices.layer),

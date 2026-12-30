@@ -803,6 +803,70 @@ describe('Codex edge cases', () => {
       }
     }),
   )
+  it.effect('stops one subagent and its command, while the others and the turn go on', () =>
+    Effect.gen(function* () {
+      const { push, requests, server } = yield* scripted({
+        ...signedIn,
+        'thread/read': { thread: { parentThreadId: 't' } },
+        'turn/interrupt': {},
+        'thread/backgroundTerminals/list': { data: [{ itemId: 'c', processId: 'p', command: 'make' }] },
+        'thread/backgroundTerminals/terminate': { terminated: true },
+      })
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const of = (threadId: string, method: string, rest: object) =>
+        push({ method, params: { threadId, turnId: `${threadId}-1`, ...rest } })
+      const last = () => {
+        const [item] = events.flatMap((it) => (it._tag === 'ItemUpdated' ? [it.item] : [])).slice(-1)
+        return item?.content._tag === 'Subagent' ? { status: item.status, ...item.content } : assert.fail()
+      }
+      yield* session.sendTurn('hi', { ...UNSET, model: 'large' }, [])
+      yield* push(started)
+      for (const [id, model] of [
+        ['same', 'large'],
+        ['other', 'small'],
+      ] as const) {
+        const item = {
+          type: 'subAgentActivity',
+          id,
+          kind: 'started',
+          agentThreadId: id,
+          agentPath: `/root/${id}`,
+          model,
+        }
+        yield* of('t', 'item/started', { item })
+        yield* of(id, 'turn/started', { turn: { id: `${id}-1` } })
+        yield* settle
+        assert.strictEqual(last().model, id === 'same' ? undefined : 'small')
+        assert.strictEqual(last().task, id)
+      }
+      const command = { type: 'commandExecution', id: 'c', command: 'make', status: 'inProgress' }
+      yield* of('other', 'item/started', { item: command })
+      yield* settle
+      yield* session.stopTask('other')
+      assert.deepStrictEqual(
+        requests('turn/interrupt').map(({ params }) => params),
+        [{ threadId: 'other', turnId: 'other-1' }],
+      )
+      assert.deepStrictEqual(requests('thread/backgroundTerminals/terminate')[0]?.params, {
+        threadId: 'other',
+        processId: 'p',
+      })
+      yield* of('other', 'turn/completed', { turn: { id: 'other-1', status: 'interrupted' } })
+      yield* settle
+      const { task, ...stopped } = last()
+      assert.isUndefined(task)
+      assert.deepInclude(stopped, { status: 'interrupted', steps: ['make'], result: '', model: 'small' })
+      // The turn waits for the one that goes on, and only for that.
+      yield* push(completed)
+      yield* settle
+      assert.notInclude(summary(events), 'TurnEnded ok')
+      yield* of('same', 'turn/completed', { turn: { id: 'same-1', status: 'completed' } })
+      yield* settle
+      assert.strictEqual(summary(events).at(-1), 'TurnEnded ok')
+    }),
+  )
+
   it.effect('gives its own advice about a sign-in only for the MCP servers it knows', () =>
     Effect.gen(function* () {
       const { push, server } = yield* scripted({

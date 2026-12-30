@@ -106,6 +106,17 @@ it.each<ItemStatus>(['running', 'completed', 'failed', 'declined'])(
   },
 )
 
+it('says how long a subagent has been at work from its first minute on, but not once it is over', () => {
+  const html = (status: ItemStatus, minutes: number, more: object = {}) => {
+    const content = { _tag: 'Subagent', name: 'Look', prompt: '', steps: [], result: '', ...more } as const
+    return htmlOf({ id: ItemId.make('a'), status, content, at: Date.now() - minutes * 60_000 })
+  }
+  expect(html('running', 41.5)).toContain('>41 min</span>')
+  expect(html('running', 41.5, { model: 'Haiku 5.5' })).toContain('>Haiku 5.5 · 41 min</span>')
+  expect(html('running', 0.5)).not.toContain(' min<')
+  expect(html('interrupted', 41, { model: 'Haiku 5.5' })).toContain('>Haiku 5.5</span>')
+})
+
 it('says it too among several that are open', () => {
   const [one, other] = ['a', 'b'].map((id): Item => {
     return { id: ItemId.make(id), status: 'completed', content: { ...command, says: `Build ${id}` } }

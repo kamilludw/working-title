@@ -94,6 +94,7 @@ import { askedLast, askingIn, seenIn } from '../shared/openQuestions.ts'
 import { Rejected } from '../shared/rejected.ts'
 import type { RestorePreview } from '../shared/rpc/undo.ts'
 import { nameFrom } from '../shared/rpc.ts'
+import { ended as endedSubagent } from '../shared/subagent.ts'
 import * as Transcript from '../shared/transcript.ts'
 import { ended } from '../shared/workflow.ts'
 import { Accounts } from './Accounts.ts'
@@ -3256,6 +3257,7 @@ const interruptIfRunning = (item: Item): Item => {
   if (status !== 'running') return item
   if (content._tag === 'Plan') return { ...item, status: 'completed' }
   if (content._tag === 'Workflow') return { ...item, status: 'interrupted', content: ended(content) }
+  if (content._tag === 'Subagent') return { ...item, status: 'interrupted', content: endedSubagent(content) }
   const hasWaited = content._tag === 'Check' && Transcript.isWaiting(content.output)
   return { ...item, status: 'interrupted', content: hasWaited ? { ...content, output: '' } : content }
 }

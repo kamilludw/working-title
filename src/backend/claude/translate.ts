@@ -31,6 +31,7 @@ import {
   type TokenUse,
 } from '../../shared/domain.ts'
 import { newestLine } from '../../shared/printed.ts'
+import { ended as endedSubagent } from '../../shared/subagent.ts'
 import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
 import { ended as endedWorkflow } from '../../shared/workflow.ts'
 import { STEPS_CALL } from '../appTools/steps.ts'
@@ -230,7 +231,7 @@ const withResult = (content: ItemContent, output: string, value: unknown, end: s
       return { ...content, output }
     case 'Subagent':
       // The output has a preamble that is meant for Claude.
-      return { ...content, result: toText(agentResult(value)?.content) || output }
+      return { ...endedSubagent(content), result: toText(agentResult(value)?.content) || output }
     case 'FileChange': {
       const result = fileResult(value)
       if (!result) return content
@@ -564,23 +565,18 @@ export const makeConversation = (
     })
   }
 
-  /** Of a subagent's own work, the user only sees the steps. */
+  /** Of a subagent's own work, the user only sees the steps, and its model if that is another one. */
   const onSubagent = (id: string, message: SDKMessage): ReadonlyArray<ProviderEvent> => {
-    if (message.type !== 'assistant') return []
-    return message.message.content.flatMap((part) => {
-      const subagent = tools.get(id)
-      if (
-        part.type !== 'tool_use' ||
-        part.name === FIND_TOOL ||
-        part.name === STEPS_CALL ||
-        subagent?._tag !== 'Subagent'
-      )
-        return []
-      const next = withStep(subagent, contentOf(part.name, part.input))
-      if (!next) return []
-      tools.set(id, next)
-      return [updated(id, 'running', next)]
-    })
+    const before = tools.get(id)
+    if (message.type !== 'assistant' || before?._tag !== 'Subagent') return []
+    const its = modelName(message.message.model ?? '')
+    let next = its === null || its === modelName(model) || its === before.model ? before : { ...before, model: its }
+    for (const part of message.message.content)
+      if (part.type === 'tool_use' && part.name !== FIND_TOOL && part.name !== STEPS_CALL)
+        next = withStep(next, contentOf(part.name, part.input)) ?? next
+    if (next === before) return []
+    tools.set(id, next)
+    return [updated(id, 'running', next)]
   }
 
   const onUser = (message: SDKUserMessage, end: string | null): ReadonlyArray<ProviderEvent> => {
@@ -610,7 +606,8 @@ export const makeConversation = (
       if (part.is_error && why !== undefined)
         return [updated(part.tool_use_id, 'declined', withResult(tool, why, undefined))]
       if (part.is_error && declined.has(part.tool_use_id)) return [updated(part.tool_use_id, 'declined', tool)]
-      if (part.is_error && message.tool_use_result === REJECTED) return [updated(part.tool_use_id, 'interrupted', tool)]
+      if (part.is_error && message.tool_use_result === REJECTED)
+        return [updated(part.tool_use_id, 'interrupted', tool._tag === 'Subagent' ? endedSubagent(tool) : tool)]
       const result = withResult(tool, toText(part.content), message.tool_use_result, end)
       const isOver = !part.is_error && !leftRunning(message.tool_use_result)
       const found = noticed(message.tool_use_result)?.hiddenRunFailure
@@ -660,7 +657,7 @@ export const makeConversation = (
       }
       case 'session_state_changed':
         return onState(message.state !== 'idle')
-      case 'task_started':
+      case 'task_started': {
         if (message.task_type === 'local_agent') subagents.set(message.task_id, message.description)
         // Claude says this of a command that takes longer than some 3 seconds. A subagent's isn't in `tools`.
         if (
@@ -682,7 +679,12 @@ export const makeConversation = (
             name: message.workflow_name ?? message.description,
             task: message.task_id,
           })
-        return []
+        const tool = tools.get(message.tool_use_id ?? '')
+        if (!message.tool_use_id || message.task_type !== 'local_agent' || tool?._tag !== 'Subagent') return []
+        const next = { ...tool, task: message.task_id }
+        tools.set(message.tool_use_id, next)
+        return [updated(message.tool_use_id, 'running', next)]
+      }
       case 'task_progress': {
         const id = message.tool_use_id ?? ''
         const [tool, workflow, phases] = [tools.get(id), workflows.get(id), phasesIn(message)]
@@ -719,9 +721,15 @@ export const makeConversation = (
           const error = status === 'failed' && errorIn(message.summary)
           return [updated(id, status, { ...endedWorkflow(tool), ...(error && { error }) })]
         }
-        if (tool && reporting.delete(id)) return [updated(id, status, withResult(tool, message.summary, undefined))]
         // For one that was stopped, the summary is only its description, unless Claude's time limit did it.
         const isBare = message.status === 'stopped' && !message.summary.includes('background time limit')
+        if (tool?._tag === 'Subagent' && isBare) {
+          reporting.delete(id)
+          // If Claude waited for it, a result follows that calls this an error.
+          tools.delete(id)
+          return [updated(id, status, endedSubagent(tool))]
+        }
+        if (tool && reporting.delete(id)) return [updated(id, status, withResult(tool, message.summary, undefined))]
         const said = isBare ? '' : message.summary
         return [{ _tag: 'CommandEnded', itemId: ItemId.make(id), status, said }]
       }
