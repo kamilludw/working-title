@@ -377,7 +377,7 @@ describe('a schedule that only tells what is new', () => {
     }),
   )
   run(
-    'always tells of one that asked, changed files, left something running or that the user started',
+    'always tells of one that asked, changed files or threw them away, left something running or that the user started',
     Effect.gen(function* () {
       const { agent, app, settle, until, wanted, plan } = yield* play
       yield* app().schedules.save(wanted)
@@ -386,16 +386,20 @@ describe('a schedule that only tells what is new', () => {
       agent.next = { says: FINE, before: [itemOf({ _tag: 'FileChange', changes: [change] })] }
       yield* until('2026-12-23T09:01')
       assert.strictEqual(app().told().length, 2)
-      agent.next = { says: FINE, after: [{ _tag: 'BackgroundChanged', tasks: [{ id: 'a', name: 'pnpm dev' }] }] }
+      const lost = itemOf({ _tag: 'ThrownAway', command: 'git checkout .', paths: ['a.ts'] })
+      agent.next = { says: FINE, before: [lost] }
       yield* until('2026-12-23T10:01')
       assert.strictEqual(app().told().length, 3)
+      agent.next = { says: FINE, after: [{ _tag: 'BackgroundChanged', tasks: [{ id: 'a', name: 'pnpm dev' }] }] }
+      yield* until('2026-12-23T11:01')
+      assert.strictEqual(app().told().length, 4)
       agent.next = { says: FINE }
       yield* app().schedules.run((yield* plan)?.id ?? assert.fail())
       yield* settle
-      assert.strictEqual(app().told().length, 4)
+      assert.strictEqual(app().told().length, 5)
       assert.deepStrictEqual(agent.compared, [])
-      yield* until('2026-12-23T11:01')
-      assert.deepStrictEqual([app().told().length, agent.compared.length], [4, 1])
+      yield* until('2026-12-23T12:01')
+      assert.deepStrictEqual([app().told().length, agent.compared.length], [5, 1])
     }),
   )
   run(
