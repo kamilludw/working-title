@@ -1,4 +1,5 @@
 import { Effect, Stream } from 'effect'
+import { SqlClient } from 'effect/sql'
 import {
   askedAt,
   askedAtWork,
@@ -63,6 +64,7 @@ export const makeNews = Effect.fnUntraced(function* ({
   readonly isTended: (id: ThreadId) => boolean
   readonly itemsOf: (id: ThreadId) => Effect.Effect<Items, Rejected>
 }) {
+  const sql = yield* SqlClient.SqlClient
   const threads = yield* Threads
   const schedules = yield* Schedules
   const write = yield* makeWriter
@@ -80,7 +82,9 @@ export const makeNews = Effect.fnUntraced(function* ({
     const { background, id, pinned, queue, timer, worktree } = thread
     if (pinned || queue.length > 0 || background.length > 0 || timer !== null || worktree !== null || isTended(id))
       return true
-    return (yield* threads.isNeeded(id)) || hasTheirWords(yield* itemsOf(id))
+    // It goes with its chat.
+    const followUps = yield* Effect.orDie(sql`SELECT 1 FROM follow_ups WHERE threadId = ${id}`)
+    return followUps.length > 0 || (yield* threads.isNeeded(id)) || hasTheirWords(yield* itemsOf(id))
   })
 
   const tellNews = Effect.fnUntraced(function* (id: ThreadId, said: Said | null) {
@@ -116,8 +120,8 @@ export const makeNews = Effect.fnUntraced(function* ({
       yield* threads.archive(id, true)
       const { quiet } = schedule.past
       const before = quiet && (yield* Effect.orElseSucceed(threads.findThread(quiet), () => null))
-      if (before?.archived && !(yield* threads.isLeaving(before.id)) && !(yield* isKept(before)))
-        yield* threads.deleteThread(before.id)
+      const mayGo = before?.archived && !threads.isLookedAt(before.id) && !(yield* threads.isLeaving(before.id))
+      if (mayGo && !(yield* isKept(before))) yield* threads.deleteThread(before.id)
     }
     const first = isBlind ? yield* Effect.orElseSucceed(threads.findThread(told.threadId), () => null) : null
     if (first && !isActive(first.state)) yield* threads.setUnread(first.id)

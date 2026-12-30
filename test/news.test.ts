@@ -201,6 +201,28 @@ describe('a schedule that only tells what is new', () => {
     }),
   )
   run(
+    'keeps a quiet run that the user reads or has a follow-up in',
+    Effect.gen(function* () {
+      const { app, chats, folder, inArchive, until, wanted } = yield* play
+      const quiet = Effect.map(chats, (all) => all.find(({ archived }) => archived)?.id ?? assert.fail('none is quiet'))
+      yield* app().schedules.save(wanted)
+      yield* until('2026-12-23T09:01')
+      yield* app().threads.look([yield* quiet], true)
+      yield* until('2026-12-23T10:01')
+      assert.strictEqual(yield* inArchive, 2)
+      yield* app().threads.look([], true)
+      const db = new DatabaseSync(join(folder, '..', 'data.db'))
+      db.prepare('INSERT INTO follow_ups (threadId, text, at) VALUES (?, ?, ?)').run(
+        ...[yield* quiet, 'And now?', at('2026-12-30T08:00')],
+      )
+      db.close()
+      yield* until('2026-12-23T11:01')
+      assert.strictEqual(yield* inArchive, 3)
+      yield* until('2026-12-23T12:01')
+      assert.strictEqual(yield* inArchive, 3)
+    }),
+  )
+  run(
     'tells of news, and puts away the earlier report once it is read, but none with a message of the user’s',
     Effect.gen(function* () {
       const { agent, app, chats, newest, read, shown, until, wanted } = yield* play
