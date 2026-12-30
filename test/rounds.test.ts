@@ -4,7 +4,7 @@ import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
-import type { ThreadId } from '../src/shared/domain.ts'
+import { askedAt, isResting, type ThreadId } from '../src/shared/domain.ts'
 import { setup } from './careSetup.ts'
 
 /** Long enough for what must not come. */
@@ -72,7 +72,7 @@ describe('a chat that is kept going', () => {
     Effect.gen(function* () {
       const app = yield* launch
       const id = yield* begin(app, 'todo serve, write b.txt')
-      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Idle' && state.checking === 'resting')
+      yield* app.until(app.threads.findThread(id), ({ state }) => isResting(state))
       yield* app.until(isAwake(app), (is) => is)
       yield* TestClock.adjust('14 minutes')
       yield* moment
@@ -88,13 +88,30 @@ describe('a chat that is kept going', () => {
     Effect.gen(function* () {
       const app = yield* launch
       const id = yield* begin(app, 'todo serve, write b.txt')
-      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Idle' && state.checking === 'resting')
+      yield* app.until(app.threads.findThread(id), ({ state }) => isResting(state))
       yield* app.threads.stopTask(id, 'server')
       yield* TestClock.adjust('5 seconds')
       yield* moment
       assert.strictEqual(yield* rounds(app, id), 0)
       yield* TestClock.adjust('10 seconds')
       yield* app.lastly(id, 'Kept going')
+      yield* app.quit
+    }))
+
+  test('still needs the user while a question is open and the next round waits, and tells it once', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo ask aside one, serve, write b.txt')
+      const { state } = yield* app.until(app.threads.findThread(id), ({ state }) => isResting(state))
+      assert.isNotNull(askedAt(state))
+      yield* moment
+      assert.deepStrictEqual(app.told(), ['Which database?'])
+      assert.isFalse(app.isWithdrawnLast())
+      yield* TestClock.adjust('15 minutes')
+      yield* app.lastly(id, 'Kept going')
+      // The end is news, and the question is still there.
+      yield* app.until(Effect.sync(app.told), (all) => all.length === 2)
+      assert.isNotNull(askedAt((yield* app.threads.findThread(id)).state))
       yield* app.quit
     }))
 
@@ -106,10 +123,7 @@ describe('a chat that is kept going', () => {
       const serving = yield* begin(app, 'todo serve, hello, hello, hello')
       for (const count of [0, 1, 2]) {
         yield* untilRounds(app, serving, count)
-        yield* app.until(
-          app.threads.findThread(serving),
-          ({ state }) => state._tag === 'Idle' && state.checking === 'resting',
-        )
+        yield* app.until(app.threads.findThread(serving), ({ state }) => isResting(state))
         yield* TestClock.adjust('15 minutes')
       }
       yield* untilRounds(app, serving, 3)
@@ -251,7 +265,7 @@ describe('a chat that is kept going', () => {
     Effect.gen(function* () {
       const app = yield* launch
       const id = yield* begin(app, 'todo serve, write b.txt')
-      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Idle' && state.checking === 'resting')
+      yield* app.until(app.threads.findThread(id), ({ state }) => isResting(state))
       yield* app.threads.setPlanning(id, true)
       yield* TestClock.adjust('5 seconds')
       yield* app.until(isAwake(app), (is) => !is)
@@ -280,11 +294,7 @@ describe('a chat that is kept going', () => {
       const app = yield* launch
       const off = yield* begin(app, 'todo serve, write b.txt')
       const away = yield* begin(app, 'serve')
-      for (const id of [off, away])
-        yield* app.until(
-          app.threads.findThread(id),
-          ({ state }) => state._tag === 'Idle' && state.checking === 'resting',
-        )
+      for (const id of [off, away]) yield* app.until(app.threads.findThread(id), ({ state }) => isResting(state))
       yield* app.care.KeepGoing({ threadId: off, going: null })
       yield* app.until(Effect.sync(app.told), (all) => all.length > 0)
       yield* app.threads.archive(away, true)

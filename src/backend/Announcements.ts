@@ -87,10 +87,9 @@ export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat>
     ...threads
       .filter(
         (thread) =>
-          (['Starting', 'Running'].includes(thread.state._tag) &&
-            !needsModel(thread) &&
-            askedAt(thread.state) === null) ||
-          isChecking(thread.state),
+          (['Starting', 'Running'].includes(thread.state._tag) || isChecking(thread.state)) &&
+          !needsModel(thread) &&
+          askedAt(thread.state) === null,
       )
       .map((thread) => chat(thread, false)),
   ]
@@ -304,6 +303,8 @@ export const layer = (main: MainPort) =>
         const news = newsIn(thread)
         const before = told.get(thread.id) ?? null
         if (news === before) return
+        // Whether what is sent answers its question shows once it runs. What the app sends doesn't.
+        if (thread.state._tag === 'Starting' && before !== null && before === aside.get(thread.id)) return
         yield* FiberMap.remove(late, thread.id)
         const known = thread.background.length > 0 ? yield* threads.peek(thread.id) : null
         if (news !== null && known && isStep(thread, known.items, known.wokenAt)) {
@@ -319,7 +320,7 @@ export const layer = (main: MainPort) =>
         if (before !== null) main.postMessage({ _tag: 'Withdraw', threadId: thread.id })
         if (news === null) return void told.delete(thread.id)
         told.set(thread.id, news)
-        if (thread.state._tag === 'Running' && askedAt(thread.state) !== null) {
+        if (thread.state._tag !== 'AwaitingApproval' && askedAtWork(thread.state) !== null) {
           if (aside.get(thread.id) === news) return
           aside.set(thread.id, news)
         }

@@ -141,7 +141,7 @@ export const mayGoOnAlone = (
 
 /** `asks` is since when a question of its agent is open. In the archive it needs nobody. */
 type Asked = Pick<Thread, 'archived'> & { readonly asks: number | null }
-export const idleOf = ({ archived, asks }: Asked): ThreadState => ({
+export const idleOf = ({ archived, asks }: Asked): Extract<ThreadState, { _tag: 'Idle' }> => ({
   _tag: 'Idle',
   ...(!archived && asks !== null && { asks }),
 })

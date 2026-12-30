@@ -105,8 +105,10 @@ export const setup = Effect.gen(function* () {
     )
     /** What macOS was asked to show. */
     const told = () => said.flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
+    /** Whether the last notification is gone again. */
+    const isWithdrawnLast = () => said.findLast(({ _tag }) => _tag !== 'BusyChats')?._tag === 'Withdraw'
     return {
-      ...{ threads, care, ports, projectId, itemsOf, story, until, state, lastly, settled, told },
+      ...{ threads, care, ports, projectId, itemsOf, story, until, state, lastly, settled, told, isWithdrawnLast },
       newThread: Effect.map(threads.createThread(projectId), ({ id }) => id),
       idle: (id: ThreadId) => until(threads.findThread(id), (thread) => thread.state._tag === 'Idle'),
       quit: Scope.close(scope, Exit.void),

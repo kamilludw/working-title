@@ -169,8 +169,8 @@ const realOf = (path: string) => Effect.promise(() => realpath(path).catch(() =>
  * a plan limit or being cut off is about the account.
  */
 const ELSEWHERE = { providerThreadId: null, context: null, upTo: null, away: {} }
-/** For the window, while a check decides. */
-const unsettled = (checking: true | 'resting') => ({ _tag: 'Idle', checking }) as const
+/** For the window, while a check decides. A question stays open meanwhile. */
+const unsettled = (checking: true | 'resting', { row }: Pick<Live, 'row'>) => ({ ...idleOf(row), checking }) as const
 /** For the window, and so that nothing else begins, while files are put back. */
 const RESTORING = { _tag: 'Starting', restoring: true } as const
 /** For the window, once an agent is gone. */
@@ -1172,7 +1172,7 @@ export class Threads extends Context.Service<
         const patch =
           isDone && workingSince !== null && !thread.row.archived && isDecided(thread.row)
             ? // What was unread before stays so until it is read.
-              { state: unsettled(true) }
+              { state: unsettled(true, thread) }
             : {
                 unread,
                 state: endedAs(failure, thread.row),
@@ -2625,8 +2625,7 @@ export class Threads extends Context.Service<
             isKnown = known
           }),
         unsettle: Effect.fn('Threads.unsettle')(function* (id, how) {
-          yield* open(id)
-          yield* patchThread(id, { unread: null, state: unsettled(how) })
+          yield* patchThread(id, { unread: null, state: unsettled(how, yield* open(id)) })
         }),
         settle,
         tell: Effect.fn('Threads.tell')(function* (id, text, newsOf) {

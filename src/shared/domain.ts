@@ -197,7 +197,7 @@ export type Retry = typeof Retry.Type
 export const ThreadState = Schema.Union([
   /**
    * `checking`: a check decides whether the agent goes on, so it isn't known yet whether this is the end. `resting`: the
-   * app sends it on before long. `asks` as for one that runs: the question is still open. Never both.
+   * app sends it on before long. `asks` as for one that runs: the question is still open.
    */
   Schema.TaggedStruct('Idle', {
     checking: Schema.optionalKey(Schema.Literals([true, 'resting'])),
@@ -222,7 +222,7 @@ export const askedAt = (state: ThreadState) =>
       ? (state.asks ?? null)
       : null
 /** The same while it works. Once it has finished, that is the news, and the question only stays open. */
-export const askedAtWork = (state: ThreadState) => (isActive(state) ? askedAt(state) : null)
+export const askedAtWork = (state: ThreadState) => (isActive(state) || isChecking(state) ? askedAt(state) : null)
 /** Whether its local model is gone. Only the user starts that again, so it may wait for ever. */
 export const needsModel = ({ provider, state }: Pick<Thread, 'provider' | 'state'>) =>
   provider === 'local' && state._tag === 'Running' && state.retry?._tag === 'Offline'
