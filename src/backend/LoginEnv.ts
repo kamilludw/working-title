@@ -41,7 +41,7 @@ export const ShellAnswer = Context.Reference<Effect.Effect<'awaited' | 'given' |
 
 /**
  * What the user's shell has in a folder on top of `LoginEnv`, such as the Node that its `.nvmrc` names. For commands of
- * the project. Agents and git do without.
+ * the project. Of the agents only Claude gets it, and only the `PATH`, for its commands. Git does without.
  */
 export const FolderEnv = Context.Reference<(folder: string) => Effect.Effect<EnvChange>>(
   'hearthside/backend/FolderEnv',
@@ -52,6 +52,8 @@ export const FolderEnv = Context.Reference<(folder: string) => Effect.Effect<Env
 
 const ENVRC = '.envrc'
 const VERSIONS = ['.nvmrc', '.node-version', '.tool-versions', 'mise.toml', '.mise.toml', ENVRC]
+/** nvm takes its default when a shell starts, and looks for the file only when told to, or by a hook that users add. */
+const USE_NVM = 'command -v nvm >/dev/null && nvm use >/dev/null 2>&1; '
 const changedAt = (path: string) =>
   stat(path).then(
     ({ mtimeMs }) => mtimeMs,
@@ -144,10 +146,10 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
               Effect.map(Option.getOrElse(() => '')),
               Effect.scoped,
             )
-        const askShell = (cwd?: string) =>
+        const askShell = (cwd?: string, first = '') =>
           outputOf(
             own.SHELL ?? '/bin/zsh',
-            ['-ilc', script],
+            ['-ilc', first + script],
             { env: own, ...(cwd !== undefined && { cwd }) },
             // Not until the output ends: a background job in a startup file can hold it open.
             (text) => text.split(MARK).length > 2,
@@ -208,7 +210,7 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
           capacity: 100,
           timeToLive: '10 minutes',
           lookup: (key: string) =>
-            askShell(key.split('\0')[0]).pipe(
+            askShell(key.split('\0')[0], /\/\.nvmrc \S+(\0|$)/.test(key) ? USE_NVM : '').pipe(
               Effect.timeout(wait),
               // A shell passes on what it was started with. What the folder chooses is different from that.
               Effect.map(

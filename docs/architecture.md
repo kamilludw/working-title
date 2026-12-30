@@ -77,7 +77,7 @@ flowchart LR
 
 ## Terminals
 - node-pty in the backend, xterm in the renderer. A place (chat or project) owns its terminals; they end with it or with the app.
-- Shells start with `LoginEnv`. Commands also get `FolderEnv`: what the shell adds in a folder with an `.nvmrc`, `.envrc` or the like (ADR 151).
+- Shells start with `LoginEnv`. Commands also get `FolderEnv`: what the shell adds in a folder with an `.nvmrc`, `.envrc` or the like (ADR 151). Claude's commands only get its `PATH`.
 - Each keeps its last ~2 MB as output, sizes and clears in order. Every subscription replays that, then goes on live. While replaying, what xterm answers to old output is dropped, or it would reach the program as typed text. Only the first subscription answers: nobody has yet.
 - Pastes lose their escape characters: with the sequence that ends a paste in it, copied text could run commands.
 - Flow control: Effect RPC waits for the renderer after every chunk. When a reader is 512 K behind, the program is paused, but never for more than 100 ms: hidden pages hardly run, and node-pty drops what is unread 200 ms after an exit. A reader that falls out of the 2 MB starts again.
@@ -167,7 +167,7 @@ flowchart LR
 - `systemPrompt: { type: "preset", preset: "claude_code", append: <~/.agents/AGENTS.md> }`. No memory protocol: Claude's own memory reads and writes the shared folder. Claude doesn't pass the text on to its subagents, so `SubagentStart` hooks do, in parts, as a helper gets only the beginning of more than 10,000 characters from one hook (2.1.354), up to some 95,000. Not to Explore and Plan, which leave out CLAUDE.md too.
 - `additionalDirectories: ["<appData>/bridge/<repo-key>"]`: links to `~/.agents/skills/*` and repo `.agents/skills/*` (needs `project` setting source). `permissions.allow` has `Read` rules for the bridge and for `~/.agents/skills`, or Claude asks before it opens a skill's extra files. Links are updated when a session starts.
 - `mcpServers`: from `mcp.json`. Not strict by default. The backend fills in `${NAME}` and sends the values over stdin, so secrets reach neither the command line nor Claude's environment.
-- `env`: allowlist, so no `CLAUDE_CODE_*` or `CLAUDECODE` from outside. `CLAUDE_ENV_FILE` is the app's `<appData>/shell/before.sh`, whose text runs before every command (`claude/shell.ts`, ADR 314). It also puts the app's `pkill` and `killall` first (`claude/pkill.ts`, ADR 315).
+- `env`: allowlist, so no `CLAUDE_CODE_*` or `CLAUDECODE` from outside. `CLAUDE_ENV_FILE` is the app's `<appData>/shell/before.sh`, whose text runs before every command (`claude/shell.ts`, ADR 314). It also puts the folder's `PATH` first, and before that the app's `pkill` and `killall` first (`claude/pkill.ts`, ADR 315).
 - `permissionMode`: always set, or the user's own default could be one that doesn't ask. `allowDangerouslySkipPermissions` only for full access, or a repo's subagents could use it.
 - External `@path` imports (CLAUDE.md or AGENTS.md): load only if the user already approved them in a terminal session; SDK can't set the approval. Flag in UI.
 

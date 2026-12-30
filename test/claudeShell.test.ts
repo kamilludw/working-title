@@ -67,6 +67,15 @@ describe('what runs before each command of Claude', () => {
     }),
   )
 
+  it.live('puts the PATH of the folder before the usual one', () =>
+    Effect.gen(function* () {
+      const [file, bin] = [yield* written, join(dir, 'app/bin')]
+      const { stdout } = run('/bin/zsh', file, 'echo $PATH', 'export HEARTHSIDE_PATH=/node24:/bin')
+      assert.strictEqual(stdout, `${bin}:/node24:/bin:/usr/bin:/bin\n`)
+      assert.strictEqual(run('/bin/zsh', file, 'echo $PATH').stdout, `${bin}:/usr/bin:/bin\n`)
+    }),
+  )
+
   it.live('is left out when it can’t be written', () =>
     Effect.gen(function* () {
       writeFileSync(join(dir, 'app'), '')

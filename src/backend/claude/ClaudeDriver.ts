@@ -32,7 +32,7 @@ import {
 } from '../Driver.ts'
 import { Exec } from '../Exec.ts'
 import { imageTypeOf } from '../Images.ts'
-import { agentEnv, type Env, LoginEnv, ShellAnswer } from '../LoginEnv.ts'
+import { agentEnv, type Env, type EnvChange, FolderEnv, LoginEnv, ShellAnswer } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
 import { tellSignIn, withSignIn } from '../ownSignIn.ts'
 import { runSignIn } from '../runSignIn.ts'
@@ -419,6 +419,7 @@ export const make = (folder: string) =>
     const shell = yield* writeShell(join(folder, 'shell'))
     const login = yield* LoginEnv
     const shellAnswer = yield* ShellAnswer
+    const folderEnv = yield* FolderEnv
     // Not the scope this is made in, or every process would live as long as the app.
     const services = Context.pick(
       ChildProcessSpawner.ChildProcessSpawner,
@@ -463,6 +464,8 @@ export const make = (folder: string) =>
       const context = yield* SharedContext.load(cwd)
       const mcp = resolveServers(context.mcpServers, env)
       const { bridge, folders, skipped } = yield* shareSkills(env, cwd, home)
+      // The project may choose the Node, a stranger may not.
+      const { PATH: path }: EnvChange = isStrange ? {} : yield* folderEnv(cwd)
       const options = {
         ...queryOptions({
           cwd,
@@ -481,6 +484,8 @@ export const make = (folder: string) =>
           ...envOf(env, home),
           ...extra,
           ...(shell !== null && { CLAUDE_ENV_FILE: shell }),
+          // Not as its own, or its MCP servers would get it too.
+          ...(path !== undefined && { HEARTHSIDE_PATH: path }),
           ...(tools && pastProxies(env)),
         },
         pathToClaudeCodeExecutable: binary,

@@ -6,10 +6,13 @@ import { PKILL } from './pkill.ts'
 /**
  * Claude writes commands for bash, where a pattern that fits no file stays as it is.
  *
+ * The folder's own `PATH` comes from the driver, as Claude itself and its MCP servers do without.
+ *
  * What a command starts keeps a mark of its chat. MCP servers have the chat too, hence another name. Claude has a `pkill`
  * of its own, as a function, which would come first.
  */
 const before = (folder: string) => `if [ -n "\${ZSH_VERSION:-}" ]; then setopt no_nomatch no_bad_pattern; fi
+if [ -n "\${HEARTHSIDE_PATH:-}" ]; then export PATH="$HEARTHSIDE_PATH:$PATH"; fi
 export HEARTHSIDE_STARTED_BY="$HEARTHSIDE_CHAT"
 export PATH='${folder.replaceAll("'", `'\\''`)}':"$PATH"
 unset -f pkill killall 2>/dev/null || true

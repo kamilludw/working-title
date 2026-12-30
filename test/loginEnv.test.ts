@@ -261,6 +261,29 @@ describe('the environment of a folder', () => {
     }).pipe(Effect.provide(layer(20_000))),
   )
 
+  it.live('has the version of an .nvmrc, also when the shell doesn’t switch by itself', () =>
+    Effect.gen(function* () {
+      const web = join(shop, 'web')
+      write('web/a.txt')
+      write('.nvmrc', '20')
+      // As nvm does it: by a function, which only looks for the file when it is told to.
+      const nvm = 'nvm() { [ "$1" = use ] && echo "Now using" && export NODE="$(cat ../.nvmrc)"; }; '
+      process.env.SHELL = script('shell', `export NODE=26; exec /bin/sh -c '${nvm}'"$2"`)
+      yield* Effect.gen(function* () {
+        assert.strictEqual((yield* yield* LoginEnv).NODE, '26')
+        assert.strictEqual((yield* envOf(web)).NODE, '20')
+      }).pipe(Effect.provide(layer(20_000)))
+    }),
+  )
+
+  it.live('stays with the usual version when nvm doesn’t have that of the .nvmrc', () =>
+    Effect.gen(function* () {
+      write('.nvmrc', '20')
+      process.env.SHELL = script('shell', `export NODE=26; exec /bin/sh -c 'nvm() { return 3; }; '"$2"`)
+      assert.strictEqual((yield* envOf(shop).pipe(Effect.provide(layer(20_000)))).NODE, '26')
+    }),
+  )
+
   it.live('has what direnv allows, as it is now', () =>
     Effect.gen(function* () {
       write('.envrc')

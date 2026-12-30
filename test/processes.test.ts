@@ -29,7 +29,7 @@ import * as AppServer from '../src/backend/codex/AppServer.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
 import { Drivers, type ProviderError } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
-import { LoginEnv } from '../src/backend/LoginEnv.ts'
+import { FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
 import { afterStartingOver, asFilesAtFirst, Memory, type Seen } from '../src/backend/Memory.ts'
 import { readProjectContext } from '../src/backend/projectContext.ts'
@@ -1227,6 +1227,27 @@ esac; done; sleep 300`
       const file = readFileSync(join(dir, 'claude.file'), 'utf8').trim()
       assert.include(readFileSync(file, 'utf8'), 'no_nomatch')
     }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
+  it.live('gives a chat’s Claude the PATH of its folder for its commands, but not with a stranger’s code there', () =>
+    Effect.gen(function* () {
+      cli('claude', '2.1.354', `echo "$HEARTHSIDE_PATH $KEY" > "$0.path"; exit 1`)
+      const claude = yield* ClaudeDriver.make(join(dir, 'app'))
+      const pathFor = Effect.fnUntraced(function* (isStrange: boolean) {
+        const session = {
+          ...{ cwd: dir, isStrange, home: null, resume: null, title: 'Mend it' },
+          ...{ permission: 'ask' as const, grants: [], tools: null },
+        }
+        yield* Effect.flip(Effect.scoped(claude.start(session)))
+        return readFileSync(join(dir, 'claude.path'), 'utf8').trim()
+      })
+      assert.strictEqual(yield* pathFor(false), `/node24 of ${dir}`)
+      assert.strictEqual(yield* pathFor(true), '')
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(FolderEnv, (folder) => Effect.succeed({ PATH: `/node24 of ${folder}`, KEY: 'secret' })),
+      Effect.provide(agents()),
+    ),
   )
 
   it.live(
