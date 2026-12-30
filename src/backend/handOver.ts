@@ -100,7 +100,7 @@ export const saidIn = (fork: ThreadId, items: ReadonlyArray<Item>): ReadonlyArra
       case 'Merged':
         return [{ ...item, id, content: { ...content, changes: [] } }]
       case 'AgentMessage': {
-        const { asks: _, ...rest } = content
+        const { asks: _, replies: __, ...rest } = content
         return [{ ...item, id, content: rest }]
       }
       case 'UserMessage': {

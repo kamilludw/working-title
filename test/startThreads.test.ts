@@ -25,6 +25,7 @@ import { worktreeHandlers } from '../src/backend/worktrees/handlers.ts'
 import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
 import {
   AccountId,
+  askedAt,
   ItemId,
   isActive,
   type Message,
@@ -35,6 +36,7 @@ import {
   ThreadId,
   UNSET,
 } from '../src/shared/domain.ts'
+import { repliesIn } from '../src/shared/openQuestions.ts'
 import type { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 import { pretending } from './agents.ts'
 import { pageOf, rawPullRequest } from './fakeGh.ts'
@@ -402,6 +404,25 @@ describe('forks', () => {
       yield* app.until(one, ({ state }) => state._tag === 'Idle')
       yield* threads.sendTurn(one, 'then')
       assert.include((yield* until(app, one, 'then')).at(-1), 'merged a fork')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('answer what the main chat asked with what was said in them, and leave their own questions behind', () =>
+    Effect.gen(function* () {
+      const app = yield* launch(yield* makeFolder)
+      const { start, threads } = app
+      const asks = ({ state }: Thread) => state._tag === 'Idle' && askedAt(state) !== null
+      const one = yield* begin(app, CLAUDE)
+      yield* threads.sendTurn(one, 'write a.txt asks')
+      yield* app.until(one, asks)
+      const fork = yield* start.Compare({ threadId: one, others: [SOL], message: say('second'), alone: true })
+      yield* until(app, fork, 'second')
+      yield* app.answered(fork)
+      yield* threads.sendTurn(fork, 'write b.txt asks')
+      yield* app.until(fork, asks)
+      yield* start.MergeFork({ threadId: fork, model: 'Sol' })
+      assert.isNull(askedAt((yield* threads.findThread(one)).state))
+      assert.deepStrictEqual(repliesIn(yield* itemsOf(app, one), { queue: [], handed: [] }), [])
     }).pipe(Effect.scoped),
   )
 

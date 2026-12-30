@@ -28,7 +28,6 @@ import {
   type Approval,
   ApprovalId,
   accountLabel,
-  askedAt,
   type Catalog,
   type ContextPart,
   type Errand,
@@ -2474,7 +2473,7 @@ export class Threads extends Context.Service<
               ? 'is still getting its worktree'
               : isRestoring(state)
                 ? 'has files put back'
-                : askedAt(state) !== null
+                : state._tag === 'AwaitingApproval'
                   ? 'waits for your answer'
                   : isAtWork
                     ? 'is still working'
@@ -2529,6 +2528,7 @@ export class Threads extends Context.Service<
               main.row = { ...main.row, ...patch }
               yield* patchThread(into, forWindow(patch))
               for (const item of items) yield* emit(main, { _tag: 'ItemUpserted', item })
+              yield* noteAsks(main, true)
               // Whatever had stopped it, there are newer messages now.
               main.restoring = stateAtStart(main.row, main.transcript.items)
             })
