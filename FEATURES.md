@@ -82,6 +82,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Why it waits | When its service is busy, the network is gone or the plan is used up, an agent tries again by itself. The chat and the overview then say so instead of “Working…” | Tell a hiccup from a long think | Codex waits for the network as long as it takes; Claude gives up after some 6 minutes, and the chat offers Try again |
 | Where you were reading | A chat you had scrolled up in opens at the same place again. An unread one opens at the start of its last reply | Look something up without losing your place | Until the app closes |
 | Keep going | Say “keep going”, “don’t stop until” or “work until 10” in a message, or use ⌘K: the agent is sent on after each turn, until nothing is left | Work goes on while you are away | A switch shows it first. Ends at your time or after 12 hours, on Stop, or after two empty rounds. Goes on after a restart, plan limit or service trouble. Questions wait, so a night needs Full access |
+| Ask on the side | ⌘; or `/btw why a lock file?`: the agent answers in a card above the message box, and works on. Selected words come along as a quote; “Send as message” puts the question in the chat | Know what “48213” is without stopping the work | Nothing of it stays. It answers from what it knows, without tools, and only while it runs: starting it would read the whole chat again. No local models or images |
 
 ## Shared between agents
 
