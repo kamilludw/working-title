@@ -42,8 +42,11 @@ const started = (words: ReadonlyArray<string>): ReadonlyArray<string> => {
   const valued = WRAPPERS.get(nameOf(first))
   if (valued === undefined) return words
   let at = 1
-  for (let word = words[at]; word?.startsWith('-'); word = words[at])
+  for (let word = words[at]; word?.startsWith('-'); word = words[at]) {
+    // Only looks it up.
+    if (nameOf(first) === 'command' && /v/i.test(word)) return words
     at += /^-\w$/.test(word) && valued.includes(word.slice(1)) ? 2 : 1
+  }
   // How long.
   return started(words.slice(nameOf(first) === 'timeout' ? at + 1 : at))
 }

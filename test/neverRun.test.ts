@@ -68,6 +68,8 @@ describe('a rule for a command that never runs', () => {
       ['cargo build', 'cargo run build'],
       ['pkill', 'pgrep -f vite'],
       ['pkill', 'which pkill'],
+      ['pkill', 'command -v pkill || echo no'],
+      ['pkill', 'command -pV pkill'],
     ] as const)
       expect(refuses(command, line), `${command}: ${line}`).toBe(false)
   })
@@ -94,6 +96,7 @@ describe('a rule for a command that never runs', () => {
       'sudo -u me pnpm format',
       'env A=1 pnpm format',
       'timeout 60 pnpm format',
+      'command -p pnpm format',
       'ls | xargs -n 1 pnpm format',
       'ls | xargs -I{} pnpm format {}',
       '/opt/homebrew/bin/pnpm format',
