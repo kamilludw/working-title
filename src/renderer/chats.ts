@@ -143,7 +143,11 @@ export const nextAfter = (chats: ReadonlyArray<Thread>, leaving: ThreadId) => {
   return next === leaving ? undefined : next
 }
 
-/** The chat that has waited longest for an answer, else one whose local model is gone, else the one unread longest. Never the open one, so that asking again goes on. */
+/**
+ * The chat that has waited longest for an answer, else one whose local model is gone, else the one unread longest.
+ * Never the open one, so that asking again goes on. Opening one without its model doesn't settle it, so those are gone
+ * through in order, and again only once nothing is unread.
+ */
 export const nextNeeding = (threads: ReadonlyArray<Thread>, opened: string | null): ThreadId | undefined => {
   const others = threads.filter(({ archived, id }) => !archived && id !== opened)
   const waiting = others.flatMap(({ id, state }) => {
@@ -152,5 +156,7 @@ export const nextNeeding = (threads: ReadonlyArray<Thread>, opened: string | nul
   })
   const unread = others.flatMap(({ id, unread }) => (unread === null ? [] : [{ id, since: unread }]))
   const longest = (chats: typeof waiting) => chats.sort((a, b) => a.since - b.since)[0]?.id
-  return longest(waiting) ?? others.find(needsModel)?.id ?? longest(unread)
+  const at = threads.findIndex((thread) => thread.id === opened && needsModel(thread))
+  const further = threads.slice(at + 1).find((thread) => !thread.archived && needsModel(thread))
+  return longest(waiting) ?? further?.id ?? longest(unread) ?? others.find(needsModel)?.id
 }

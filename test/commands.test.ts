@@ -202,6 +202,16 @@ describe('chats', () => {
     assert.strictEqual(nextNeeding([...threads, chat('asks', waiting(9))], null), 'asks')
   })
 
+  it('goes through all whose local model is gone, as opening one doesn’t settle it, then to what is unread', () => {
+    const state = { _tag: 'Running', retry: { _tag: 'Offline' } } as const
+    const lost = ['one', 'two', 'three'].map((id) => chat(id, { provider: 'local', state }))
+    const from = (threads: Parameters<typeof nextNeeding>[0]) =>
+      [null, 'one', 'two', 'three'].map((opened) => nextNeeding(threads, opened))
+    assert.deepEqual<unknown>(from([...lost, chat('unread', { unread: 1 })]), ['one', 'two', 'three', 'unread'])
+    assert.deepEqual<unknown>(from(lost), ['one', 'two', 'three', 'one'])
+    assert.isUndefined(nextNeeding(lost.slice(0, 1), 'one'))
+  })
+
   describe('that are finished', () => {
     const at = (path: string) => ({ worktree: { path, base: 'main' }, queue: [] })
     const home = chat('home', { worktree: null, queue: [] })
