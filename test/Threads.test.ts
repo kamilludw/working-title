@@ -38,10 +38,12 @@ import {
   type AccountStatus,
   ApprovalId,
   askedAt,
+  type Failure,
   type Grant,
   type ImageId,
   type Item,
   ItemId,
+  isActive,
   isRestoring,
   type Permission,
   SCRATCH,
@@ -3319,6 +3321,40 @@ describe('an agent that goes to a worktree by itself', () => {
         assert.isFalse(items.some(({ content }) => content._tag === 'Notice' && content.text.includes('pnpm dev')))
         assert.deepStrictEqual((yield* threads.findThread(id)).background, [])
       }),
+  )
+
+  it.live('goes on needing an answer after a turn that just failed, as after a restart', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const failing = Effect.fnUntraced(function* (failure: Failure) {
+        const id = yield* newThread(first.threads, dir)
+        yield* first.threads.sendTurn(id, 'one')
+        yield* stateIs(first.threads, id, 'Running')
+        yield* emit(ASKS)
+        yield* emit({ _tag: 'TurnEnded', failure })
+        yield* first.threads.workspace.pipe(
+          Stream.takeUntil(({ threads }) => threads.some((it) => it.id === id && !isActive(it.state))),
+          Stream.runDrain,
+          soon,
+        )
+        return yield* first.threads.findThread(id)
+      })
+      const { id, state } = yield* failing({ reason: 'no' })
+      assert.isNumber(askedAt(state))
+      assert.isTrue(yield* first.threads.isHalted(id))
+      yield* first.threads.archive(id, true)
+      assert.isNull(askedAt((yield* first.threads.findThread(id)).state))
+      yield* first.threads.archive(id, false)
+      assert.deepStrictEqual((yield* first.threads.findThread(id)).state, state)
+      // One with a way to go on is under “Stopped” for that.
+      const busy = yield* failing({ reason: 'later', obstacle: { _tag: 'Busy' } })
+      assert.strictEqual(busy.state._tag, 'Failed')
+      yield* first.quit
+      const { threads } = yield* launch
+      assert.deepStrictEqual((yield* threads.findThread(id)).state, state)
+    }),
   )
 })
 

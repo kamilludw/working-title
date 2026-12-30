@@ -1,5 +1,6 @@
 import {
   type Errand,
+  type Failure,
   formerly,
   type Item,
   isActive,
@@ -144,6 +145,13 @@ export const idleOf = ({ archived, asks }: Asked): ThreadState => ({
   _tag: 'Idle',
   ...(!archived && asks !== null && { asks }),
 })
+
+/**
+ * How a turn leaves a thread. After a failure with no way to go on, an open question is what there is to do, as after a
+ * restart. The chat says itself what failed.
+ */
+export const endedAs = (failure: Failure | null, thread: Asked): ThreadState =>
+  failure === null || (!failure.obstacle && thread.asks !== null) ? idleOf(thread) : { _tag: 'Failed', ...failure }
 
 /** The same state, with the question that is open now if it is idle. */
 export const restingAs = (state: ThreadState, thread: Asked) =>

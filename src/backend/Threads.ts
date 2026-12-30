@@ -72,6 +72,7 @@ import {
 import { SET_BY_AGENT } from '../shared/followUp.ts'
 import {
   continuesAt,
+  endedAs,
   GO_ON,
   idleOf,
   isAhead,
@@ -1049,8 +1050,9 @@ export class Threads extends Context.Service<
         // Saved with whatever can be saved next.
         if (isMissed(thread)) thread.row = { ...thread.row, unread: Date.now() }
         const { queue, unread } = thread.row
-        yield* patchThread(id, { queue, handed: [], unread, state: { _tag: 'Failed', reason, ...obstacle } })
+        // First, as the state may not say that it failed.
         yield* setHalted(id, true)
+        yield* patchThread(id, { queue, handed: [], unread, state: endedAs({ reason, ...obstacle }, thread.row) })
         yield* Effect.ignoreCause(noteWorking)
         yield* tellFinished(thread, since, false)
         return reason
@@ -1137,7 +1139,7 @@ export class Threads extends Context.Service<
             ? UNSETTLED
             : {
                 unread,
-                state: failure === null ? idleOf(thread.row) : ({ _tag: 'Failed', ...failure } as const),
+                state: endedAs(failure, thread.row),
               }
         if (thread.restoring) thread.restoring = patch.state
         yield* patchThread(id, thread.restoring ? { ...patch, state: RESTORING } : patch)
