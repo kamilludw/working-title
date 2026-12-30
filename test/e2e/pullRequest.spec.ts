@@ -1100,6 +1100,32 @@ test('follow what the chat next to it commits and opens', async ({ gitHub, heart
   await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
 })
 
+test('a commit that the first list of changes already has is in the new pull request too', async ({
+  gitHub: _,
+  hearthside,
+}) => {
+  hearthside.git('reset', '-q', '--hard', 'main')
+  hearthside.write('prices.txt', 'one\n')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Prices')
+  hearthside.git('push', '-q', 'origin', 'basket:main')
+  // Only the list has an index of its own. It waits as with many files, and GitHub is faster.
+  hearthside.git(
+    'config',
+    'filter.slow.clean',
+    '[ -z "$GIT_INDEX_FILE" ] || until [ -e .git/go-on ]; do sleep 0.1; done; cat',
+  )
+  hearthside.write('.git/info/attributes', 'prices.txt filter=slow\n')
+  hearthside.write('prices.txt', 'two\n')
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await expect(panel.getByText('Nothing is committed yet that main lacks.')).toBeVisible()
+  hearthside.git('commit', '-q', '--allow-empty', '-m', 'Add a basket')
+  hearthside.write('.git/go-on', '')
+  await expect(panel.getByRole('button', { name: 'Push and create' })).toBeEnabled()
+  await expect(panel.getByLabel('Title')).toHaveValue('Add a basket')
+})
+
 test('start a branch from the panel when main is checked out', async ({ gitHub: _, hearthside }) => {
   const { page } = hearthside
   hearthside.git('checkout', '-q', 'main')

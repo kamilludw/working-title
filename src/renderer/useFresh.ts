@@ -66,7 +66,9 @@ export const useFresh = <A, E extends Failure>(
   useEffect(() => {
     const before = last.current
     last.current = moment
-    if (before === null || moment === null || before === moment || isLimited(result)) return
+    if (moment === null || before === moment || isLimited(result)) return
+    // An answer that came before the first moment may lack what that has. One that is still on its way won't.
+    if (before === null && (result.waiting || AsyncResult.isInitial(result))) return
     if (document.visibilityState === 'visible') refresh()
     else isDue.current = true
   }, [moment])
