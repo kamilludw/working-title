@@ -528,7 +528,7 @@ const ItemView = ({
         </Details>
       )
     case 'Subagent': {
-      const { model, name, prompt, result, steps, task } = content
+      const { model, name, prompt, result, since = item.at, steps, task } = content
       const isRunning = status === 'running'
       const now = isRunning ? steps.at(-1) : undefined
       return (
@@ -541,7 +541,7 @@ const ItemView = ({
                   Subagent
                 </span>
                 <span className={nameLook(Boolean(now))}>{name}</span>
-                <SubagentFacts model={model} since={isRunning ? item.at : undefined} />
+                <SubagentFacts model={model} since={isRunning ? since : undefined} />
                 {now && <Now>{now}</Now>}
               </>
             }

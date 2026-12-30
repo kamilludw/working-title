@@ -539,6 +539,8 @@ export const ItemContent = Schema.Union([
     model: Schema.optionalKey(Schema.String),
     /** What to stop it by, while it runs. */
     task: Schema.optionalKey(Schema.String),
+    /** When it began with what it does now, while it runs. Only from agents that give one more work later. */
+    since: Schema.optionalKey(Schema.Number),
   }),
   /** Many agents that a script of the agent's has started. */
   Schema.TaggedStruct('Workflow', {

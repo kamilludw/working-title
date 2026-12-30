@@ -70,7 +70,7 @@ export const makeSubagents = (modelNow: () => string) => {
     if (threadId === undefined) return null
     switch (event?._tag) {
       case 'TurnStarted':
-        return show(threadId, 'running', { task: threadId })
+        return show(threadId, 'running', { task: threadId, since: Date.now() })
       case 'TurnEnded': {
         const isStopped = Option.getOrNull(Ended(params))?.turn.status === 'interrupted'
         if (isStopped) return show(threadId, 'interrupted', {})

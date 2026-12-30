@@ -16,7 +16,7 @@ test('see which model a subagent runs on, and stop only that one', async ({ hear
   const main = hearthside.page.getByRole('main')
   await hearthside.send('delegate a long one')
   const subagent = main.locator('details', { hasText: 'Subagent' })
-  await expect(subagent).toContainText('Count the filesHaiku 5.5wc -l files.txtrunning')
+  await expect(subagent).toContainText('Count the filesHaiku 5.5 · 2 minwc -l files.txtrunning')
   await main.getByRole('button', { name: 'Stop the subagent' }).click()
   await expect(main).toContainText('I go on without it.')
   await expect(subagent).toContainText('Count the filesHaiku 5.5stopped')

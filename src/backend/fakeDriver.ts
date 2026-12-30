@@ -500,7 +500,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                     content: {
                       ...{ _tag: 'Subagent', name: 'Count the files', prompt: 'How many?', steps, result },
                       model: 'Haiku 5.5',
-                      ...(status === 'running' && { task: 'helper' }),
+                      ...(status === 'running' && { task: 'helper', since: Date.now() - 125_000 }),
                     },
                   },
                 })

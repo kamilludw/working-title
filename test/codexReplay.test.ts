@@ -1160,6 +1160,17 @@ describe('Codex edge cases', () => {
       }
       assert.deepStrictEqual(shown().at(-1), { id: ItemId.make('one'), status: 'completed', content: subagent })
 
+      // More work for it later, which didn't take as long as it was idle.
+      const again = Date.now()
+      yield* of('one', 'turn/started', { turn: { id: 'one-2' } })
+      yield* settle
+      const { since, ...rest } = { since: 0, ...shown().at(-1)?.content }
+      assert.isAtLeast(since, again)
+      assert.deepStrictEqual(rest, { ...subagent, task: 'one' })
+      yield* of('one', 'turn/completed', { turn: { id: 'one-2', status: 'completed' } })
+      yield* settle
+      assert.deepStrictEqual(shown().at(-1)?.content, subagent)
+
       // The other way to start one.
       const spawn = {
         type: 'collabAgentToolCall',
@@ -1175,7 +1186,7 @@ describe('Codex edge cases', () => {
       yield* push(completed)
       yield* settle
       const before = events.length
-      yield* of('one', 'turn/started', { turn: { id: 'one-2' } })
+      yield* of('one', 'turn/started', { turn: { id: 'one-3' } })
       yield* settle
       assert.lengthOf(events, before)
 
