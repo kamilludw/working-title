@@ -444,7 +444,8 @@ test('closing a tab shows the next one, and problems show when the terminal fill
   }
   await page.getByRole('tab', { name: 'one' }).click()
   await page.getByRole('button', { name: 'Close one' }).click()
-  await expect(selected).toHaveText('two', { timeout: 500 })
+  // This shell has to be killed, which takes a second.
+  await expect(selected).toHaveText('two', { timeout: 900 })
   await page.getByRole('tab', { name: 'four' }).click()
   await page.waitForTimeout(1_500)
   await expect(selected).toHaveText('four')

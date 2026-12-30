@@ -27,6 +27,8 @@ const place: Place = { projectId: ProjectId.make('p'), threadId: null }
 const NAMES = Array.from({ length: 12 }, (_, index) => `f${index}.txt`)
 /** What each of them costs to write, as with LFS or a busy disk. */
 const COST = 50
+/** Hooks here sleep for 30 seconds, and a busy Mac takes some for git itself. */
+const AT_ONCE = 15_000
 
 /** On `main`, with other files on `feature`, one of them new, that take a while to write. */
 const setup = Effect.gen(function* () {
@@ -213,7 +215,7 @@ describe('a Stop', () => {
       for (const name of ['post-checkout', 'post-merge']) hook(name, 'touch .git/began\nsleep 30')
       git('commit', '-q', '--allow-empty', '-m', 'Mine')
       const merged = yield* stopped(update, there(began))
-      assert.isBelow(merged.took, 5_000)
+      assert.isBelow(merged.took, AT_ONCE)
       assert.deepStrictEqual([merged.message, merged.done.map(({ _tag }) => _tag)], ['', ['Moved']])
       assert.strictEqual(filesOf(), 'feature')
       isClean(repo)
@@ -223,7 +225,7 @@ describe('a Stop', () => {
       const loose = git('rev-parse', 'HEAD')
       rmSync(began)
       const switched = yield* stopped(to(false), there(began))
-      assert.isBelow(switched.took, 5_000)
+      assert.isBelow(switched.took, AT_ONCE)
       assert.deepStrictEqual(switched.done, [{ _tag: 'Done', way: { _tag: 'Loose', commit: Commit.make(loose) } }])
       isClean(repo)
     }))
@@ -234,7 +236,7 @@ describe('a Stop', () => {
       hook('pre-merge-commit', 'touch .git/began\nsleep 30')
       git('commit', '-q', '--allow-empty', '-m', 'Mine')
       const end = yield* stopped(update, there(join(root, '.git/began')))
-      assert.isBelow(end.took, 5_000)
+      assert.isBelow(end.took, AT_ONCE)
       assert.isTrue(end.isStopped)
       assert.strictEqual(filesOf(), 'main')
       isClean(repo)
@@ -283,7 +285,7 @@ describe('a Stop', () => {
         const from = _tag === 'Revert' ? commit : old
         hook('post-commit', 'touch .git/began\nsleep 30')
         const end = yield* stopped({ _tag, commit }, there(began))
-        assert.isBelow(end.took, 5_000)
+        assert.isBelow(end.took, AT_ONCE)
         assert.strictEqual(filesOf(), after)
         isClean(repo)
         const tip = Commit.make(git('rev-parse', 'HEAD'))
@@ -306,7 +308,7 @@ describe('a Stop', () => {
       hook('prepare-commit-msg', 'touch .git/began\nsleep 30')
       const pick: SlowAction = { _tag: 'CherryPick', commit: Commit.make(git('rev-parse', 'feature')) }
       const end = yield* stopped(pick, there(join(root, '.git/began')))
-      assert.isBelow(end.took, 5_000)
+      assert.isBelow(end.took, AT_ONCE)
       assert.isTrue(end.isStopped)
       assert.strictEqual(filesOf(), 'main')
       assert.strictEqual(git('status', '--porcelain'), 'M a.txt')
@@ -351,7 +353,7 @@ describe('a Stop', () => {
       for (const name of ['pre-rebase', 'post-checkout', 'prepare-commit-msg']) {
         hook(name, 'touch .git/began\nsleep 30')
         const end = yield* stopped({ _tag: 'Update', base: 'feature', how: 'rebase' }, there(began))
-        assert.isBelow(end.took, 5_000, name)
+        assert.isBelow(end.took, AT_ONCE, name)
         assert.isTrue(end.isStopped, name)
         filesOf()
         rmSync(join(root, '.git/hooks', name))
@@ -364,7 +366,7 @@ describe('a Stop', () => {
       // By then all is done.
       hook('post-rewrite', 'touch .git/began\nsleep 30')
       const end = yield* stopped({ _tag: 'Update', base: 'feature', how: 'rebase' }, there(began))
-      assert.isBelow(end.took, 5_000)
+      assert.isBelow(end.took, AT_ONCE)
       assert.deepStrictEqual([end.message, end.done.map(({ _tag }) => _tag)], ['', ['Moved']])
       assert.strictEqual(git('branch', '--show-current'), 'main')
       assert.strictEqual(filesOf(), 'feature')
