@@ -620,73 +620,77 @@ export const ThreadView = ({
           </p>
         )}
       </Transcript>
-      {isPlanAbove && steps.content._tag === 'Plan' && (
-        <div className="mx-auto w-full max-w-3xl px-5 pb-2">
-          <PlanView id={steps.id} steps={steps.content.steps} revealed={false} />
-        </div>
-      )}
-      {newcomer && (
-        <p className="mx-auto w-full max-w-3xl px-5 pb-2 text-xs text-warn">
-          Your next message also sends{' '}
-          {thread.away[newcomer.id] ? 'what was done meanwhile' : 'this chat’s earlier messages'} to{' '}
-          {accountLabel(newcomer, accounts)}.
-        </p>
-      )}
-      {obstacle?._tag !== 'Limit' && <NearLimit thread={thread} />}
-      <GoneFolder thread={thread} call={call} />
-      {proposal !== null && !active && (
-        <div data-asks className="mx-auto flex w-full max-w-3xl items-center gap-2 px-5 pb-2">
-          <button type="button" className="rounded bg-accent px-3 py-1 text-bg" onClick={() => void build()}>
-            Build it
-          </button>
-          <button
-            type="button"
-            title="Puts the plan in the message box of a new chat, for any agent"
-            className="rounded border border-line px-3 py-1 hover:bg-panel"
-            onClick={() => void buildElsewhere(proposal)}
-          >
-            In a new chat
-          </button>
-          <span className="text-xs text-muted">or say what to change</span>
-        </div>
-      )}
-      {replies.length > 0 && (
-        <section
-          data-asks
-          data-waiting={REPLIES}
-          tabIndex={-1}
-          aria-label="Replies"
-          className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-5 pb-2"
-        >
-          {/* First, as ⇧Tab from the message box goes to the last one. */}
-          <span className="order-last ml-auto flex">
-            <IconButton
-              icon="close"
-              label="Nothing to answer"
-              onClick={() => void thenFocus(() => call((client) => client('LeaveUnanswered', { threadId })))}
-            />
-          </span>
-          {replies.map((text) => (
-            <button
-              key={text}
-              type="button"
-              className={`${CARD_BUTTON} text-left wrap-anywhere`}
-              onClick={once(() => void thenFocus(() => send({ text, images: [] }, false)))}
-            >
-              {text}
-            </button>
-          ))}
-          <span className="text-xs text-muted">or say something else</span>
-        </section>
-      )}
-      <FollowUpLine active={active} threadId={threadId} />
-      <SideQuestion
-        provider={thread.provider}
-        questions={questions}
-        onSend={(text) => send({ text, images: [] }, false)}
-        onClosed={() => input.current?.focus()}
-      />
       <Composer
+        above={
+          <>
+            {isPlanAbove && steps.content._tag === 'Plan' && (
+              <div className="mx-auto w-full max-w-3xl px-5 pb-2">
+                <PlanView id={steps.id} steps={steps.content.steps} revealed={false} />
+              </div>
+            )}
+            {newcomer && (
+              <p className="mx-auto w-full max-w-3xl px-5 pb-2 text-xs text-warn">
+                Your next message also sends{' '}
+                {thread.away[newcomer.id] ? 'what was done meanwhile' : 'this chat’s earlier messages'} to{' '}
+                {accountLabel(newcomer, accounts)}.
+              </p>
+            )}
+            {obstacle?._tag !== 'Limit' && <NearLimit thread={thread} />}
+            <GoneFolder thread={thread} call={call} />
+            {proposal !== null && !active && (
+              <div data-asks className="mx-auto flex w-full max-w-3xl items-center gap-2 px-5 pb-2">
+                <button type="button" className="rounded bg-accent px-3 py-1 text-bg" onClick={() => void build()}>
+                  Build it
+                </button>
+                <button
+                  type="button"
+                  title="Puts the plan in the message box of a new chat, for any agent"
+                  className="rounded border border-line px-3 py-1 hover:bg-panel"
+                  onClick={() => void buildElsewhere(proposal)}
+                >
+                  In a new chat
+                </button>
+                <span className="text-xs text-muted">or say what to change</span>
+              </div>
+            )}
+            {replies.length > 0 && (
+              <section
+                data-asks
+                data-waiting={REPLIES}
+                tabIndex={-1}
+                aria-label="Replies"
+                className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-5 pb-2"
+              >
+                {/* First, as ⇧Tab from the message box goes to the last one. */}
+                <span className="order-last ml-auto flex">
+                  <IconButton
+                    icon="close"
+                    label="Nothing to answer"
+                    onClick={() => void thenFocus(() => call((client) => client('LeaveUnanswered', { threadId })))}
+                  />
+                </span>
+                {replies.map((text) => (
+                  <button
+                    key={text}
+                    type="button"
+                    className={`${CARD_BUTTON} text-left wrap-anywhere`}
+                    onClick={once(() => void thenFocus(() => send({ text, images: [] }, false)))}
+                  >
+                    {text}
+                  </button>
+                ))}
+                <span className="text-xs text-muted">or say something else</span>
+              </section>
+            )}
+            <FollowUpLine active={active} threadId={threadId} />
+            <SideQuestion
+              provider={thread.provider}
+              questions={questions}
+              onSend={(text) => send({ text, images: [] }, false)}
+              onClosed={() => input.current?.focus()}
+            />
+          </>
+        }
         input={input}
         stay={stay}
         thread={thread}

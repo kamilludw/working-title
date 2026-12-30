@@ -154,3 +154,37 @@ test('see why there is no answer, and send it as a message', async ({ hearthside
   await expect(hearthside.transcript()).toContainText('Echo: what is this?')
   await expect(hearthside.transcript().getByRole('button', { name: 'Enlarge image' })).toBeVisible()
 })
+
+test('the message box stays in sight below all that can be above it', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const queue = page.getByRole('list', { name: 'Queue' })
+  const isInSight = async (what: string) => {
+    for (const part of [page.getByRole('heading', { level: 1 }), box(hearthside), stop(hearthside)])
+      await expect(part, what).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), what).toBe(0)
+  }
+  await hearthside.send('hold on')
+  await expect(stop(hearthside)).toBeVisible()
+  await expect(hearthside.transcript().getByRole('status')).not.toHaveText(/Starting/)
+  for (const text of ['one', 'two', 'three', 'four', 'five', 'six']) await hearthside.send(text)
+  await hearthside.send('! sleep 600')
+  await expect(page.getByRole('list', { name: 'Your commands' })).toBeVisible()
+  await page.keyboard.press('Meta+;')
+  await field(hearthside).fill(`why? ${'word '.repeat(700)}`)
+  await page.keyboard.press('Enter')
+  await expect(answer(hearthside)).toContainText('Aside 1')
+  await box(hearthside).fill('a line\n'.repeat(12))
+  await isInSight('As the window is at first')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(640, 400))
+  await expect.poll(() => page.evaluate(() => innerHeight)).toBe(400)
+  await isInSight('In the smallest window')
+  await hearthside.panel('Terminal')
+  await expect(page.locator('.xterm-screen')).toBeVisible()
+  await isInSight('With the terminal')
+  await hearthside.panel('Terminal')
+  // By keyboard all of it is there.
+  await page.keyboard.press('Meta+;')
+  await expect(field(hearthside)).toBeInViewport({ ratio: 1 })
+  await queue.getByRole('button', { name: 'Delete queued' }).last().focus()
+  await expect(queue.getByRole('button', { name: 'Delete queued' }).last()).toBeInViewport({ ratio: 1 })
+})

@@ -104,6 +104,8 @@ const Newest = ({ at, line }: Printed) => {
 }
 
 export const Composer = (props: {
+  /** What else is shown between the chat and the box. */
+  readonly above: ReactNode
   readonly input: RefObject<HTMLTextAreaElement | null>
   /** For what the user clicks and types in. */
   readonly stay: ReturnType<typeof useStay>
@@ -403,182 +405,197 @@ export const Composer = (props: {
     }
   }
   return (
-    <div className="mx-auto w-full max-w-3xl px-5 pb-3">
-      {thread.timer && !active && !hasWoken && (
-        <p className="flex items-center gap-1 pb-2 text-xs text-muted">
-          <Icon name="history" />
-          {wakesText(thread.timer)}
-        </p>
-      )}
-      {background.length > 0 && (
-        <ul data-keep aria-label="Running in the background" className="mb-2 rounded-lg border border-line text-xs">
-          {background.map(({ id, name }) => {
-            const newest = printed.find((it) => it.id === id)
-            return (
-              <li
-                key={id}
-                className="flex items-center gap-2 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line"
-              >
-                <Icon name="terminal" className="shrink-0 text-muted" />
-                <span className={newest ? 'max-w-1/2 shrink-0 truncate' : 'flex-1 truncate'} title={name}>
-                  {name}
-                </span>
-                {newest && <Newest {...newest} />}
-                <button
-                  type="button"
-                  className="rounded px-2 py-1 text-muted hover:bg-panel hover:text-text"
-                  onClick={() => void call((client) => client('StopTask', { threadId, id }))}
-                >
-                  Stop<span className="sr-only"> {name}</span>
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      <RunningLines place={placeOf(projectId, threadId)} />
-      {queue.length > 0 && (
-        <QueuedMessages
-          queue={queue}
-          handed={handed}
-          waiting={!active && !making}
-          onEdit={takeBack}
-          onDelete={({ id }) => void call((client) => client('UnqueueMessage', { threadId, id }))}
-          onSend={() => void call((client) => client('SendQueued', { threadId }))}
-        />
-      )}
-      <div className="flex items-end gap-2">
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: pasting does the same with the keyboard. */}
-        <div
-          {...props.stay}
-          className={`relative flex min-w-0 flex-1 flex-col rounded-lg border bg-panel outline-offset-1 outline-accent has-[textarea:focus-visible]:outline-2 ${over ? 'border-accent' : 'border-line'}`}
-          onDragOver={(event) => {
-            if (!event.dataTransfer.types.includes('Files')) return
-            event.preventDefault()
-            setOver(true)
-          }}
-          onDragLeave={() => setOver(false)}
-          onDrop={(event) => {
-            setOver(false)
-            const files = [...event.dataTransfer.files]
-            if (files.length === 0) return
-            event.preventDefault()
-            take(files)
-          }}
-        >
-          <CompletionMenu
-            id={menu}
-            label={completing.label}
-            completions={completions}
-            marked={marked}
-            note={completing.note}
-            onMark={setMoved}
-            onChoose={choose}
-          />
-          {(images.length > 0 || adding > 0) && (
-            <ul aria-label="Images" className="flex flex-wrap gap-2 px-3 pt-3">
-              {images.map((id, at) => (
-                <li key={id} className="relative">
-                  <Picture threadId={threadId} id={id} className="size-16" />
-                  <span className="absolute right-0.5 bottom-0.5 flex rounded bg-panel">
-                    <IconButton icon="trash" label="Remove image" onClick={() => setImages(images.toSpliced(at, 1))} />
-                  </span>
-                </li>
-              ))}
-              {adding > 0 && (
-                <li role="status" className="grid size-16 place-items-center text-xs text-muted">
-                  Adding…
-                </li>
-              )}
-              {images.some((id) => hardToRead.includes(id)) && (
-                <li role="status" className="w-full text-xs text-muted">
-                  {HARD_TO_READ}
-                </li>
-              )}
+    <div className="flex min-h-0 flex-col">
+      {/*
+        Scrolls once there is no room for all of it, or the box would be out of sight. `relative`, or words for screen
+        readers would stick out of the window. The room at its top is for a focus ring.
+      */}
+      <div className="relative -mt-1 min-h-0 overflow-y-auto pt-1">
+        {props.above}
+        <div className="mx-auto w-full max-w-3xl px-5">
+          {thread.timer && !active && !hasWoken && (
+            <p className="flex items-center gap-1 pb-2 text-xs text-muted">
+              <Icon name="history" />
+              {wakesText(thread.timer)}
+            </p>
+          )}
+          {background.length > 0 && (
+            <ul data-keep aria-label="Running in the background" className="mb-2 rounded-lg border border-line text-xs">
+              {background.map(({ id, name }) => {
+                const newest = printed.find((it) => it.id === id)
+                return (
+                  <li
+                    key={id}
+                    className="flex items-center gap-2 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line"
+                  >
+                    <Icon name="terminal" className="shrink-0 text-muted" />
+                    <span className={newest ? 'max-w-1/2 shrink-0 truncate' : 'flex-1 truncate'} title={name}>
+                      {name}
+                    </span>
+                    {newest && <Newest {...newest} />}
+                    <button
+                      type="button"
+                      className="rounded px-2 py-1 text-muted hover:bg-panel hover:text-text"
+                      onClick={() => void call((client) => client('StopTask', { threadId, id }))}
+                    >
+                      Stop<span className="sr-only"> {name}</span>
+                    </button>
+                  </li>
+                )
+              })}
             </ul>
           )}
-          <textarea
-            ref={input}
-            data-start
-            aria-label="Message"
-            aria-autocomplete="list"
-            aria-controls={completions.length > 0 ? menu : undefined}
-            aria-activedescendant={choice && `${menu}-${marked}`}
-            placeholder={`Ask ${PROVIDER_NAMES[provider]} to do something`}
-            className={`field-sizing-content max-h-60 min-h-10.5 resize-none rounded-lg bg-transparent px-3 py-2.5 ${line === null ? '' : 'font-mono'}`}
-            // The whole box shows it.
-            style={{ outline: 'none' }}
-            value={text}
-            onChange={({ target }) => change(target.value, target.selectionStart)}
-            onSelect={({ currentTarget }) => setCaret(currentTarget.selectionStart)}
-            onPaste={(event) => {
-              const files = [...event.clipboardData.files]
-              if (files.length === 0 || isText(event.clipboardData)) return
+          <RunningLines place={placeOf(projectId, threadId)} />
+          {queue.length > 0 && (
+            <QueuedMessages
+              queue={queue}
+              handed={handed}
+              waiting={!active && !making}
+              onEdit={takeBack}
+              onDelete={({ id }) => void call((client) => client('UnqueueMessage', { threadId, id }))}
+              onSend={() => void call((client) => client('SendQueued', { threadId }))}
+            />
+          )}
+        </div>
+      </div>
+      <div className="mx-auto w-full max-w-3xl shrink-0 px-5 pb-3">
+        <div className="flex items-end gap-2">
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: pasting does the same with the keyboard. */}
+          <div
+            {...props.stay}
+            className={`relative flex min-w-0 flex-1 flex-col rounded-lg border bg-panel outline-offset-1 outline-accent has-[textarea:focus-visible]:outline-2 ${over ? 'border-accent' : 'border-line'}`}
+            onDragOver={(event) => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault()
+              setOver(true)
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={(event) => {
+              setOver(false)
+              const files = [...event.dataTransfer.files]
+              if (files.length === 0) return
               event.preventDefault()
               take(files)
             }}
-            onKeyDown={onKeyDown}
-            onPointerDown={() => setEarly(null)}
-            onBlur={({ currentTarget }) => {
-              // Only the window lost it, to another app.
-              if (document.activeElement === currentTarget) return
-              setEarly(null)
-              setClosed(true)
-            }}
-          />
+          >
+            <CompletionMenu
+              id={menu}
+              label={completing.label}
+              completions={completions}
+              marked={marked}
+              note={completing.note}
+              onMark={setMoved}
+              onChoose={choose}
+            />
+            {(images.length > 0 || adding > 0) && (
+              <ul aria-label="Images" className="flex flex-wrap gap-2 px-3 pt-3">
+                {images.map((id, at) => (
+                  <li key={id} className="relative">
+                    <Picture threadId={threadId} id={id} className="size-16" />
+                    <span className="absolute right-0.5 bottom-0.5 flex rounded bg-panel">
+                      <IconButton
+                        icon="trash"
+                        label="Remove image"
+                        onClick={() => setImages(images.toSpliced(at, 1))}
+                      />
+                    </span>
+                  </li>
+                ))}
+                {adding > 0 && (
+                  <li role="status" className="grid size-16 place-items-center text-xs text-muted">
+                    Adding…
+                  </li>
+                )}
+                {images.some((id) => hardToRead.includes(id)) && (
+                  <li role="status" className="w-full text-xs text-muted">
+                    {HARD_TO_READ}
+                  </li>
+                )}
+              </ul>
+            )}
+            <textarea
+              ref={input}
+              data-start
+              aria-label="Message"
+              aria-autocomplete="list"
+              aria-controls={completions.length > 0 ? menu : undefined}
+              aria-activedescendant={choice && `${menu}-${marked}`}
+              placeholder={`Ask ${PROVIDER_NAMES[provider]} to do something`}
+              className={`field-sizing-content max-h-[min(15rem,32vh)] min-h-10.5 resize-none rounded-lg bg-transparent px-3 py-2.5 ${line === null ? '' : 'font-mono'}`}
+              // The whole box shows it.
+              style={{ outline: 'none' }}
+              value={text}
+              onChange={({ target }) => change(target.value, target.selectionStart)}
+              onSelect={({ currentTarget }) => setCaret(currentTarget.selectionStart)}
+              onPaste={(event) => {
+                const files = [...event.clipboardData.files]
+                if (files.length === 0 || isText(event.clipboardData)) return
+                event.preventDefault()
+                take(files)
+              }}
+              onKeyDown={onKeyDown}
+              onPointerDown={() => setEarly(null)}
+              onBlur={({ currentTarget }) => {
+                // Only the window lost it, to another app.
+                if (document.activeElement === currentTarget) return
+                setEarly(null)
+                setClosed(true)
+              }}
+            />
+          </div>
+          {mayStop && (
+            <button
+              type="button"
+              className="h-11 rounded-lg border border-line px-4 hover:bg-panel"
+              title="Stop (Esc twice)"
+              onClick={(event) => {
+                // Send was here a moment ago.
+                once(props.onStop)(event)
+                // At once: when the button goes, the user may be elsewhere.
+                input.current?.focus()
+              }}
+            >
+              Stop
+            </button>
+          )}
+          {(!mayStop || !isEmpty) && (
+            <button
+              type="button"
+              disabled={blocked}
+              className="h-11 rounded-lg bg-accent px-4 text-bg disabled:opacity-40"
+              title={
+                isAnswer
+                  ? 'Answers the questions, with what you chose there'
+                  : active && line === null
+                    ? 'Send when the agent is done (⌘⏎ sends now)'
+                    : undefined
+              }
+              onClick={() => {
+                // For what comes to mind next.
+                input.current?.focus()
+                void send((message) => props.onSend(message, false))
+              }}
+            >
+              {line !== null ? 'Run' : isAnswer ? 'Answer' : active || making ? 'Queue' : 'Send'}
+            </button>
+          )}
         </div>
-        {mayStop && (
-          <button
-            type="button"
-            className="h-11 rounded-lg border border-line px-4 hover:bg-panel"
-            title="Stop (Esc twice)"
-            onClick={(event) => {
-              // Send was here a moment ago.
-              once(props.onStop)(event)
-              // At once: when the button goes, the user may be elsewhere.
-              input.current?.focus()
-            }}
-          >
-            Stop
-          </button>
-        )}
-        {(!mayStop || !isEmpty) && (
-          <button
-            type="button"
-            disabled={blocked}
-            className="h-11 rounded-lg bg-accent px-4 text-bg disabled:opacity-40"
-            title={
-              isAnswer
-                ? 'Answers the questions, with what you chose there'
-                : active && line === null
-                  ? 'Send when the agent is done (⌘⏎ sends now)'
-                  : undefined
-            }
-            onClick={() => {
-              // For what comes to mind next.
-              input.current?.focus()
-              void send((message) => props.onSend(message, false))
-            }}
-          >
-            {line !== null ? 'Run' : isAnswer ? 'Answer' : active || making ? 'Queue' : 'Send'}
-          </button>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-x-4 pt-2 text-xs text-muted *:min-h-6">
-        {props.children}
-        {others && !making && line === null && (
-          <button
-            type="button"
-            disabled={blocked}
-            className="order-last rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-40"
-            title={others.title}
-            onClick={() => {
-              if (!isUnfinished()) others.onAsk(sendAway)
-            }}
-          >
-            {others.label}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-x-4 pt-2 text-xs text-muted *:min-h-6">
+          {props.children}
+          {others && !making && line === null && (
+            <button
+              type="button"
+              disabled={blocked}
+              className="order-last rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-40"
+              title={others.title}
+              onClick={() => {
+                if (!isUnfinished()) others.onAsk(sendAway)
+              }}
+            >
+              {others.label}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   )
