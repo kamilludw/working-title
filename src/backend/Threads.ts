@@ -1325,14 +1325,17 @@ export class Threads extends Context.Service<
           const asked = thread.transcript.items.findLast(Transcript.beginsTurn)
           yield* update(thread, { unreadFrom: asked?.id ?? null })
         }
-        const isGood = failure === null && !stopped
+        const isOver = failure === null && !stopped
         const { moves } = thread.row
-        const mayGo = moves?.line?.waits || (isGood && mayBeElsewhere(items, moves?.since ?? null))
+        const mayGo = moves?.line?.waits || (isOver && mayBeElsewhere(items, moves?.since ?? null))
         if (mayGo && !thread.restoring)
           yield* goWithWork(thread).pipe(
             Effect.timeout(undoPatience),
             Effect.catchCause((cause) => Effect.logWarning('not seen where the work went on', cause)),
           )
+        // The user can press Stop while it looks, so that what is queued doesn't go.
+        const isGood = isOver && !thread.stopped
+        if (isOver && !isGood) yield* setHalted(id, true)
         // One with a time waits for that, also when the agent woke before it.
         const next = thread.row.queue.find(({ at }) => at === undefined)
         const isDone = isGood && !(wokenAt !== null && halted.has(id))

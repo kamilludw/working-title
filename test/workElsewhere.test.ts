@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
@@ -282,6 +282,37 @@ describe('a chat whose work went on in another repo', () => {
       yield* Effect.sleep('2 seconds')
       assert.notInclude(yield* story(id), 'pullRequest')
       assert.isNull((yield* app.state).threads[id]?.pullRequest)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('sends nothing that is queued once the user stops it while it looks where the work was', () =>
+    Effect.gen(function* () {
+      const { app, folder, gitHub, till } = yield* start()
+      const { newThread, threads } = app
+      const id = yield* newThread
+      const [looks, goOn] = [join(folder, '../looks'), join(folder, '../go-on')]
+      const git = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim()
+      writeFileSync(
+        join(gitHub.dir, 'git'),
+        `#!/bin/sh
+case "$*" in *--format=%ct*) touch '${looks}'; until [ -e '${goOn}' ] || [ ! -d '${till}' ]; do sleep 0.1; done ;; esac
+exec '${git}' "$@"
+`,
+      )
+      chmodSync(join(gitHub.dir, 'git'), 0o755)
+      yield* threads.sendTurn(id, `elsewhere ${till} first`)
+      yield* threads.queueMessage(id, { text: 'write second', images: [] }, 'afterTurn')
+      yield* app.until(
+        Effect.sync(() => existsSync(looks)),
+        (is) => is,
+      )
+      yield* threads.interrupt(id)
+      writeFileSync(goOn, '')
+      yield* app.idle(id)
+      yield* app.settled
+      assert.lengthOf((yield* thread(app, id)).queue, 1)
+      assert.isTrue(yield* threads.isHalted(id))
+      assert.isFalse(existsSync(join(till, 'second')) || existsSync(join(folder, 'second')))
     }).pipe(Effect.scoped),
   )
 
