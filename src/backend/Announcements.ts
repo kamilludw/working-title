@@ -233,13 +233,16 @@ export const layer = (main: MainPort) =>
       let busy = ''
       let all: Chats = { projects: [], threads: [] }
       let isUnderway = false
+      let isBusy = false
       let expected: ReadonlyArray<FollowUp> = []
 
       const tellBusy = Effect.map(Clock.currentTimeMillis, (now) => {
+        const isDoing = isWorking(all.threads)
         const message = {
           _tag: 'BusyChats',
           chats: busyChats(all),
-          working: isUnderway || isWorking(all.threads) || isExpected(all.threads, expected, now),
+          working: isUnderway || isDoing || isExpected(all.threads, expected, now),
+          onBattery: isBusy || isDoing || all.threads.some(({ state }) => isChecking(state)),
         } as const
         const next = JSON.stringify(message)
         if (next !== busy) main.postMessage(message)
@@ -377,6 +380,15 @@ export const layer = (main: MainPort) =>
           Effect.suspend(() => {
             if (is === isUnderway) return Effect.void
             isUnderway = is
+            return tellBusy
+          }),
+        ),
+        Effect.forkScoped,
+      )
+      yield* threads.isBusy.pipe(
+        Stream.runForEach((is) =>
+          Effect.suspend(() => {
+            isBusy = is
             return tellBusy
           }),
         ),

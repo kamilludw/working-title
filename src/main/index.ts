@@ -40,7 +40,7 @@ import { hasNoRoom } from '../shared/room.ts'
 import { isPage } from '../shared/rpc/files.ts'
 import { acceleratorOf } from '../shared/shortcuts.ts'
 import { makeAttention } from './attention.ts'
-import { makeAwake } from './awake.ts'
+import { chargeIn, makeAwake } from './awake.ts'
 import { type GitQuestion, wordsFor } from './gitQuestions.ts'
 import icon from './icon.png?asset'
 import { makeQuickAsk } from './quickAsk.ts'
@@ -252,7 +252,13 @@ const awake = makeAwake({
   hold: () => powerSaveBlocker.start('prevent-app-suspension'),
   letGo: (id) => powerSaveBlocker.stop(id),
   isOnBattery: () => powerMonitor.isOnBatteryPower(),
-  warn: (chats) => attention.tellSleepy(chats),
+  charge: () =>
+    new Promise((resolve) =>
+      execFile('/usr/bin/pmset', ['-g', 'batt'], { timeout: 5_000 }, (error, said) =>
+        resolve(error ? null : chargeIn(said)),
+      ),
+    ),
+  warn: (chats, charge) => attention.tellSleepy(chats, charge),
   calm: () => attention.withdrawSleepy(),
 })
 const attention = makeAttention({
@@ -264,7 +270,7 @@ const attention = makeAttention({
     waiting = count
     showWaiting()
   },
-  onWorking: awake.setWorking,
+  onToDo: awake.setToDo,
 })
 const quickAsk = makeQuickAsk({
   makeWindow: (options) => makeWindow(QUICK_PAGE, options),

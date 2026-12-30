@@ -24,7 +24,7 @@ it('knows whether macOS refused the last notification', () => {
     showWindow: nothing,
     answer: nothing,
     onWaiting: nothing,
-    onWorking: nothing,
+    onToDo: nothing,
   })
   const notify = () => {
     attention.receive({

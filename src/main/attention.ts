@@ -1,6 +1,7 @@
 import { type MenuItemConstructorOptions, Notification, powerMonitor } from 'electron'
 import type { ThreadId } from '../shared/domain.ts'
 import { type Answer, type BusyChat, fullTitle, shorten, type ToMain } from '../shared/host.ts'
+import type { ToDo } from './awake.ts'
 
 /** More would push the rest of the menu out of sight. */
 const IN_MENU = 8
@@ -17,8 +18,7 @@ export const makeAttention = (app: {
   readonly answer: (answer: Answer) => void
   /** How many chats wait for an answer. */
   readonly onWaiting: (count: number) => void
-  /** How many chats have an agent at work, and whether anything goes on by itself. */
-  readonly onWorking: (chats: number, working: boolean) => void
+  readonly onToDo: (toDo: ToDo) => void
 }) => {
   let chats: ReadonlyArray<BusyChat> = []
   /** Also keeps them from being collected as garbage, and their clicks with them. */
@@ -79,11 +79,11 @@ export const makeAttention = (app: {
     show(notification)
   }
 
-  const setChats = (next: ReadonlyArray<BusyChat>, working: boolean) => {
+  const setChats = (next: ReadonlyArray<BusyChat>, toDo: Omit<ToDo, 'chats'>) => {
     chats = next
     const waiting = chats.filter(({ needsYou }) => needsYou).length
     app.onWaiting(waiting)
-    app.onWorking(chats.length - waiting, working)
+    app.onToDo({ ...toDo, chats: chats.length - waiting })
   }
 
   return {
@@ -91,7 +91,7 @@ export const makeAttention = (app: {
     receive: (message: ToMain) => {
       switch (message._tag) {
         case 'BusyChats':
-          return setChats(message.chats, message.working)
+          return setChats(message.chats, { working: message.working, onBattery: message.onBattery })
         case 'Notify':
           return notify(message)
         case 'Withdraw':
@@ -102,7 +102,7 @@ export const makeAttention = (app: {
     reset: () => {
       for (const id of [...shown.keys()]) withdraw(id)
       withdrawStopped()
-      setChats([], false)
+      setChats([], { working: false, onBattery: false })
     },
     /** For who can't see that the window says so. Silent, as only the backend knows whether the user wants a sound. */
     tellStopped: (diskFull: boolean) => {
@@ -118,9 +118,9 @@ export const makeAttention = (app: {
       show(stopped)
     },
     /** Nothing in the window says so. */
-    tellSleepy: (chats: number) => {
+    tellSleepy: (chats: number, charge: number | null) => {
       sleepy = new Notification({
-        title: 'On battery',
+        title: charge === null ? 'On battery' : `Battery at ${charge}%`,
         body: `${chats === 1 ? '1 chat stops' : `${chats} chats stop`} when the Mac sleeps.`,
         silent: true,
       })

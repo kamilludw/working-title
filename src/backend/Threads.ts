@@ -448,7 +448,11 @@ export class Threads extends Context.Service<
     readonly isPreparing: (id: ThreadId) => Effect.Effect<boolean>
     /** Whether the app itself works on something for a thread that is idle: a worktree that is being made, or `underway`. */
     readonly isUnderway: Stream.Stream<boolean>
+    /** The same without what only waits for a moment, or for GitHub. */
+    readonly isBusy: Stream.Stream<boolean>
     readonly underway: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+    /** The same for what only waits. */
+    readonly awaited: <A, E, R>(wait: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     /** Stops the agents in a worktree and keeps them out during `remove`. Fails when one is working, or the worktree isn’t ready. */
     readonly vacate: (
       worktree: string,
@@ -673,12 +677,20 @@ export class Threads extends Context.Service<
         ThreadId,
         { readonly ready: Deferred.Deferred<void, Rejected>; readonly path: string | null }
       >()
-      const worksOn = yield* SubscriptionRef.make(0)
+      const worksOn = yield* SubscriptionRef.make({ all: 0, busy: 0 })
+      const count = (byAll: number, byBusy: number) =>
+        SubscriptionRef.update(worksOn, ({ all, busy }) => ({ all: all + byAll, busy: busy + byBusy }))
       const underway = <A, E, R>(work: Effect.Effect<A, E, R>) =>
         Effect.acquireUseRelease(
-          SubscriptionRef.update(worksOn, (count) => count + 1),
+          count(1, 1),
           () => work,
-          () => SubscriptionRef.update(worksOn, (count) => count - 1),
+          () => count(-1, -1),
+        )
+      const awaited = <A, E, R>(wait: Effect.Effect<A, E, R>) =>
+        Effect.acquireUseRelease(
+          count(1, 0),
+          () => wait,
+          () => count(-1, 0),
         )
       /** Worktrees that are being removed. */
       const leaving = new Set<string>()
@@ -2885,10 +2897,15 @@ export class Threads extends Context.Service<
 
         isPreparing: (id) => Effect.sync(() => preparing.has(id)),
         isUnderway: SubscriptionRef.changes(worksOn).pipe(
-          Stream.map((count) => count > 0),
+          Stream.map(({ all }) => all > 0),
+          Stream.changes,
+        ),
+        isBusy: SubscriptionRef.changes(worksOn).pipe(
+          Stream.map(({ busy }) => busy > 0),
           Stream.changes,
         ),
         underway,
+        awaited,
 
         vacate: Effect.fn('Threads.vacate')(function* (path, remove, branch = null) {
           if (leaving.has(path)) return yield* beingRemoved

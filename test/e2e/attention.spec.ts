@@ -60,17 +60,25 @@ test('keep the Mac awake while a chat works', async ({ hearthside }) => {
       .split('\n')
       .some((line) => line.includes(`pid ${pid}(`) && line.includes('NoIdleSleepAssertion'))
   /** As if the power changed. */
-  const plug = (isIn: boolean) =>
-    app.evaluate(({ powerMonitor }, isIn) => {
-      powerMonitor.isOnBatteryPower = () => !isIn
-      powerMonitor.emit(isIn ? 'on-ac' : 'on-battery')
-    }, isIn)
+  const plug = (isIn: boolean, charge = 100) =>
+    app.evaluate(
+      ({ powerMonitor }, [isIn, charge]) => {
+        Object.assign(globalThis, { charge })
+        powerMonitor.isOnBatteryPower = () => !isIn
+        powerMonitor.emit(isIn ? 'on-ac' : 'on-battery')
+      },
+      [isIn, charge] as const,
+    )
   await plug(true)
   expect(isHeld()).toBe(false)
   await hearthside.send('wait')
   await expect(hearthside.sidebar()).toContainText('Working')
   await expect.poll(isHeld).toBe(true)
   await plug(false)
+  await page.waitForTimeout(500)
+  expect(isHeld()).toBe(true)
+  await plug(true)
+  await plug(false, 20)
   await expect.poll(isHeld).toBe(false)
   await plug(true)
   await expect.poll(isHeld).toBe(true)
@@ -93,6 +101,10 @@ test('keep the Mac awake while a chat works', async ({ hearthside }) => {
   await hearthside.send('limit 3600')
   await page.getByRole('button', { name: /^Continue at/ }).click()
   await expect.poll(isHeld).toBe(true)
+  await plug(false)
+  await expect.poll(isHeld).toBe(false)
+  await plug(true)
+  await expect.poll(isHeld).toBe(true)
   await page.getByRole('button', { name: 'Delete queued' }).click()
   await expect.poll(isHeld).toBe(false)
 })
@@ -103,13 +115,14 @@ test('hear that chats stop when the Mac sleeps', async ({ hearthside }) => {
   await app.evaluate(({ powerMonitor }) => {
     const real = globalThis.setTimeout
     globalThis.setTimeout = ((run: () => void, ms: number) => real(run, ms === 60_000 ? 50 : ms)) as typeof setTimeout
+    Object.assign(globalThis, { charge: 20 })
     powerMonitor.isOnBatteryPower = () => true
     powerMonitor.emit('on-battery')
   })
   await hearthside.send('wait')
   await expect
     .poll(() => notifications(hearthside))
-    .toEqual([{ title: 'On battery', body: '1 chat stops when the Mac sleeps.', silent: true, actions: [] }])
+    .toEqual([{ title: 'Battery at 20%', body: '1 chat stops when the Mac sleeps.', silent: true, actions: [] }])
   await app.evaluate(() => (globalThis as unknown as Shared).notifications[0]?.emit('click'))
   await expect(page.getByRole('main').getByRole('region', { name: 'Working' })).toBeVisible()
   await app.evaluate(({ powerMonitor }) => {

@@ -9,7 +9,7 @@ const LONGEST = '2 hours'
 /** What a turn has pushed is seen within two minutes, and GitHub takes a moment to start its checks. */
 const AFTER_TURN = '5 minutes'
 
-/** Keeps the Mac awake for the checks of pull requests that chats look after. */
+/** Keeps the Mac awake for the checks of pull requests that chats look after, but not on battery. */
 export const makeAwaiting = Effect.fnUntraced(function* (store: CareStore) {
   const threads = yield* Threads
   const pushed = yield* FiberMap.make<ThreadId>()
@@ -19,7 +19,7 @@ export const makeAwaiting = Effect.fnUntraced(function* (store: CareStore) {
 
   yield* threads.finished.pipe(
     Stream.filter(({ ended, threadId }) => ended === 'done' && store.of(threadId).pullRequest?.since != null),
-    Stream.runForEach(({ threadId }) => FiberMap.run(pushed, threadId, threads.underway(Effect.sleep(AFTER_TURN)))),
+    Stream.runForEach(({ threadId }) => FiberMap.run(pushed, threadId, threads.awaited(Effect.sleep(AFTER_TURN)))),
     Effect.forkScoped,
   )
   const letGoChecks = (id: ThreadId) =>
@@ -33,7 +33,7 @@ export const makeAwaiting = Effect.fnUntraced(function* (store: CareStore) {
       if (!checks.some(({ state }) => state === 'running')) return yield* letGoChecks(id)
       if (commits.get(id) === headSha) return
       commits.set(id, headSha)
-      yield* FiberMap.run(checked, id, threads.underway(Effect.sleep(LONGEST)))
+      yield* FiberMap.run(checked, id, threads.awaited(Effect.sleep(LONGEST)))
     }),
     /** It is no longer looked after, or waits for the user. */
     letGo: (id: ThreadId) => Effect.andThen(FiberMap.remove(pushed, id), letGoChecks(id)),

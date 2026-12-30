@@ -19,8 +19,16 @@ export const DISK_FULL = 28
 
 /** What the backend asks of the main process. */
 export type ToMain =
-  /** All chats that work or need the user, those that need them first. `working`: the Mac should stay awake for them. */
-  | { readonly _tag: 'BusyChats'; readonly chats: ReadonlyArray<BusyChat>; readonly working: boolean }
+  /**
+   * All chats that work or need the user, those that need them first. `working`: the Mac should stay awake on mains
+   * power. `onBattery`: on battery too, as something is done and not only waited for.
+   */
+  | {
+      readonly _tag: 'BusyChats'
+      readonly chats: ReadonlyArray<BusyChat>
+      readonly working: boolean
+      readonly onBattery: boolean
+    }
   /** Replaces the chat's last notification. */
   | ({
       readonly _tag: 'Notify'

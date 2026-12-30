@@ -26,7 +26,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { makeAwake } from '../src/main/awake.ts'
+import { chargeIn, makeAwake } from '../src/main/awake.ts'
 import {
   ApprovalId,
   askedAt,
@@ -456,13 +456,14 @@ describe('what the user hears about', () => {
         _tag: 'BusyChats',
         chats: [{ threadId, title: 'approve this', project: basename(dir), needsYou: true }],
         working: false,
+        onBattery: false,
       })
       if (asked?._tag !== 'Notify' || asked.approvalId === null) return assert.fail('no answers')
       answer({ _tag: 'Answer', threadId, approvalId: asked.approvalId, decision: 'decline' })
       yield* until(() => news().length === 3)
       assert.deepStrictEqual(news()[1], { _tag: 'Withdraw', threadId })
       assert.deepInclude(news()[2], { body: 'You chose decline' })
-      assert.deepStrictEqual(busy(), { _tag: 'BusyChats', chats: [], working: false })
+      assert.deepStrictEqual(busy(), { _tag: 'BusyChats', chats: [], working: false, onBattery: false })
       // Too late.
       answer({ _tag: 'Answer', threadId, approvalId: asked.approvalId, decision: 'accept' })
       yield* threads.deleteThread(threadId)
@@ -958,6 +959,7 @@ describe('what the user hears about', () => {
                 unfinished: [],
                 workspace: SubscriptionRef.changes(workspace),
                 isUnderway: Stream.make(false),
+                isBusy: Stream.make(false),
                 isLookedAt: () => false,
                 seesQuestions: () => seesQuestions,
                 isSetUnread: () => false,
@@ -1037,6 +1039,7 @@ describe('what the user hears about', () => {
               unfinished: [],
               workspace: SubscriptionRef.changes(workspace),
               isUnderway: Stream.make(false),
+              isBusy: Stream.make(false),
               isLookedAt: () => false,
               seesQuestions: () => false,
               isSetUnread: () => false,
@@ -1668,6 +1671,7 @@ it.effect('says that the Mac should stay awake once a follow-up is near, and no 
             unfinished: [],
             workspace: Stream.make({ accounts: [], grants: [], projects: [], threads: [] }),
             isUnderway: Stream.make(false),
+            isBusy: Stream.make(false),
             isLookedAt: () => false,
             seesQuestions: () => false,
             isSetUnread: () => false,
@@ -1687,6 +1691,8 @@ it.effect('says that the Mac should stay awake once a follow-up is near, and no 
     assert.isFalse(yield* isWorking)
     yield* TestClock.adjust('62 minutes')
     assert.isTrue(yield* isWorking)
+    // Not on battery: nothing is done until then.
+    assert.isTrue(said.every((message) => message._tag !== 'BusyChats' || !message.onBattery))
     yield* SubscriptionRef.set(all, [])
     assert.isFalse(yield* isWorking)
   }),
@@ -1698,7 +1704,7 @@ it.live('counts a worktree that is being made as work, also while no chat works'
     const { busy, newThread, quit, threads, until } = yield* launch
     const isWorking = () => {
       const message = busy()
-      return message?._tag === 'BusyChats' && message.working
+      return message?._tag === 'BusyChats' && message.working && message.onBattery
     }
     const id = yield* newThread
     yield* until(() => busy() !== undefined)
@@ -1714,104 +1720,154 @@ it.live('counts a worktree that is being made as work, also while no chat works'
   }).pipe(Effect.scoped),
 )
 
-it('keeps the Mac awake while a chat works, on mains power and if the user wants that', () => {
-  const held = new Set<number>()
-  let [last, isOnBattery] = [0, false]
-  const awake = makeAwake({
-    hold: () => {
-      held.add(++last)
-      return last
-    },
-    letGo: (id) => held.delete(id),
-    isOnBattery: () => isOnBattery,
-    warn: () => {},
-    calm: () => {},
-  })
-  awake.setOn(true)
-  assert.strictEqual(held.size, 0)
-  awake.setWorking(1, true)
-  awake.setWorking(1, true)
-  assert.deepStrictEqual([...held], [1])
-  isOnBattery = true
-  awake.look()
-  assert.strictEqual(held.size, 0)
-  isOnBattery = false
-  awake.look()
-  assert.deepStrictEqual([...held], [2])
-  awake.setOn(false)
-  assert.strictEqual(held.size, 0)
-  awake.setOn(true)
-  awake.setWorking(0, false)
-  assert.strictEqual(held.size, 0)
-})
-
-describe('chats at work on battery', () => {
+describe('the Mac', () => {
   beforeEach(() => void vi.useFakeTimers())
   afterEach(() => void vi.useRealTimers())
-  const setup = () => {
-    const shown: Array<number> = []
-    let isOnBattery = false
+  const NONE = { chats: 0, working: false, onBattery: false }
+  /** Something that is due. */
+  const WAITS = { ...NONE, working: true }
+  const works = (chats: number) => ({ chats, working: true, onBattery: true })
+  const setup = (charge: number | null = 100) => {
+    const now = { charge, isOnBattery: false }
+    const held = new Set<number>()
+    let [last, ends] = [0, 0]
+    const shown: Array<readonly [number, number | null]> = []
     const awake = makeAwake({
-      hold: () => 1,
-      letGo: () => {},
-      isOnBattery: () => isOnBattery,
-      warn: (chats) => shown.push(chats),
+      hold: () => {
+        held.add(++last)
+        return last
+      },
+      letGo: (id) => {
+        ends++
+        held.delete(id)
+      },
+      isOnBattery: () => now.isOnBattery,
+      charge: async () => now.charge,
+      warn: (chats, charge) => shown.push([chats, charge]),
       calm: () => shown.splice(0),
     })
     awake.setOn(true)
     return {
-      awake,
-      shown,
+      ...{ awake, now, shown },
+      isHeld: () => held.size > 0,
+      ends: () => ends,
       plug: (isIn: boolean) => {
-        isOnBattery = !isIn
+        now.isOnBattery = !isIn
         awake.look()
       },
+      later: (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1_000),
     }
   }
 
-  it('are told of once, after a minute', () => {
-    const { awake, plug, shown } = setup()
-    awake.setWorking(1, true)
+  it('stays awake while a chat works, if the user wants that', () => {
+    const { awake, ends, isHeld } = setup()
+    assert.isFalse(isHeld())
+    awake.setToDo(works(1))
+    awake.setToDo(works(1))
+    assert.isTrue(isHeld())
+    awake.setOn(false)
+    assert.isFalse(isHeld())
+    awake.setOn(true)
+    assert.isTrue(isHeld())
+    awake.setToDo(NONE)
+    assert.isFalse(isHeld())
+    assert.strictEqual(ends(), 2)
+  })
+
+  it('does so on battery too, down to 20 percent', async () => {
+    const { awake, ends, isHeld, later, now, plug } = setup(100)
+    awake.setToDo(works(1))
+    plug(false)
+    assert.isTrue(isHeld())
+    await later(1)
+    now.charge = 21
+    await later(60)
+    assert.isTrue(isHeld())
+    assert.strictEqual(ends(), 0)
+    now.charge = 20
+    await later(60)
+    assert.isFalse(isHeld())
+    plug(true)
+    assert.isTrue(isHeld())
+  })
+
+  it('stays awake for what is only waited for on mains power alone', async () => {
+    const { awake, isHeld, later, plug } = setup()
+    awake.setToDo(WAITS)
+    assert.isTrue(isHeld())
+    plug(false)
+    assert.isFalse(isHeld())
+    await later(120)
+    awake.setToDo(works(1))
+    assert.isTrue(isHeld())
+  })
+
+  it('may sleep on battery when its charge can’t be read, and says so after a minute', async () => {
+    const { awake, isHeld, later, plug, shown } = setup(null)
+    awake.setToDo(works(2))
+    plug(false)
+    await later(1)
+    assert.isFalse(isHeld())
+    await later(58)
+    assert.deepStrictEqual(shown, [])
+    await later(1)
+    assert.deepStrictEqual(shown, [[2, null]])
+  })
+
+  it('tells of chats that stop when it sleeps once each time on battery', async () => {
+    const { awake, later, now, plug, shown } = setup(15)
+    awake.setToDo(works(1))
     for (let count = 0; count < 5; count++) {
       plug(false)
-      vi.advanceTimersByTime(30_000)
+      await later(30)
       plug(true)
-      vi.advanceTimersByTime(30_000)
+      await later(30)
     }
     assert.deepStrictEqual(shown, [])
+    now.charge = 50
     plug(false)
-    vi.advanceTimersByTime(59_000)
+    await later(600)
     assert.deepStrictEqual(shown, [])
-    vi.advanceTimersByTime(1_000)
-    assert.deepStrictEqual(shown, [1])
-    awake.setWorking(2, true)
-    vi.advanceTimersByTime(600_000)
-    assert.deepStrictEqual(shown, [1])
+    now.charge = 20
+    await later(60)
+    assert.deepStrictEqual(shown, [[1, 20]])
+    awake.setToDo(works(2))
+    now.charge = 19
+    await later(600)
+    assert.deepStrictEqual(shown, [[1, 20]])
     // Nothing works any more, and what comes next is no news.
-    awake.setWorking(0, false)
+    awake.setToDo(NONE)
     assert.deepStrictEqual(shown, [])
-    awake.setWorking(1, true)
-    vi.advanceTimersByTime(600_000)
+    awake.setToDo(works(1))
+    await later(600)
     assert.deepStrictEqual(shown, [])
     plug(true)
     plug(false)
-    vi.advanceTimersByTime(60_000)
-    assert.deepStrictEqual(shown, [1])
+    await later(60)
+    assert.deepStrictEqual(shown, [[1, 19]])
     plug(true)
     assert.deepStrictEqual(shown, [])
   })
 
-  it('are not told of while they wait for the user, or with the switch off', () => {
-    const { awake, plug, shown } = setup()
+  it('tells nothing while all chats wait for the user, or with the switch off', async () => {
+    const { awake, later, plug, shown } = setup(10)
     plug(false)
-    awake.setWorking(0, true)
-    vi.advanceTimersByTime(600_000)
+    awake.setToDo(WAITS)
+    await later(600)
     awake.setOn(false)
-    awake.setWorking(1, true)
-    vi.advanceTimersByTime(600_000)
+    awake.setToDo(works(1))
+    await later(600)
     assert.deepStrictEqual(shown, [])
     awake.setOn(true)
-    vi.advanceTimersByTime(60_000)
-    assert.deepStrictEqual(shown, [1])
+    await later(60)
+    assert.deepStrictEqual(shown, [[1, 10]])
+  })
+
+  it('knows its charge from what macOS says', () => {
+    const said = (rest: string) =>
+      `Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t${rest} present: true\n`
+    assert.strictEqual(chargeIn(said('85%; discharging; 4:10 remaining')), 85)
+    assert.strictEqual(chargeIn(said('100%; charged; 0:00 remaining')), 100)
+    assert.isNull(chargeIn("Now drawing from 'AC Power'\n"))
   })
 })

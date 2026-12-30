@@ -1,4 +1,6 @@
 // Loaded before the app: nothing else gives a test the icon in the menu bar and the notifications.
+const childProcess = require('node:child_process')
+const { syncBuiltinESMExports } = require('node:module')
 const { app, BrowserWindow, clipboard, globalShortcut, Notification, powerMonitor, Tray } = require('electron')
 
 const { on } = Tray.prototype
@@ -43,6 +45,15 @@ Notification.prototype.show = function () {
 Notification.prototype.close = function () {
   globalThis.notifications = globalThis.notifications.filter((other) => other !== this)
 }
+
+// Nor should a test go by the real battery.
+globalThis.charge = 100
+const { execFile } = childProcess
+childProcess.execFile = (file, ...rest) =>
+  file === '/usr/bin/pmset'
+    ? setImmediate(rest.at(-1), null, ` -InternalBattery-0\t${globalThis.charge}%; discharging`)
+    : execFile(file, ...rest)
+syncBuiltinESMExports()
 
 // Tests click without touching the computer, which may be left alone.
 powerMonitor.getSystemIdleState = () => 'active'

@@ -527,6 +527,8 @@ describe('a chat that looks after its pull request', () => {
         yield* becomes(true)
         yield* TestClock.adjust('118 minutes')
         assert.isTrue(yield* isUnderway)
+        // Not on battery.
+        assert.isFalse(Option.getOrThrow(yield* Stream.runHead(threads.isBusy)))
         yield* TestClock.adjust('3 minutes')
         yield* becomes(false)
         const before = gitHub.calls().length

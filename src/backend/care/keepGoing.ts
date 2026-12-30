@@ -180,12 +180,12 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     ),
     Effect.forkScoped,
   )
-  // The Mac has to stay awake for what is next.
+  // The Mac has to stay awake for what is next. On battery only while the chat rests, which its state says.
   yield* Stream.zipLatestWith(store.changes, threads.workspace, (_, workspace) =>
     workspace.threads.some(({ id }) => (goingOf(id)?.next._tag ?? 'AfterTurn') !== 'AfterTurn'),
   ).pipe(
     Stream.changes,
-    Stream.switchMap((waits) => (waits ? Stream.fromEffect(threads.underway(Effect.never)) : Stream.empty)),
+    Stream.switchMap((waits) => (waits ? Stream.fromEffect(threads.awaited(Effect.never)) : Stream.empty)),
     Stream.runDrain,
     Effect.forkScoped,
   )

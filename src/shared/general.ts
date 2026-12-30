@@ -6,7 +6,7 @@ export type QuickAskKeys = (typeof QUICK_ASK_KEYS)[number]
 export interface General {
   /** Null for no shortcut. macOS doesn't tell when another app has the same one. */
   readonly quickAsk: QuickAskKeys | null
-  /** On mains power, while a chat works. */
+  /** While a chat works, on battery down to 20%. */
   readonly stayAwake: boolean
   /** `needsApproval`: macOS wants the user to allow it first. Null when the app isn't installed. */
   readonly openAtLogin: 'on' | 'off' | 'needsApproval' | null
