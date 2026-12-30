@@ -321,14 +321,14 @@ describe('Schedules', () => {
         (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
       )
       const [starting, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
-      const by: Array<string | undefined> = []
+      const by: Array<unknown> = []
       const slow = Layer.effect(
         Threads,
         Effect.map(Threads, (threads) =>
           Threads.of({
             ...threads,
             sendTurn: (...message) => {
-              by.push(message[3])
+              by.push([message[3], message[6]])
               return threads.sendTurn(...message)
             },
             renameThread: (id, title) =>
@@ -347,7 +347,12 @@ describe('Schedules', () => {
         const account = AccountId.make('codex')
         const look = { projectId, message: 'look', account, permission: 'ask', on: true, when } as const
         for (const name of ['First', 'Deleted', 'Paused', 'Last'])
-          yield* schedules.save({ ...look, id: ScheduleId.make(name), name })
+          yield* schedules.save({
+            ...look,
+            id: ScheduleId.make(name),
+            name,
+            ...(name === 'Last' && { finishes: true }),
+          })
         yield* TestClock.adjust('11 minutes')
         yield* Deferred.await(starting)
         yield* schedules.remove(ScheduleId.make('Deleted'))
@@ -356,7 +361,10 @@ describe('Schedules', () => {
         yield* untilTitles((all) => all.some((title) => title.startsWith('Last')))
         assert.deepStrictEqual((yield* titles)?.map((title) => title.split(' ')[0]).toSorted(), ['First', 'Last'])
         // Not as messages that the user sends.
-        assert.deepStrictEqual(by, ['later', 'later'])
+        assert.deepStrictEqual(by, [
+          ['later', undefined],
+          ['later', { worksApart: true }],
+        ])
         const [all] = yield* Stream.runCollect(Stream.take(schedules.all, 1))
         assert.deepStrictEqual(
           all?.map(({ name, on }) => [name, on]),

@@ -437,6 +437,12 @@ const MIGRATIONS = {
     yield* sql`ALTER TABLE threads ADD COLUMN isReview INTEGER NOT NULL DEFAULT 0`
     // Those of before can only be told by the name that they got.
     yield* sql`UPDATE threads SET isReview = 1 WHERE title LIKE 'Review: %' AND id IN (SELECT threadId FROM asides)`
+    }),
+  '0070_finishes': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // Off for those that exist: the user agreed to them when they still stopped at every question.
+    yield* sql`ALTER TABLE schedules ADD COLUMN finishes INTEGER NOT NULL DEFAULT 0`
+    yield* sql`ALTER TABLE follow_ups ADD COLUMN finishes INTEGER NOT NULL DEFAULT 0`
   }),
 }
 

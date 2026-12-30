@@ -328,6 +328,13 @@ interface Writing {
   readonly tag: 'AgentMessage' | 'Reasoning'
 }
 
+/** A call in a few words. */
+export const callName = (tool: string, input: Readonly<Record<string, unknown>>) => {
+  const said = [input.command, input.file_path, input.url].find((value) => typeof value === 'string')
+  const name = (said ?? tool.replace(/^mcp__(.+?)__/, '$1 ')).replace(/\s+/g, ' ').trim()
+  return name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name
+}
+
 /** Follows one conversation and turns what Claude says into events. */
 export const makeConversation = (
   initialSessionId: string,
@@ -360,6 +367,8 @@ export const makeConversation = (
   const declined = new Set<string>()
   /** Commands that a rule of the user's stopped, with what to say of it. */
   const refused = new Map<string, string>()
+  /** Calls that wait for the user, who wasn't there, with what to call them. */
+  const held = new Map<string, string>()
   const failedServers = new Set<string>()
   /** What each subagent was given to do. Kept, as one may ask in a later turn. */
   const subagents = new Map<string, string>()
@@ -420,6 +429,7 @@ export const makeConversation = (
     const endedWell = isDone && !isStopped && refusal === null
     const ticked = endedWell && planId !== null && plan.finish() ? [planned(planId)] : []
     const end: ProviderEvent = { _tag: 'TurnEnded', failure: refusal === null ? failure : { reason: refusal } }
+    const waits = [...new Set(held.values())]
     refusal = failure = null
     error = undefined
     tools.clear()
@@ -429,8 +439,9 @@ export const makeConversation = (
     workflows.clear()
     declined.clear()
     refused.clear()
+    held.clear()
     warned.clear()
-    return [...ticked, end]
+    return [...ticked, ...(waits.length > 0 ? [notice(`Held back: ${waits.join('; ')}`)] : []), end]
   }
 
   /** Claude does more in this turn, so the refusal is only news. */
@@ -655,6 +666,9 @@ export const makeConversation = (
           ),
         ]
       }
+      case 'permission_denied':
+        declined.add(message.tool_use_id)
+        return []
       case 'session_state_changed':
         return onState(message.state !== 'idle')
       case 'task_started': {
@@ -892,6 +906,7 @@ export const makeConversation = (
     declined: (id: ApprovalId) => void declined.add(id),
     /** The same for one that never came to a question. */
     refused: (id: string, why: string) => void refused.set(id, why),
+    held: (id: string, what: string) => void held.set(id, held.get(id) ?? what),
   }
 }
 

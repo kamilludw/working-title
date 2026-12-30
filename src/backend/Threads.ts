@@ -75,7 +75,7 @@ import {
   type Workspace,
   type Worktree,
 } from '../shared/domain.ts'
-import { SET_BY_AGENT } from '../shared/followUp.ts'
+import { goesAlone, SET_BY_AGENT } from '../shared/followUp.ts'
 import { legible } from '../shared/legible.ts'
 import {
   continuesAt,
@@ -206,6 +206,11 @@ The user leaves for hours right after this message. Look around briefly (at most
 /** How long after the message such questions can come, and then wait for somebody to touch them. */
 const ALONE = 5 * 60_000
 
+/** With the first message of a schedule. In a git project, as elsewhere there are no worktrees. */
+const WORK_APART = `<scheduled>
+This was started by a schedule. The project folder may have changes that are not committed and not yours. Leave them, the branch and the folder as they are: before you change a file, go into a worktree of your own with EnterWorktree, and work there.
+</scheduled>`
+
 const workedUntil = ({ row: { worked } }: Pick<Live, 'row'>, to: number) => worked && { ...worked, to }
 
 const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) ?? ''
@@ -280,6 +285,8 @@ const PREPARING = 'preparing'
 const SET_UNREAD = 'setUnread'
 /** The setting with the threads that only the user can say go on, as `isHalted` tells. */
 const HALTED = 'halted'
+/** The setting with the threads that go on without the user, as `Alone` tells. */
+const UNATTENDED = 'unattended'
 /** The setting with the threads that were last archived by a deletion: the window ends it, also after a restart. */
 const LEAVING = 'leaving'
 /** The setting with the deleted threads whose checkpoints are still there, each with the folder of its project. */
@@ -296,6 +303,8 @@ interface Turn {
   readonly calledOff: Deferred.Deferred<void>
   /** Until when questions skip themselves, as the user leaves. Null when they wait, as those after the first do. */
   asksUntil: number | null
+  /** Nobody is there, and the agent is to leave the project's folder as it is. */
+  readonly worksApart?: boolean
   /** The agent began it itself, without a message, so it has heard nothing new. */
   readonly woken?: true
 }
@@ -359,6 +368,11 @@ interface Live {
 
 /** Why a message goes that the user isn't sending now. `later`: the user wrote it, only earlier. */
 type Unattended = Errand | 'later'
+
+/** Nobody has to be there from this message on. `worksApart`: a change to files goes into a worktree. */
+export interface Alone {
+  readonly worksApart: boolean
+}
 
 type Decide = (thread: Pick<Thread, 'id' | 'projectId' | 'planning'>) => boolean
 
@@ -564,7 +578,7 @@ export class Threads extends Context.Service<
     readonly putItem: (id: ThreadId, item: Item) => Effect.Effect<void, Rejected>
     /** Adds text to an item that isn't done yet. */
     readonly appendText: (id: ThreadId, item: ItemId, text: string) => Effect.Effect<void, Rejected>
-    /** Asks whether the agent may do something that the app does for it. Null when its turn ended first. */
+    /** Asks whether the agent may do something that the app does for it. Null when its turn ended first, or nobody is there. */
     readonly askUser: (
       id: ThreadId,
       question: { readonly title: string; readonly detail: string; readonly reason: string | null },
@@ -600,6 +614,7 @@ export class Threads extends Context.Service<
       by?: Unattended,
       upTo?: Message['upTo'],
       since?: number,
+      alone?: Alone,
     ) => Effect.Effect<void, Rejected>
     /** Sends what a failure kept from the agent, for the user, and returns it. */
     readonly sendAgain: (id: ThreadId) => Effect.Effect<Message, Rejected>
@@ -792,6 +807,11 @@ export class Threads extends Context.Service<
           return Effect.ignoreCause(store.saveSetting(name, JSON.stringify([...all])), { log: 'Error' })
         })
       const saveHalted = setIn(halted, HALTED)
+      /** Began with a schedule or a follow-up, and the user has sent nothing since. */
+      const alone = new Set<ThreadId>(settingOf(UNATTENDED))
+      const setAlone = setIn(alone, UNATTENDED)
+      /** Whether its agent goes on without asking, and leaves what reaches others to the user. */
+      const isAlone = ({ row }: Live) => alone.has(row.id) && goesAlone(row)
       /** How often each was halted since the app started, also when it was already. */
       const halts = new Map<ThreadId, number>()
       const haltsOf = (id: ThreadId) => halts.get(id) ?? 0
@@ -1972,12 +1992,17 @@ export class Threads extends Context.Service<
             ...(missed?.texts ?? []),
             isNew ? null : news,
             turn.asksUntil ? ASK_FIRST : null,
+            turn.worksApart && isAlone(thread) && (yield* Effect.provideService(findRoot(cwd), Exec, exec)) !== null
+              ? WORK_APART
+              : null,
           ].filter((text) => text !== null)
           const files = [...new Set([...attached, ...(missed?.images ?? []), ...added])].map((image) =>
             images.pathOf(row.id, image),
           )
           turn.at = 'sent'
-          yield* session.sendTurn(text, settings, told, files, thread.row.planning, message?.id, by === undefined)
+          const isOwn = by === undefined
+          const { planning } = thread.row
+          yield* session.sendTurn(text, settings, told, files, planning, message?.id, isOwn, isAlone(thread))
           // The agent may have started over meanwhile, and forgotten what came before this.
           if (thread.row.sharedSeen === seenBefore) yield* saveRow(thread, { sharedSeen: seen })
           if (thread.turn !== turn) return
@@ -2047,17 +2072,25 @@ export class Threads extends Context.Service<
         since?: number,
         /** What is queued goes on after it, also when the user isn't sending it. */
         isBefore = false,
+        /** Null when the user is there. */
+        nobody: Alone | null | 'asBefore' = by === undefined ? null : 'asBefore',
       ) {
         const { images, ran, text, upTo } = message
         const asksFirst = message.leaves === true && thread.row.provider === 'claude'
         const asksUntil = asksFirst ? (yield* Clock.currentTimeMillis) + ALONE : null
-        const turn: Turn = { at: 'starting', calledOff: yield* Deferred.make<void>(), asksUntil }
+        const turn: Turn = {
+          at: 'starting',
+          calledOff: yield* Deferred.make<void>(),
+          asksUntil,
+          ...(nobody !== 'asBefore' && nobody),
+        }
         thread.turn = turn
         thread.held = !isAttended && !isBefore && thread.row.queue.length > 0
         thread.stopRequested = thread.stopped = false
         thread.wokenAt = null
         thread.lostTimer = false
         if (isAttended) yield* setHalted(thread.row.id, false)
+        if (nobody !== 'asBefore') yield* setAlone(thread.row.id, nobody !== null)
         thread.steering.clear()
         thread.startedAt = Date.now()
         const { title: before, worked } = thread.row
@@ -2090,7 +2123,10 @@ export class Threads extends Context.Service<
         // Taken from the queue last, so that a quit in between never loses it.
         Effect.andThen(
           // One with a time goes on with what a limit stopped, so the wait counts too.
-          beginTurn(thread, message, by, true, message.at === undefined ? undefined : 0),
+          // The user said so before, and may be gone by now.
+          message.at === undefined
+            ? beginTurn(thread, message, by, true)
+            : beginTurn(thread, message, by, true, 0, false, 'asBefore'),
           Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== message.id) })),
           // Nor sends it twice: both or neither.
         ).pipe(Effect.uninterruptible)
@@ -2254,14 +2290,16 @@ export class Threads extends Context.Service<
         by?: Unattended,
         upTo?: Message['upTo'],
         since?: number,
+        nobody?: Alone,
       ) {
-        yield* sendMessage(id, { text, images, ...(upTo !== undefined && { upTo }) }, by, since)
+        yield* sendMessage(id, { text, images, ...(upTo !== undefined && { upTo }) }, by, since, nobody)
       })
       const sendMessage = Effect.fnUntraced(function* (
         id: ThreadId,
         message: Message,
         by?: Unattended,
         since?: number,
+        nobody?: Alone,
       ) {
         if (isEmpty(message)) return yield* nothingToSend
         const thread = yield* open(id)
@@ -2269,7 +2307,7 @@ export class Threads extends Context.Service<
         yield* claimTurn(thread)
         // The state is about to say otherwise.
         if (by !== undefined && before._tag === 'Failed') yield* setHalted(id, true)
-        yield* orGiveUp(thread, beginTurn(thread, message, by, undefined, since, queuesForCheck(before)))
+        yield* orGiveUp(thread, beginTurn(thread, message, by, undefined, since, queuesForCheck(before), nobody))
       })
 
       const queueMessage = Effect.fn('Threads.queueMessage')(function* (
@@ -2291,6 +2329,8 @@ export class Threads extends Context.Service<
           stateOf(id)._tag === 'Running' &&
           !thread.stopped &&
           !thread.row.planning &&
+          // It would be held to what it may do alone.
+          !isAlone(thread) &&
           // Only a message that begins a turn can tell of that, also of files that are still being put back.
           !thread.restoring &&
           !hasMissed(thread.transcript.items) &&
@@ -2797,6 +2837,7 @@ export class Threads extends Context.Service<
             yield* forget(path, [id])
             yield* store.deleteThread(id)
             yield* setHalted(id, false)
+            yield* setAlone(id, false)
             yield* Effect.forkIn(sweep(path), scope)
             yield* images.deleteAll(id)
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
@@ -3271,7 +3312,7 @@ export class Threads extends Context.Service<
 
         askUser: Effect.fn('Threads.askUser')(function* (id, question) {
           const thread = yield* open(id)
-          if (!isActive(stateOf(id))) return null
+          if (!isActive(stateOf(id)) || isAlone(thread)) return null
           const approval = {
             _tag: 'Action',
             id: ApprovalId.make(randomUUID()),

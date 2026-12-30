@@ -11,7 +11,7 @@ import { FollowUps } from '../src/backend/FollowUps.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { AccountId, ItemId, type ThreadId, type ThreadState, type Workspace } from '../src/shared/domain.ts'
+import { AccountId, ItemId, type ThreadId, type ThreadState, UNSET, type Workspace } from '../src/shared/domain.ts'
 import type { FollowUp } from '../src/shared/followUp.ts'
 import { GO_ON } from '../src/shared/limits.ts'
 import { askingIn } from '../src/shared/openQuestions.ts'
@@ -81,13 +81,60 @@ const chat = (dir: string) =>
   })
 
 describe('FollowUps', () => {
-  it.effect('go on in the same chat when due, also an archived one, and never with full access', () =>
+  it.effect('leave Claude the permission and what it has running, but for one from before it finished alone', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      const given: Array<unknown> = []
+      const noting = Layer.effect(
+        Threads,
+        Effect.map(Threads, (threads) =>
+          Threads.of({
+            ...threads,
+            sendTurn: (...message) => {
+              given.push([message[1], message[6]])
+              return threads.sendTurn(...message)
+            },
+          }),
+        ),
+      ).pipe(Layer.provideMerge(Threads.layer))
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id: projectId } = yield* threads.addProject(dir)
+        const due = at('2026-12-23T08:10')
+        const chats = []
+        for (const text of ['new', 'old']) {
+          const { id } = yield* threads.createThread(projectId)
+          yield* threads.configureThread(id, AccountId.make('claude'), UNSET)
+          yield* threads.setPermission(id, 'full')
+          if (text === 'new') yield* threads.sendTurn(id, 'serve')
+          yield* until(id, 'Idle')
+          yield* followUps.save({ threadId: id, text, at: due })
+          chats.push(id)
+        }
+        const db = new DatabaseSync(join(dir, 'data.db'))
+        db.exec("UPDATE follow_ups SET finishes = 0 WHERE text = 'old'")
+        db.close()
+        yield* pass('11 minutes')
+        const [first, second] = yield* Effect.forEach(chats, threads.findThread)
+        assert.deepStrictEqual([first?.permission, second?.permission], ['full', 'edit'])
+        assert.lengthOf(first?.background ?? [], 1)
+        assert.deepStrictEqual(given.slice(1).toSorted(), [
+          ['new', { worksApart: false }],
+          ['old', undefined],
+        ])
+      }).pipe(Effect.provide(layerOn(dir, noting)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('go on in the same chat when due, also an archived one, and Codex never with full access', () =>
     Effect.gen(function* () {
       const dir = yield* folder
       yield* TestClock.setTime(at('2026-12-23T08:00'))
       yield* Effect.gen(function* () {
         const [followUps, threads] = [yield* FollowUps, yield* Threads]
         const { id } = yield* chat(dir)
+        yield* threads.configureThread(id, AccountId.make('codex'), UNSET)
         yield* threads.setPermission(id, 'full')
         const followUp = { threadId: id, text: 'and now?', at: at('2026-12-23T09:30') }
         assert.match((yield* Effect.flip(followUps.save({ ...followUp, text: ' ' }))).message, /Write a message/)
@@ -378,6 +425,7 @@ describe('FollowUps', () => {
         const [followUps, threads] = [yield* FollowUps, yield* Threads]
         const { id: full, projectId } = yield* chat(dir)
         const { id: edit } = yield* threads.createThread(projectId)
+        for (const id of [full, edit]) yield* threads.configureThread(id, AccountId.make('codex'), UNSET)
         yield* threads.setPermission(full, 'full')
         yield* threads.setPermission(edit, 'edit')
         for (const id of [full, edit]) {

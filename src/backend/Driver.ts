@@ -150,6 +150,8 @@ export interface Session {
     id?: ItemId,
     /** Whether the user wrote and sent it, so that a word in it can ask for something. Not what goes by itself. */
     isOwn?: boolean,
+    /** Whether nobody is there to answer: the agent judges for itself, and what reaches others waits. Only Claude can. */
+    isAlone?: boolean,
   ) => Effect.Effect<void, ProviderError>
   /** Gives a message to the turn that runs, which goes on. Fails when the agent can't take it now, and then never gets it. */
   readonly steer: (id: QueuedId, text: string, images: ReadonlyArray<string>) => Effect.Effect<void, ProviderError>

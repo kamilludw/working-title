@@ -1,0 +1,186 @@
+import { realpath } from 'node:fs/promises'
+import { basename, dirname, join, resolve, sep } from 'node:path'
+import { nameOf, SHELL, startedIn, TWO_WORDS } from '../../shared/neverRun.ts'
+import { isInside } from '../files/paths.ts'
+
+type Words = ReadonlyArray<string>
+
+/** What reaches others or can't be taken back, as a part of a name: `deploy:web`, `publishNow`. */
+const GRAVE =
+  /^(push|merge|publish|unpublish|deploy|release|upload|submit|yank|delete|destroy|drop|purge|prune|terminate|apply|rm|rmi)$/i
+const isGrave = (name: string) => name.split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])/).some((part) => GRAVE.test(part))
+/** Names of what only tests or builds it. */
+const HARMLESS = /^(t|tst|test|lint|check|build|e2e)(?![a-z])|[._-](test|spec)\.\w+$|(^|\/)test_/
+/** Of a file only its own name counts. */
+const isGraveProgram = (name: string) => !HARMLESS.test(name) && isGrave(basename(name))
+
+/** These reach others whatever they are given. */
+const PUBLISHES = /^(np|now|vercel|surge|gh-pages|semantic-release|ngrok|localtunnel|sendmail|mail)$/
+/** Their first words say what they do. Of any other program those can be files or texts, so only its own name counts. */
+const SAYS_IT = new Set([
+  ...TWO_WORDS,
+  ...'aws gcloud az kubectl helm argocd terraform tofu pulumi cdk serverless sls fly flyctl netlify heroku wrangler firebase supabase eas railway mise fastlane cap kamal twine gem glab gt hub pod vsce ovsx lerna changeset prisma drizzle-kit'.split(
+    ' ',
+  ),
+])
+/** They start what follows, be it a program or a script. */
+const STARTS =
+  /^(npm|pnpm|yarn|bun|npx|bunx|pnpx|uvx|uv|poetry|bundle|deno|node|tsx|ts-node|python3?|ruby|perl|php|(ba|z|da|k)?sh)$/
+const STEPS_TO_IT = /^(run|run-script|exec|x|dlx|task)$/
+/** They run what they are given as text. */
+const RUNS_TEXT = /^(eval|ssh|watch|parallel|su|script|osascript)$/
+const GIT_RUNS = /^(submodule|rebase|bisect|filter-branch)$/
+/** Options of git before its command that take the next word. */
+const GIT_VALUE = /^(-[Cc]|--(git-dir|work-tree|namespace|exec-path|config-env))$/
+const GIT_SENDS = /^(push|send-pack|send-email|http-push|imap-send)$/
+const GIT_ALSO_SENDS = /^(subtree|lfs|annex|flow|svn|p4)$/
+/** Any other may be an alias of the user's, for a push too. */
+const GIT_KNOWN = new Set(
+  'add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore checkout cherry cherry-pick clean clone commit commit-tree config count-objects describe diff diff-files diff-index diff-tree difftool fetch filter-branch for-each-ref format-patch fsck gc grep hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-tree mergetool mv name-rev notes patch-id pull range-diff read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm shortlog show show-branch show-ref sparse-checkout stash status submodule switch symbolic-ref tag update-index update-ref var verify-commit verify-tag version whatchanged worktree write-tree'.split(
+    ' ',
+  ),
+)
+/** What loses files that git doesn't have. */
+const GIT_LOSES = /^(clean|reset|checkout|switch|restore|rm|stash)$/
+
+const isOption = (word: string) => word.startsWith('-')
+const plain = (words: Words) => words.filter((word) => !isOption(word))
+
+/** Whether it does more on GitHub than read, or may. */
+const writesOnGitHub = (args: Words) => {
+  const [topic = '', action = ''] = plain(args.filter((_, at) => !/^(-R|--repo)$/.test(args[at - 1] ?? '')))
+  if (topic === 'api') {
+    const method = /(?:^| )(?:-X|--method)[ =]?(\w+)/.exec(args.join(' '))?.[1]
+    if (method !== undefined) return !/^get$/i.test(method)
+    return args.some((arg) => /^(-[fF]|--(field|raw-field|input)(=|$))/.test(arg))
+  }
+  return (
+    !/^(search|status|help|)$/.test(topic) &&
+    !/^(view|list|status|checks|diff|watch|download)$/.test(action) &&
+    !/^(pr checkout|repo clone)$/.test(`${topic} ${action}`)
+  )
+}
+
+/** The command of git, what follows it, and the folder it works in. Null when it can be anything. */
+const inGit = (args: Words, at: string | null) => {
+  let folder = at
+  let index = 0
+  for (; isOption(args[index] ?? ''); index++) {
+    const option = args[index] ?? ''
+    const value = args[index + 1] ?? ''
+    if (!GIT_VALUE.test(option)) continue
+    index++
+    if (option === '-c' && /^alias\./i.test(value)) return null
+    if (option === '-C' || option === '--work-tree') folder = placeOf(value, folder)
+  }
+  const [command = '', ...rest] = args.slice(index)
+  return command.includes('$') ? null : { command, rest, folder }
+}
+
+/** Where a word of a command leads. Null when only the shell knows. */
+const placeOf = (word: string, at: string | null) =>
+  at === null || /^[~-]|[${`]/.test(word) ? null : resolve(at, word)
+
+/** Whether a command, by what it is called, reaches others or loses what no Undo brings back. */
+const reaches = ([program = '', ...args]: Words): boolean => {
+  const name = nameOf(program)
+  if (name.startsWith('$') || PUBLISHES.test(name) || isGraveProgram(name)) return !DELETES.test(name)
+  const rest = plain(args)
+  if (name === 'git') {
+    const git = inGit(args, '/')
+    if (git === null) return true
+    if (GIT_ALSO_SENDS.test(git.command)) return git.rest.some((arg) => /^(push|dcommit|submit)$/.test(arg))
+    if (GIT_RUNS.test(git.command)) return hasReaching(git.rest)
+    return GIT_SENDS.test(git.command) || (git.command !== '' && !GIT_KNOWN.has(git.command))
+  }
+  if (name === 'gh') return writesOnGitHub(args)
+  if (RUNS_TEXT.test(name)) return hasReaching(args)
+  if (name === 'find') return args.some((arg, at) => /^-(exec|ok)(dir)?$/.test(arg) && hasReaching(args.slice(at + 1)))
+  // It reads what to run from what was piped or written after it.
+  if (SHELL.test(name) && rest.length === 0) return !args.some((arg) => arg.startsWith('--'))
+  if (STARTS.test(name)) {
+    const next = rest.findIndex((arg) => !STEPS_TO_IT.test(arg))
+    if (next !== -1 && !(SHELL.test(name) && args.some((arg) => /^-\w*c$/.test(arg)))) {
+      const inner = args.slice(args.indexOf(rest[next] ?? ''))
+      if (reaches(inner)) return true
+    }
+  }
+  if (name === 'docker' && args.includes('--push')) return true
+  return SAYS_IT.has(name) && rest.slice(0, 4).some((word) => !word.includes('/') && isGraveProgram(word))
+}
+/** The same for words that may hold a command, from any of them on. */
+const hasReaching = (words: Words): boolean => words.some((_, at) => startedIn(words.slice(at).join(' ')).some(reaches))
+
+/** These take words as text or names. Any other may start what its words say, such as `caffeinate git push`. */
+const TAKES_TEXT =
+  /^(git|gh|echo|printf|cat|less|head|tail|e?grep|fgrep|rg|ag|sed|awk|jq|test|\[|which|type|whereis|command|man|tldr|brew|apt|apt-get|open|touch|mkdir|ls|wc|diff)$/
+const STARTED = /^(git|gh|hub|glab|npm|pnpm|yarn|bun|npx|docker|kubectl|rm|rmdir|unlink|shred|trash)$/
+const withStarted = (words: Words): ReadonlyArray<Words> =>
+  TAKES_TEXT.test(nameOf(words[0] ?? ''))
+    ? [words]
+    : [words, ...words.flatMap((word, at) => (at > 0 && STARTED.test(nameOf(word)) ? [words.slice(at)] : []))]
+
+const DELETES = /^(rm|rmdir|unlink|shred|trash|srm)$/
+/** The places that a command takes files from. Null for one that only the shell knows. */
+const losesFrom = ([program = '', ...args]: Words, at: string | null): ReadonlyArray<string | null> => {
+  const name = nameOf(program)
+  // With a slash at its end a link is followed.
+  const places = (words: Words) => words.map((word) => placeOf(word.endsWith('/') ? `${word}*` : word, at))
+  const end = args.indexOf('--')
+  const files = end === -1 ? plain(args) : [...plain(args.slice(0, end)), ...args.slice(end + 1)]
+  // Without any it gets them from `xargs`.
+  if (DELETES.test(name)) return files.length === 0 && !args.includes('--help') ? [null] : places(files)
+  if (name === 'mv') return places(files.slice(0, -1))
+  if (name === 'rsync') return args.some((arg) => arg.startsWith('--del')) ? places(files.slice(-1)) : []
+  if (name === 'find') {
+    const first = args.findIndex(isOption)
+    const from = args.slice(0, first === -1 ? undefined : first)
+    const isDeleting = args.some((arg) => arg === '-delete' || DELETES.test(nameOf(arg)))
+    // What is in the folder itself, not that.
+    return isDeleting ? places(from.length === 0 ? ['.'] : from).map((place) => place && join(place, '*')) : []
+  }
+  if (name !== 'git') return []
+  const git = inGit(args, at)
+  if (git === null) return []
+  if (git.command === 'worktree' && git.rest[0] === 'remove')
+    return plain(git.rest.slice(1)).map((word) => placeOf(word, git.folder))
+  if (!GIT_LOSES.test(git.command)) return []
+  const named = /^(clean|rm)$/.test(git.command) ? plain(git.rest) : []
+  return ['.', ...named].map((word) => placeOf(word, git.folder)).map((place) => place && join(place, '*'))
+}
+
+const realOf = (path: string): Promise<string> =>
+  realpath(path).catch(() =>
+    dirname(path) === path ? path : realOf(dirname(path)).then((up) => join(up, basename(path))),
+  )
+/** A link itself is in the folder that it is in, but what is behind it isn't. */
+const isWithin = async (folder: string, place: string) => {
+  const real = join(await realOf(dirname(place)), basename(place))
+  const inside = isInside(folder, real) && real !== folder
+  // Undo and all that wasn't pushed are in there.
+  return inside && !real.slice(folder.length).split(sep).includes('.git')
+}
+
+/**
+ * The first command in a line that waits for the user while nobody is there: one that pushes, publishes or changes
+ * something for others, or deletes outside `folder`. `at`: where the shell is. It goes by names, and in doubt it waits,
+ * but nothing tells what a script does.
+ */
+export const heldIn = async (line: string, at: string, folder: string): Promise<string | null> => {
+  const root = await realOf(folder)
+  let here: string | null = at
+  for (const words of startedIn(line).flatMap(withStarted)) {
+    const [program = '', to = ''] = words
+    const places = losesFrom(words, here)
+    const isOutside = async (place: string | null) => place === null || !(await isWithin(root, place))
+    if (reaches(words) || (await Promise.all(places.map(isOutside))).includes(true)) return words.join(' ')
+    if (/^(cd|pushd|popd)$/.test(program)) here = to === '' ? null : placeOf(to, here)
+  }
+  return null
+}
+
+/** The same for a tool of an MCP server, whose own name isn't about what it does. */
+export const isHeldTool = (name: string) => {
+  const [, tool] = /^mcp__.+?__(.+)$/.exec(name) ?? []
+  return tool !== undefined && isGrave(tool)
+}

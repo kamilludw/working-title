@@ -96,6 +96,7 @@ const setup = Effect.gen(function* () {
   const sentWith: Array<Settings> = []
   /** Of each message, whether the agent was told that the user sent it. */
   const own: Array<boolean> = []
+  const alone: Array<boolean> = []
   const permissions: Array<Permission> = []
   const granted: Array<ReadonlyArray<Grant>> = []
   /** Whether each agent was started for a stranger's code. */
@@ -214,11 +215,12 @@ const setup = Effect.gen(function* () {
             return conversation.id
           },
           events: Stream.fromQueue(events),
-          sendTurn: (text, settings, before, images = [], planning = false, _id, isOwn = false) =>
+          sendTurn: (text, settings, before, images = [], planning = false, _id, isOwn = false, isAlone = false) =>
             Effect.suspend(() => {
               calls.push(`${planning ? 'plan ' : ''}turn ${[...before, text, ...images].join(' ')}`)
               sentWith.push(settings)
               own.push(isOwn)
+              alone.push(isAlone)
               const { slow } = taking
               taking.slow = null
               return slow ? Deferred.await(slow) : Effect.void
@@ -318,6 +320,7 @@ const setup = Effect.gen(function* () {
     calls,
     sentWith,
     own,
+    alone,
     permissions,
     granted,
     strange,
@@ -1200,6 +1203,86 @@ describe('Threads', () => {
       yield* threads.queueMessage(id, { ...leave, text: 'e' }, 'afterTurn')
       yield* stateIs(threads, id, 'Running')
       assert.deepStrictEqual(asksFirst(), [false, true, true, false, false])
+    }),
+  )
+
+  it.live('has nobody asked from a message that went by itself until the user sends one, also over a restart', () =>
+    Effect.gen(function* () {
+      const { alone, calls, dir, emit, launch, ready, steering } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      steering.works = true
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.threads.configureThread(id, CLAUDE, UNSET)
+      yield* first.threads.setPermission(id, 'full')
+      const ends = (failure: Failure | null = null) => emit({ _tag: 'TurnEnded', failure })
+      const turn = Effect.fnUntraced(function* (
+        threads: Service,
+        start: Effect.Effect<unknown, unknown>,
+        failure?: Failure,
+      ) {
+        yield* start
+        yield* stateIs(threads, id, 'Running')
+        yield* ends(failure)
+        yield* stateIs(threads, id, failure ? 'Failed' : 'Idle')
+      })
+      yield* first.threads.sendTurn(id, 'a', [], 'later', undefined, undefined, { worksApart: true })
+      yield* stateIs(first.threads, id, 'Running')
+      assert.isNull(yield* first.threads.askUser(id, { title: 'Follow up?', detail: 'x', reason: null }))
+      yield* ends()
+      yield* stateIs(first.threads, id, 'Idle')
+      yield* first.quit
+      const { threads } = yield* launch
+      const obstacle = { _tag: 'Limit', limit: null, resetsAt: Date.now() - 60_000 } as const
+      yield* turn(threads, threads.sendTurn(id, 'b', [], 'keepGoing'), { reason: 'Limit', obstacle })
+      assert.strictEqual((yield* threadOf(threads, id))?.permission, 'full')
+      // The user chose that ahead, and may be gone by then.
+      yield* threads.continueAfterLimit(id)
+      yield* turn(threads, threads.sendQueued(id))
+      assert.deepStrictEqual(alone.splice(0), [true, true, true])
+
+      yield* threads.setPermission(id, 'ask')
+      yield* turn(threads, threads.sendTurn(id, 'c', [], 'check'))
+      yield* threads.setPermission(id, 'edit')
+      yield* threads.sendTurn(id, 'd', [], 'check')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      // The turn that runs would hold it back.
+      yield* threads.queueMessage(id, { text: 'push it', images: [] }, 'now')
+      assert.notInclude(calls.join(), 'steer')
+      yield* ends()
+      yield* callIs(calls, 'turn push it')
+      yield* stateIs(threads, id, 'Running')
+      yield* ends()
+      yield* stateIs(threads, id, 'Idle')
+      yield* turn(threads, threads.sendTurn(id, 'e', [], 'check'))
+      assert.deepStrictEqual(alone, [false, true, false, false])
+    }),
+  )
+
+  it.live('tells the agent of a schedule to leave the folder of a git project as it is', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const told = () => calls.filter((call) => /^turn /.test(call)).map((call) => call.includes('EnterWorktree'))
+      const schedule = Effect.fnUntraced(function* () {
+        const id = yield* newThread(threads, dir)
+        yield* threads.configureThread(id, CLAUDE, UNSET)
+        yield* threads.setPermission(id, 'edit')
+        for (const nobody of [{ worksApart: true }, undefined]) {
+          yield* threads.sendTurn(id, 'a', [], 'later', undefined, undefined, nobody)
+          yield* stateIs(threads, id, 'Running')
+          yield* emit({ _tag: 'TurnEnded', failure: null })
+          yield* stateIs(threads, id, 'Idle')
+        }
+      })
+      yield* schedule()
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+      git('init', '-qb', 'main')
+      git('-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '-q', '--allow-empty', '-m', 'first')
+      yield* schedule()
+      assert.deepStrictEqual(told(), [false, false, true, false])
     }),
   )
 

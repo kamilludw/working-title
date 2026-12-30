@@ -24,7 +24,7 @@ const WRAPPERS: ReadonlyMap<string, string> = new Map([
 const BEFORE = new Set('if then elif else while until do ! {'.split(' '))
 /** What starts no program. */
 const SYNTAX = new Set('for case select function done fi esac in } [ [[ ]] :'.split(' '))
-const SHELL = /^(ba|z|da|k)?sh$/
+export const SHELL = /^(ba|z|da|k)?sh$/
 const ASSIGNMENT = /^\w+\+?=/
 /** With the tools above, these have a value that may be named like a task: a folder or a package. */
 const NAMES_PLACE = /^(-[CF]|--(filter|dir|prefix|cwd|git-dir|work-tree|project-directory))$/
@@ -36,7 +36,7 @@ const SCRIPTS = /^(npm|pnpm|yarn|bun|turbo|composer)$/
 /** What `case` compares with, up to its commands. */
 const PATTERN = /(?!\s*esac\b)[^)]*\)/y
 
-const nameOf = (program: string) => program.replace(/^.*\//, '')
+export const nameOf = (program: string) => program.replace(/^.*\//, '')
 
 /** A command, then what that starts, and so on: `sudo rm a`, `rm a`. */
 type Chain = ReadonlyArray<ReadonlyArray<string>>
@@ -193,6 +193,9 @@ const read = (line: string): ReadonlyArray<Chain> =>
     return inner.length > 0 ? inner.map((of) => [...chain, ...of]) : [chain]
   })
 
+/** The same without what starts what. */
+export const startedIn = (line: string) => read(line).flat()
+
 const isOption = (word: string) => /^[-+]/.test(word)
 const isRun = (program: string, word: string) => SCRIPTS.test(program) && /^run(-script)?$/.test(word)
 
@@ -233,7 +236,7 @@ const does = ([program = '', ...args]: ReadonlyArray<string>, [wanted = '', ...w
 /** The rule that a line breaks, if it is sure to. */
 export const refusedBy = <A extends Rule>(rules: ReadonlyArray<A>, line: string): A | null => {
   if (rules.length === 0) return null
-  const commands = read(line).flat()
+  const commands = startedIn(line)
   return rules.find(({ command }) => commands.some((words) => does(words, parse(command)[0] ?? []))) ?? null
 }
 

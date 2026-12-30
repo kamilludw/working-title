@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from './harness.ts'
 
 test('schedule a chat, run it now, switch it off and delete it', async ({ hearthside }) => {
@@ -10,7 +12,7 @@ test('schedule a chat, run it now, switch it off and delete it', async ({ hearth
   await page.getByLabel('First message').fill('settings please')
   await page.getByRole('button', { name: 'Fri', exact: true }).click()
   await page.getByLabel('Time', { exact: true }).fill('07:15')
-  await page.getByLabel('Permission', { exact: true }).selectOption('edit')
+  await expect(page.getByLabel('Permission', { exact: true })).toHaveValue('edit')
   await page.getByRole('button', { name: 'Save' }).click()
   const row = page.getByRole('listitem').filter({ hasText: 'Morning checks' })
   await expect(row).toContainText('07:15')
@@ -30,6 +32,42 @@ test('schedule a chat, run it now, switch it off and delete it', async ({ hearth
   await hearthside.answer(0)
   await again.getByRole('button', { name: 'Delete Morning checks' }).click()
   await expect(again).toBeHidden()
+})
+
+test('a schedule from before Claude finished alone does so once the user chooses it', async ({ hearthside }) => {
+  const openForm = async () => {
+    await hearthside.page.getByRole('button', { name: 'shop', exact: true }).click()
+    await hearthside.page.getByRole('button', { name: 'Change Old checks' }).click()
+    return hearthside.page.getByLabel('Permission', { exact: true })
+  }
+  await hearthside.page.getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Schedules')
+  await hearthside.page.getByRole('button', { name: 'Add schedule' }).click()
+  await hearthside.page.getByRole('textbox', { name: 'Name' }).fill('Old checks')
+  await hearthside.page.getByLabel('First message').fill('look')
+  await hearthside.page.getByRole('button', { name: 'Save' }).click()
+  await expect(hearthside.page.getByRole('button', { name: 'Change Old checks' })).toBeVisible()
+  const file = join(hearthside.home, 'data', 'data.db')
+  const db = new DatabaseSync(file)
+  const finishes = () => db.prepare('SELECT finishes FROM schedules').get()?.finishes
+  expect(finishes()).toBe(1)
+  db.exec('UPDATE schedules SET finishes = 0')
+  await hearthside.restart()
+
+  let permission = await openForm()
+  await expect(permission.locator('option:checked')).toHaveText('Edit files, stop to ask')
+  await hearthside.page.getByRole('button', { name: 'Save' }).click()
+  await expect(permission).toBeHidden()
+  expect(finishes()).toBe(0)
+  await hearthside.page.getByRole('button', { name: 'Change Old checks' }).click()
+  permission = hearthside.page.getByLabel('Permission', { exact: true })
+  await permission.selectOption('Edit files')
+  await hearthside.page.getByRole('button', { name: 'Save' }).click()
+  await expect(permission).toBeHidden()
+  expect(finishes()).toBe(1)
+  await hearthside.page.getByRole('button', { name: 'Change Old checks' }).click()
+  await expect(permission.getByRole('option')).toHaveText(['Ask first', 'Edit files'])
+  db.close()
 })
 
 test('follow up in a chat later', async ({ hearthside }) => {

@@ -174,7 +174,13 @@ const play = Effect.fnUntraced(
         ? { _tag: 'Once', at: `${dayOf(day)}T${timeOf(day)}` }
         : { _tag: 'Weekly', days: [0, 1, 2, 3, 4, 5, 6], time: one(timeOf(day), '09:30') }
     })
-    const kind = { projectId: project.id, account: AccountId.make('codex'), permission: 'ask', on: true } as const
+    const kind = {
+      projectId: project.id,
+      account: AccountId.make('codex'),
+      permission: 'ask',
+      on: true,
+      finishes: false,
+    } as const
     for (const name of ['s1', 's2']) {
       const plan = { ...kind, id: ScheduleId.make(name), name, message: `${name}_`, when: yield* someTime }
       plans.push({ ...plan, since: yield* now, ranFor: '' })

@@ -32,6 +32,8 @@ const ScheduleForm = (props: {
   readonly onClose: () => void
 }) => {
   const { schedule } = props
+  // From before Claude could finish by itself. That takes a choice of the user's.
+  const stops = schedule.permission === 'edit' && !schedule.finishes
   const { finish, form, kept } = useFormDraft(`schedule/${schedule.projectId}/${schedule.id ?? 'new'}`)
   const close = () => {
     finish()
@@ -56,13 +58,14 @@ const ScheduleForm = (props: {
         ? null
         : { _tag: 'Weekly', days: [first, ...others], time: of('time') }
     if (!account || !when) return
-    const permission = of('permission') === 'edit' ? 'edit' : 'ask'
+    const permission = of('permission') === 'ask' ? 'ask' : 'edit'
     const saved = {
       ...schedule,
       name: of('name'),
       message: of('message'),
       account: account.id,
       permission,
+      finishes: of('permission') === 'edit',
       when,
     } as const
     // Whoever changes it wants it to run.
@@ -144,17 +147,19 @@ const ScheduleForm = (props: {
         <select
           name="permission"
           aria-label="Permission"
-          defaultValue={kept?.permission ?? schedule.permission}
+          defaultValue={kept?.permission ?? (stops ? 'stops' : schedule.permission)}
           className={FIELD}
         >
           <option value="ask">Ask first</option>
           <option value="edit">Edit files</option>
+          {stops && <option value="stops">Edit files, stop to ask</option>}
         </select>
       </div>
       <About>
         Starts a new chat with this message, and the model of your latest chat if that has the same agent, or else the
-        agent’s default. Ask first waits before any change. With Edit files, Claude still waits before commands you
-        haven’t always allowed; Codex runs them in the project.
+        agent’s default. Ask first waits before any change. With Edit files, the agent works to the end without you:
+        Codex runs commands in the project, and Claude decides about them itself, with changes to a git project in a
+        worktree of its own. What Claude would push, merge, publish or delete elsewhere waits for you.
       </About>
       <div className="flex gap-2">
         <button
@@ -243,7 +248,8 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
             name: '',
             message: '',
             account: account.id,
-            permission: 'ask',
+            permission: 'edit',
+            finishes: true,
             when: { _tag: 'Weekly', days: [1, 2, 3, 4, 5], time: '09:30' },
             on: true,
           })

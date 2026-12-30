@@ -28,6 +28,8 @@ export const Schedule = Schema.Struct({
   account: AccountId,
   /** Never full access: nobody is watching. */
   permission: Schema.Literals(['ask', 'edit']),
+  /** Claude, with Edit files, then asks nothing on the way. False for one from before that, until the user saves it so. */
+  finishes: Schema.Boolean,
   when: When,
   on: Schema.Boolean,
   /** Runs after this moment, in milliseconds as `Date.now()`: its last run, one left out, or when it was last changed. */

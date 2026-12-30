@@ -414,15 +414,15 @@ describe('the tools of the app', () => {
         })
 
         const { detail, options, reason, title } = yield* ask('remind 2099-12-31T09:30 Look at the run', 'accept')
-        const lowered = 'Runs with Edit files, not Full access.'
-        assert.deepStrictEqual([detail, reason, options], ['Look at the run', lowered, ['accept', 'decline']])
+        const alone = 'Claude decides about commands then. A push or merge waits for you.'
+        assert.deepStrictEqual([detail, reason, options], ['Look at the run', alone, ['accept', 'decline']])
         assert.match(title, /^Follow up .*31.*09:30/)
         assert.deepStrictEqual(yield* kept, ['Look at the run'])
         assert.include(yield* lastSaid(id), '2099-12-31T09:30')
-        assert.include(yield* lastSaid(id), 'not Full access')
+        assert.include(yield* lastSaid(id), 'a push or merge waits')
 
         const second = yield* ask('remind 2099-12-30T09:30 Another', 'decline')
-        assert.match(second.reason ?? '', /not Full access\.\nReplaces the one of .*: Look at the run$/)
+        assert.match(second.reason ?? '', /waits for you\.\nReplaces the one of .*: Look at the run$/)
         assert.deepStrictEqual(yield* kept, ['Look at the run'])
         assert.include(yield* lastSaid(id), 'said no')
 

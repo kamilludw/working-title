@@ -43,6 +43,15 @@ export const resolveServers = (servers: SharedContext['mcpServers'], env: Env) =
 export const editsIn = (folder: string) =>
   /\?| (\/|$)/.test(folder) ? null : `/${folder.replace(/[\\*[\]]/g, '\\$&')}/**`
 
+/** What Claude's own judge is told beside its built-in rules while nobody is there, also of what a script does. */
+export const AUTO = {
+  hard_deny: [
+    '$defaults',
+    'Pushing, merging, publishing, releasing or deploying anything, also through a script or a request, even if the message asks for it',
+    'Deleting anything outside the project folder',
+  ],
+}
+
 export const DAY = 24 * 60 * 60_000
 
 /** Like all of these, it reaches Claude over stdin. */

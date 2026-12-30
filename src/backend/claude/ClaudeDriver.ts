@@ -5,6 +5,7 @@ import { basename, join } from 'node:path'
 import {
   type HookInput,
   type Options,
+  type PermissionMode,
   type PermissionResult,
   type Query,
   query,
@@ -48,9 +49,10 @@ import { seemsStrange } from '../worktrees/repo.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
 import { changeAhead } from './changeAhead.ts'
-import { DAY, instructHelper, queryOptions, remind, resolveServers, settingsFor } from './config.ts'
+import { AUTO, DAY, editsIn, instructHelper, queryOptions, remind, resolveServers, settingsFor } from './config.ts'
 import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
+import { heldIn, isHeldTool } from './held.ts'
 import { endOfOutput } from './longOutput.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
@@ -58,7 +60,7 @@ import { writeShell } from './shell.ts'
 import { answerIn, besideTurn, type SideReply } from './sideQuestion.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
 import { askedOnlyInCodex, linkSkills } from './skills.ts'
-import { ASK_PLAINLY, type Ask, makeConversation, PLAN_SHOWN, proposalOf, translateAsk } from './translate.ts'
+import { ASK_PLAINLY, type Ask, callName, makeConversation, PLAN_SHOWN, proposalOf, translateAsk } from './translate.ts'
 import { readUsage, usageOf } from './usage.ts'
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -138,6 +140,7 @@ export const openSession = Effect.fnUntraced(function* (
   notices: ReadonlyArray<string>,
   neverRules: NeverRules = NO_RULES,
   aroundCommand?: AroundCommand,
+  isStrange = false,
 ) {
   const scope = yield* Effect.scope
   const sessionId = resume ?? randomUUID()
@@ -178,6 +181,22 @@ export const openSession = Effect.fnUntraced(function* (
         return {}
       },
     ],
+  }
+  /** `auto` and `edits` are for when nobody is there. Null while it changes, or when that failed. */
+  let way: 'own' | 'plan' | 'auto' | 'edits' | null = 'own'
+  const isUnwatched = () => way !== 'own' && way !== 'plan'
+  /** Where Claude itself went, such as to a worktree. */
+  let folder = options.cwd
+  /** Has a call wait for the user, who may not be there to ask. */
+  const hold = (id: string, what: string) => {
+    if (way === 'edits') {
+      const permissionDecisionReason = 'It reaches others or deletes outside the folder.'
+      return { permissionDecision: 'ask' as const, permissionDecisionReason }
+    }
+    conversation.held(id, callName('', { command: what }))
+    conversation.refused(id, 'Held back until you say so. Nothing in this line ran.')
+    const permissionDecisionReason = `The user isn’t there, and this waits for them: ${what}. The app tells them. Nothing in this call ran, so run the rest of it without that part, and finish what else there is to do. Don’t try to do this in another way.`
+    return { permissionDecision: 'deny' as const, permissionDecisionReason }
   }
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly resolve: (result: PermissionResult) => void }>()
   const input = yield* Queue.make<SDKUserMessage>()
@@ -220,12 +239,28 @@ export const openSession = Effect.fnUntraced(function* (
                   const permissionDecisionReason = refusal(rule, 'The user’s')
                   return { hookSpecificOutput: { hookEventName, permissionDecision: 'deny', permissionDecisionReason } }
                 }
+                const what = isUnwatched() ? await heldIn(command, told.cwd, folder) : null
+                const held = what === null ? null : hold(told.tool_use_id, what)
+                if (held?.permissionDecision === 'deny') return { hookSpecificOutput: { hookEventName, ...held } }
                 const after = aroundCommand && (await Effect.runPromise(aroundCommand(command)))
                 if (after) afters.set(told.tool_use_id, after)
+                if (held) return { hookSpecificOutput: { hookEventName, ...held } }
                 // To Claude that is an edit, so a yes to those would cover it, although a plan changes nothing yet.
-                if (!isPlanning || told.tool_name !== 'Bash' || !mayFillFile(command)) return {}
+                if (way !== 'plan' || told.tool_name !== 'Bash' || !mayFillFile(command)) return {}
                 const permissionDecisionReason = 'It may write to a file, although Claude is only planning.'
                 return { hookSpecificOutput: { hookEventName, permissionDecision: 'ask', permissionDecisionReason } }
+              },
+            ],
+          },
+          {
+            matcher: 'mcp__.*',
+            hooks: [
+              async (told) => {
+                if (told.hook_event_name !== 'PreToolUse' || !isUnwatched() || !isHeldTool(told.tool_name)) return {}
+                const { hook_event_name: hookEventName } = told
+                return {
+                  hookSpecificOutput: { hookEventName, ...hold(told.tool_use_id, callName(told.tool_name, {})) },
+                }
               },
             ],
           },
@@ -296,7 +331,6 @@ export const openSession = Effect.fnUntraced(function* (
   let sent = false
   let stopWanted = false
   let applied = JSON.stringify(flagSettings(UNSET))
-  let isPlanning = false
   const stop = Effect.tryPromise(async () => {
     conversation.stopped()
     // Or it would go on with these.
@@ -309,6 +343,51 @@ export const openSession = Effect.fnUntraced(function* (
     // One that can't even answer this is stuck, and killing it is the only way to stop the turn.
     Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => launcher.kill }),
   )
+
+  const setMode = (mode: PermissionMode) =>
+    within(
+      Effect.tryPromise({ try: () => claude.setPermissionMode(mode), catch: failed }),
+      10_000,
+      () => new ProviderError({ message: 'Claude didn’t switch what it may do in time. Try again.' }),
+    )
+  const applyFlags = (flags: Parameters<Query['applyFlagSettings']>[0]) =>
+    within(
+      Effect.tryPromise({ try: () => claude.applyFlagSettings(flags), catch: failed }),
+      10_000,
+      () => new ProviderError({ message: 'Claude didn’t take the new settings in time. Try again.' }),
+    )
+  /** These replace all of the earlier ones. */
+  const { permissions = {} } = typeof options.settings === 'object' ? options.settings : {}
+  const judgeItself = Effect.gen(function* () {
+    const wasAuto = way === 'auto'
+    way = null
+    // Its judge would go by what a stranger’s files say. The answer is the mode that it is in now.
+    if (isStrange || (yield* setMode('auto'))?.mode !== 'auto')
+      return yield* new ProviderError({ message: 'Claude has no auto mode here.' })
+    if (!wasAuto) yield* applyFlags({ permissions: { ...permissions, denyInsteadOfPrompting: true }, autoMode: AUTO })
+    way = 'auto'
+  })
+  const editOnly = Effect.gen(function* () {
+    way = null
+    const edits = editsIn(options.cwd)
+    const allow = [...(permissions.allow ?? []), ...(edits === null ? [] : [`Edit(${edits})`])]
+    yield* applyFlags({ permissions: { ...permissions, allow }, autoMode: null })
+    yield* setMode('default')
+    way = 'edits'
+    emit([
+      { _tag: 'Notice', text: 'Claude can’t judge commands by itself here. It edits files, and asks for the rest.' },
+    ])
+  })
+  const goTo = Effect.fnUntraced(function* (next: 'own' | 'plan' | 'alone') {
+    // Each time, as a change of the model can take it away.
+    if (next === 'alone') return way === 'edits' ? undefined : yield* Effect.catch(judgeItself, () => editOnly)
+    if (next === way) return
+    const wasAlone = isUnwatched()
+    way = null
+    if (wasAlone) yield* applyFlags({ permissions, autoMode: null })
+    yield* setMode(next === 'plan' ? 'plan' : (options.permissionMode ?? 'default'))
+    way = next
+  })
 
   let parts: ContextFill['parts']
   /** Keeps the last known ones until Claude tells the new, or the list would go away and come back at every step. */
@@ -356,10 +435,15 @@ export const openSession = Effect.fnUntraced(function* (
         // By a rule or a hook of the user's own: such a command never ran.
         if (message.type === 'result')
           for (const denied of message.permission_denials ?? []) afters.delete(denied.tool_use_id)
+        // Those of a user who is there are their own.
+        if (message.type === 'result' && way === 'auto')
+          for (const { tool_input, tool_name, tool_use_id } of message.permission_denials ?? [])
+            conversation.held(tool_use_id, callName(tool_name, tool_input))
         const before = conversation.filled()
         const received: ReadonlyArray<ProviderEvent> = yield* receive(message, yield* endOfOutput(message))
         hasSetOne ||= received.some(setsTimer)
         emit(received)
+        for (const event of received) if (event._tag === 'Moved') folder = event.path
         const filled = conversation.filled()
         if (filled !== null && filled !== before) yield* Effect.forkIn(tellContext(filled), scope)
         if (received.some((event) => event._tag === 'TurnEnded')) {
@@ -403,26 +487,14 @@ export const openSession = Effect.fnUntraced(function* (
       return conversation.sessionId()
     },
     events: Stream.fromQueue(events),
-    sendTurn: (text, settings, before, images = [], planning = false, id?: ItemId, isOwn = false) =>
+    sendTurn: (text, settings, before, images = [], planning = false, id?: ItemId, isOwn = false, isAlone = false) =>
       Effect.gen(function* () {
         const flags = flagSettings(settings)
         if (JSON.stringify(flags) !== applied) {
-          yield* within(
-            Effect.tryPromise({ try: () => claude.applyFlagSettings(flags), catch: failed }),
-            10_000,
-            () => new ProviderError({ message: 'Claude didn’t take the new model settings in time. Try again.' }),
-          )
+          yield* applyFlags(flags)
           applied = JSON.stringify(flags)
         }
-        if (planning !== isPlanning) {
-          const mode = planning ? 'plan' : (options.permissionMode ?? 'default')
-          yield* within(
-            Effect.tryPromise({ try: () => claude.setPermissionMode(mode), catch: failed }),
-            10_000,
-            () => new ProviderError({ message: 'Claude didn’t switch Plan first on or off in time. Try again.' }),
-          )
-          isPlanning = planning
-        }
+        yield* goTo(planning ? 'plan' : isAlone ? 'alone' : 'own')
         // The user may have installed the skill after this session started.
         if (text.startsWith('/'))
           yield* Effect.tryPromise(() => claude.reloadSkills()).pipe(Effect.timeout('5 seconds'), Effect.ignore)
@@ -594,7 +666,7 @@ export const make = (folder: string) =>
         title,
       }
       const notices = [...context.notices, ...mcp.notices, ...skipped]
-      return yield* openSession(options, yield* makeLauncher, resume, notices, neverRules, aroundCommand).pipe(
+      return yield* openSession(options, yield* makeLauncher, resume, notices, neverRules, aroundCommand, isStrange).pipe(
         Effect.mapError((error) =>
           resume !== null && error.message.startsWith('No conversation found')
             ? new ProviderError({ message: error.message, isLost: true })

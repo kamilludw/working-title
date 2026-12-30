@@ -1,6 +1,7 @@
 import { Clock, Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { isRefusal, type Provider, type ThreadId } from '../../shared/domain.ts'
-import { FollowUps } from '../FollowUps.ts'
+import { goesAlone } from '../../shared/followUp.ts'
+import { FollowUps, isLowered } from '../FollowUps.ts'
 import { Threads } from '../Threads.ts'
 import { AppTools } from './access.ts'
 import { EARLIER_CHATS, makeEarlierChats } from './earlierChats.ts'
@@ -65,9 +66,12 @@ export const agentTools = Layer.effectDiscard(
       if (typeof time === 'string') return time
       const all = Option.getOrThrow(yield* Stream.runHead(followUps.all))
       const other = all.find((followUp) => followUp.threadId === threadId) ?? null
-      const isLowered = (yield* threads.findThread(threadId)).permission === 'full'
+      const thread = yield* threads.findThread(threadId)
+      const isLess = isLowered(thread)
+      const isAlone = goesAlone(thread)
       const reasons = [
-        ...(isLowered ? ['Runs with Edit files, not Full access.'] : []),
+        ...(isLess ? ['Runs with Edit files, not Full access.'] : []),
+        ...(isAlone ? ['Claude decides about commands then. A push or merge waits for you.'] : []),
         ...(other ? [`Replaces the one of ${moment(other.at)}: ${other.text}`] : []),
       ]
       const answer = yield* threads.askUser(threadId, {
@@ -76,11 +80,15 @@ export const agentTools = Layer.effectDiscard(
         reason: reasons.join('\n') || null,
       })
       if (answer === null)
-        return 'Error: the user was not asked, as this chat’s turn had ended. Say in your report that a follow-up is still wanted.'
+        return 'Error: the user was not asked, as they aren’t there or this chat’s turn had ended. Say in your report that a follow-up is still wanted.'
       if (isRefusal(answer)) return `The user declined this and said: ${answer.because}`
       if (answer !== 'accept') return 'The user said no. Don’t ask again unless they want it.'
       yield* followUps.save({ threadId, at: time, text }, { replaces: other })
-      const limits = isLowered ? ' It runs with Edit files, not Full access, so commands may wait for the user.' : ''
+      const limits = isLess
+        ? ' It runs with Edit files, not Full access, so commands may wait for the user.'
+        : isAlone
+          ? ' Nobody has to be there then: what would ask is refused, and a push or merge waits for the user.'
+          : ''
       return `You get that message on ${localTime(time)}. Until then there is nothing to wait for.${limits}`
     })
 

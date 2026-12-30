@@ -1403,6 +1403,176 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  describe('with nobody there', () => {
+    /** Claude with these options, and what it was asked for: modes, and rules other than those of its model. */
+    const unwatched = Effect.fnUntraced(function* (given: { mode?: () => object; isStrange?: boolean } = {}) {
+      const answers = {
+        set_permission_mode: given.mode ?? (() => ({ mode: 'auto' })),
+      }
+      const claude = scripted(undefined, '', answers)
+      const options = { ...OPTIONS, cwd: '/shop', permissionMode: 'bypassPermissions' as const }
+      const session = yield* openSession(options, claude.launcher, null, [], undefined, undefined, given.isStrange)
+      const events = yield* listen(session)
+      const wants = () =>
+        claude.sent.flatMap(({ request }) => {
+          if (request?.subtype === 'set_permission_mode') return [request.mode]
+          const settings = Object(request?.settings)
+          if (request?.subtype !== 'apply_flag_settings' || !settings.permissions) return []
+          const { allow, denyInsteadOfPrompting = false } = settings.permissions
+          return [
+            { denies: denyInsteadOfPrompting, edits: allow.includes('Edit(//shop/**)'), judge: settings.autoMode },
+          ]
+        })
+      const [, commands] =
+        /"matcher":"Bash\|Monitor[^"]*","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(claude.sent[0])) ?? []
+      const [, connectors] =
+        /"matcher":"mcp__[^"]*","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(claude.sent[0])) ?? []
+      /** What the hook says of a call: `deny`, `ask` or nothing. Claude then fails it. */
+      const use = Effect.fnUntraced(function* (id: string, tool_name: string, tool_input: object) {
+        const content = [{ type: 'tool_use', id, name: tool_name, input: tool_input }]
+        claude.say({
+          type: 'assistant',
+          message: { id: 'm', content },
+          parent_tool_use_id: null,
+          session_id: 's',
+          uuid: id,
+        })
+        const input = { hook_event_name: 'PreToolUse', tool_name, tool_use_id: id, cwd: '/shop', tool_input }
+        const callback_id = tool_name === 'Bash' ? commands : connectors
+        claude.say({
+          type: 'control_request',
+          request_id: id,
+          request: { subtype: 'hook_callback', callback_id, input },
+        })
+        yield* Effect.promise(() => new Promise((done) => setTimeout(done, 50)))
+        const answer = JSON.stringify(claude.sent.find(({ response }) => Object(response).request_id === id))
+        return /"permissionDecision":"(\w+)"/.exec(answer)?.[1]
+      })
+      const fails = (id: string) => {
+        const content = [{ type: 'tool_result', tool_use_id: id, content: 'No', is_error: true }]
+        claude.say({
+          type: 'user',
+          message: { role: 'user', content },
+          parent_tool_use_id: null,
+          session_id: 's',
+          uuid: id,
+        })
+      }
+      const notices = () => events.flatMap((event) => (event._tag === 'Notice' ? [event.text] : []))
+      const alone = (text: string) => session.sendTurn(text, UNSET, [], [], false, undefined, false, true)
+      return { ...claude, alone, events, fails, notices, session, use, wants }
+    })
+    const DEFAULTS = { denies: false, edits: false, judge: null }
+
+    it.effect('Claude judges for itself, until the user writes', () =>
+      Effect.gen(function* () {
+        const { alone, notices, session, wants } = yield* unwatched()
+        yield* alone('one')
+        const [mode, rules] = wants()
+        assert.strictEqual(mode, 'auto')
+        assert.deepInclude(rules, { denies: true, edits: false })
+        assert.include(JSON.stringify(rules), '$defaults')
+        // Again, as another model may have ended it.
+        yield* alone('two')
+        assert.deepStrictEqual(wants().slice(2), ['auto'])
+        yield* session.sendTurn('three', UNSET, [])
+        assert.deepStrictEqual(wants().slice(3), [DEFAULTS, 'bypassPermissions'])
+        yield* alone('four')
+        yield* session.sendTurn('five', UNSET, [], [], true)
+        assert.deepStrictEqual(wants().slice(7), [DEFAULTS, 'plan'])
+        assert.isEmpty(notices())
+      }),
+    )
+
+    it.effect('it only edits, and a command asks, in a stranger’s code and where it has no auto mode', () =>
+      Effect.gen(function* () {
+        const cases = [{ isStrange: true }, { mode: () => ({ mode: 'default' }) }, { mode: () => ({}) }]
+        for (const given of cases) {
+          const { alone, notices, session, use, wants } = yield* unwatched(given)
+          yield* alone('one')
+          yield* alone('two')
+          const edits = { denies: false, edits: true, judge: null }
+          assert.deepStrictEqual(wants(), [...(given.isStrange ? [] : ['auto']), edits, 'default'])
+          yield* settle
+          assert.lengthOf(notices(), 1)
+          assert.strictEqual(yield* use('a', 'Bash', { command: 'git push' }), 'ask')
+          yield* session.sendTurn('three', UNSET, [])
+          assert.deepStrictEqual(wants().slice(-2), [DEFAULTS, 'bypassPermissions'])
+        }
+      }),
+    )
+
+    it.effect('it is not sent on with more rights than it had, when they can’t be taken back', () =>
+      Effect.gen(function* () {
+        let refuses = false
+        const { alone, session, wants } = yield* unwatched({
+          mode: () => (refuses ? new Error('No') : { mode: 'auto' }),
+        })
+        yield* alone('one')
+        refuses = true
+        yield* Effect.flip(session.sendTurn('two', UNSET, []))
+        refuses = false
+        yield* session.sendTurn('two', UNSET, [])
+        assert.strictEqual(wants().at(-1), 'bypassPermissions')
+      }),
+    )
+
+    it.effect('what reaches others waits, and one line at the end says what', () =>
+      Effect.gen(function* () {
+        const { alone, events, fails, notices, say, session, use } = yield* unwatched()
+        yield* alone('one')
+        say(running)
+        yield* settle
+        for (const [id, command] of [
+          ['a', 'git -C . push'],
+          ['b', "bash -c 'git push'"],
+          ['c', 'gh pr merge 5'],
+          ['d', 'npm publish'],
+          ['e', 'rm -rf /elsewhere/x && rm -rf ../../other/$HOME'],
+        ] as const)
+          assert.strictEqual(yield* use(id, 'Bash', { command }), 'deny', command)
+        assert.strictEqual(yield* use('f', 'mcp__github__merge_pull_request', {}), 'deny')
+        for (const [id, command] of [
+          ['g', 'git stash push'],
+          ['h', 'git commit -m "push later"'],
+        ] as const)
+          assert.isUndefined(yield* use(id, 'Bash', { command }))
+        assert.isUndefined(yield* use('i', 'mcp__github__list_issues', {}))
+        fails('a')
+        // Claude's own judge refused this one, and says so at the end too.
+        say(system('permission_denied', { tool_name: 'Bash', tool_use_id: 'g' }))
+        fails('g')
+        const denial = { tool_name: 'Bash', tool_use_id: 'g', tool_input: { command: 'git stash push' } }
+        say({
+          type: 'result',
+          subtype: 'success',
+          result: '',
+          permission_denials: [denial],
+          session_id: 's',
+          uuid: 'r',
+        })
+        yield* settle
+        const declined = events.flatMap((event) =>
+          event._tag === 'ItemUpdated' && event.item.status === 'declined' ? [event.item.id] : [],
+        )
+        assert.deepStrictEqual(
+          declined,
+          ['a', 'g'].map((id) => ItemId.make(id)),
+        )
+        assert.isEmpty(notices())
+        say(idle)
+        yield* settle
+        assert.deepStrictEqual(notices(), [
+          'Held back: git -C . push; git push; gh pr merge 5; npm publish; rm -rf /elsewhere/x; github merge_pull_request; git stash push',
+        ])
+        assert.strictEqual(events.at(-1)?._tag, 'TurnEnded')
+        // “push it”.
+        yield* session.sendTurn('two', UNSET, [])
+        assert.isUndefined(yield* use('j', 'Bash', { command: 'git push' }))
+      }),
+    )
+  })
+
   it.effect('says what an MCP server asked in vain, and doesn’t tell it that the user said no', () =>
     Effect.gen(function* () {
       const { launcher, say, sent } = scripted()

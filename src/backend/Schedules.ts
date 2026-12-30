@@ -29,6 +29,7 @@ const Row = Schema.Struct({
   ranFor: Schema.NullOr(Schema.String),
   when: Schema.fromJsonString(When),
   on: Schema.BooleanFromBit,
+  finishes: Schema.BooleanFromBit,
 })
 const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
 const encode = Schema.encodeEffect(Row)
@@ -40,7 +41,10 @@ const isSame = (a: When, b: When) =>
     ? b._tag === 'Weekly' && a.time === b.time && a.days.toSorted().join() === b.days.toSorted().join()
     : b._tag === 'Once' && a.at === b.at
 
-export type NewSchedule = Omit<Schedule, 'id' | 'since'> & { readonly id: ScheduleId | null }
+export type NewSchedule = Omit<Schedule, 'id' | 'since' | 'finishes'> & {
+  readonly id: ScheduleId | null
+  readonly finishes?: boolean
+}
 
 /** Starts chats at set times, for as long as the app runs. One missed while it didn't run starts once, soon after. */
 export class Schedules extends Context.Service<
@@ -75,7 +79,10 @@ export class Schedules extends Context.Service<
         schedule: Schedule,
         byItself: boolean,
         begin: (id: ThreadId) => Effect.Effect<void, Rejected> = (id) =>
-          threads.sendTurn(id, schedule.message, [], 'later'),
+          threads.sendTurn(
+            ...([id, schedule.message, [], 'later', undefined, undefined] as const),
+            schedule.finishes ? { worksApart: true } : undefined,
+          ),
       ) {
         const { account, id } = yield* threads.createThread(schedule.projectId, { aside: 'schedule' })
         yield* Effect.gen(function* () {
@@ -145,7 +152,7 @@ export class Schedules extends Context.Service<
 
       return Schedules.of({
         all: SubscriptionRef.changes(all),
-        save: Effect.fn('Schedules.save')(function* ({ id, ...schedule }) {
+        save: Effect.fn('Schedules.save')(function* ({ id, finishes = false, ...schedule }) {
           const name = yield* nameFrom(schedule.name)
           if (schedule.message.trim() === '') return yield* new Rejected({ message: 'Write a message first.' })
           yield* threads.folderOf({ projectId: schedule.projectId, threadId: null })
@@ -158,7 +165,7 @@ export class Schedules extends Context.Service<
             return yield* new Rejected({ message: 'That time has passed. Choose a later one.' })
           // Another time may be for later today, and one for a single date has no other day to run on.
           const ranFor = isSameTime && schedule.when._tag === 'Weekly' ? current.ranFor : null
-          yield* write({ ...schedule, name, id: id ?? ScheduleId.make(randomUUID()), since, ranFor })
+          yield* write({ ...schedule, finishes, name, id: id ?? ScheduleId.make(randomUUID()), since, ranFor })
         }, changing.withPermit),
         remove: (id) =>
           sql`DELETE FROM schedules WHERE id = ${id}`.pipe(Effect.orDie, Effect.andThen(reload), changing.withPermit),

@@ -13,19 +13,31 @@ import {
 } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { ItemId, isActive, type QueuedId, queuesForCheck, type Thread, type ThreadId } from '../shared/domain.ts'
-import { FollowUp, SET_BY_AGENT } from '../shared/followUp.ts'
+import { FollowUp, goesAlone, SET_BY_AGENT } from '../shared/followUp.ts'
 import { LATE } from '../shared/limits.ts'
 import { seenIn } from '../shared/openQuestions.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { makeSteady, missedText } from './steady.ts'
 import { Threads } from './Threads.ts'
 
-/** `byAgent`: the text is an agent's, which the user agreed to. `upTo`: as in `Message`. */
-const Row = Schema.Struct({ ...FollowUp.fields, byAgent: Schema.BooleanFromBit, upTo: Schema.NullOr(ItemId) })
+/**
+ * `byAgent`: the text is an agent's, which the user agreed to. `upTo`: as in `Message`. `finishes`: as of a schedule,
+ * so false for one from before that.
+ */
+const Row = Schema.Struct({
+  ...FollowUp.fields,
+  byAgent: Schema.BooleanFromBit,
+  upTo: Schema.NullOr(ItemId),
+  finishes: Schema.BooleanFromBit,
+})
 const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
 
 /** A form has no seconds. */
 const isSameMinute = (a: number, b: number) => Math.floor(a / 60_000) === Math.floor(b / 60_000)
+
+/** Whether it runs with less than the Full access of its chat. */
+export const isLowered = (thread: Thread, finishes = true) =>
+  thread.permission === 'full' && !(finishes && goesAlone(thread))
 
 const isSame = (a: FollowUp, b: FollowUp) => a.at === b.at && a.text === b.text
 
@@ -81,10 +93,10 @@ export class FollowUps extends Context.Service<
         return worktree === null && isNew && hasFailed
       })
 
-      const send = Effect.fnUntraced(function* ({ byAgent, text, threadId, upTo }: typeof Row.Type) {
+      const send = Effect.fnUntraced(function* ({ byAgent, finishes, text, threadId, upTo }: typeof Row.Type) {
         if (yield* hasNoFolder(threadId)) return yield* new Rejected({ message: 'This chat has no worktree.' })
-        const { permission } = yield* threads.findThread(threadId)
-        if (permission === 'full') {
+        const thread = yield* threads.findThread(threadId)
+        if (isLowered(thread, finishes)) {
           if (yield* threads.isNeeded(threadId))
             return yield* new Rejected({
               message: 'It runs with Edit files, and changing to that would stop what the agent left running.',
@@ -95,9 +107,10 @@ export class FollowUps extends Context.Service<
             'This follow-up runs with Edit files instead of Full access, as nobody may be watching.',
           )
         }
+        const alone = finishes ? { worksApart: false } : undefined
         yield* byAgent
-          ? threads.sendTurn(threadId, `${SET_BY_AGENT}${text}`, [], 'followUp')
-          : threads.sendTurn(threadId, text, [], 'later', upTo)
+          ? threads.sendTurn(threadId, `${SET_BY_AGENT}${text}`, [], 'followUp', undefined, undefined, alone)
+          : threads.sendTurn(threadId, text, [], 'later', upTo, undefined, alone)
       })
 
       const goNow = Effect.fnUntraced(function* (followUp: typeof Row.Type, isLate: boolean) {
@@ -162,7 +175,7 @@ export class FollowUps extends Context.Service<
               message: 'This chat has no worktree. Send a first message, or choose a worktree.',
             })
           const { upTo } = seenIn((yield* threads.peek(wanted.threadId))?.items ?? [])
-          const followUp = { ...wanted, at: kept ?? wanted.at, byAgent: Number(byAgent), upTo }
+          const followUp = { ...wanted, at: kept ?? wanted.at, byAgent: Number(byAgent), upTo, finishes: 1 }
           yield* sql`INSERT INTO follow_ups ${sql.insert(followUp)}
             ON CONFLICT (threadId) DO UPDATE SET ${sql.update(followUp, ['threadId'])}`.pipe(Effect.orDie)
           yield* reload

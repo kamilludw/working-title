@@ -2,6 +2,7 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { type FormEvent, useState } from 'react'
 import type { Thread, ThreadId } from '../shared/domain.ts'
+import { goesAlone } from '../shared/followUp.ts'
 import { dayMomentOf, localTime } from './amounts.ts'
 import { followUpsAtom } from './backend.ts'
 import { useCall } from './call.ts'
@@ -81,7 +82,10 @@ export const FollowUpForm = ({ onClose, thread }: { readonly thread: Thread; rea
           </button>
         </div>
         <p className="text-xs text-muted">
-          Sent to this chat by itself, if the app runs then or within 12 hours. Never with Full access.
+          Sent to this chat by itself, if the app runs then or within 12 hours.{' '}
+          {goesAlone(thread)
+            ? 'Claude then decides about commands itself. What reaches others, such as a push, waits for you.'
+            : 'Never with Full access.'}
         </p>
       </form>
     </dialog>
