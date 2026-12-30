@@ -1,7 +1,9 @@
 import { AsyncResult, Atom } from 'effect/reactivity'
 import type { ImageId, ItemId, Message, Place, ProjectId, ThreadId } from '../shared/domain.ts'
+import { lineCommand } from '../shared/lineCommand.ts'
 import { workspaceAtom } from './backend.ts'
 import { arrange } from './chats.ts'
+import { addToDraft } from './review.ts'
 import type { SettingsSection } from './Settings.tsx'
 import { saved } from './saved.ts'
 import { comparedAtom } from './startAtoms.ts'
@@ -86,17 +88,31 @@ const NOTHING: ReadonlyArray<Unsent> = []
 export const setAsideAtom = Atom.family((threadId: ThreadId) => saved(`set-aside-${threadId}`, NOTHING))
 /** The command that a click put in the box. As long as it is unchanged, nobody misses it. */
 const offeredAtom = Atom.family((_: ThreadId) => Atom.make('').pipe(Atom.keepAlive))
+/** Puts text in the box instead of what is there, which is kept unless it was only offered. */
+const replaceBox = (ctx: Atom.WriteContext<null>, id: ThreadId, text: string) => {
+  const before = { text: ctx.get(draftAtom(id)), images: ctx.get(draftImagesAtom(id)) }
+  if (before.images.length > 0 || (before.text !== '' && before.text !== ctx.get(offeredAtom(id))))
+    ctx.set(setAsideAtom(id), [...ctx.get(setAsideAtom(id)), before])
+  ctx.set(draftAtom(id), text)
+  ctx.set(draftImagesAtom(id), NO_IMAGES)
+}
+/** Puts something for the agent in the message box of a chat, as `addToDraft` does. */
+export const addToDraftAtom = Atom.writable(
+  () => null,
+  (ctx, { end, id, text }: { readonly id: ThreadId; readonly text: string; readonly end?: string }) => {
+    const draft = ctx.get(draftAtom(id))
+    // Or Enter would run it as part of the command.
+    if (lineCommand({ text: draft }) !== null) replaceBox(ctx, id, addToDraft('', text, end))
+    else ctx.set(draftAtom(id), addToDraft(draft, text, end))
+  },
+)
 /** Puts a command in the message box of a chat. `isOffered`: by an agent, and not what the user typed. */
 export const commandInBoxAtom = Atom.writable(
   () => null,
   (ctx, command: { readonly id: ThreadId; readonly line: string; readonly isOffered: boolean }) => {
     const { id, isOffered, line } = command
-    const before = { text: ctx.get(draftAtom(id)), images: ctx.get(draftImagesAtom(id)) }
-    if (before.images.length > 0 || (before.text !== '' && before.text !== ctx.get(offeredAtom(id))))
-      ctx.set(setAsideAtom(id), [...ctx.get(setAsideAtom(id)), before])
     const text = `! ${line}`
-    ctx.set(draftAtom(id), text)
-    ctx.set(draftImagesAtom(id), NO_IMAGES)
+    replaceBox(ctx, id, text)
     ctx.set(offeredAtom(id), isOffered ? text : '')
   },
 )

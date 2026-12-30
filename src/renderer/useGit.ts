@@ -7,8 +7,7 @@ import type { SlowAction } from '../shared/rpc/slowGit.ts'
 import { useUndisturbed } from './branches.ts'
 import { useCall } from './call.ts'
 import { joiningAtom, slowActionAtom, stoppingAtom } from './changes.ts'
-import { addToDraft } from './review.ts'
-import { draftAtom, revealChatAtom, terminalTallAtom } from './ui.ts'
+import { addToDraftAtom, revealChatAtom, terminalTallAtom } from './ui.ts'
 
 const NOTHING_RUNS: ReadonlyArray<QuickAction> = []
 const runningAtom = Atom.family((_: Place) => Atom.make(NOTHING_RUNS).pipe(Atom.keepAlive))
@@ -66,7 +65,7 @@ export const useSlowAction = (place: Place) => {
 export const useHandToChat = () => {
   const registry = useContext(RegistryContext)
   return (threadId: ThreadId, text: string, mayGo: () => boolean = () => true, end = '') => {
-    registry.update(draftAtom(threadId), (draft) => addToDraft(draft, text, end))
+    registry.set(addToDraftAtom, { id: threadId, text, end })
     if (!mayGo()) return
     registry.set(revealChatAtom, undefined)
     requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())

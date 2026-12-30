@@ -11,8 +11,7 @@ import { best } from './fuzzy.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
-import { addToDraft } from './review.ts'
-import { draftAtom, openedAtom, revealChatAtom } from './ui.ts'
+import { addToDraftAtom, openedAtom, revealChatAtom } from './ui.ts'
 
 const IN_NEW = 'In a new chat'
 
@@ -26,7 +25,7 @@ const Chats = (props: { readonly from: ThreadId; readonly text: string; readonly
   const beside = new Set(sharing(workspace.value, props.from))
   const pass = (id: ThreadId) => {
     const said = `From the chat “${here?.title}”:\n${quoted(props.text)}`
-    registry.update(draftAtom(id), (draft) => addToDraft(draft, said))
+    registry.set(addToDraftAtom, { id, text: said })
     registry.set(openedAtom, id)
     registry.set(revealChatAtom, undefined)
   }

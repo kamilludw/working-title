@@ -9,7 +9,6 @@ import { walkTabs } from './arrows.ts'
 import { useAppCommands, withKeys } from './commands.ts'
 import { FindBar } from './FindBar.tsx'
 import { Icon, IconButton } from './Icon.tsx'
-import { addToDraft } from './review.ts'
 import {
   activeAtom,
   commandsOpenAtom,
@@ -20,7 +19,7 @@ import {
   useToggleTerminal,
 } from './terminal/state.ts'
 import { type TerminalView, viewOf } from './terminal/view.ts'
-import { draftAtom, revealChatAtom, terminalTallAtom } from './ui.ts'
+import { addToDraftAtom, revealChatAtom, terminalTallAtom } from './ui.ts'
 
 export const focusMessage = () => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus()
 
@@ -51,10 +50,10 @@ const State = ({ command, state }: Terminal) => {
 
 /** Puts text for the agent in the message box, and shows that. */
 const useSend = (threadId: ThreadId) => {
-  const setDraft = useAtomSet(draftAtom(threadId))
+  const add = useAtomSet(addToDraftAtom)
   const reveal = useAtomSet(revealChatAtom)
   return (text: string) => {
-    setDraft((draft) => addToDraft(draft, text))
+    add({ id: threadId, text })
     reveal(undefined)
     // The chat may have been hidden until now.
     setTimeout(focusMessage)

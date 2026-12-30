@@ -1,6 +1,6 @@
 import { AtomRegistry } from 'effect/reactivity'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { commandInBoxAtom, draftAtom, draftImagesAtom, setAsideAtom } from '../src/renderer/ui.ts'
+import { addToDraftAtom, commandInBoxAtom, draftAtom, draftImagesAtom, setAsideAtom } from '../src/renderer/ui.ts'
 import { ImageId, ThreadId } from '../src/shared/domain.ts'
 
 beforeEach(() => vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} }))
@@ -15,6 +15,7 @@ const setup = (text: string) => {
     registry,
     offer: (line: string) => registry.set(commandInBoxAtom, { id, line, isOffered: true }),
     putBack: (line: string) => registry.set(commandInBoxAtom, { id, line, isOffered: false }),
+    add: (text: string) => registry.set(addToDraftAtom, { id, text }),
     type: (text: string) => registry.set(draftAtom(id), text),
     box: () => registry.get(draftAtom(id)),
     aside: () => registry.get(setAsideAtom(id)).map(({ text }) => text),
@@ -45,5 +46,22 @@ describe('a command that is put in the message box', () => {
     offer('two')
     expect(registry.get(draftImagesAtom(id))).toEqual([])
     expect(registry.get(setAsideAtom(id))).toEqual([{ text: '! one', images: [image] }])
+  })
+})
+
+describe('what is added to the message box for the agent', () => {
+  it('never becomes part of a command that is there', () => {
+    const { add, aside, box, offer } = setup('! typed')
+    add('CI said `rm -rf x`')
+    add('and more')
+    expect([box(), aside()]).toEqual(['CI said `rm -rf x`\n\nand more\n\n', ['! typed']])
+    offer('one')
+    add('Fix it')
+    expect([box(), aside().length]).toEqual(['Fix it\n\n', 2])
+  })
+  it('goes below a message', () => {
+    const { add, aside, box } = setup('Do this')
+    add('x')
+    expect([box(), aside()]).toEqual(['Do this\n\nx\n\n', []])
   })
 })
