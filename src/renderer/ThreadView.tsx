@@ -52,6 +52,7 @@ import { FollowUpLine } from './FollowUp.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { IconButton } from './Icon.tsx'
 import { AskedContext } from './ItemView.tsx'
+import { LookoutLine } from './Lookout.tsx'
 import { MoreBelow } from './MoreBelow.tsx'
 import { ObstacleCard } from './ObstacleCard.tsx'
 import { once } from './once.ts'
@@ -696,6 +697,7 @@ export const ThreadView = ({
                 <span className="text-xs text-muted">or say something else</span>
               </section>
             )}
+            <LookoutLine active={active} thread={thread} />
             <FollowUpLine active={active} threadId={threadId} />
             <SideQuestion
               provider={thread.provider}

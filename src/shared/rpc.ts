@@ -41,6 +41,7 @@ import { GitHubRpc } from './rpc/gitHub.ts'
 import { HealthRpc } from './rpc/health.ts'
 import { HistoryRpc } from './rpc/history.ts'
 import { LanguageRpc } from './rpc/language.ts'
+import { LookoutsRpc } from './rpc/lookouts.ts'
 import { NeverRunRpc } from './rpc/neverRun.ts'
 import { OverviewRpc } from './rpc/overview.ts'
 import { PartsRpc } from './rpc/parts.ts'
@@ -143,6 +144,7 @@ export const BackendRpc = RpcGroup.make(
   GitHubRpc,
   SchedulesRpc,
   FollowUpsRpc,
+  LookoutsRpc,
   StartRpc,
   UndoRpc,
   UsageRpc,

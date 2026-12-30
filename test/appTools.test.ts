@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,12 +6,12 @@ import { assert, it as effectIt } from '@effect/vitest'
 import { Effect, Layer, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_SERVER, AppTools, pastProxies } from '../src/backend/appTools/access.ts'
-import { agentTools, FOLLOW_UP, timeOf } from '../src/backend/appTools/followUp.ts'
+import { agentTools, FOLLOW_UP } from '../src/backend/appTools/followUp.ts'
 import { layer as appTools } from '../src/backend/appTools/layer.ts'
 import { type Client, startMcpServer, type ToolResult } from '../src/backend/appTools/mcpServer.ts'
 import { planText } from '../src/backend/appTools/planLeft.ts'
 import { afterCall, type Steps } from '../src/backend/appTools/steps.ts'
-import { distance } from '../src/backend/appTools/time.ts'
+import { distance, timeOf } from '../src/backend/appTools/time.ts'
 import { makeCareStore } from '../src/backend/care/CareStore.ts'
 import { queryOptions } from '../src/backend/claude/config.ts'
 import { introFor, threadParams, withAppTools } from '../src/backend/codex/config.ts'
@@ -20,6 +20,7 @@ import { Exec } from '../src/backend/Exec.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Lookouts } from '../src/backend/Lookouts.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -32,6 +33,7 @@ import {
   UNSET,
   type UsageLimit,
 } from '../src/shared/domain.ts'
+import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 import { pretending } from './agents.ts'
 
 const CLAUDE = AccountId.make('claude')
@@ -341,7 +343,7 @@ describe('what is left of the plan', () => {
 describe('the tools of the app', () => {
   const layerOn = (dir: string, drivers = fakeDriver.layer) =>
     agentTools.pipe(
-      Layer.provideMerge(FollowUps.layer),
+      Layer.provideMerge(Layer.mergeAll(FollowUps.layer, Lookouts.layer)),
       Layer.provideMerge(Threads.layer),
       Layer.provideMerge(appTools()),
       Layer.provideMerge(Preferences.layer),
@@ -475,6 +477,71 @@ describe('the tools of the app', () => {
     }).pipe(Effect.scoped),
   )
 
+  effectIt.live('runs a script only after the yes, also with full access, and keeps none that fails', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* Effect.gen(function* () {
+        const [lookouts, store, threads] = [yield* Lookouts, yield* Store, yield* Threads]
+        const { id: projectId } = yield* threads.addProject(dir)
+        const { id } = yield* threads.createThread(projectId)
+        yield* threads.configureThread(id, CLAUDE, UNSET)
+        yield* threads.setPermission(id, 'full')
+        const set = Effect.map(Stream.runHead(lookouts.all), (all) => Option.getOrThrow(all)[0] ?? null)
+        const ask = Effect.fnUntraced(function* (text: string, answer: Answer) {
+          yield* threads.sendTurn(id, text)
+          yield* until(id, 'AwaitingApproval')
+          const [approval] = (yield* threads.peek(id))?.approvals ?? []
+          if (approval?._tag !== 'Action') return assert.fail('no question')
+          assert.isFalse(existsSync(join(dir, 'ran')))
+          yield* threads.respond(id, approval.id, answer)
+          yield* until(id, 'Idle')
+          return approval
+        })
+
+        const no = yield* ask('watch 120 touch ran', 'decline')
+        assert.deepStrictEqual([no.title, no.detail], ['Keep an eye on “What is left” every 2 h?', 'touch ran'])
+        assert.match(no.reason ?? '', /^The app runs this now, next .* \(in 2 h\), and so on\. It won’t ask again/)
+        assert.isFalse(existsSync(join(dir, 'ran')))
+        assert.isNull(yield* set)
+
+        for (const broken of ['x=$(cat missing)\nprintf "$x"', 'cat missing | sort']) {
+          yield* ask(`watch 120 ${broken}`, 'accept')
+          assert.match(yield* lastSaid(id), /^Error: nothing was set, as it couldn’t look: cat: missing: No such file/)
+          assert.isNull(yield* set)
+        }
+
+        yield* ask("watch 120 printf 'web-1\\teu\\nweb-2\\n'", 'accept')
+        assert.match(yield* lastSaid(id), /^It looked: 2 left\..* tells the user, not you.*\nweb-1\teu\nweb-2/s)
+        const { pace, rows } = (yield* set) ?? assert.fail('nothing was set')
+        assert.deepStrictEqual([pace._tag, rows.map(({ name }) => name)], ['Every', ['web-1', 'web-2']])
+
+        const other = yield* ask('watch 2099-12-31T09:30 true', 'accept')
+        assert.strictEqual(other.title, 'Look at “What is left” again?')
+        assert.match(other.reason ?? '', /\nReplaces “What is left”\.$/)
+        assert.strictEqual((yield* set)?.pace._tag, 'Once')
+
+        yield* store.saveNeverRule({ id: NeverRuleId.make('r'), projectId, command: 'kubectl', instead: '' })
+        yield* threads.sendTurn(id, 'watch 120 x=$(kubectl get pods)')
+        yield* until(id, 'Idle')
+        assert.include(yield* lastSaid(id), 'never run “kubectl”')
+        for (const [text, error] of [
+          ['watch 4 true', 'from 5 to 1440'],
+          ['watch soon true', 'give minutes'],
+        ] as const) {
+          yield* threads.sendTurn(id, text)
+          yield* until(id, 'Idle')
+          assert.include(yield* lastSaid(id), error)
+        }
+
+        // As after a schedule: nobody is there to agree.
+        yield* threads.sendTurn(id, 'watch 120 touch ran', [], 'later', undefined, undefined, { worksApart: false })
+        yield* until(id, 'Idle')
+        assert.match(yield* lastSaid(id), /^Error: the user was not asked/)
+        assert.strictEqual((yield* set)?.script, 'true')
+      }).pipe(Effect.provide(layerOn(dir)))
+    }).pipe(Effect.scoped),
+  )
+
   effectIt.live('has a list of steps for each Claude, and none for Codex', () =>
     Effect.gen(function* () {
       const dir = yield* folder
@@ -491,10 +558,10 @@ describe('the tools of the app', () => {
           })
           return result.tools.map(({ name }: { name: string }) => name)
         })
-        assert.deepStrictEqual(yield* offered('claude'), ['follow_up', 'plan_left', 'steps'])
-        assert.deepStrictEqual(yield* offered('codex'), ['follow_up', 'plan_left'])
+        assert.deepStrictEqual(yield* offered('claude'), ['follow_up', 'keep_checking', 'plan_left', 'steps'])
+        assert.deepStrictEqual(yield* offered('codex'), ['follow_up', 'keep_checking', 'plan_left'])
         // A model on this computer has no plan.
-        assert.deepStrictEqual(yield* offered('local'), ['follow_up'])
+        assert.deepStrictEqual(yield* offered('local'), ['follow_up', 'keep_checking'])
 
         const [one, two] = [yield* admit(id, 'claude'), yield* admit(id, 'claude')]
         if (!one || !two) return assert.fail('no tools')

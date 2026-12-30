@@ -5,10 +5,11 @@ import { FollowUps, isLowered } from '../FollowUps.ts'
 import { Threads } from '../Threads.ts'
 import { AppTools } from './access.ts'
 import { EARLIER_CHATS, makeEarlierChats } from './earlierChats.ts'
+import { KEEP_CHECKING, makeKeepChecking } from './keepChecking.ts'
 import type { Tool, ToolResult } from './mcpServer.ts'
 import { makePlanLeft, PLAN_LEFT } from './planLeft.ts'
 import { afterCall, STEPS, type Steps } from './steps.ts'
-import { distance, localTime, moment } from './time.ts'
+import { distance, localTime, moment, timeOf } from './time.ts'
 
 export const FOLLOW_UP: Tool = {
   name: 'follow_up',
@@ -26,28 +27,13 @@ export const FOLLOW_UP: Tool = {
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 }
 
-/** Ten years, in minutes. */
-const LONGEST = 10 * 365 * 24 * 60
-
 const textOf = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
-
-/** What an agent asked for, or what is wrong with it. It often doesn't know what time it is, so the app does the sum. */
-export const timeOf = (input: Readonly<Record<string, unknown>>, now: number): number | string => {
-  const at = textOf(input.at)
-  const { minutes } = input
-  if (at !== '' && typeof minutes === 'number') return 'Error: give at or minutes, not both.'
-  if (typeof minutes === 'number' && minutes >= 1 && minutes <= LONGEST) return now + minutes * 60_000
-  // Without a time, a date would be that of London.
-  const time = /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(at) ? new Date(at).getTime() : Number.NaN
-  if (Number.isNaN(time)) return 'Error: give minutes from now, or at like 2026-12-31T09:30.'
-  return time > now ? time : `Error: that has passed. It is ${localTime(now)} now.`
-}
 
 const said = (text: string, isError = false): ToolResult => ({ content: [{ type: 'text', text }], isError })
 
 /**
- * Lets an agent set the follow-up of its own chat, see what is left of the plan and look in earlier chats, and Claude
- * tell its steps. The app asks the user of the first itself, so that Full access doesn't skip it.
+ * Lets an agent set the follow-up of its own chat, have the app keep an eye on something, see what is left of the plan and look in earlier chats, and Claude
+ * tell its steps. The app asks the user of the first two itself, so that Full access doesn't skip it.
  */
 export const agentTools = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -56,6 +42,7 @@ export const agentTools = Layer.effectDiscard(
     const threads = yield* Threads
     const planLeft = yield* makePlanLeft
     const earlierChats = yield* makeEarlierChats
+    const keepChecking = yield* makeKeepChecking
     const run = Effect.runForkWith(yield* Effect.context())
 
     const setFollowUp = Effect.fnUntraced(function* (threadId: ThreadId, input: Readonly<Record<string, unknown>>) {
@@ -95,6 +82,7 @@ export const agentTools = Layer.effectDiscard(
     // Codex keeps a list of its own, which the app shows.
     const offered = (provider: Provider, looksBack: boolean) => [
       FOLLOW_UP,
+      KEEP_CHECKING,
       ...(looksBack ? [EARLIER_CHATS] : []),
       // A model on this computer has no plan.
       ...(provider === 'local' ? [] : [PLAN_LEFT]),
@@ -104,6 +92,8 @@ export const agentTools = Layer.effectDiscard(
       switch (name) {
         case FOLLOW_UP.name:
           return setFollowUp(threadId, Object(input))
+        case KEEP_CHECKING.name:
+          return keepChecking(threadId, Object(input))
         case PLAN_LEFT.name:
           return planLeft(threadId)
         case EARLIER_CHATS.name:

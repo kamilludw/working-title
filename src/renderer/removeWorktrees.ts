@@ -32,6 +32,7 @@ export const removeWorktrees = Effect.fnUntraced(function* (
 ) {
   const open = Option.getOrElse(yield* Stream.runHead(client('WatchTerminals', undefined)), () => [])
   const waiting = Option.getOrElse(yield* Stream.runHead(client('WatchFollowUps', undefined)), () => [])
+  const lookouts = Option.getOrElse(yield* Stream.runHead(client('WatchLookouts', undefined)), () => [])
   const workspace = registry.get(workspaceAtom)
   const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : []
   const waking = threads.filter(({ timer }) => isAhead(timer, Date.now()))
@@ -44,6 +45,7 @@ export const removeWorktrees = Effect.fnUntraced(function* (
         unsaved: unsavedOnlyIn(registry, [path], []).length,
         chats: chats.length,
         followUps: waiting.filter(({ threadId }) => chats.includes(threadId)).length,
+        lookouts: lookouts.filter(({ next, threadId }) => next !== null && chats.includes(threadId)).length,
         timers: waking.filter(({ id }) => chats.includes(id)).length,
         terminals: open.filter(({ root }) => root === path).length,
       })),

@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext } from 'react'
 import type { Thread, ThreadId } from '../shared/domain.ts'
-import { followUpsAtom, workspaceAtom } from './backend.ts'
+import { expectingAtom, workspaceAtom } from './backend.ts'
 import { errorAtom, useCall } from './call.ts'
 import { type Finishing, finishing, sharing } from './chats.ts'
 import { useAppCommands } from './commands.ts'
@@ -29,13 +29,7 @@ export const useFinishChat = () => {
     const workspace = registry.get(workspaceAtom)
     if (!AsyncResult.isSuccess(workspace)) return false
     const thread = workspace.value.threads.find((it) => it.id === id)
-    const how =
-      thread &&
-      finishing(
-        thread,
-        workspace.value,
-        AsyncResult.getOrElse(registry.get(followUpsAtom), () => null),
-      )
+    const how = thread && finishing(thread, workspace.value, registry.get(expectingAtom))
     if (!thread || !how || registry.get(underwayAtom) !== null) return false
     const { projectId, title } = thread
     let isFinished = false
@@ -75,9 +69,9 @@ export const useFinishChat = () => {
 export const FinishChat = ({ thread, className }: { readonly thread: Thread; readonly className: string }) => {
   const registry = useContext(RegistryContext)
   const workspace = useAtomValue(workspaceAtom)
-  const followUps = AsyncResult.getOrElse(useAtomValue(followUpsAtom), () => null)
+  const expecting = useAtomValue(expectingAtom)
   const { finish, isBusy } = useFinishChat()
-  const how = AsyncResult.isSuccess(workspace) ? finishing(thread, workspace.value, followUps) : null
+  const how = AsyncResult.isSuccess(workspace) ? finishing(thread, workspace.value, expecting) : null
   const run = async () => {
     // To the overview, which has what is next.
     if ((await finish(thread.id)) && registry.get(openedAtom) === thread.id) registry.set(openedAtom, null)

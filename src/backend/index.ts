@@ -40,6 +40,7 @@ import { gitHubHandlers } from './github/handlers.ts'
 import { healthHandlers } from './health.ts'
 import { Images } from './Images.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
+import { Lookouts } from './Lookouts.ts'
 import { languageHandlers } from './language/handlers.ts'
 import { describeError, makeLogger } from './log.ts'
 import { Memory } from './Memory.ts'
@@ -101,6 +102,7 @@ const handlers = BackendRpc.toLayer(
     const accounts = yield* Accounts
     const schedules = yield* Schedules
     const followUps = yield* FollowUps
+    const lookouts = yield* Lookouts
     const images = yield* Images
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const exec = yield* Exec
@@ -117,6 +119,9 @@ const handlers = BackendRpc.toLayer(
       WatchFollowUps: () => followUps.all,
       SaveFollowUp: (followUp) => followUps.save(followUp),
       DeleteFollowUp: ({ threadId }) => followUps.remove(threadId),
+      WatchLookouts: () => lookouts.all,
+      LookNow: ({ threadId }) => lookouts.lookNow(threadId),
+      DeleteLookout: ({ threadId }) => lookouts.remove(threadId),
       PreviewRestore: ({ threadId, itemId }) => threads.previewRestore(threadId, itemId),
       RestoreFiles: ({ threadId, itemId, changes }) => threads.restoreFiles(threadId, itemId, changes),
       ForkThread: ({ threadId, itemId }) => threads.forkThread(threadId, itemId),
@@ -218,6 +223,7 @@ const runtime = ManagedRuntime.make(
   ).pipe(
     Layer.provide(Schedules.layer),
     Layer.provide(FollowUps.layer),
+    Layer.provide(Lookouts.layer),
     Layer.provide(Threads.layer),
     Layer.provide(appTools()),
     Layer.provide(Preferences.layer),

@@ -130,6 +130,16 @@ export const schedulesAtom = Backend.runtime.atom(
 export const followUpsAtom = Backend.runtime.atom(
   Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFollowUps', undefined)))),
 )
+export const lookoutsAtom = Backend.runtime.atom(
+  Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchLookouts', undefined)))),
+)
+/** The chats in which something is still to happen by itself. Null while that isn't known. */
+export const expectingAtom = Atom.make((get): ReadonlySet<ThreadId> | null => {
+  const [followUps, lookouts] = [get(followUpsAtom), get(lookoutsAtom)]
+  if (!AsyncResult.isSuccess(followUps) || !AsyncResult.isSuccess(lookouts)) return null
+  const looking = lookouts.value.filter(({ next }) => next !== null)
+  return new Set([...followUps.value, ...looking].map(({ threadId }) => threadId))
+})
 /**
  * Signs in for as long as something shows it, and no longer waits once done. Not kept after that: the next sign-in
  * would seem to be done already.

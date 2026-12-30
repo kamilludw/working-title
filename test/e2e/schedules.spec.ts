@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from './harness.ts'
@@ -200,4 +201,37 @@ test('an agent asks to follow up', async ({ hearthside }) => {
   await expect(line).toContainText('did the nightly run pass?')
   await expect(line.getByRole('button', { name: 'Change follow-up' })).toBeVisible()
   await expect(hearthside.transcript()).toContainText('You get that message on 2099-12-31T09:30')
+})
+
+test('the app keeps an eye on something with an agent’s script', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('left', 'web-03\teu-west, up 12 days\nweb-07\n')
+  await hearthside.send('watch 120 cat left')
+  const question = page.getByRole('region', { name: 'Keep an eye on “What is left” every 2 h?' })
+  await expect(question).toContainText('cat left')
+  await question.getByRole('button', { name: 'Allow' }).click()
+  await expect(hearthside.transcript()).toContainText('It looked: 2 left.')
+
+  const line = page.getByRole('region', { name: 'Keeps an eye on' })
+  await expect(line).toContainText(/What is left2 left, /)
+  await line.getByRole('button', { expanded: false }).click()
+  await expect(line.getByRole('listitem').first()).toHaveText('web-03eu-west, up 12 days')
+  await expect(line).toContainText(/Looks every 2 h, next /)
+
+  hearthside.write('left', 'web-07\n')
+  await line.getByRole('button', { name: 'Look now' }).click()
+  await expect(line.getByRole('listitem').last()).toHaveText(/^web-03not seen since /)
+  await expect(hearthside.transcript()).toContainText('web-03 is gone. 1 left.')
+
+  rmSync(join(hearthside.project, 'left'))
+  await line.getByRole('button', { name: 'Look now' }).click()
+  await expect(line).toContainText('Couldn’t look: cat: left: No such file or directory')
+  await expect(line).toContainText('1 left')
+
+  await hearthside.restart()
+  const kept = hearthside.page.getByRole('region', { name: 'Keeps an eye on' })
+  await expect(kept).toContainText('1 left')
+  await expect(kept).toContainText('couldn’t look since')
+  await kept.getByRole('button', { name: 'Stop keeping an eye on it' }).click()
+  await expect(kept).toBeHidden()
 })

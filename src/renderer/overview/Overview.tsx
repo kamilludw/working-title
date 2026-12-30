@@ -30,7 +30,7 @@ import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
 import { branchIn, lastBranch } from '../../shared/rpc/worktrees.ts'
 import { age, dateOf } from '../ages.ts'
 import { isFocusFree } from '../areas.ts'
-import { type Call, followUpsAtom } from '../backend.ts'
+import { type Call, expectingAtom } from '../backend.ts'
 import { useCall } from '../call.ts'
 import { canFork, canMarkUnread, finishing } from '../chats.ts'
 import { useAppCommands } from '../commands.ts'
@@ -440,7 +440,7 @@ export const Overview = (props: {
   readonly onFork: (id: ThreadId) => void
 }) => {
   const groups = useAtomValue(overviewAtom)
-  const followUps = AsyncResult.getOrElse(useAtomValue(followUpsAtom), () => null)
+  const expecting = useAtomValue(expectingAtom)
   const { found, problem } = usePullRequests()
   const now = useAtomValue(nowAtom)
   const registry = useContext(RegistryContext)
@@ -610,7 +610,7 @@ export const Overview = (props: {
     const { activity, since, thread } = chat
     const { id, projectId, state } = thread
     const place = folderOf(thread)
-    const how = finishing(thread, { projects: props.projects, threads: chats.map((chat) => chat.thread) }, followUps)
+    const how = finishing(thread, { projects: props.projects, threads: chats.map((chat) => chat.thread) }, expecting)
     const obstacle = name === 'Stopped' ? stoppedBy(thread) : null
     const approvals = state._tag === 'AwaitingApproval' ? (activity?.approvals ?? []) : []
     const asking = name === 'Needs you' ? (activity?.asking ?? []) : []

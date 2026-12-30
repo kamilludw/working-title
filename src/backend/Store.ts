@@ -462,6 +462,12 @@ const MIGRATIONS = {
     yield* sql`DROP TRIGGER items_changed`
     yield* followItems
   }),
+  '0075_lookouts': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE lookouts (
+      threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, json TEXT NOT NULL
+    )`
+  }),
 }
 
 /**

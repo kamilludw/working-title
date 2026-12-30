@@ -92,8 +92,10 @@ export const makeNews = Effect.fnUntraced(function* ({
     if (pinned || queue.length > 0 || background.length > 0 || timer !== null || worktree !== null || isTended(id))
       return true
     // It goes with its chat.
-    const followUps = yield* Effect.orDie(sql`SELECT 1 FROM follow_ups WHERE threadId = ${id}`)
-    if (followUps.length > 0 || (yield* threads.isNeeded(id))) return true
+    const tied = yield* Effect.orDie(
+      sql`SELECT 1 FROM follow_ups WHERE threadId = ${id} UNION SELECT 1 FROM lookouts WHERE threadId = ${id}`,
+    )
+    if (tied.length > 0 || (yield* threads.isNeeded(id))) return true
     const items = yield* itemsOf(id)
     // The message for that is queued at the same moment as this looks.
     const goesOnLater =

@@ -225,18 +225,21 @@ describe('chats', () => {
     })
     it('lose their worktree, unless another chat needs it', () => {
       const removed = { _tag: 'Remove', path: '/w' } as const
-      assert.deepStrictEqual(finishing(own, among([own, home, chat('other', at('/x'))]), []), removed)
-      assert.deepStrictEqual(finishing(own, among([own, chat('old', { ...at('/w'), archived: true })]), []), removed)
-      assert.deepStrictEqual(finishing(own, among([own, chat('other', at('/w'))]), []), {
+      assert.deepStrictEqual(finishing(own, among([own, home, chat('other', at('/x'))]), new Set()), removed)
+      assert.deepStrictEqual(
+        finishing(own, among([own, chat('old', { ...at('/w'), archived: true })]), new Set()),
+        removed,
+      )
+      assert.deepStrictEqual(finishing(own, among([own, chat('other', at('/w'))]), new Set()), {
         _tag: 'Archive',
         shared: true,
       })
-      assert.deepStrictEqual(finishing(home, among([home, own]), []), { _tag: 'Archive', shared: false })
+      assert.deepStrictEqual(finishing(home, among([home, own]), new Set()), { _tag: 'Archive', shared: false })
     })
     it('share a worktree with the chats of a project that is there', () => {
       const there = chat('there', { ...home, id: ThreadId.make('there'), projectId: ProjectId.make('copy') })
       const all = among([own, home, there])
-      assert.deepStrictEqual(finishing(own, all, []), { _tag: 'Archive', shared: true })
+      assert.deepStrictEqual(finishing(own, all, new Set()), { _tag: 'Archive', shared: true })
       assert.deepStrictEqual(sharing(all, there.id), [own])
       assert.deepStrictEqual(sharing(all, home.id), [])
       assert.deepStrictEqual(sharing(all, ThreadId.make('gone')), [])
@@ -248,15 +251,15 @@ describe('chats', () => {
         queue: [{ id: QueuedId.make('q'), text: 'more', images: [] }],
       })
       assert.deepStrictEqual(
-        [busy, queued].map((it) => finishing(it, among([it]), [])),
+        [busy, queued].map((it) => finishing(it, among([it]), new Set())),
         [null, null],
       )
-      const later = [{ threadId: own.id, text: 'Did it pass?', at: 1 }]
+      const later = new Set([own.id])
       assert.isNull(finishing(own, among([own]), later))
       assert.isNotNull(finishing(home, among([home, own]), later))
       // Nor will they wake themselves.
       const wakes = (when: number | null) =>
-        finishing(chat('wakes', { ...at('/w'), timer: { at: when } }), among([]), [])
+        finishing(chat('wakes', { ...at('/w'), timer: { at: when } }), among([]), new Set())
       assert.deepStrictEqual([wakes(Date.now() + 60_000), wakes(null)], [null, null])
       assert.isNotNull(wakes(Date.now() - 60_000))
       // Not known yet.

@@ -6,7 +6,7 @@ import type { Client } from './mcpServer.ts'
 /** What agents call the app's own MCP server. */
 export const APP_SERVER = 'hearthside'
 
-export const APP_INTRO = `When something can only be checked later, such as a nightly run, offer to come back to it and use the ${APP_SERVER} tool follow_up. The user is asked each time, by the tool.
+export const APP_INTRO = `When something can only be checked later, such as a nightly run, offer to come back to it. When the user wants the same thing looked at again later, or until it is over, use the ${APP_SERVER} tool keep_checking: the app then looks by itself, also when this session has ended. When looking needs your judgement, use the ${APP_SERVER} tool follow_up. Not a timer of your own, a sleep or a watch: those end with this session. The user is asked each time, by the tool.
 
 When only the user can run a command, such as a sign-in or one that asks for a secret, write it as inline code that starts with \`! \`, for example \`! gh auth login\`. A click and Enter run it in the terminal of this chat, and you get how it ended and the end of its output, but never what was typed at a hidden prompt.`
 

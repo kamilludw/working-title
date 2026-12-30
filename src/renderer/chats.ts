@@ -11,7 +11,6 @@ import {
   type ThreadId,
   type Workspace,
 } from '../shared/domain.ts'
-import type { FollowUp } from '../shared/followUp.ts'
 import { isAhead } from '../shared/limits.ts'
 import { fromHome, nameOf, parentOf } from './files/tabs.ts'
 
@@ -70,11 +69,11 @@ export const sharing = (all: Chats, id: ThreadId) => {
 /** How a chat is put away for good: with its worktree, or without when it has none or another chat needs it too. */
 export type Finishing =
   { readonly _tag: 'Remove'; readonly path: string } | { readonly _tag: 'Archive'; readonly shared: boolean }
-/** Null while it isn't done yet, or not known to be. */
-export const finishing = (thread: Thread, all: Chats, followUps: ReadonlyArray<FollowUp> | null): Finishing | null => {
+/** Null while it isn't done yet, or not known to be. `expecting`: the chats in which something is still to happen. */
+export const finishing = (thread: Thread, all: Chats, expecting: ReadonlySet<ThreadId> | null): Finishing | null => {
   const { archived, id, queue, state, timer, worktree } = thread
   if (archived || isActive(state) || queue.length > 0 || isAhead(timer, Date.now())) return null
-  if (!followUps || followUps.some(({ threadId }) => threadId === id)) return null
+  if (!expecting || expecting.has(id)) return null
   if (worktree === null) return { _tag: 'Archive', shared: false }
   const isShared = sharing(all, id).some(({ archived }) => !archived)
   return isShared ? { _tag: 'Archive', shared: true } : { _tag: 'Remove', path: worktree.path }
