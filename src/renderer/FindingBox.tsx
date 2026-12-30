@@ -26,7 +26,9 @@ export const FindingBox = (props: {
   const { decide, end, go } = useTourSteps(tour)
   const first = useRef<HTMLButtonElement>(null)
   // After the editor has put it in its place, and that scrolls there.
-  useEffect(() => first.current?.focus(), [])
+  useEffect(() => {
+    if (tour.mayFocus()) first.current?.focus()
+  }, [])
   const comment = () => ({
     ...commentOf(finding, { path, spot, isListed: madeOn !== null }),
     ...(madeOn && { madeOn }),

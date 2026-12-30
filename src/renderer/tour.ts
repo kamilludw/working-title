@@ -6,7 +6,7 @@ import { flushSync } from 'react-dom'
 import { type ItemId, PROVIDER_NAMES, type Thread, type ThreadId } from '../shared/domain.ts'
 import type { Finding } from '../shared/findings.ts'
 import * as Transcript from '../shared/transcript.ts'
-import { askToOpen } from './areas.ts'
+import { askForFocus, askToOpen } from './areas.ts'
 import { transcriptAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { NO_COMMENTS, reviewAtom } from './changes.ts'
@@ -48,6 +48,8 @@ export interface Tour {
   readonly by: string
   readonly findings: ReadonlyArray<Finding>
   readonly at: number
+  /** Whether the one at `at` may take the focus: its box can also be drawn anew while the user writes elsewhere. */
+  readonly mayFocus: () => boolean
   /** Where the one at `at` is: `key` is that of its file in the list of changes, null outside of it. Null until known. */
   readonly where: { readonly key: string | null; readonly path: string } | null
 }
@@ -97,7 +99,8 @@ export const useDropComment = (threadId: ThreadId | null) => {
 export const useTourSteps = (tour: Tour) => {
   const registry = useContext(RegistryContext)
   const { at, by, card, chat, findings } = tour
-  const go = (to: number) => findings[to] && registry.set(tourAtom, { ...tour, at: to, where: null })
+  const go = (to: number) =>
+    findings[to] && registry.set(tourAtom, { ...tour, at: to, mayFocus: askForFocus(), where: null })
   const end = () => {
     // Drawn first, as the button may only come with the last comment.
     flushSync(() => registry.set(tourAtom, null))
@@ -143,11 +146,21 @@ export const useFindings = (threadId: ThreadId, card: string, findings: Readonly
   const goThrough = (at: number) => {
     const found = target()
     if (!found) return
+    const mayFocus = askForFocus()
     open(found.chat.id)
     // A panel that fills the window hides which chat it is of.
     registry.set(revealAtom, undefined)
     registry.set(showPanelAtom, 'changes')
-    registry.set(tourAtom, { card, review: threadId, chat: found.chat.id, by: found.by, findings, at, where: null })
+    registry.set(tourAtom, {
+      card,
+      review: threadId,
+      chat: found.chat.id,
+      by: found.by,
+      findings,
+      at,
+      mayFocus,
+      where: null,
+    })
   }
   const fixAll = async () => {
     const found = target()

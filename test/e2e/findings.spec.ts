@@ -124,6 +124,32 @@ test('go through what a reviewer found at its lines, and hand over what is to be
   await expect(again).toHaveCount(0)
 })
 
+test('a finding leaves the keyboard where the user took it', async ({ hearthside }) => {
+  const { page } = hearthside
+  await review(hearthside, block(FINDINGS))
+  await card(page).getByRole('button', { name: 'Go through them' }).click()
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  const box = panel.getByRole('region', { name: /^Finding \d of 3$/ })
+  await expect(box.getByRole('button', { name: 'Fix' })).toBeFocused()
+
+  // Back in the chat later, what is typed is a message.
+  await hearthside.sidebar().getByRole('button', { name: 'Review: hello there' }).first().click()
+  await expect(card(page)).toBeVisible()
+  await hearthside.sidebar().getByRole('button', { name: 'Claude hello there' }).first().click()
+  await expect(box).toBeVisible()
+  const message = page.getByLabel('Message', { exact: true })
+  await page.keyboard.type('d')
+  await expect(message).toHaveValue('d')
+  // Its file goes to another part of the list meanwhile, and the box with it.
+  await box.evaluate((it) => it.setAttribute('data-before', ''))
+  hearthside.git('add', '.')
+  await expect(panel.locator('[data-before]')).toHaveCount(0)
+  await expect(box).toBeVisible()
+  await page.keyboard.type('d')
+  await expect(message).toHaveValue('dd')
+  await expect(box).toContainText('1 of 3')
+})
+
 test('fix all findings, and one whose comment is deleted is open again', async ({ hearthside }) => {
   const { page } = hearthside
   await review(hearthside, block(FINDINGS))
