@@ -24,7 +24,15 @@ import {
 } from '../src/renderer/files/buffer.ts'
 import { SearchResults } from '../src/renderer/files/FileSearch.tsx'
 import { makeFinder, parseLocation, partShown } from '../src/renderer/files/find.ts'
-import { candidates, fileIn, relativeTo, shorten } from '../src/renderer/files/links.ts'
+import {
+  candidates,
+  fileIn,
+  relativeTo,
+  shorten,
+  writtenAt,
+  writtenBy,
+  writtenNamed,
+} from '../src/renderer/files/links.ts'
 import {
   bufferAtom,
   expandedAtom,
@@ -53,7 +61,7 @@ import {
   switchHalf,
   type Tabs,
 } from '../src/renderer/files/tabs.ts'
-import { ProjectId } from '../src/shared/domain.ts'
+import { type FileChange, type Item, ItemId, ProjectId, ThreadId } from '../src/shared/domain.ts'
 import { matchIn } from '../src/shared/edits.ts'
 import { FileVersion, NO_STYLE } from '../src/shared/rpc/files.ts'
 
@@ -506,6 +514,57 @@ describe('paths in an agent’s text', () => {
       '',
     ])
       assert.isNull(at(text), text)
+  })
+
+  it('from the home folder count as what they stand for', () => {
+    assert.strictEqual(fileIn('/Users/ana/shop', '~/shop/src/a.ts')?.path, 'src/a.ts')
+    assert.isNull(fileIn('/Users/ana/shop', '~/other.md'))
+    assert.isNull(fileIn('/w/shop', '~/other.md', true))
+  })
+
+  describe('of files that were written elsewhere', () => {
+    const threadId = ThreadId.make('t')
+    const change = (id: string, path: string, kind: FileChange['kind'] = 'add', status: Item['status'] = 'completed') =>
+      ({
+        id: ItemId.make(id),
+        status,
+        content: {
+          _tag: 'FileChange',
+          changes: [
+            { path: 'src/a.ts', kind: 'update', diff: '' },
+            { path, kind, diff: '' },
+          ],
+        },
+      }) satisfies Item
+    const folder = '/Users/ana/shop'
+    const at = (items: ReadonlyArray<Item>, text: string) => writtenAt(writtenBy(items, threadId), folder, text)
+    const of = (id: string) => ({ threadId, itemId: ItemId.make(id), index: 1 })
+
+    it('are known however they are said', () => {
+      const items = [change('1', '/tmp/queues.md'), change('2', '/Users/ana/Desktop/queues.md')]
+      assert.deepStrictEqual(at(items, '/tmp/queues.md'), { path: '/tmp/queues.md', of: of('1') })
+      assert.deepStrictEqual(at(items, '/tmp/x/../queues.md:12')?.of, of('1'))
+      for (const text of ['~/Desktop/queues.md', '../Desktop/queues.md', '/Users/ana/Desktop/queues.md'])
+        assert.deepStrictEqual(at(items, text), { path: '/Users/ana/Desktop/queues.md', of: of('2') }, text)
+      for (const text of ['/etc/hosts', '~/other.md', 'queues.md', 'src/a.ts', '']) assert.isNull(at(items, text), text)
+      assert.deepStrictEqual(writtenNamed(writtenBy(items, threadId), folder, 'queues.md'), of('2'))
+      assert.isNull(writtenNamed(writtenBy(items, threadId), folder, 'other.md'))
+    })
+    it('are gone when the change failed or a later one deleted them', () => {
+      const path = '/tmp/queues.md'
+      assert.isNull(at([change('1', path, 'add', 'failed')], path))
+      assert.isNull(at([change('1', path), change('2', path, 'delete')], path))
+      assert.deepStrictEqual(at([change('1', path), change('2', path, 'delete', 'failed')], path)?.of, of('1'))
+      // Written again, it is the newest.
+      const items = [change('1', path), change('2', '/var/queues.md'), change('3', path, 'update')]
+      assert.deepStrictEqual(writtenNamed(writtenBy(items, threadId), folder, 'queues.md'), of('3'))
+    })
+    it('are never those of the folder', () => {
+      const items = [change('1', `${folder}/notes.md`)]
+      assert.isNull(at(items, 'notes.md'))
+      assert.isNull(at(items, '~/shop/notes.md'))
+      assert.isNull(writtenNamed(writtenBy(items, threadId), folder, 'notes.md'))
+    })
   })
 
   it('find the file they mean', () => {

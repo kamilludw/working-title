@@ -1,6 +1,8 @@
+import type { Item, ThreadId } from '../../shared/domain.ts'
+import type { Written } from '../../shared/rpc/files.ts'
 import { isCode } from '../editor.ts'
 import { parseLocation } from './find.ts'
-import { homeOf, nameOf } from './tabs.ts'
+import { fromHome, homeOf, nameOf } from './tabs.ts'
 
 export interface Location {
   /** Relative. */
@@ -41,7 +43,9 @@ export const shorten = (folder: string, text: string) => {
 export const fileIn = (folder: string, text: string, isAddress = false): Location | null => {
   const { line, path } = parseLocation(text)
   if (/:\/\/|\/$/.test(path)) return null
-  const relative = relativeTo(folder, path)
+  const home = path.startsWith('~/') ? homeOf(folder) : ''
+  if (home === null) return null
+  const relative = relativeTo(folder, home === '' ? path : `${home}${path.slice(1)}`)
   if (relative === null) return null
   const name = nameOf(relative)
   // Not of the whole path, as the folder itself can be in `My work`. With parentheses it is a call, such as `render()`,
@@ -65,3 +69,33 @@ export const candidates = (files: ReadonlyArray<string>, path: string): Readonly
   const ends = files.filter((file) => file.endsWith(`/${path}`))
   return ends.length === 0 ? [path] : ends
 }
+
+/** Files by absolute path, each with the change that wrote it last. The newest is at the end. */
+export type WrittenFiles = ReadonlyMap<string, Written>
+
+const normal = (path: string) => `/${relativeTo('', path)}`
+export const writtenBy = (items: ReadonlyArray<Item>, threadId: ThreadId): WrittenFiles => {
+  const all = new Map<string, Written>()
+  for (const { content, id, status } of items) {
+    if (content._tag !== 'FileChange' || status !== 'completed') continue
+    for (const [index, { kind, path }] of content.changes.entries()) {
+      if (!path.startsWith('/')) continue
+      all.delete(normal(path))
+      if (kind !== 'delete') all.set(normal(path), { threadId, itemId: id, index })
+    }
+  }
+  return all
+}
+
+/** The file outside `folder` whose path a text is, if it was written. */
+export const writtenAt = (files: WrittenFiles, folder: string, text: string) => {
+  const { path } = parseLocation(text)
+  const isFromHome = path.startsWith('~/')
+  const full = isFromHome ? relativeTo('', path) : normal(path.startsWith('/') ? path : `${folder}/${path}`)
+  for (const [path, of] of files)
+    if ((isFromHome ? fromHome(path) : path) === full && relativeTo(folder, path) === null) return { path, of }
+  return null
+}
+/** The newest of that name outside `folder`. */
+export const writtenNamed = (files: WrittenFiles, folder: string, name: string) =>
+  [...files].findLast(([path]) => nameOf(path) === name && relativeTo(folder, path) === null)?.[1] ?? null

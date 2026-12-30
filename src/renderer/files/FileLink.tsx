@@ -8,7 +8,16 @@ import { useCall } from '../call.ts'
 import { Icon } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
 import { placeAtom, showPanelAtom } from '../ui.ts'
-import { candidates, fileIn, type Location, relativeTo, shorten } from './links.ts'
+import {
+  candidates,
+  fileIn,
+  type Location,
+  relativeTo,
+  shorten,
+  type WrittenFiles,
+  writtenAt,
+  writtenNamed,
+} from './links.ts'
 import { browsingAtom, folderAtom, quickOpenAtom, writtenAtom } from './state.ts'
 
 /** The folder that links in a text start from, when that isn't the place's. */
@@ -16,6 +25,9 @@ export const LinkBase = createContext('')
 
 /** Whether the text is in a link already: a link can't hold another. */
 export const InLink = createContext(false)
+
+/** What the agent of the chat that a text is in wrote, for paths outside the folder. */
+export const WrittenContext = createContext<WrittenFiles>(new Map())
 
 interface LinkTo {
   readonly text: string
@@ -56,37 +68,74 @@ const PageButton = (props: { readonly path: string; readonly onOpen: () => void 
     </button>
   )
 
+/** Shows what an agent wrote outside the folder of a place, to read. */
+const useOpenWritten = (place: Place) => {
+  const registry = useContext(RegistryContext)
+  const call = useCall()
+  const folder = useAtomValue(folderAtom(place))
+  return (of: Written) => {
+    const mayFocus = askForFocus()
+    return call((client) =>
+      client('ReadWritten', of).pipe(
+        Effect.tap((file) =>
+          Effect.sync(() => {
+            registry.set(writtenAtom, { ...file, folder, of, mayFocus })
+            registry.set(browsingAtom, false)
+            registry.set(showPanelAtom, 'files')
+          }),
+        ),
+      ),
+    )
+  }
+}
+
 const PlaceLink = (props: LinkTo & { readonly place: Place }) => {
   const { place } = props
   const registry = useContext(RegistryContext)
   const call = useCall()
   const base = useContext(LinkBase)
   const folder = useAtomValue(folderAtom(place))
-  const own =
-    base === '' || props.text.startsWith('/') ? null : fileIn(folder, `${base}/${props.text}`, props.isAddress)
+  const own = base === '' || /^~?\//.test(props.text) ? null : fileIn(folder, `${base}/${props.text}`, props.isAddress)
   const location = own ?? fileIn(folder, props.text, props.isAddress)
-  if (location === null) return props.children
+  const written = useContext(WrittenContext)
+  const openWritten = useOpenWritten(place)
+  if (location === null) {
+    // Until the folder is known, `WrittenLink` draws this again.
+    const elsewhere = folder === '' ? null : writtenAt(written, folder, props.text)
+    if (elsewhere === null) return props.children
+    return (
+      <WrittenLink path={elsewhere.path} of={elsewhere.of} place={place}>
+        {props.children}
+      </WrittenLink>
+    )
+  }
   /** The user chooses where several files can be meant. */
-  const withFile = ({ line, path }: Location, use: (path: string) => void) =>
+  const withFile = (
+    { line, path }: Location,
+    use: { readonly own: (path: string) => void; readonly written: (of: Written) => void },
+  ) =>
     call((client) =>
       client('ListFiles', { place }).pipe(
         Effect.tap((files) =>
           Effect.sync(() => {
-            const [first = path, ...others] = candidates(files.split('\0'), path)
-            if (others.length === 0) use(first)
+            const all = files.split('\0')
+            const [first = path, ...others] = candidates(all, path)
+            const elsewhere = all.includes(first) || path.includes('/') ? null : writtenNamed(written, folder, path)
+            if (elsewhere) use.written(elsewhere)
+            else if (others.length === 0) use.own(first)
             else registry.set(quickOpenAtom, line === undefined ? path : `${path}:${line}`)
           }),
         ),
       ),
     )
-  const openPage = (path: string) => void call((client) => client('OpenOutside', { place, path }))
+  const open = { own: (path: string) => openFile(place, path, location.line), written: openWritten }
+  const openPage = {
+    own: (path: string) => void call((client) => client('OpenOutside', { place, path })),
+    written: (of: Written) => void call((client) => client('OpenWritten', of)),
+  }
   return (
     <>
-      <LinkButton
-        path={location.path}
-        className={props.className}
-        onOpen={() => withFile(location, (path) => openFile(place, path, location.line))}
-      >
+      <LinkButton path={location.path} className={props.className} onOpen={() => withFile(location, open)}>
         {props.children}
       </LinkButton>
       {/* What stands by itself has no room for it. */}
@@ -123,32 +172,18 @@ export const WrittenLink = (props: {
   readonly children: ReactNode
 }) => {
   const { children, of, path, place } = props
-  const registry = useContext(RegistryContext)
   const call = useCall()
   const folder = useAtomValue(folderAtom(place))
+  const open = useOpenWritten(place)
   if (folder === '' || !path.startsWith('/') || relativeTo(folder, path) !== null)
     return (
       <FileLink isAddress text={path}>
         {children}
       </FileLink>
     )
-  const open = () => {
-    const mayFocus = askForFocus()
-    return call((client) =>
-      client('ReadWritten', of).pipe(
-        Effect.tap((file) =>
-          Effect.sync(() => {
-            registry.set(writtenAtom, { ...file, folder, of, mayFocus })
-            registry.set(browsingAtom, false)
-            registry.set(showPanelAtom, 'files')
-          }),
-        ),
-      ),
-    )
-  }
   return (
     <>
-      <LinkButton path={path} onOpen={open}>
+      <LinkButton path={path} onOpen={() => open(of)}>
         {children}
       </LinkButton>
       <PageButton path={path} onOpen={() => void call((client) => client('OpenWritten', of))} />

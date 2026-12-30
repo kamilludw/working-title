@@ -18,6 +18,8 @@ import { flushSync } from 'react-dom'
 import type { Item, ItemId, ThreadId } from '../shared/domain.ts'
 import { useAppCommands } from './commands.ts'
 import { FindBar } from './FindBar.tsx'
+import { WrittenContext } from './files/FileLink.tsx'
+import { writtenBy } from './files/links.ts'
 import { finderFor, rangesIn, termFor } from './finding.ts'
 import { Icon } from './Icon.tsx'
 import { RowView } from './ItemView.tsx'
@@ -155,6 +157,9 @@ export const Transcript = ({
   const log = useRef<HTMLDivElement>(null)
   const whenNear = useWhenNear(scroller)
   const rows = useMemo(() => toRows(items), [items])
+  const written = useMemo(() => writtenBy(items, threadId), [items, threadId])
+  // The items change with every word that streams in, and all links would be drawn again.
+  const links = useMemo(() => written, [JSON.stringify([...written])])
 
   const [reading] = useState(() => {
     if (opensAt === 'end') return null
@@ -457,27 +462,29 @@ export const Transcript = ({
           className="mx-auto max-w-[calc(48rem-var(--bars))] space-y-4 wrap-anywhere px-[calc((2.5rem-var(--bars))/2)] py-6"
         >
           <StayContext value={stay}>
-            {rows.map((row, at) => (
-              <LazyRow
-                key={row.key}
-                row={row}
-                threadId={threadId}
-                eager={
-                  at >= rows.length - EAGER ||
-                  [rowOfMatch, rowOfShown, rowOfReading].some((row) => row >= 0 && Math.abs(at - row) < EAGER)
-                }
-                revealed={
-                  at === rowOfMatch && match
-                    ? match.item
-                    : at === rowOfShown && shown && !shown.passing
-                      ? shown.itemId
-                      : null
-                }
-                whenNear={whenNear}
-                keep={keep}
-                working={working}
-              />
-            ))}
+            <WrittenContext value={links}>
+              {rows.map((row, at) => (
+                <LazyRow
+                  key={row.key}
+                  row={row}
+                  threadId={threadId}
+                  eager={
+                    at >= rows.length - EAGER ||
+                    [rowOfMatch, rowOfShown, rowOfReading].some((row) => row >= 0 && Math.abs(at - row) < EAGER)
+                  }
+                  revealed={
+                    at === rowOfMatch && match
+                      ? match.item
+                      : at === rowOfShown && shown && !shown.passing
+                        ? shown.itemId
+                        : null
+                  }
+                  whenNear={whenNear}
+                  keep={keep}
+                  working={working}
+                />
+              ))}
+            </WrittenContext>
           </StayContext>
           {children}
         </div>

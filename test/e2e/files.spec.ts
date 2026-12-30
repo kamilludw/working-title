@@ -782,6 +782,30 @@ test('a file that an agent wrote outside the project opens from its change, to r
   await expect(page.getByRole('alert')).toContainText('report.md is no longer there.')
 })
 
+test('a file that an agent wrote outside the project opens from its reply', async ({ hearthside }) => {
+  const { page } = hearthside
+  const path = join(hearthside.home, 'queues.md')
+  const reply = hearthside.transcript()
+  const file = panel(hearthside).getByRole('region', { name: 'File', exact: true })
+  await hearthside.send(`outside ${path}`)
+  await expect(reply).toContainText('It is there.')
+  await hearthside.send(`say Not \`/etc/hosts\` but \`${path}:3\`, \`../../queues.md\` or \`queues.md\`.`)
+  await expect(reply.getByRole('code').filter({ hasText: '/etc/hosts' })).toBeVisible()
+  await expect(reply.getByRole('button', { name: '/etc/hosts' })).toHaveCount(0)
+  for (const text of [`${path}:3`, '../../queues.md', 'queues.md']) {
+    await reply.getByRole('button', { name: text, exact: true }).click()
+    await expect(editor(hearthside)).toHaveText(`outside ${path}`)
+    await expect(file.getByText('Read-only')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(file).toBeHidden()
+  }
+  // The project's own comes first.
+  hearthside.write('docs/queues.md', 'own\n')
+  await reply.getByRole('button', { name: 'queues.md', exact: true }).click()
+  await expect(editor(hearthside)).toHaveText('own')
+  await expect(file).toBeHidden()
+})
+
 /** What would open in the browser is only written down. */
 const catchPages = ({ app }: Hearthside) =>
   app.evaluate(({ app }) => {
