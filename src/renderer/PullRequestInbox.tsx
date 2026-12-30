@@ -10,6 +10,7 @@ import { best } from './fuzzy.ts'
 import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
 import { chosenPullRequestAtom, pullRequestInboxAtom } from './pullRequestAtoms.ts'
+import { CHECKS, REVIEWS } from './pullRequests.ts'
 import { type Outcome, useReviewInNewChat } from './reviewInNewChat.ts'
 import { openedAtom, showPanelAtom } from './ui.ts'
 
@@ -18,17 +19,6 @@ const GROUPS: ReadonlyArray<readonly [Exclude<keyof Inbox, 'isCut'>, string]> = 
   ['mine', 'Yours'],
   ['assigned', 'Assigned to you'],
 ]
-export const CHECKS = {
-  failing: { icon: 'close', className: 'text-bad', name: 'checks fail' },
-  running: { icon: 'dot', className: 'text-warn', name: 'checks run' },
-  passed: { icon: 'check', className: 'text-muted', name: 'checks passed' },
-} as const
-/** Waiting for one is what most of them do. */
-export const REVIEWS = {
-  approved: { name: 'approved', className: '' },
-  changesRequested: { name: 'changes requested', className: 'text-bad' },
-  required: null,
-} as const
 const ASKING = 'Asking GitHub…'
 const CUT = 'Only the 50 updated last of each kind are listed.'
 const OUTCOMES = { Opened: undefined, Made: 'Chat made', Failed: 'Failed' } as const

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { checkRun, checksOf, FakeGh, type GitHubState, rawPullRequest, reviewThread } from '../fakeGh.ts'
+import { checkRun, checksOf, FakeGh, type GitHubState, PASSED, rawPullRequest, reviewThread } from '../fakeGh.ts'
 import { test as base, expect, type Hearthside } from './harness.ts'
 
 /** The app again, with a GitHub that has the project, and the branch `basket` checked out. */
@@ -833,6 +833,66 @@ test('ask again by itself while checks run', async ({ gitHub, hearthside }) => {
   await expect(panel.getByRole('region', { name: 'Failing' })).toBeVisible()
   await page.clock.runFor(25_000)
   await expect(panel.getByRole('region', { name: 'Failing' })).toBeHidden()
+})
+
+test('the icon follows the checks, and leaves GitHub alone while nobody looks', async ({ gitHub, hearthside }) => {
+  const { page } = hearthside
+  const icon = page.getByRole('main').getByRole('toolbar', { name: 'Panels' }).getByRole('button').nth(2)
+  const withCheck = (conclusion: string | null, changes = {}) =>
+    gitHub.set({ pullRequests: [rawPullRequest({ commits: checksOf([checkRun('unit', conclusion)]), ...changes })] })
+  const asks = () => gitHub.calls().filter(({ input }) => input.includes('fragment Brief')).length
+  const isVisible = (visible: boolean) =>
+    page.evaluate(
+      (state) => {
+        Object.defineProperty(document, 'visibilityState', { value: state, configurable: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+      },
+      visible ? 'visible' : 'hidden',
+    )
+  withCheck(null)
+  await page.clock.install()
+  await page.reload()
+  await expect(icon).toHaveAccessibleName('Pull request #12, checks run')
+  await expect(icon).toHaveAttribute('title', 'Pull request #12, checks run ⌘⇧R')
+  await expect(icon.locator('svg')).toHaveClass(/text-warn/)
+
+  // The icons are there twice then.
+  await hearthside.panel('Changes')
+  const before = asks()
+  withCheck('FAILURE')
+  await page.clock.runFor(31_000)
+  await expect(icon).toHaveAccessibleName('Pull request #12, checks fail')
+  await expect(icon.locator('svg')).toHaveClass(/text-bad/)
+  expect(asks()).toBe(before + 1)
+
+  withCheck('SUCCESS')
+  await isVisible(false)
+  await page.clock.runFor(300_000)
+  await expect(icon).toHaveAccessibleName('Pull request #12, checks fail')
+  expect(asks()).toBe(before + 1)
+  await isVisible(true)
+  await expect(icon).toHaveAccessibleName('Pull request #12, checks passed')
+  await expect(icon.locator('svg')).toHaveClass(/text-good/)
+
+  gitHub.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
+  await page.clock.runFor(121_000)
+  await expect(icon).toHaveAccessibleName('Pull request')
+  await expect(icon.locator('svg')).not.toHaveClass(/text-(good|bad|warn)/)
+})
+
+test('the icon has a check once the pull request is merged here, and nothing of the branch before', async ({
+  gitHub,
+  hearthside,
+}) => {
+  const icon = hearthside.page.getByRole('main').getByRole('toolbar', { name: 'Panels' }).getByRole('button').nth(2)
+  gitHub.set({ pullRequests: [rawPullRequest({ headRefOid: hearthside.git('rev-parse', 'HEAD'), commits: PASSED })] })
+  await hearthside.panel('Pull request')
+  await expect(icon).toHaveAccessibleName('Pull request #12, checks passed')
+  await hearthside.answer(0)
+  await panelOf(hearthside).getByRole('button', { name: 'Merge…' }).click()
+  await expect(icon).toHaveAccessibleName('Pull request #12, merged')
+  hearthside.git('checkout', '-q', 'main')
+  await expect(icon).toHaveAccessibleName('Pull request')
 })
 
 test('keep a reply that is not sent yet', async ({ gitHub, hearthside }) => {

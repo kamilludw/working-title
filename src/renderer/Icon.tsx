@@ -53,6 +53,9 @@ const PATHS = {
   image: 'M2 3h12v10H2zM2.5 11.5L6 8l2.5 2.5L10.5 8.5l3 3M10.5 6h.01',
   keyboard: 'M1.5 4h13v8.5h-13zM4 6.7h.01M6.7 6.7h.01M9.3 6.7h.01M12 6.7h.01M5 9.8h6',
   laptop: 'M3.5 3.5h9V10h-9zM1.8 12.5h12.4',
+  /** `pullRequest`, with a check for where it goes. */
+  merged:
+    'M4.5 5.7v4.6M4.5 2.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM4.5 10.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM11.5 8.6V6a2 2 0 00-2-2H7.8M9.3 2.3L7.6 4l1.7 1.7M8.6 12l2 2 3.8-4.2',
   minus: 'M3 8h10',
   /** Three dots. */
   more: 'M3 8a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M7.5 8a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M12 8a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0',
@@ -137,6 +140,7 @@ export const IconButton = ({
   icon,
   label,
   filled = false,
+  iconClass = '',
   pending = false,
   className = '',
   onClick,
@@ -145,6 +149,8 @@ export const IconButton = ({
   readonly icon: IconName
   readonly label: string
   readonly filled?: boolean
+  /** For a colour of the icon's own, also while it is pressed. */
+  readonly iconClass?: string | undefined
   /** While it does what it was pressed for. It keeps the focus, and only looks so after a moment, or it would flicker. */
   readonly pending?: boolean
 } & Omit<ComponentProps<'button'>, 'children'>) => (
@@ -157,6 +163,6 @@ export const IconButton = ({
     onClick={pending ? undefined : icon === 'trash' ? once(onClick) : onClick}
     {...button}
   >
-    <Icon name={icon} className={filled ? 'fill-current' : ''} />
+    <Icon name={icon} className={filled ? 'fill-current' : iconClass} />
   </button>
 )

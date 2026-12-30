@@ -5,7 +5,15 @@ import { assert, describe, it } from '@effect/vitest'
 import { type Atom, AtomRegistry } from 'effect/reactivity'
 import { noteBranchEvent } from '../src/renderer/branches.ts'
 import { editsAtom, NO_EDITS } from '../src/renderer/pullRequestAtoms.ts'
-import { ago, allGoodFor, duration, isOfOther, textOfHtml } from '../src/renderer/pullRequests.ts'
+import {
+  aboutPullRequest,
+  ago,
+  allGoodFor,
+  duration,
+  isOfOther,
+  lookOf,
+  textOfHtml,
+} from '../src/renderer/pullRequests.ts'
 import { placeOf } from '../src/renderer/ui.ts'
 import { askToAddress, askToFix, askToReview } from '../src/shared/asks.ts'
 import type { ProjectId } from '../src/shared/domain.ts'
@@ -63,6 +71,43 @@ describe('asking GitHub again', () => {
     assert.strictEqual(all({ conflicts: 'yes' }), 120_000)
     assert.strictEqual(all({ checks: 'running' }), 30_000)
     assert.strictEqual(all({ conflicts: 'checking' }), 30_000)
+  })
+})
+
+describe('the icon of a chat', () => {
+  const brief = (changes: Partial<BranchPullRequest>) =>
+    ({ state: 'open', checks: null, review: null, conflicts: 'no', ...changes }) as BranchPullRequest
+  const colour = (changes: Partial<BranchPullRequest>) => lookOf(brief(changes)).className
+  it('is green only when nothing is left to do', () => {
+    assert.strictEqual(colour({ checks: 'passed' }), 'text-good')
+    assert.strictEqual(colour({ checks: 'passed', review: 'approved' }), 'text-good')
+    for (const changes of [
+      { checks: 'passed', review: 'required' },
+      { checks: 'passed', state: 'draft' },
+      { checks: 'passed', state: 'closed' },
+      { checks: 'failing', state: 'closed' },
+      { review: 'approved' },
+      {},
+    ] as const)
+      assert.strictEqual(colour(changes), '')
+  })
+  it('is red before it is amber', () => {
+    assert.strictEqual(colour({ checks: 'running' }), 'text-warn')
+    assert.strictEqual(colour({ checks: 'running', state: 'draft' }), 'text-warn')
+    assert.strictEqual(colour({ checks: 'running', review: 'changesRequested' }), 'text-bad')
+    assert.strictEqual(colour({ checks: 'failing', state: 'draft', review: 'approved' }), 'text-bad')
+    // It can't be merged, whatever the checks say.
+    assert.strictEqual(colour({ checks: 'passed', conflicts: 'yes' }), 'text-bad')
+  })
+  it('has a check once it is merged', () => {
+    assert.deepStrictEqual(lookOf(brief({ state: 'merged', checks: 'failing' })), { icon: 'merged', className: '' })
+    assert.strictEqual(lookOf(brief({})).icon, 'pullRequest')
+  })
+  it('says the same in words', () => {
+    assert.strictEqual(aboutPullRequest(brief({ checks: 'failing', review: 'approved' })), 'checks fail, approved')
+    assert.strictEqual(aboutPullRequest(brief({ state: 'draft', conflicts: 'yes' })), 'draft, conflicts')
+    assert.strictEqual(aboutPullRequest(brief({ state: 'merged', checks: 'failing' })), 'merged')
+    assert.strictEqual(aboutPullRequest(brief({ review: 'required' })), '')
   })
 })
 

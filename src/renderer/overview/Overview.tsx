@@ -42,9 +42,8 @@ import { nowAtom } from '../now.ts'
 import { GoOnButton } from '../ObstacleCard.tsx'
 import { once } from '../once.ts'
 import { ProviderIcon } from '../ProviderIcon.tsx'
-import { CHECKS, REVIEWS } from '../PullRequestInbox.tsx'
 import { chosenPullRequestAtom } from '../pullRequestAtoms.ts'
-import { allGoodFor } from '../pullRequests.ts'
+import { aboutPullRequest, allGoodFor, CHECKS, REVIEWS } from '../pullRequests.ts'
 import { ApprovalView, AsideCard } from '../ThreadView.tsx'
 import { TicketLink } from '../TicketLink.tsx'
 import { placeOf, unsentAtom } from '../ui.ts'
@@ -146,7 +145,7 @@ const PullRequestButton = (props: {
   const look = conflicts ?? checked
   const reviewed = isOpen ? review && REVIEWS[review] : null
   const word = conflicts ?? reviewed
-  const about = [state !== 'open' && state, conflicts?.name, checked?.name, reviewed?.name].filter(Boolean).join(', ')
+  const about = aboutPullRequest(props.pullRequest)
   return (
     <button
       type="button"

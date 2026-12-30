@@ -113,7 +113,11 @@ export class Hearthside {
   }
   /** Opens or closes one of the panels: Changes, Files, Pull request, Terminal. */
   async panel(name: string) {
-    await this.page.getByRole('toolbar', { name: 'Panels' }).getByRole('button', { name }).click()
+    // The one of the pull request goes on with how that is.
+    const button = this.page
+      .getByRole('toolbar', { name: 'Panels' })
+      .getByRole('button', { name: new RegExp(`^${name}`) })
+    await button.click()
   }
 }
 

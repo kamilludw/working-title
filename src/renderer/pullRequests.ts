@@ -1,9 +1,45 @@
 import { branchThen, type PullRequestAnswer } from '../shared/pullRequest.ts'
-import type { BranchPullRequests } from '../shared/rpc/overview.ts'
+import type { BranchPullRequest, BranchPullRequests } from '../shared/rpc/overview.ts'
 import { branchIn, type Head } from '../shared/rpc/worktrees.ts'
+import type { IconName } from './Icon.tsx'
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
+
+export const CHECKS = {
+  failing: { icon: 'close', className: 'text-bad', name: 'checks fail' },
+  running: { icon: 'dot', className: 'text-warn', name: 'checks run' },
+  passed: { icon: 'check', className: 'text-muted', name: 'checks passed' },
+} as const
+/** Waiting for one is what most of them do. */
+export const REVIEWS = {
+  approved: { name: 'approved', className: '' },
+  changesRequested: { name: 'changes requested', className: 'text-bad' },
+  required: null,
+} as const
+const isOpen = ({ state }: BranchPullRequest) => state === 'open' || state === 'draft'
+/** `draft, conflicts, checks passed, approved`: how it is, in words. Empty when there is nothing to say. */
+export const aboutPullRequest = (pullRequest: BranchPullRequest) => {
+  const { checks, conflicts, review, state } = pullRequest
+  const words = [
+    conflicts === 'yes' && 'conflicts',
+    isOpen(pullRequest) && checks && CHECKS[checks].name,
+    isOpen(pullRequest) && review && REVIEWS[review]?.name,
+  ]
+  return [state !== 'open' && state, ...words].filter(Boolean).join(', ')
+}
+/** The icon of a chat's pull request: what stands in its way first, then what goes on. */
+export const lookOf = (pullRequest: BranchPullRequest): { readonly icon: IconName; readonly className: string } => {
+  const { checks, conflicts, review, state } = pullRequest
+  if (state === 'merged') return { icon: 'merged', className: '' }
+  const colour = () => {
+    if (!isOpen(pullRequest)) return ''
+    if (checks === 'failing' || review === 'changesRequested' || conflicts === 'yes') return 'text-bad'
+    if (checks === 'running') return 'text-warn'
+    return checks === 'passed' && review !== 'required' && state !== 'draft' ? 'text-good' : ''
+  }
+  return { icon: 'pullRequest', className: colour() }
+}
 
 /** How long an answer about many branches is good for, in milliseconds. */
 export const allGoodFor = (answer: BranchPullRequests | null) =>

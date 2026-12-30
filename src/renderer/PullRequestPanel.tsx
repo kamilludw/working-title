@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Cause, Option } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useEffect, useState } from 'react'
@@ -17,7 +17,7 @@ import { folderAtom } from './files/state.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { NewPullRequest } from './NewPullRequest.tsx'
 import { PullRequestView } from './PullRequestView.tsx'
-import { chosenPullRequestAtom, numberedPullRequestAtom, pullRequestAtom } from './pullRequestAtoms.ts'
+import { chosenPullRequestAtom, numberedPullRequestAtom, openedBriefAtom, pullRequestAtom } from './pullRequestAtoms.ts'
 import { isOfOther } from './pullRequests.ts'
 import { useSuggestedBranch } from './suggestedBranch.ts'
 import { terminalAtom } from './ui.ts'
@@ -116,6 +116,11 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
     goodFor,
     moment,
   )
+  const refreshIcon = useAtomRefresh(useAtomValue(openedBriefAtom))
+  const refreshBoth = () => {
+    refresh()
+    refreshIcon()
+  }
   const hand = useHandToChat()
   const { threadId } = place
   const lookedAfter = useLookedAfter(threadId)
@@ -184,7 +189,7 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
               : null
           }
           isOwn={isLast || (chosen === null && shown.isHere)}
-          onRefresh={refresh}
+          onRefresh={refreshBoth}
         />
       )}
       {answer?._tag === 'None' && (
@@ -193,7 +198,7 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
           place={place}
           proposal={answer.proposal}
           refreshing={result.waiting}
-          onCreated={refresh}
+          onCreated={refreshBoth}
         />
       )}
       {answer?._tag === 'Rebasing' && (

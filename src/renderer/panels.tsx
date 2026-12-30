@@ -1,15 +1,29 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { AsyncResult, Atom } from 'effect/reactivity'
 import type { FunctionComponent } from 'react'
-import type { Place } from '../shared/domain.ts'
+import { isActive, type Place } from '../shared/domain.ts'
 import { walkRows } from './arrows.ts'
 import { Boundary, NotShown } from './Boundary.tsx'
 import { ChangesPanel } from './ChangesPanel.tsx'
+import { slowActionAtom } from './changes.ts'
 import { useAppCommands, withKeys } from './commands.ts'
 import { FilesPanel } from './FilesPanel.tsx'
 import { IconButton, type IconName } from './Icon.tsx'
 import { PullRequestPanel } from './PullRequestPanel.tsx'
+import { openedBriefAtom } from './pullRequestAtoms.ts'
+import { aboutPullRequest, allGoodFor, lookOf } from './pullRequests.ts'
 import { useToggleTerminal } from './terminal/state.ts'
-import { type PanelId, panelAtom, showPanelAtom, terminalAtom, terminalTallAtom, wideAtom } from './ui.ts'
+import {
+  openedThreadAtom,
+  type PanelId,
+  panelAtom,
+  placeAtom,
+  showPanelAtom,
+  terminalAtom,
+  terminalTallAtom,
+  wideAtom,
+} from './ui.ts'
+import { useFresh } from './useFresh.ts'
 
 interface Panel {
   readonly name: string
@@ -22,6 +36,19 @@ const PANELS: Readonly<Record<PanelId, Panel>> = {
   pullRequest: { name: 'Pull request', icon: 'pullRequest', View: PullRequestPanel },
 }
 const ALL = Object.entries(PANELS) as ReadonlyArray<[PanelId, Panel]>
+
+/** Changes with what the open chat does that GitHub may know of: a turn, a push. Null while that isn't known. */
+const momentAtom = Atom.make((get) => {
+  const place = get(placeAtom)
+  const thread = get(openedThreadAtom)
+  return place && JSON.stringify([thread && isActive(thread.state), get(slowActionAtom(place)).waiting])
+})
+
+/** How the pull request of the open chat's branch is. Null without an answer of now: an old one would mislead. */
+const useBrief = () => {
+  const result = useAtomValue(useAtomValue(openedBriefAtom))
+  return AsyncResult.isSuccess(result) ? (result.value.found[0] ?? null) : null
+}
 
 const usePanels = () => {
   const [panel, setPanel] = useAtom(panelAtom)
@@ -40,18 +67,25 @@ const usePanels = () => {
 
 const PanelIcons = ({ className }: { readonly className: string }) => {
   const { panel, terminal, toggle, toggleTerminal } = usePanels()
+  const brief = useBrief()
+  const look = brief && lookOf(brief)
+  const about = brief && [`Pull request #${brief.number}`, aboutPullRequest(brief)].filter(Boolean).join(', ')
   return (
     <div role="toolbar" aria-label="Panels" className={`flex shrink-0 ${className}`}>
-      {ALL.map(([id, { icon, name }]) => (
-        <IconButton
-          key={id}
-          icon={icon}
-          label={name}
-          title={withKeys(name, `panel-${id}`)}
-          aria-pressed={panel === id}
-          onClick={() => toggle(id)}
-        />
-      ))}
+      {ALL.map(([id, { icon, name }]) => {
+        const [own, label] = id === 'pullRequest' ? [look, about ?? name] : [null, name]
+        return (
+          <IconButton
+            key={id}
+            icon={own?.icon ?? icon}
+            iconClass={own?.className}
+            label={label}
+            title={withKeys(label, `panel-${id}`)}
+            aria-pressed={panel === id}
+            onClick={() => toggle(id)}
+          />
+        )
+      })}
       <IconButton
         icon="terminal"
         label="Terminal"
@@ -66,6 +100,8 @@ const PanelIcons = ({ className }: { readonly className: string }) => {
 /** Opens and closes what is next to a thread. Belongs in the header of whatever fills the window. */
 export const PanelButtons = () => {
   const { toggle, toggleTerminal } = usePanels()
+  // Here, as the icons are there twice while a panel is open.
+  useFresh(useAtomValue(openedBriefAtom), allGoodFor, useAtomValue(momentAtom))
   useAppCommands([
     ...ALL.map(([id]) => ({ id: `panel-${id}` as const, run: () => toggle(id) })),
     { id: 'terminal', run: toggleTerminal },

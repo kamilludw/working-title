@@ -246,7 +246,8 @@ test('the pull requests of all branches, with one question', async ({ hearthside
   await expect(words).toBeHidden()
   await resize(1200)
   await expect(words).toBeVisible()
-  const asks = () => gitHub.calls().filter(({ input }) => input.includes('fragment Brief'))
+  // An open chat asks for its own branch.
+  const asks = () => gitHub.calls().filter(({ input }) => input.includes('fragment Brief') && input.includes('$b1'))
   expect(asks()).toHaveLength(1)
   // As a rebase does.
   hearthside.git('checkout', '-q', '--detach')

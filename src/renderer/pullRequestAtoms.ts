@@ -1,9 +1,11 @@
-import { Atom } from 'effect/reactivity'
+import { AsyncResult, Atom } from 'effect/reactivity'
 import type { Place, ProjectId } from '../shared/domain.ts'
 import type { ReviewThread } from '../shared/pullRequest.ts'
+import { branchIn } from '../shared/rpc/worktrees.ts'
 import { Backend } from './backend.ts'
 import { folderAtom } from './files/state.ts'
-import { saved } from './ui.ts'
+import { placeAtom, saved } from './ui.ts'
+import { headAtom } from './worktrees.ts'
 
 const answerAtom = (place: Place, number: number | null) =>
   Backend.runtime
@@ -20,6 +22,17 @@ export const pullRequestAtom = Atom.family((place: Place) => answerAtom(place, n
 export const numberedPullRequestAtom = Atom.family((of: { readonly place: Place; readonly number: number }) =>
   answerAtom(of.place, of.number),
 )
+/** Only how it is, which costs GitHub less. By branch too: after a switch nothing of the one before may show. */
+const briefAtom = Atom.family(({ place }: { readonly place: Place; readonly branch: string }) =>
+  Backend.runtime.atom(Backend.use((client) => client('ReadBranchPullRequests', { places: [place] }))),
+)
+const NOT_ASKED: ReturnType<typeof briefAtom> = Atom.make(AsyncResult.initial())
+/** Which atom has that of the open chat. Whoever shows it decides when to ask again. */
+export const openedBriefAtom = Atom.make((get) => {
+  const place = get(placeAtom)
+  const branch = place && branchIn(get(headAtom(get(folderAtom(place)))))
+  return place === null || branch === null ? NOT_ASKED : briefAtom({ place, branch })
+})
 /** What the panel shows instead of the pull request of the branch. */
 export const chosenPullRequestAtom = Atom.family((_: Place) => Atom.make<number | null>(null).pipe(Atom.keepAlive))
 export const pullRequestInboxAtom = Atom.family((place: Place) =>
