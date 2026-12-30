@@ -438,7 +438,7 @@ export const openSession = Effect.fnUntraced(function* (
         // Those of a user who is there are their own.
         if (message.type === 'result' && way === 'auto')
           for (const { tool_input, tool_name, tool_use_id } of message.permission_denials ?? [])
-            conversation.held(tool_use_id, callName(tool_name, tool_input))
+            if (tool_name !== STEPS_CALL) conversation.held(tool_use_id, callName(tool_name, tool_input))
         const before = conversation.filled()
         const received: ReadonlyArray<ProviderEvent> = yield* receive(message, yield* endOfOutput(message))
         hasSetOne ||= received.some(setsTimer)

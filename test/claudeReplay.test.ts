@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
+import { STEPS_CALL } from '../src/backend/appTools/steps.ts'
 import { openSession } from '../src/backend/claude/ClaudeDriver.ts'
 import { writeDraft } from '../src/backend/claude/draft.ts'
 import { listModels } from '../src/backend/claude/models.ts'
@@ -1572,6 +1573,33 @@ describe('Claude edge cases', () => {
       }),
     )
   })
+
+  it.effect('what a rule of the user’s refused doesn’t wait for them, nor the steps of a subagent', () =>
+    Effect.gen(function* () {
+      const never = Effect.succeed([{ id: NeverRuleId.make('n'), projectId: null, command: 'npm', instead: 'pnpm' }])
+      const { launcher, say, sent } = scripted(undefined, '', { set_permission_mode: () => ({ mode: 'auto' }) })
+      const session = yield* openSession(OPTIONS, launcher, null, [], never)
+      const events = yield* listen(session)
+      yield* session.sendTurn('one', UNSET, [], [], false, undefined, false, true)
+      say(running)
+      const [, callback_id] =
+        /"matcher":"Bash\|Monitor[^"]*","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+      const calls = [
+        { tool_name: 'Bash', tool_use_id: 'a', tool_input: { command: 'npm test' } },
+        { tool_name: STEPS_CALL, tool_use_id: 'b', tool_input: {} },
+      ]
+      for (const call of calls) {
+        const input = { hook_event_name: 'PreToolUse', cwd: '/shop', agent_id: 'helper', ...call }
+        const request = { subtype: 'hook_callback', callback_id, input }
+        say({ type: 'control_request', request_id: call.tool_use_id, request })
+      }
+      yield* settle
+      say({ type: 'result', subtype: 'success', result: '', permission_denials: calls, session_id: 's', uuid: 'r' })
+      say(idle)
+      yield* settle
+      assert.deepStrictEqual(events, [{ _tag: 'TurnStarted' }, { _tag: 'TurnEnded', failure: null }])
+    }),
+  )
 
   it.effect('says what an MCP server asked in vain, and doesn’t tell it that the user said no', () =>
     Effect.gen(function* () {

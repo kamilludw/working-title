@@ -906,7 +906,10 @@ export const makeConversation = (
     declined: (id: ApprovalId) => void declined.add(id),
     /** The same for one that never came to a question. */
     refused: (id: string, why: string) => void refused.set(id, why),
-    held: (id: string, what: string) => void held.set(id, held.get(id) ?? what),
+    held: (id: string, what: string) => {
+      // One that a rule refused doesn't wait for anybody.
+      if (!refused.has(id)) held.set(id, what)
+    },
   }
 }
 
