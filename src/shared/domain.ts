@@ -303,6 +303,10 @@ export const QueuedMessage = Schema.Struct({
 })
 export type QueuedMessage = typeof QueuedMessage.Type
 
+/** The newest turn: when it began and when it ended, which stays null when the app was gone by then. */
+export const Worked = Schema.Struct({ from: Schema.Number, to: Schema.NullOr(Schema.Number) })
+export type Worked = typeof Worked.Type
+
 export const Thread = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -334,6 +338,7 @@ export const Thread = Schema.Struct({
   unread: Schema.NullOr(Schema.Number),
   /** The message whose turn was the first to end since the user looked. Others can follow it from the queue. */
   unreadFrom: Schema.NullOr(ItemId),
+  worked: Schema.NullOr(Worked),
   state: ThreadState,
   /** It ends with the agent. */
   background: Schema.Array(BackgroundTask),

@@ -200,6 +200,8 @@ The user leaves for hours right after this message. Look around briefly (at most
 /** How long after the message such questions can come, and then wait for somebody to touch them. */
 const ALONE = 5 * 60_000
 
+const workedUntil = ({ row: { worked } }: Pick<Live, 'row'>, to: number) => worked && { ...worked, to }
+
 const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) ?? ''
 
 const withoutWorktree = (what: 'stopped' | 'was quit') =>
@@ -573,13 +575,17 @@ export class Threads extends Context.Service<
     readonly settle: (id: ThreadId, stopped?: boolean) => Effect.Effect<void>
     /** Says something in an idle thread that the user should hear about wherever they are. */
     readonly tell: (id: ThreadId, text: string, newsOf?: number) => Effect.Effect<void, Rejected>
-    /** Only while the thread is idle. `by` when it isn't the user who sends it. */
+    /**
+     * Only while the thread is idle. `by` when it isn't the user who sends it. A turn that ended after `since` is one
+     * piece of work with this one.
+     */
     readonly sendTurn: (
       id: ThreadId,
       text: string,
       images?: ReadonlyArray<ImageId>,
       by?: Unattended,
       upTo?: Message['upTo'],
+      since?: number,
     ) => Effect.Effect<void, Rejected>
     /** Sends what a failure kept from the agent, for the user, and returns it. */
     readonly sendAgain: (id: ThreadId) => Effect.Effect<Message, Rejected>
@@ -1132,11 +1138,19 @@ export class Threads extends Context.Service<
           })
         }
         // Saved with whatever can be saved next.
-        if (isMissed(thread)) thread.row = { ...thread.row, unread: Date.now() }
-        const { queue, unread } = thread.row
+        const unread = isMissed(thread) ? Date.now() : thread.row.unread
+        const worked = workedUntil(thread, yield* Clock.currentTimeMillis)
+        thread.row = { ...thread.row, unread, worked }
+        const { queue } = thread.row
         // First, as the state may not say that it failed.
         yield* setHalted(id, true)
-        yield* patchThread(id, { queue, handed: [], unread, state: endedAs({ reason, ...obstacle }, thread.row) })
+        yield* patchThread(id, {
+          queue,
+          handed: [],
+          unread,
+          worked,
+          state: endedAs({ reason, ...obstacle }, thread.row),
+        })
         yield* Effect.ignoreCause(noteWorking)
         yield* tellFinished(thread, since, 'failed')
         return reason
@@ -1220,16 +1234,18 @@ export class Threads extends Context.Service<
         thread.workingSince = null
         yield* noteWorking
         const unread = isNews ? Date.now() : thread.row.unread
-        if (isNews) yield* saveRow(thread, { unread })
+        const worked = workedUntil(thread, thread.endedAt)
+        yield* saveRow(thread, { unread, worked })
         if (offered && failure === null && !stopped) yield* offerReplies(thread, offered)
         yield* noteAsks(thread, true)
         const isDone = failure === null && !stopped && !(wokenAt !== null && halted.has(id))
         const patch =
           isDone && workingSince !== null && !thread.row.archived && isDecided(thread.row)
             ? // What was unread before stays so until it is read.
-              { state: unsettled(true, thread) }
+              { worked, state: unsettled(true, thread) }
             : {
                 unread,
+                worked,
                 state: endedAs(failure, thread.row),
               }
         if (thread.restoring) thread.restoring = patch.state
@@ -1376,7 +1392,10 @@ export class Threads extends Context.Service<
               thread.stopped = false
               thread.startedAt = Date.now()
               thread.held = thread.row.queue.length > 0
-              thread.wokenAt = yield* Clock.currentTimeMillis
+              const now = yield* Clock.currentTimeMillis
+              thread.wokenAt = now
+              const from = (isChecking(stateOf(thread.row.id)) ? thread.row.worked?.from : undefined) ?? now
+              yield* update(thread, { worked: { from, to: null } })
               yield* noteWorking
             }
             return yield* refreshRunning(thread)
@@ -1920,6 +1939,7 @@ export class Threads extends Context.Service<
         message: Message,
         by?: Unattended,
         isAttended = by === undefined,
+        since?: number,
       ) {
         const { images, text, upTo } = message
         const asksFirst = message.leaves === true && thread.row.provider === 'claude'
@@ -1933,9 +1953,12 @@ export class Threads extends Context.Service<
         if (isAttended) yield* setHalted(thread.row.id, false)
         thread.steering.clear()
         thread.startedAt = Date.now()
-        const { title: before } = thread.row
+        const { title: before, worked } = thread.row
         const title = before === NEW_THREAD || before === NEW_REVIEW ? titleFrom(text) || before : before
-        yield* update(thread, { title, archived: false, unread: null })
+        // One that a crash cut off has no end, only what it did last.
+        const ended = worked?.to ?? thread.transcript.items.at(-1)?.at ?? 0
+        const from = worked && since !== undefined && ended >= since ? worked.from : yield* Clock.currentTimeMillis
+        yield* update(thread, { title, archived: false, unread: null, worked: { from, to: null } })
         const id = ItemId.make(randomUUID())
         const isIdle = thread.workingSince === null
         thread.workingSince ??= id
@@ -2120,17 +2143,23 @@ export class Threads extends Context.Service<
         images: ReadonlyArray<ImageId> = [],
         by?: Unattended,
         upTo?: Message['upTo'],
+        since?: number,
       ) {
-        yield* sendMessage(id, { text, images, ...(upTo !== undefined && { upTo }) }, by)
+        yield* sendMessage(id, { text, images, ...(upTo !== undefined && { upTo }) }, by, since)
       })
-      const sendMessage = Effect.fnUntraced(function* (id: ThreadId, message: Message, by?: Unattended) {
+      const sendMessage = Effect.fnUntraced(function* (
+        id: ThreadId,
+        message: Message,
+        by?: Unattended,
+        since?: number,
+      ) {
         if (isEmpty(message)) return yield* nothingToSend
         const thread = yield* open(id)
         const hasFailed = stateOf(id)._tag === 'Failed'
         yield* claimTurn(thread)
         // The state is about to say otherwise.
         if (by !== undefined && hasFailed) yield* setHalted(id, true)
-        yield* orGiveUp(thread, beginTurn(thread, message, by))
+        yield* orGiveUp(thread, beginTurn(thread, message, by, undefined, since))
       })
 
       const queueMessage = Effect.fn('Threads.queueMessage')(function* (
@@ -2283,6 +2312,7 @@ export class Threads extends Context.Service<
             archived: false,
             unread: null,
             unreadFrom: null,
+            worked: null,
             away: {},
           }
           yield* store.saveThread({
@@ -2403,6 +2433,7 @@ export class Threads extends Context.Service<
             archived: false,
             unread: null,
             unreadFrom: null,
+            worked: null,
             asks: askedLast(items, { queue: [], handed: [] }, true),
           }
           yield* images.copyAll(id, fork.id)
@@ -2543,6 +2574,7 @@ export class Threads extends Context.Service<
             archived: false,
             unread: null,
             unreadFrom: null,
+            worked: null,
             away: {},
           } as const
           const asks = askedLast(items, { queue: [], handed: [] }, true)

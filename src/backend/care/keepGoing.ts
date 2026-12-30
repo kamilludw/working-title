@@ -75,7 +75,9 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     yield* store.save(id, { going })
     yield* threads.letGoOn(id)
     const now = yield* Clock.currentTimeMillis
-    yield* first ? threads.sendQueued(id) : threads.sendTurn(id, roundText(going, now), [], 'keepGoing')
+    yield* first
+      ? threads.sendQueued(id)
+      : threads.sendTurn(id, roundText(going, now), [], 'keepGoing', undefined, going.since)
   })
 
   /** Does what is next in a chat whose agent does nothing. Whether it only waits, so that this is no end yet. */

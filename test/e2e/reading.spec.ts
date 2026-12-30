@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const part = (hearthside: Hearthside, n: number) => hearthside.transcript().getByText(`Part ${n}.`, { exact: true })
@@ -169,4 +171,70 @@ test('at the end of an answer that still grows you stay at its end', async ({ he
   await jump(hearthside).click()
   hearthside.goOn()
   await expect(part(hearthside, 110)).toBeInViewport()
+})
+
+test('see how long a chat has been working, and when it finished', async ({ hearthside }) => {
+  const log = hearthside.transcript()
+  const status = hearthside.page.getByRole('status').filter({ hasText: 'Working…' })
+  // As if what follows began then. The page looks at the clock twice a minute.
+  await hearthside.send('forward -6')
+  await expect(log).toContainText('It is later.')
+  await hearthside.send('hold')
+  await expect(status).toHaveText(/^Working… [56] min$/)
+  await expect(status.locator('[aria-hidden]')).toHaveText(/^ ?[56] min$/)
+  hearthside.goOn()
+  await expect(log).toContainText('Done at last.')
+  await expect(status).toBeHidden()
+  await expect(log).not.toContainText(', after')
+
+  await hearthside.newThread()
+  await hearthside.send('forward 12')
+  const finish = log.getByText(/^(\w+ )?\d\d:\d\d, after 12 min$/)
+  await expect(finish).toBeInViewport()
+  await hearthside.send('hold')
+  await expect(status).toBeVisible()
+  await expect(finish).toBeHidden()
+  hearthside.goOn()
+
+  // All rounds of a chat that is kept going are one piece of work.
+  await hearthside.newThread()
+  await hearthside.send('todo forward 12, say Nothing left., keep going')
+  await expect(log.getByText(/^Kept going until/)).toBeVisible()
+  await expect(finish).toBeVisible()
+
+  // A short one says when it was only later.
+  await hearthside.newThread()
+  await hearthside.send('forward -90')
+  await expect(log).toContainText('It is later.')
+  await hearthside.send('forward 2')
+  await expect(log.getByText('It is later.')).toHaveCount(2)
+  await expect(log.locator('p').filter({ hasText: /^(\w+ )?\d\d:\d\d$/ })).toBeVisible()
+})
+
+test('what comes after a turn is below its finish, and a message long after it has its time', async ({
+  hearthside,
+}) => {
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await hearthside.send('limit 7200')
+  await expect(hearthside.transcript().getByText(/^Plan limit reached/)).toBeVisible()
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  const now = Date.now()
+  db.prepare('UPDATE threads SET worked = ? WHERE worked IS NOT NULL').run(
+    JSON.stringify({ from: now - 25 * 60_000, to: now }),
+  )
+  db.exec(
+    `UPDATE items SET json = json_set(json, '$.at', (json ->> '$.at') - 3660000) WHERE seq < (SELECT max(seq) FROM items WHERE json LIKE '%limit 7200%')`,
+  )
+  db.close()
+  await hearthside.launch()
+  await hearthside.sidebar().getByRole('button', { name: 'Claude hello' }).click()
+  const log = hearthside.transcript()
+  const [finish, card] = [log.getByText(/, after 25 min$/), log.getByText(/^Plan limit reached/)]
+  await expect(finish).toBeVisible()
+  const [above, below] = [await finish.boundingBox(), await card.boundingBox()]
+  expect(above?.y).toBeLessThan(below?.y ?? 0)
+  await expect(log.locator('time').last()).toHaveCSS('opacity', '1')
+  await expect(log.locator('time').first()).toHaveCSS('opacity', '0')
 })

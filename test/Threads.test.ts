@@ -1279,6 +1279,7 @@ describe('Threads', () => {
         'unread',
         'unreadFrom',
         'asks',
+        'worked',
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules; ALTER TABLE projects DROP COLUMN setup')
@@ -2689,6 +2690,100 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('knows how long the newest turn took, from what began it', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready, steering } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      steering.works = true
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      const { findThread, sendTurn } = first.threads
+      const worked = Effect.map(findThread(id), (thread) => thread.worked)
+      const pause = Effect.sleep('20 millis')
+      const end = Effect.fnUntraced(function* (failure: { readonly reason: string } | null = null) {
+        yield* emit({ _tag: 'TurnEnded', failure })
+        yield* stateIs(first.threads, id, failure ? 'Failed' : 'Idle')
+        const { from = 0, to = 0 } = (yield* worked) ?? {}
+        assert.isAtLeast((to ?? 0) - from, 20)
+        return { from, to }
+      })
+      assert.isNull(yield* worked)
+      const before = Date.now()
+      yield* sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      const began = yield* worked
+      assert.isNull(began?.to)
+      assert.isAtLeast(began?.from ?? 0, before)
+      yield* pause
+      // Read as it goes.
+      yield* first.threads.queueMessage(id, { text: 'b', images: [] }, 'now')
+      const [joined] = (yield* findThread(id)).queue
+      if (!joined) return assert.fail('not queued')
+      yield* emit({ _tag: 'Steered', id: joined.id })
+      yield* snapshotIs(first.threads, id, ({ items }) => JSON.stringify(items).includes('"during":true'))
+      const own = yield* end({ reason: 'It broke.' })
+      assert.strictEqual(own.from, began?.from)
+
+      // The agent begins one itself.
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(first.threads, id, 'Running')
+      assert.isAtLeast((yield* worked)?.from ?? 0, own.to ?? 0)
+      yield* pause
+      const woken = yield* end()
+
+      // The rounds of a chat that is kept going are one piece of work, and so is putting right what a check found.
+      for (const by of ['keepGoing', 'check'] as const) {
+        yield* sendTurn(id, by, [], by, undefined, woken.from + 1)
+        yield* stateIs(first.threads, id, 'Running')
+        assert.deepStrictEqual(yield* worked, { from: woken.from, to: null })
+        yield* pause
+        assert.strictEqual((yield* end()).from, woken.from)
+      }
+      // Not when that was switched on only later.
+      yield* pause
+      yield* sendTurn(id, 'late', [], 'keepGoing', undefined, Date.now())
+      yield* stateIs(first.threads, id, 'Running')
+      assert.isAbove((yield* worked)?.from ?? 0, woken.to ?? 0)
+      yield* pause
+      yield* end()
+      const last = yield* worked
+      const [item] = (yield* snapshot(first.threads, id)).items
+      if (!item) return assert.fail('nothing there')
+      assert.isNull((yield* first.threads.forkThread(id, item.id)).worked)
+      yield* first.quit
+
+      const second = yield* launch
+      assert.deepStrictEqual((yield* second.threads.findThread(id)).worked, last)
+      yield* second.threads.sendTurn(id, 'c')
+      yield* stateIs(second.threads, id, 'Running')
+      yield* second.quit
+      const third = yield* launch
+      const cut = (yield* third.threads.findThread(id)).worked
+      assert.isNull(cut?.to)
+      assert.isAbove(cut?.from ?? 0, last?.to ?? 0)
+      yield* third.quit
+    }),
+  )
+
+  it.live('counts what the agent begins while a check decides as the same work', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      const from = (yield* threads.findThread(id)).worked?.from
+      yield* threads.unsettle(id, 'resting')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual((yield* threads.findThread(id)).worked, { from: from ?? 0, to: null })
+    }),
+  )
+
   it.live('takes the reply of the turn that went on for the first that you missed, not what was cut off', () =>
     Effect.gen(function* () {
       const { dir, emit, launch, ready } = yield* setup
@@ -3354,7 +3449,7 @@ describe('Threads', () => {
       withoutUsage(old)
       withoutCare(old)
       withoutStart(old)
-      for (const column of ['pinned', 'archived', 'unread', 'unreadFrom', 'asks'])
+      for (const column of ['pinned', 'archived', 'unread', 'unreadFrom', 'asks', 'worked'])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       withoutSearch(old)
       old.exec('DELETE FROM effect_sql_migrations WHERE migration_id > 3')

@@ -112,7 +112,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       const fixIt = `${failureAsText(`The check \`${next.command}\``, next.output)}\nFix what it found.`
       // Or the pull request would never get what mends it.
       const isPushed = pullRequest?.since != null && isForPullRequest(items)
-      yield* threads.sendTurn(id, isPushed ? `${fixIt}\n\n${PUSH_IT}` : fixIt, [], 'check')
+      yield* threads.sendTurn(id, isPushed ? `${fixIt}\n\n${PUSH_IT}` : fixIt, [], 'check', undefined, fixingSince)
     }
     return true
   }, Effect.uninterruptible)

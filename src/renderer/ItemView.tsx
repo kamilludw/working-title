@@ -194,11 +194,14 @@ const timeOf = (at: number, today: string) => {
   return new Date(at).toLocaleString('en-GB', { ...(!isToday && { dateStyle: 'medium' }), timeStyle: 'short' })
 }
 
-/** Follows the date by itself: the memo of a row would leave it as it was. */
-const Time = ({ at }: { readonly at: number }) => (
+/**
+ * While the pointer is on what was said, or always when that came late. Follows the date by itself: the memo of a row
+ * would leave it as it was.
+ */
+const Time = ({ at, late }: { readonly at: number; readonly late: boolean }) => (
   <time
     dateTime={new Date(at).toISOString()}
-    className="pointer-events-none absolute right-0 select-none bottom-full text-[10px] leading-4 text-muted opacity-0 group-hover:opacity-100"
+    className={`pointer-events-none absolute right-0 select-none bottom-full text-[10px] leading-4 text-muted ${late ? '' : 'opacity-0 group-hover:opacity-100'}`}
   >
     {timeOf(at, useAtomValue(todayAtom))}
   </time>
@@ -207,6 +210,7 @@ const Time = ({ at }: { readonly at: number }) => (
 /** Something that was said, with when that was while the pointer is on it. `reply` can be copied, and passed on to another chat. */
 const Said = (props: {
   readonly item: Item
+  readonly late?: boolean
   readonly reply?: { readonly text: string; readonly from: ThreadId }
   readonly children: ReactNode
 }) => (
@@ -219,7 +223,7 @@ const Said = (props: {
       </span>
     )}
     {props.children}
-    {props.item.at !== undefined && <Time at={props.item.at} />}
+    {props.item.at !== undefined && <Time at={props.item.at} late={props.late === true} />}
   </div>
 )
 
@@ -275,11 +279,13 @@ const CheckView = (props: {
 
 const ItemView = ({
   item,
+  late,
   revealed,
   threadId,
   working,
 }: {
   readonly item: Item
+  readonly late: boolean
   readonly revealed: boolean
   readonly threadId: ThreadId
   readonly working: boolean
@@ -290,7 +296,8 @@ const ItemView = ({
     case 'UserMessage':
       if (content.by !== undefined)
         return (
-          <div className="flex flex-wrap items-start gap-1">
+          <div className="group relative flex flex-wrap items-start gap-1">
+            {item.at !== undefined && <Time at={item.at} late={late} />}
             <div className="min-w-0 flex-1">
               <Details
                 of={[item.id]}
@@ -305,7 +312,7 @@ const ItemView = ({
           </div>
         )
       return (
-        <Said item={item}>
+        <Said item={item} late={late}>
           <div className="flex flex-row-reverse flex-wrap items-center gap-x-1 gap-y-2">
             <div className="w-fit max-w-[85%] space-y-2 rounded-lg bg-panel px-3 py-2">
               {content.images && <Pictures threadId={threadId} ids={content.images} />}
@@ -483,6 +490,7 @@ const ItemView = ({
 export const RowView = memo(
   ({
     keep,
+    late,
     revealed,
     row: { items },
     threadId,
@@ -491,6 +499,8 @@ export const RowView = memo(
     readonly row: Row
     readonly threadId: ThreadId
     readonly working: boolean
+    /** Whether it comes long after what is above it. */
+    readonly late: boolean
     /** The item in it that has to be in sight, also when it is folded away. */
     readonly revealed: string | null
     /** Told of the element of each item. */
@@ -513,7 +523,7 @@ export const RowView = memo(
     }
     const views = items.map((item) => (
       <div key={item.id} ref={keep} data-item={item.id}>
-        <ItemView item={item} threadId={threadId} revealed={revealed === item.id} working={working} />
+        <ItemView item={item} threadId={threadId} revealed={revealed === item.id} working={working} late={late} />
       </div>
     ))
     return (
@@ -538,6 +548,7 @@ export const RowView = memo(
   (before, now) =>
     before.revealed === now.revealed &&
     before.working === now.working &&
+    before.late === now.late &&
     before.row.items.length === now.row.items.length &&
     before.row.items.every((item, at) => item === now.row.items[at]),
 )

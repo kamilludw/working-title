@@ -90,6 +90,7 @@ describe('chats', () => {
       archived: false,
       unread: null,
       unreadFrom: null,
+      worked: null,
       state: { _tag: 'Idle' },
       background: [],
       timer: null,

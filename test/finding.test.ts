@@ -16,7 +16,7 @@ const registry = AtomRegistry.make()
 /** An opened item. */
 const htmlOf = (item: Item, ...others: ReadonlyArray<Item>) => {
   const row = { key: item.id, items: [item, ...others] } as const
-  const props = { row, threadId: ThreadId.make('t'), working: false, revealed: item.id, keep: () => {} }
+  const props = { row, threadId: ThreadId.make('t'), working: false, late: false, revealed: item.id, keep: () => {} }
   return renderToStaticMarkup(createElement(RegistryContext, { value: registry }, createElement(RowView, props)))
 }
 /** Its text, without what `rangesIn` leaves out. */

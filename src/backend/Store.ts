@@ -18,6 +18,7 @@ import {
   ThreadId,
   TokenUse,
   UNSET,
+  Worked,
   Worktree,
 } from '../shared/domain.ts'
 import { hasNoRoom } from '../shared/room.ts'
@@ -59,6 +60,7 @@ const ThreadRow = Schema.Struct({
   unreadFrom: Schema.NullOr(ItemId),
   /** When the agent asked what the user has yet to answer, while it went on. */
   asks: Schema.NullOr(Schema.Number),
+  worked: Schema.NullOr(Schema.fromJsonString(Worked)),
   /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
   providerThreadOf: Schema.NullOr(AccountId),
@@ -410,6 +412,10 @@ const MIGRATIONS = {
       threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
       main TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE, upTo TEXT NOT NULL
     )`
+  }),
+  '0047_worked': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN worked TEXT`
   }),
 }
 

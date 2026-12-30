@@ -46,6 +46,7 @@ import { Composer, renameCommand, type Send, sideCommand } from './Composer.tsx'
 import { errorAtom } from './call.ts'
 import { type Chosen, stillWaiting } from './chosen.ts'
 import { FileDiff } from './Diff.tsx'
+import { Since } from './FinishLine.tsx'
 import { FollowUpLine } from './FollowUp.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { IconButton } from './Icon.tsx'
@@ -540,6 +541,7 @@ export const ThreadView = ({
         threadId={threadId}
         items={told}
         working={active}
+        worked={thread.worked}
         settled={!active && !isChecking(thread.state)}
         waiting={(approvals?.length ?? 0) > 0 || asking.length > 0 || obstacle !== null || unsent !== null}
         opensAt={opensAt}
@@ -591,6 +593,9 @@ export const ThreadView = ({
               : isRestoring(thread.state)
                 ? 'Putting files back…'
                 : `Starting ${agent}…`}
+            {thread.state._tag === 'Running' && !thread.state.retry && thread.worked && (
+              <Since from={thread.worked.from} />
+            )}
           </p>
         )}
       </Transcript>

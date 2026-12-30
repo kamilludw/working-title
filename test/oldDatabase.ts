@@ -6,7 +6,8 @@ export const asBefore = (file: string, change: (db: DatabaseSync) => void) => {
   db.exec(`DROP TABLE never_rules; DROP TABLE compared; DROP TABLE forks; DROP TABLE follow_ups; ALTER TABLE threads DROP COLUMN sharedSeen;
     ALTER TABLE threads DROP COLUMN upTo; ALTER TABLE threads DROP COLUMN away;
     ALTER TABLE threads DROP COLUMN copyOf;
-    ALTER TABLE threads DROP COLUMN unreadFrom; ALTER TABLE threads DROP COLUMN asks; ALTER TABLE care DROP COLUMN owedSince;
+    ALTER TABLE threads DROP COLUMN unreadFrom; ALTER TABLE threads DROP COLUMN asks;
+    ALTER TABLE threads DROP COLUMN worked; ALTER TABLE care DROP COLUMN owedSince;
     ALTER TABLE schedules DROP COLUMN ranFor; ALTER TABLE care DROP COLUMN going;
     DELETE FROM settings WHERE key = 'halted'; DELETE FROM effect_sql_migrations WHERE migration_id > 24`)
   change(db)

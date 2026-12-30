@@ -26,6 +26,19 @@ export const toRows = (items: ReadonlyArray<Item>): ReadonlyArray<Row> => {
   return rows
 }
 
+/** The row that a turn which ended at `to` ended with. What its reply left out is told a moment later. */
+export const endOfTurn = (rows: ReadonlyArray<Row>, to: number) => {
+  const last = rows.findLastIndex(({ items: [{ at = 0 }] }) => at <= to)
+  return last >= 0 && rows[last + 1]?.items[0].content._tag === 'LeftOut' ? last + 1 : last
+}
+
+const LONG_AFTER = 3_600_000
+/** Whether so much time went by before a row that it has to say when it was. */
+export const comesLate = (rows: ReadonlyArray<Row>, at: number) => {
+  const [before, now] = [rows[at - 1]?.items.at(-1)?.at, rows[at]?.items[0].at]
+  return before !== undefined && now !== undefined && now - before > LONG_AFTER
+}
+
 /** The next message that the user wrote, or the one before, from the row at `at`. That may be between two. */
 export const ownMessage = (rows: ReadonlyArray<Row>, at: number, step: 1 | -1) => {
   const isOwn = ({ items: [{ content }] }: Row) => content._tag === 'UserMessage' && content.by === undefined

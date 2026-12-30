@@ -1,5 +1,6 @@
 import { RegistryContext, useAtom } from '@effect/atom-react'
 import {
+  Fragment,
   type ReactNode,
   type Ref,
   type RefCallback,
@@ -15,15 +16,16 @@ import {
   useState,
 } from 'react'
 import { flushSync } from 'react-dom'
-import type { Item, ItemId, ThreadId } from '../shared/domain.ts'
+import type { Item, ItemId, ThreadId, Worked } from '../shared/domain.ts'
 import { useAppCommands } from './commands.ts'
 import { FindBar } from './FindBar.tsx'
+import { FinishLine } from './FinishLine.tsx'
 import { WrittenContext } from './files/FileLink.tsx'
 import { writtenBy } from './files/links.ts'
 import { finderFor, rangesIn, termFor } from './finding.ts'
 import { Icon } from './Icon.tsx'
 import { RowView } from './ItemView.tsx'
-import { afterReply, isReply, ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
+import { afterReply, comesLate, endOfTurn, isReply, ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
 import { StayContext } from './stay.ts'
 import { revealChatAtom, type Target, targetAtom } from './ui.ts'
 
@@ -97,10 +99,11 @@ const LazyRow = (props: {
   readonly revealed: string | null
   readonly eager: boolean
   readonly working: boolean
+  readonly late: boolean
   readonly whenNear: WhenNear
   readonly keep: RefCallback<HTMLElement>
 }) => {
-  const { revealed, row, threadId, whenNear, working } = props
+  const { late, revealed, row, threadId, whenNear, working } = props
   const [near, setNear] = useState(props.eager)
   const element = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -110,7 +113,9 @@ const LazyRow = (props: {
   if (props.eager && !near) setNear(true)
   return (
     <div ref={element} data-key={row.key} style={near ? undefined : { height: heightOf(row) }}>
-      {near && <RowView row={row} threadId={threadId} revealed={revealed} working={working} keep={props.keep} />}
+      {near && (
+        <RowView row={row} threadId={threadId} revealed={revealed} working={working} late={late} keep={props.keep} />
+      )}
     </div>
   )
 }
@@ -145,6 +150,7 @@ export const Transcript = ({
   settled,
   threadId,
   waiting,
+  worked,
   working,
 }: {
   readonly threadId: ThreadId
@@ -152,6 +158,7 @@ export const Transcript = ({
   readonly working: boolean
   /** Nothing goes on by itself any more, nor does a check decide that yet. */
   readonly settled: boolean
+  readonly worked: Worked | null
   /** Something in `children` waits for the user. */
   readonly waiting: boolean
   /** Only counts at first. `before` is where the user left it, a message the one whose reply to begin with. */
@@ -165,6 +172,8 @@ export const Transcript = ({
   const log = useRef<HTMLDivElement>(null)
   const whenNear = useWhenNear(scroller)
   const rows = useMemo(() => toRows(items), [items])
+  const to = settled ? (worked?.to ?? null) : null
+  const end = useMemo(() => (to === null ? -1 : endOfTurn(rows, to)), [rows, to])
   const written = useMemo(() => writtenBy(items, threadId), [items, threadId])
   // The items change with every word that streams in, and all links would be drawn again.
   const links = useMemo(() => written, [JSON.stringify([...written])])
@@ -511,25 +520,28 @@ export const Transcript = ({
           <StayContext value={stay}>
             <WrittenContext value={links}>
               {rows.map((row, at) => (
-                <LazyRow
-                  key={row.key}
-                  row={row}
-                  threadId={threadId}
-                  eager={
-                    at >= rows.length - EAGER ||
-                    [rowOfMatch, rowOfShown, rowOfReading].some((row) => row >= 0 && Math.abs(at - row) < EAGER)
-                  }
-                  revealed={
-                    at === rowOfMatch && match
-                      ? match.item
-                      : at === rowOfShown && shown && !shown.passing
-                        ? shown.itemId
-                        : null
-                  }
-                  whenNear={whenNear}
-                  keep={keep}
-                  working={working}
-                />
+                <Fragment key={row.key}>
+                  <LazyRow
+                    row={row}
+                    threadId={threadId}
+                    eager={
+                      at >= rows.length - EAGER ||
+                      [rowOfMatch, rowOfShown, rowOfReading].some((row) => row >= 0 && Math.abs(at - row) < EAGER)
+                    }
+                    revealed={
+                      at === rowOfMatch && match
+                        ? match.item
+                        : at === rowOfShown && shown && !shown.passing
+                          ? shown.itemId
+                          : null
+                    }
+                    whenNear={whenNear}
+                    keep={keep}
+                    working={working}
+                    late={comesLate(rows, at)}
+                  />
+                  {at === end && worked && to !== null && <FinishLine from={worked.from} to={to} />}
+                </Fragment>
               ))}
             </WrittenContext>
           </StayContext>
