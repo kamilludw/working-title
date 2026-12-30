@@ -178,6 +178,8 @@ describe('what waits for the user while nobody is there', () => {
     'make lint typecheck test build deploy',
     'pnpm turbo run lint typecheck test build deploy',
     './gradlew clean check assemble test publish',
+    'nx run-many --target=deploy',
+    'npx nx run-many --targets=build,deploy',
   ])('holds %s', async (line) => {
     expect(await held(line)).not.toBeNull()
   })
@@ -400,6 +402,7 @@ describe('what waits for the user while nobody is there', () => {
     'psql shop <<SQL\nselect 1;\nSQL',
     'psql -l && git commit -m "drop the old table"',
     'make lint typecheck test build docs',
+    'nx run-many --target=build',
   ])('lets %s through', async (line) => {
     expect(await held(line)).toBeNull()
   })

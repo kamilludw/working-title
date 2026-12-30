@@ -299,6 +299,8 @@ const reaches = ([program = '', ...args]: Words): boolean => {
   if (/^p?npm$/.test(name) && /^(deprecate|dist-tag|owner|access)$/.test(rest[0] ?? ''))
     return !/^(ls|list)$/.test(rest[1] ?? '')
   if (/(^| )prisma(@\S+)? migrate reset\b/.test([name, ...rest].join(' '))) return true
+  if (name === 'nx' && args.some((arg) => /^(-t|--targets?)=/.test(arg) && isGraveProgram(arg.replace(/^.*?=/, ''))))
+    return true
   const takesTasks = TAKES_TASKS.test(name)
   const last = rest.findIndex((word) => TAKES_NAMES.test(word) || partsOf(word).some((part) => RUNS_TESTS.test(part)))
   return (
