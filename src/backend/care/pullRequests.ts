@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Cause, Clock, Effect, FiberMap, Result } from 'effect'
-import { type Item, ItemId, isActive, queuesForCheck, type ThreadId } from '../../shared/domain.ts'
+import { type Item, ItemId, isActive, type ProjectId, queuesForCheck, type ThreadId } from '../../shared/domain.ts'
 import { type GitHubError, notInIt, type PullRequest } from '../../shared/pullRequest.ts'
 import { backOff, goodFor } from '../../shared/pullRequestPace.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -10,6 +10,7 @@ import { readChanges } from '../git/changes.ts'
 import { makeGitHub } from '../github/handlers.ts'
 import { watchSteady } from '../steady.ts'
 import { Threads } from '../Threads.ts'
+import { seemsStrange } from '../worktrees/repo.ts'
 import { makeAwaiting } from './awaiting.ts'
 import type { CareStore, LookedAfter } from './CareStore.ts'
 import type { Checks } from './checks.ts'
@@ -77,7 +78,11 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
     // Now, as the text no longer matches once somebody answers there.
     if (told.length > 0) yield* store.save(id, { pullRequest: care })
     const sent = sentTo(items, since)
-    const step = nextStep(pullRequest, { seen: care.seen, since, sent, now: yield* Clock.currentTimeMillis })
+    const { projectId } = yield* threads.findThread(id)
+    const allowed = store.botsOf(projectId)
+    // What a bot says of a stranger's code can be the stranger's words.
+    const bots = allowed.length > 0 && !(yield* run(seemsStrange(cwd))) ? allowed : []
+    const step = nextStep(pullRequest, { seen: care.seen, since, sent, now: yield* Clock.currentTimeMillis, bots })
     const remember = (...keys: ReadonlyArray<string>) =>
       store.save(id, { pullRequest: { ...care, seen: [...care.seen, ...keys] } })
     const switchOff = store.save(id, { pullRequest: { ...care, since: null } })
@@ -237,16 +242,26 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
     yield* start(id)
   })
 
+  /** At once, rather than when it would have looked again. */
+  const lookNow = (id: ThreadId) => Effect.andThen(FiberMap.remove(watching, id), start(id))
+
+  const hearBot = Effect.fnUntraced(function* (projectId: ProjectId, bot: string, on: boolean) {
+    yield* threads.findProject(projectId)
+    yield* store.setBot(projectId, bot, on)
+    for (const { threadId } of store.lookedAfter()) {
+      const thread = yield* Effect.option(threads.findThread(threadId))
+      if (thread._tag === 'Some' && thread.value.projectId === projectId) yield* lookNow(threadId)
+    }
+  })
+
   const sendNews = Effect.fnUntraced(function* (id: ThreadId) {
     const waiting = waitingNews(yield* checks.itemsOf(id))
     if (!waiting) return
     const { newsOf: _, ...content } = waiting.content
     yield* threads.putItem(id, { ...waiting, content })
     yield* threads.letGoOn(id)
-    // At once, rather than when it would have looked again.
-    yield* FiberMap.remove(watching, id)
-    yield* start(id)
+    yield* lookNow(id)
   })
 
-  return { lookAfter, sendNews }
+  return { hearBot, lookAfter, sendNews }
 })

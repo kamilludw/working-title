@@ -412,16 +412,18 @@ export const hasNewReview = (
 }
 const nameOf = (author: typeof Author.Type) => author?.login ?? 'ghost'
 const TEAM = ['OWNER', 'MEMBER', 'COLLABORATOR']
+/** By the kind of account: anybody can have a name like a bot's. */
+const writerOf = ({ author, authorAssociation, viewerDidAuthor }: typeof Written.Type): Comment['from'] => {
+  if (viewerDidAuthor) return 'user'
+  if (author?.__typename === 'Bot') return 'bot'
+  return author?.__typename === 'User' && TEAM.includes(authorAssociation ?? '') ? 'team' : 'other'
+}
 const commentOf = (raw: typeof Written.Type, at: string): Comment => ({
   id: raw.id,
   author: nameOf(raw.author),
   body: raw.body,
   at: Date.parse(at),
-  from: raw.viewerDidAuthor
-    ? 'user'
-    : raw.author?.__typename === 'User' && TEAM.includes(raw.authorAssociation ?? '')
-      ? 'team'
-      : 'other',
+  from: writerOf(raw),
 })
 /** Links are opened in the user's browser. */
 const webLink = (url: string | null) => (url !== null && /^https?:\/\//.test(url) ? url : null)

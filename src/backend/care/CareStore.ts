@@ -25,8 +25,14 @@ const Row = Schema.Struct({
 type Row = typeof Row.Type
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row))
 const encodeRow = Schema.encodeEffect(Row)
-const decodeCommands = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ id: ProjectId, checkCommand: Schema.String })),
+const decodeProjects = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      id: ProjectId,
+      checkCommand: Schema.NullOr(Schema.String),
+      bots: Schema.fromJsonString(Schema.Array(Schema.String)),
+    }),
+  ),
 )
 
 /** For who has no store of these: whether the user wants a chat to be kept going. */
@@ -40,15 +46,19 @@ export const isKeptGoing = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
 export const makeCareStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const rows = yield* sql`SELECT * FROM care`.pipe(Effect.flatMap(decodeRows), Effect.orDie)
-  const projects = yield* sql`SELECT id, checkCommand FROM projects WHERE checkCommand IS NOT NULL`.pipe(
-    Effect.flatMap(decodeCommands),
+  const projects = yield* sql`SELECT id, checkCommand, bots FROM projects`.pipe(
+    Effect.flatMap(decodeProjects),
     Effect.orDie,
   )
   const all = yield* SubscriptionRef.make({
-    commands: new Map(projects.map(({ checkCommand, id }) => [id, checkCommand])),
+    commands: new Map(
+      projects.flatMap(({ checkCommand, id }) => (checkCommand === null ? [] : [[id, checkCommand] as const])),
+    ),
+    bots: new Map(projects.flatMap(({ bots, id }) => (bots.length === 0 ? [] : [[id, bots] as const]))),
     rows: new Map(rows.map((row) => [row.threadId, row])),
   })
-  /** So that two changes of one thread never undo each other. */
+  const botsOf = (id: ProjectId) => SubscriptionRef.getUnsafe(all).bots.get(id) ?? []
+  /** So that two changes of one thread or project never undo each other. */
   const saving = yield* Semaphore.make(1)
   const of = (threadId: ThreadId): Row =>
     SubscriptionRef.getUnsafe(all).rows.get(threadId) ?? {
@@ -62,8 +72,9 @@ export const makeCareStore = Effect.gen(function* () {
   return {
     changes: SubscriptionRef.changes(all).pipe(
       Stream.map(
-        ({ commands, rows }): Care => ({
+        ({ bots, commands, rows }): Care => ({
           commands: Object.fromEntries(commands),
+          bots: Object.fromEntries(bots),
           threads: Object.fromEntries(
             [...rows].map(([id, { fixingSince, going, pullRequest }]) => [
               id,
@@ -94,20 +105,29 @@ export const makeCareStore = Effect.gen(function* () {
     commandOf: (id: ProjectId) => SubscriptionRef.getUnsafe(all).commands.get(id) ?? null,
     setCommand: Effect.fnUntraced(function* (id: ProjectId, command: string | null) {
       yield* sql`UPDATE projects SET checkCommand = ${command} WHERE id = ${id}`.pipe(Effect.orDie)
-      yield* SubscriptionRef.update(all, ({ commands, rows }) => {
-        const others = [...commands].filter(([other]) => other !== id)
-        return { rows, commands: new Map(command === null ? others : [...others, [id, command]]) }
+      yield* SubscriptionRef.update(all, (now) => {
+        const others = [...now.commands].filter(([other]) => other !== id)
+        return { ...now, commands: new Map(command === null ? others : [...others, [id, command]]) }
       })
     }),
+    botsOf,
+    setBot: Effect.fnUntraced(function* (id: ProjectId, bot: string, on: boolean) {
+      const others = botsOf(id).filter((other) => other !== bot)
+      const bots = on ? [...others, bot] : others
+      yield* sql`UPDATE projects SET bots = ${JSON.stringify(bots)} WHERE id = ${id}`.pipe(Effect.orDie)
+      yield* SubscriptionRef.update(all, (now) => {
+        const projects = new Map(now.bots)
+        if (bots.length === 0) projects.delete(id)
+        else projects.set(id, bots)
+        return { ...now, bots: projects }
+      })
+    }, saving.withPermit),
     save: Effect.fnUntraced(function* (threadId: ThreadId, patch: Partial<Omit<Row, 'threadId'>>) {
       const row = { ...of(threadId), ...patch }
       const encoded = yield* Effect.orDie(encodeRow(row))
       yield* sql`INSERT INTO care ${sql.insert(encoded)}
         ON CONFLICT (threadId) DO UPDATE SET ${sql.update(encoded, ['threadId'])}`.pipe(Effect.orDie)
-      yield* SubscriptionRef.update(all, ({ commands, rows }) => ({
-        commands,
-        rows: new Map(rows).set(threadId, row),
-      }))
+      yield* SubscriptionRef.update(all, (now) => ({ ...now, rows: new Map(now.rows).set(threadId, row) }))
     }, saving.withPermit),
   }
 })

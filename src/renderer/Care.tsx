@@ -22,7 +22,7 @@ import { SavedInput } from './WorktreeList.tsx'
 const watchedAtom = Backend.runtime
   .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchCare', undefined)))))
   .pipe(Atom.keepAlive)
-const NONE: Care = { commands: {}, threads: {} }
+const NONE: Care = { commands: {}, bots: {}, threads: {} }
 const careAtom = Atom.make((get) => AsyncResult.getOrElse(get(watchedAtom), () => NONE))
 
 export const useHasCheck = (projectId: ProjectId) =>
@@ -141,23 +141,48 @@ export const useLookedAfter = (threadId: ThreadId | null) => {
   return threadId === null ? null : (threads[threadId]?.pullRequest ?? null)
 }
 
-/** Lets the agent of a thread look after the pull request of its branch. */
-export const LookAfter = ({ number, thread }: { readonly number: number; readonly thread: Thread }) => {
-  const { id: threadId } = thread
+const ABOUT_BOTS =
+  'Sends the agent what this bot says of the code, once it has been quiet for 2 minutes. The agent is told that a bot may be wrong. For all chats of this project, but never with the code of a fork'
+
+/** Lets the agent of a thread look after the pull request of its branch. `bots` began a discussion in its code. */
+export const LookAfter = (props: {
+  readonly number: number
+  readonly thread: Thread
+  readonly bots: ReadonlyArray<string>
+}) => {
+  const { number, thread } = props
+  const { id: threadId, projectId } = thread
   const call = useCall()
+  const { bots } = useAtomValue(careAtom)
   const isOn = useLookedAfter(threadId) === number
+  const heard = bots[projectId] ?? []
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-muted">
-      <Switch
-        label={`Look after #${number}`}
-        checked={isOn}
-        disabled={false}
-        onChange={(on) => void call((client) => client('LookAfter', { threadId, pullRequest: on ? number : null }))}
-      />
-      <span>
-        The agent gets failed checks, review comments and conflicts, and is asked to commit and push
-        {aboutPushes(thread)}.
-      </span>
+    <div className="space-y-1 pt-1 text-xs text-muted">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Switch
+          label={`Look after #${number}`}
+          checked={isOn}
+          disabled={false}
+          onChange={(on) => void call((client) => client('LookAfter', { threadId, pullRequest: on ? number : null }))}
+        />
+        <span>
+          The agent gets failed checks, review comments and conflicts, and is asked to commit and push
+          {aboutPushes(thread)}.
+        </span>
+      </div>
+      {isOn &&
+        // Those that may speak can be seen, also before they do.
+        [...new Set([...props.bots, ...heard])].sort().map((bot) => (
+          <div key={bot} className="flex">
+            <Switch
+              label={`Also comments by ${bot}`}
+              title={ABOUT_BOTS}
+              checked={heard.includes(bot)}
+              disabled={false}
+              onChange={(on) => void call((client) => client('HearBot', { projectId, bot, on }))}
+            />
+          </div>
+        ))}
     </div>
   )
 }

@@ -8,6 +8,8 @@ import { Rival } from './start.ts'
 export const Care = Schema.Struct({
   /** By project: the command that checks its work. */
   commands: Schema.Record(Schema.String, Schema.String),
+  /** By project: the bots whose review comments go to an agent that looks after a pull request. */
+  bots: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   /** By thread, for those that something was ever switched on for. */
   threads: Schema.Record(
     Schema.String,
@@ -55,6 +57,11 @@ export const CareRpc = RpcGroup.make(
   }),
   /** Looks after a pull request of the thread's branch until it is merged or closed. Null ends that. */
   Rpc.make('LookAfter', { payload: { threadId: ThreadId, pullRequest: Schema.NullOr(Schema.Int) }, error: Rejected }),
+  /** Whether the review comments of a bot count as news of a pull request, in all chats of the project. */
+  Rpc.make('HearBot', {
+    payload: { projectId: ProjectId, bot: Schema.String, on: Schema.Boolean },
+    error: Rejected,
+  }),
   /** The user lets the agent have the news that waited since its last turn was stopped or got no further. */
   Rpc.make('SendNews', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('WatchSecondAnswers', { success: Schema.Array(SecondAnswer), stream: true }),

@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { GO_ON } from '../../src/shared/limits.ts'
-import { checkRun, checksOf, FakeGh, rawPullRequest } from '../fakeGh.ts'
+import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from '../fakeGh.ts'
 import { expect, test } from './harness.ts'
 
 test('a check after a turn fails, goes to the agent, and passes', async ({ hearthside }) => {
@@ -190,6 +190,42 @@ test('the agent looks after the pull request until it is merged', async ({ heart
   await lookAfter.click()
   await expect(chat.getByText('Pull request #12 was merged, so it is no longer looked after.')).toBeVisible()
   await expect(page.getByRole('main').getByRole('switch', { name: 'Look after #12' })).toBeHidden()
+  expect(gitHub.changes()).toEqual([])
+})
+
+test('the agent gets the comments of a bot only with your yes', async ({ hearthside }) => {
+  const by = (id: string, author: object) => {
+    const comment = { id, body: `${id}?`, author, createdAt: '2026-12-23T14:00:00Z', diffHunk: '' }
+    return reviewThread({ id: `PRRT_${id}`, comments: { nodes: [comment] } })
+  }
+  const nodes = [by('c1', { login: 'lint', __typename: 'Bot' }), by('c2', { login: 'eve', __typename: 'User' })]
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'), {
+    pullRequests: [rawPullRequest({ reviewThreads: { nodes } })],
+  })
+  hearthside.git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+  hearthside.git('checkout', '-qb', 'basket')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  const { page } = hearthside
+  await expect(page.getByRole('toolbar', { name: 'Panels' })).toBeVisible()
+  await hearthside.panel('Pull request')
+  const panel = page.getByRole('complementary', { name: 'Pull request' })
+  const lookAfter = panel.getByRole('switch', { name: 'Look after #12' })
+  await expect(lookAfter).not.toBeChecked()
+  const bot = panel.getByRole('switch', { name: 'Also comments by' })
+  await expect(bot).toHaveCount(0)
+  await lookAfter.click()
+  await expect(panel.getByRole('switch', { name: 'Also comments by lint' })).not.toBeChecked()
+  await expect(bot).toHaveCount(1)
+  await bot.click()
+  await expect(bot).toBeChecked()
+  const chat = hearthside.transcript()
+  await chat.getByText('Sent what is new on the pull request to the agent').click()
+  await expect(chat.getByText('@lint is a bot and may be wrong').first()).toBeVisible()
+  await lookAfter.click()
+  await expect(bot).toHaveCount(0)
+  await lookAfter.click()
+  await expect(bot).toBeChecked()
   expect(gitHub.changes()).toEqual([])
 })
 

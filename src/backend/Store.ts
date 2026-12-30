@@ -508,6 +508,10 @@ const MIGRATIONS = {
     yield* sql`DROP TRIGGER items_changed`
     yield* followItems
   }),
+  '0081_bots': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE projects ADD COLUMN bots TEXT NOT NULL DEFAULT '[]'`
+  }),
 }
 
 /**

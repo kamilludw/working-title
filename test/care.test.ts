@@ -189,8 +189,13 @@ const threadWith = (...comments: ReadonlyArray<readonly [keyof typeof BY, string
   },
 })
 const now = Date.parse('2026-12-23T15:02:00Z')
-const stepFor = (pullRequest: PullRequest, seen: ReadonlyArray<string> = [], sent = 0, since = now) =>
-  nextStep(pullRequest, { seen, sent, now, since })
+const stepFor = (
+  pullRequest: PullRequest,
+  seen: ReadonlyArray<string> = [],
+  sent = 0,
+  since = now,
+  bots: ReadonlyArray<string> = [],
+) => nextStep(pullRequest, { seen, sent, now, since, bots })
 /** What an agent would be asked. */
 const askedAbout = (pullRequest: PullRequest, seen?: ReadonlyArray<string>) => {
   const step = stepFor(pullRequest, seen)
@@ -340,6 +345,74 @@ describe('looking after a pull request', () => {
     for (const other of ['c1?', 'c2?', 'c3?']) assert.notInclude(text, other)
     // Whoever GitHub says nothing about is a stranger.
     assert.strictEqual(askedAbout(pullRequestOf({ reviewThreads: { nodes: [reviewThread()] } })), 'Wait')
+  })
+
+  describe('with a yes to the comments of a bot', () => {
+    const FAILING = { commits: checksOf([checkRun('unit', 'FAILURE')]) }
+    const withYes = (pullRequest: PullRequest, seen: ReadonlyArray<string> = [], sent = 0, bots = ['lint']) =>
+      stepFor(pullRequest, seen, sent, now, bots)
+    /** One discussion each, that somebody began a while ago. */
+    const begunBy = (minutes: number, ...all: ReadonlyArray<readonly [keyof typeof BY, string]>) => ({
+      reviewThreads: {
+        nodes: all.map(([by, id]) => {
+          const createdAt = new Date(now - minutes * 60_000).toISOString()
+          return reviewThread({
+            id: `thread ${id}`,
+            comments: { nodes: [{ id, ...BY[by], body: `${id}?`, createdAt, diffHunk: '' }] },
+          })
+        }),
+      },
+    })
+
+    it('passes on what the bot began, and says that it may be wrong', () => {
+      const pullRequest = pullRequestOf(begunBy(3, ['bot', 'c1'], ['bot', 'c2']))
+      assert.strictEqual(stepFor(pullRequest)._tag, 'Wait')
+      assert.strictEqual(withYes(pullRequest, [], 0, ['other'])._tag, 'Wait')
+      const step = withYes(pullRequest)
+      assert(step._tag === 'Ask')
+      assert.deepStrictEqual(step.keys, ['c1', 'c2'])
+      const text = messageAbout(pullRequest, step.news, new Map())
+      assert.include(text, '@lint: c1?')
+      assert.include(text, '@lint is a bot and may be wrong')
+      assert.strictEqual(withYes(pullRequest, step.keys)._tag, 'Wait')
+      const colleagues = pullRequestOf(begunBy(3, ['team', 'c1']))
+      assert.notInclude(askedAbout(colleagues), 'bot')
+    })
+    it('passes on none of its answers, reviews and plain comments, nor what a person of that name wrote', () => {
+      const written = { id: 'x', ...BY.bot, body: 'Two findings', createdAt: TIME, submittedAt: TIME }
+      const person = { ...BY.stranger, author: { login: 'lint', __typename: 'User' } }
+      const began = { id: 'c1', ...person, body: 'c1?', createdAt: TIME, diffHunk: '' }
+      for (const changes of [
+        threadWith(['stranger', 'c1'], ['bot', 'c2']),
+        threadWith(['bot', 'c1'], ['user', 'c2'], ['bot', 'c3']),
+        { reviews: { nodes: [{ ...written, state: 'CHANGES_REQUESTED' }] } },
+        { comments: { totalCount: 1, nodes: [{ ...written, isMinimized: false }] } },
+        { reviewThreads: { nodes: [reviewThread({ comments: { nodes: [began] } })] } },
+      ])
+        assert.strictEqual(
+          nextStep(pullRequestOf(changes), { seen: [], sent: 0, now, since: 0, bots: ['lint'] })._tag,
+          'Wait',
+        )
+    })
+    it('waits until the bot has been quiet for a while, unless something else is new', () => {
+      const good = { commits: PASSED, ...begunBy(1, ['bot', 'c1']) }
+      assert.strictEqual(withYes(pullRequestOf(good))._tag, 'Wait')
+      assert.strictEqual(withYes(pullRequestOf({ ...good, ...begunBy(3, ['bot', 'c1']) }))._tag, 'Ask')
+      const step = withYes(pullRequestOf({ ...good, ...FAILING }))
+      assert(step._tag === 'Ask')
+      assert.include(step.keys, 'c1')
+      assert.lengthOf(step.news.checks, 1)
+      const colleague = withYes(pullRequestOf(begunBy(1, ['bot', 'c1'], ['team', 'c2'])))
+      assert.deepStrictEqual(colleague._tag === 'Ask' && colleague.keys, ['c1', 'c2'])
+    })
+    it('leaves them open after five messages, which only something else ends', () => {
+      const begun = begunBy(3, ['bot', 'c1'])
+      assert.strictEqual(withYes(pullRequestOf(begun), [], MESSAGES - 1)._tag, 'Ask')
+      assert.strictEqual(withYes(pullRequestOf(begun), [], MESSAGES)._tag, 'Wait')
+      const good = withYes(pullRequestOf({ ...begun, commits: PASSED }), [], MESSAGES)
+      assert.strictEqual(good._tag === 'Tell' && good.text, 'all checks passed. 1 comment is still open.')
+      assert.strictEqual(withYes(pullRequestOf({ ...begun, ...FAILING }), [], MESSAGES)._tag, 'GiveUp')
+    })
   })
 
   it('passes on reviews, but old ones only while they hold it up', () => {

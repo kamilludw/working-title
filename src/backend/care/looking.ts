@@ -1,6 +1,6 @@
 import { askToAddress, askToFix, discussionOf, oneLine, PUSH_IT, placesOf, quoted } from '../../shared/asks.ts'
 import type { Item } from '../../shared/domain.ts'
-import type { Check, PullRequest, ReviewThread } from '../../shared/pullRequest.ts'
+import type { Check, Comment, PullRequest, ReviewThread } from '../../shared/pullRequest.ts'
 import { isCleared } from '../../shared/transcript.ts'
 
 /** How many messages an agent gets about a pull request before the user says something. */
@@ -13,6 +13,8 @@ export const sentTo = (items: ReadonlyArray<Item>, since: number) =>
     .length
 /** How long the first failure waits for the checks that still run, in milliseconds. */
 const PATIENCE = 10 * 60_000
+/** How long a bot has to be quiet, in milliseconds: some post their comments one by one. */
+const QUIET = 2 * 60_000
 
 type Review = PullRequest['comments'][number]
 
@@ -92,7 +94,11 @@ const isIdle = ({ checks }: PullRequest, now: number) =>
   !checks.some(({ state }) => state === 'running') ||
   checks.some((check) => check.isFixable && now - (check.completedAt ?? check.startedAt ?? now) > PATIENCE)
 
-const newsIn = (pullRequest: PullRequest, seen: ReadonlySet<string>, since: number, now: number): News => ({
+const newsIn = (
+  pullRequest: PullRequest,
+  seen: ReadonlySet<string>,
+  { bots, now, since }: { readonly bots: ReadonlyArray<string>; readonly now: number; readonly since: number },
+): News => ({
   checks: isIdle(pullRequest, now)
     ? pullRequest.checks.filter(
         (check) =>
@@ -105,7 +111,11 @@ const newsIn = (pullRequest: PullRequest, seen: ReadonlySet<string>, since: numb
   threads: pullRequest.threads.flatMap((thread) => {
     // What the user has answered is dealt with.
     const answered = thread.comments.findLastIndex(({ from }) => from === 'user')
-    const comments = thread.comments.slice(answered + 1).filter(({ from, id }) => from === 'team' && !seen.has(id))
+    // Of a bot only what begins a discussion: its answers and summaries rarely ask for anything.
+    const isHeard = (comment: Comment) =>
+      comment.from === 'team' ||
+      (comment.from === 'bot' && comment === thread.comments[0] && bots.includes(comment.author))
+    const comments = thread.comments.slice(answered + 1).filter((it) => isHeard(it) && !seen.has(it.id))
     return comments.length === 0 ? [] : [{ ...thread, comments }]
   }),
   // They can't be resolved, so an old one only counts while it holds up the pull request.
@@ -166,25 +176,36 @@ const goodNews = (pullRequest: PullRequest, seen: ReadonlySet<string>): Step => 
 
 /**
  * What to do about a pull request whose chat is idle. `sent` counts the messages since the user last said something,
- * and `since` is when the user asked to look after it.
+ * and `since` is when the user asked to look after it. `bots` are those whose comments the agent may have.
  */
 export const nextStep = (
   pullRequest: PullRequest,
-  care: { readonly seen: ReadonlyArray<string>; readonly since: number; readonly sent: number; readonly now: number },
+  care: {
+    readonly seen: ReadonlyArray<string>
+    readonly since: number
+    readonly sent: number
+    readonly now: number
+    readonly bots: ReadonlyArray<string>
+  },
 ): Step => {
   const { state } = pullRequest
   if (state === 'merged' || state === 'closed') return { _tag: 'Over', state }
   // The files in the folder belong to another branch now.
   if (!pullRequest.isHere) return { _tag: 'Wait' }
   const seen = new Set(care.seen)
-  const news = newsIn(pullRequest, seen, care.since, care.now)
+  const isSpent = care.sent >= MESSAGES
+  // A bot can go on for ever. What it still says then stays open, and is no reason to give up.
+  const news = newsIn(pullRequest, seen, isSpent ? { ...care, bots: [] } : care)
   const keys = [
     ...news.checks.map((check) => checkKey(pullRequest, check)),
     ...news.threads.flatMap(({ comments }) => comments.map(({ id }) => id)),
     ...news.reviews.map(({ id }) => id),
     ...(news.conflicts ? [keyOf(pullRequest, 'conflicts')] : []),
   ]
-  if (keys.length > 0) return care.sent >= MESSAGES ? { _tag: 'GiveUp' } : { _tag: 'Ask', news, keys }
+  const byBots = news.threads.flatMap(({ comments }) => comments.filter(({ from }) => from === 'bot'))
+  // Anything else goes at once, and takes them along.
+  if (byBots.length === keys.length && byBots.some(({ at }) => care.now - at < QUIET)) return { _tag: 'Wait' }
+  if (keys.length > 0) return isSpent ? { _tag: 'GiveUp' } : { _tag: 'Ask', news, keys }
   return goodNews(pullRequest, seen)
 }
 

@@ -5,6 +5,7 @@ import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useSt
 import { askToAddress, askToFix } from '../shared/asks.ts'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import {
+  botsIn,
   type Check,
   type Comment,
   linesOf,
@@ -778,7 +779,9 @@ export const PullRequestView = (props: {
           act={act}
         />
         {state === 'merged' && props.isOwn && thread && <FinishChat className={BUTTON} thread={thread} />}
-        {isOpen && askAgent && thread && <LookAfter number={number} thread={thread} />}
+        {isOpen && askAgent && thread && (
+          <LookAfter number={number} thread={thread} bots={botsIn([...threads, ...pullRequest.resolved])} />
+        )}
       </div>
       <Checks
         checks={pullRequest.checks}

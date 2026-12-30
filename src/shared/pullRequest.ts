@@ -34,8 +34,8 @@ export const Comment = Schema.Struct({
   author: Schema.String,
   body: Schema.String,
   at: Time,
-  /** `team`: people who can change the repo, or are in its organisation. `other`: everybody else, and bots. */
-  from: Schema.Literals(['user', 'team', 'other']),
+  /** `team`: people who can change the repo, or are in its organisation. `bot`: a GitHub App, not a person's account. */
+  from: Schema.Literals(['user', 'team', 'bot', 'other']),
 })
 export type Comment = typeof Comment.Type
 
@@ -63,6 +63,9 @@ export const ReviewThread = Schema.Struct({
   canResolve: Schema.Boolean,
 })
 export type ReviewThread = typeof ReviewThread.Type
+/** The bots that began one of these discussions, by name. */
+export const botsIn = (threads: ReadonlyArray<ReviewThread>) =>
+  [...new Set(threads.flatMap(({ comments: [first] }) => (first?.from === 'bot' ? [first.author] : [])))].sort()
 /** `12` or `10-12`. Null for a whole file. */
 export const linesOf = ({ line, startLine }: Pick<ReviewThread, 'line' | 'startLine'>) =>
   line === null ? null : startLine === null ? `${line}` : `${startLine}-${line}`

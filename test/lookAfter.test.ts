@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout } from 'node:timers/promises'
@@ -148,6 +148,65 @@ describe('a chat that looks after its pull request', () => {
         assert.include(last.content.text, 'c3?')
         assert.notInclude(last.content.text, 'c1?')
         yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'hears what a bot says of the code once the user says yes, in this project, and not in the code of a fork',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, gitHub, launch } = yield* setup
+        const by = (id: string, author: object) => {
+          const comment = { id, body: `${id}?`, author, authorAssociation: 'NONE', createdAt: '2026-12-23T14:00:00Z' }
+          return reviewThread({ id: `thread ${id}`, comments: { nodes: [{ ...comment, diffHunk: '' }] } })
+        }
+        const BOT = { login: 'lint', __typename: 'Bot' }
+        const begun = (...nodes: ReadonlyArray<unknown>) =>
+          gitHub.set({ pullRequests: [rawPullRequest({ reviewThreads: { nodes } })] })
+        begun(by('c1', BOT), by('c2', { login: 'lint', __typename: 'User' }))
+        const first = yield* launch
+        const id = yield* first.newThread
+        const look = Effect.fnUntraced(function* ({ care, until }: typeof first) {
+          const before = looksOf(gitHub)
+          yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+          yield* until(
+            Effect.sync(() => looksOf(gitHub)),
+            (looks) => looks > before,
+          )
+          yield* Effect.promise(() => setTimeout(500))
+        })
+        yield* look(first)
+        const elsewhere = join(folder, '..', 'other')
+        mkdirSync(elsewhere)
+        const other = yield* first.threads.addProject(elsewhere)
+        yield* first.care.HearBot({ projectId: other.id, bot: 'lint', on: true })
+        yield* look(first)
+        assert.deepStrictEqual(yield* first.story(id), [])
+
+        // At once, rather than with the next look.
+        yield* first.care.HearBot({ projectId: first.projectId, bot: 'lint', on: true })
+        yield* first.lastly(id, 'pullRequest')
+        const last = (yield* first.itemsOf(id)).findLast(({ content }) => content._tag === 'UserMessage')
+        assert(last?.content._tag === 'UserMessage')
+        assert.include(last.content.text, 'c1?')
+        assert.notInclude(last.content.text, 'c2?')
+        yield* first.idle(id)
+        yield* first.quit
+
+        const next = yield* launch
+        assert.deepStrictEqual((yield* next.state).bots, { [next.projectId]: ['lint'], [other.id]: ['lint'] })
+        begun(by('c3', BOT))
+        yield* look(next)
+        yield* next.until(next.story(id), (all) => all.length === 2)
+        yield* next.idle(id)
+        git('config', 'branch.basket.merge', 'refs/pull/12/head')
+        begun(by('c4', BOT))
+        yield* look(next)
+        assert.lengthOf(yield* next.story(id), 2)
+        yield* next.care.HearBot({ projectId: next.projectId, bot: 'lint', on: false })
+        assert.deepStrictEqual((yield* next.state).bots[next.projectId], undefined)
+        yield* next.quit
       }),
     120_000,
   )

@@ -29,6 +29,7 @@ export const careHandlers = Effect.gen(function* () {
     LookAfter: ({ pullRequest, threadId }) => pullRequests.lookAfter(threadId, pullRequest),
     WatchSecondAnswers: () => checks.seconds.changes,
     AskUnseen: ({ other, threadId }) => checks.seconds.ask(threadId, other),
+    HearBot: ({ bot, on, projectId }) => pullRequests.hearBot(projectId, bot, on),
     SendNews: ({ threadId }) => pullRequests.sendNews(threadId),
   })
 })
