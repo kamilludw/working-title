@@ -191,6 +191,8 @@ export interface SessionConfig {
   readonly grants: ReadonlyArray<Grant>
   /** What it may never run, whatever the permission says. Asked before each command, as the user can change them any time. */
   readonly neverRules?: NeverRules
+  /** What it is told again whenever its conversation was shortened to a summary. Empty for nothing. */
+  readonly reminder?: Effect.Effect<string>
   /** Variables for this folder and chat only. */
   readonly env?: Env
   /** The app's own tools. Null when it has none. */

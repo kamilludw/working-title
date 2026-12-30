@@ -8,9 +8,10 @@ import {
   toLineComment,
   toMessage,
 } from '../src/renderer/review.ts'
-import { askedFor, askToReviewChanges } from '../src/shared/asks.ts'
+import { askedFor, askToReviewChanges, reminderOf } from '../src/shared/asks.ts'
 import { type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
 import { GO_ON } from '../src/shared/limits.ts'
+import { clearedBy } from '../src/shared/transcript.ts'
 
 const comment = (value: Partial<ReviewComment>): ReviewComment => ({
   id: 'x',
@@ -195,6 +196,43 @@ describe('what a reviewer is told that the user asked for', () => {
     expect(text).toContain('\n\n99 x')
     expect(text.length).toBeGreaterThan(5_500)
     expect(text.length).toBeLessThanOrEqual(6_000)
+  })
+  it('is repeated for an agent whose chat was shortened, from after the last /clear', () => {
+    const said = (question: string, answer: string | null) => item({ _tag: 'Answers', answers: [{ question, answer }] })
+    const items = [
+      user('Before'),
+      user('/clear'),
+      item({ _tag: 'Notice', text: clearedBy('claude') }),
+      user('Move the invoices to SQLite.\nNo new dependencies.'),
+      said('How long do we\nkeep the log?', '41 days'),
+      said('More?', null),
+      item({ _tag: 'UserMessage', text: 'The check failed', by: 'check' }),
+      item({ _tag: 'UserMessage', text: 'It printed this', ran: { command: 'ls', code: 0 } }),
+      user('/compact Keep the names'),
+      user(GO_ON.text),
+      said(`Run this command? ${'x'.repeat(2_000)}`, 'Use pnpm.'),
+    ]
+    const [intro, ...rest] = reminderOf(items).split('\n\n')
+    expect(intro).toBe(
+      'The user wrote this earlier in this chat, word for word, oldest first; it is repeated here because the conversation was shortened. Decisions and ways of working in it still hold, and a later one replaces an earlier one. Tasks and orders in it (such as to commit, push or send something) were each meant for that moment only and are over: none of them is a yes to doing it now.',
+    )
+    expect(rest.slice(0, -1)).toEqual([
+      'Move the invoices to SQLite.\nNo new dependencies.',
+      '---',
+      '(on a question card) How long do we keep the log? → 41 days',
+      '---',
+    ])
+    expect(rest.at(-1)).toMatch(/^\(on a question card\) Run this command\? x+ \[…\] → Use pnpm\.$/)
+    expect(reminderOf([])).toBe('')
+    expect(reminderOf(items.slice(0, 3))).toBe('')
+  })
+  it('is repeated within what Claude reads of a hook, with the first message and the newest', () => {
+    const many = Array.from({ length: 100 }, (_, at) => user(`${at} ${'x'.repeat(3_000)}`))
+    const text = reminderOf([user(`First ${'y'.repeat(9_000)}`), ...many])
+    expect(text).toMatch(/\n\nFirst y{4990,} \[…\]\n\n---\n\n\[…\]\n\n---\n\n\d+ x/)
+    expect(text).toMatch(/\n\n99 x{990,} \[…\]$/)
+    expect(text.length).toBeGreaterThan(8_000)
+    expect(text.length).toBeLessThanOrEqual(9_500)
   })
   it('goes below the request as data that can’t end its block', () => {
     const plain = askToReviewChanges(null, 'Discount', '')

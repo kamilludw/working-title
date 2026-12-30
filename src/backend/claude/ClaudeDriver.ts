@@ -46,7 +46,7 @@ import { seemsStrange } from '../worktrees/repo.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
 import { changeAhead } from './changeAhead.ts'
-import { DAY, instructHelper, queryOptions, resolveServers, settingsFor } from './config.ts'
+import { DAY, instructHelper, queryOptions, remind, resolveServers, settingsFor } from './config.ts'
 import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
 import { endOfOutput } from './longOutput.ts'
@@ -523,6 +523,7 @@ export const make = (folder: string) =>
       isStrange,
       neverRules,
       permission,
+      reminder,
       resume,
       title,
       tools,
@@ -547,7 +548,10 @@ export const make = (folder: string) =>
           isStrange,
           tools,
         }),
-        hooks: { SubagentStart: [{ hooks: instructHelper }] },
+        hooks: {
+          SubagentStart: [{ hooks: instructHelper }],
+          ...(reminder && { SessionStart: [{ matcher: 'compact', hooks: [remind(reminder)] }] }),
+        },
         env: {
           ...envOf(env, home),
           ...extra,

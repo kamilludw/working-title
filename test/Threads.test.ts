@@ -107,6 +107,8 @@ const setup = Effect.gen(function* () {
     moved: [] as Array<ReadonlyArray<string>>,
   }
   const environments: Array<Env | undefined> = []
+  /** What each agent would be told again once its conversation was shortened. */
+  const reminders: Array<Effect.Effect<string>> = []
   /** What the provider calls the conversation, and how long it takes to close. */
   /** Whether the agent takes messages while it works. */
   const steering = { works: false }
@@ -179,9 +181,10 @@ const setup = Effect.gen(function* () {
         calls.push(`${name}${folderOf(home)}usage`)
         return []
       }),
-    start: ({ env, grants, home, isStrange, permission, resume }) =>
+    start: ({ env, grants, home, isStrange, permission, reminder, resume }) =>
       Effect.gen(function* () {
         environments.push(env)
+        if (reminder) reminders.push(reminder)
         permissions.push(permission)
         granted.push(grants)
         strange.push(isStrange)
@@ -311,6 +314,7 @@ const setup = Effect.gen(function* () {
     tools,
     installed,
     ready,
+    reminders,
     launch,
     emit: (event: ProviderEvent) => Queue.offer(events, event),
     /** The same for the agent that started last, also once another has. */
@@ -779,7 +783,7 @@ describe('Threads', () => {
   for (const account of [CLAUDE, CODEX])
     it.live(`passes on why the user said no: ${account}`, () =>
       Effect.gen(function* () {
-        const { calls, dir, emit, launch, ready } = yield* setup
+        const { calls, dir, emit, launch, ready, reminders } = yield* setup
         yield* Deferred.succeed(ready, undefined)
         const { threads } = yield* launch
         const id = yield* newThread(threads, dir)
@@ -793,6 +797,7 @@ describe('Threads', () => {
           options: ['accept', 'decline'],
         } as const
         const approval = { _tag: 'Action', id: ApprovalId.make('1'), ...rest } as const
+        yield* emit({ _tag: 'TurnStarted' })
         yield* emit({ _tag: 'ApprovalRequested', approval })
         yield* stateIs(threads, id, 'AwaitingApproval')
         const refusal = { _tag: 'Refusal', because: 'Use pnpm.' } as const
@@ -805,8 +810,10 @@ describe('Threads', () => {
           assert.deepStrictEqual(since(), [`respond 1 ${JSON.stringify(refusal)}`])
           assert.deepStrictEqual(
             answers.map(({ content }) => content),
-            [{ _tag: 'Answers', answers: [{ question: 'Run this command?', answer: 'Use pnpm.' }] }],
+            [{ _tag: 'Answers', answers: [{ question: 'Run this command? npm i', answer: 'Use pnpm.' }] }],
           )
+          const reminder = yield* reminders.at(-1) ?? Effect.succeed('')
+          assert.match(reminder, /\n\na\n\n---\n\n\(on a question card\) Run this command\? npm i → Use pnpm\.$/)
           return
         }
         // Codex has no place for a reason, so its turn makes room for a message.

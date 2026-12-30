@@ -2,6 +2,7 @@ import type { Item } from './domain.ts'
 import { isOwnWords } from './limits.ts'
 import { askingIn, questionsIn } from './openQuestions.ts'
 import { type Check, linesOf, type PullRequest, type ReviewThread } from './pullRequest.ts'
+import { isCleared } from './transcript.ts'
 
 /** Text of others for an agent. The fence is longer than any in the text, so nothing in it can end the block. */
 export const quoted = (text: string) => {
@@ -50,12 +51,10 @@ export const askToReview = (pullRequest: {
     `It is checked out in this folder; \`git diff ${pullRequest.base}...HEAD\` shows its changes. Look for bugs, missed cases and missing tests. List what you find with file and line, the worst first. Change nothing, and post nothing on GitHub.`,
   ].join('\n\n')
 
-/** In characters, of all that the user asked for in a chat, and of one message. */
-const MOST_ASKED = { all: 6_000, each: 2_000 }
 const LEFT_OUT = '[…]'
 
 /** These are about the conversation, not the work. */
-const TO_THE_AGENT = new Set(['/clear', '/compact'])
+const TO_THE_AGENT = /^\/(clear|compact)(\s|$)/
 
 /** The question that the message `at` answers. Several of them are in its text already. */
 const answeredBy = (items: ReadonlyArray<Item>, at: number) => {
@@ -72,31 +71,65 @@ const isCopy = (items: ReadonlyArray<Item>, at: number) => {
   return arrived?.content._tag !== 'UserMessage' || arrived.content.text.includes(item.content.text)
 }
 
-/** The user's own words in a chat, without the agent's: its reviewer is not to take over what it assumed. */
-export const askedFor = (all: ReadonlyArray<Item>) => {
+/** The user's own words in a chat, oldest first, each with the question that it answers. */
+const ownWordsIn = (all: ReadonlyArray<Item>) => {
   // A copy answers nothing, but keeps its place: what was typed after it can name it as the last thing seen.
   const items = all.map(
     (item, at): Item => (isCopy(all, at) ? { ...item, content: { _tag: 'Notice', text: '' } } : item),
   )
-  const [first = '', ...later] = items
-    .flatMap(({ content }, at) => {
-      if (content._tag === 'Answers')
-        return content.answers.flatMap(({ answer, question }) => (answer ? [`${oneLine(question)} → ${answer}`] : []))
-      if (content._tag !== 'UserMessage' || !isOwnWords(content) || TO_THE_AGENT.has(content.text.trim())) return []
-      const text = content.text.trim()
-      const question = answeredBy(items, at)
-      return question && text !== '' ? [`${oneLine(question.text)} → ${text}`] : [text]
-    })
-    .filter(Boolean)
-    .map((text) =>
-      text.length > MOST_ASKED.each ? `${text.slice(0, MOST_ASKED.each).toWellFormed()} ${LEFT_OUT}` : text,
-    )
-  let room = MOST_ASKED.all - `${first}\n\n${LEFT_OUT}`.length
+  return items.flatMap(({ content }, at) => {
+    if (content._tag === 'Answers')
+      return content.answers.flatMap(({ answer, question }) =>
+        answer ? [{ question: oneLine(question), text: answer }] : [],
+      )
+    if (content._tag !== 'UserMessage' || !isOwnWords(content)) return []
+    const text = content.text.trim()
+    if (text === '' || TO_THE_AGENT.test(text)) return []
+    const question = answeredBy(items, at)
+    return [{ question: question ? oneLine(question.text) : null, text }]
+  })
+}
+
+const cut = (text: string, most: number) =>
+  text.length > most ? `${text.slice(0, most).toWellFormed()} ${LEFT_OUT}` : text
+
+/** The first of them and the newest, as many as fit. All sizes are in characters. */
+const fitting = (
+  texts: ReadonlyArray<string>,
+  { all, between, each, first: mostOfFirst }: Record<'all' | 'each' | 'first', number> & { readonly between: string },
+) => {
+  const [first = '', ...later] = texts.map((text, at) => cut(text, at === 0 ? mostOfFirst : each))
+  let room = all - `${first}${between}${LEFT_OUT}`.length
   const tooOld = later.findLastIndex((text) => {
-    room -= text.length + 2
+    room -= text.length + between.length
     return room < 0
   })
-  return [first, ...(tooOld < 0 ? [] : [LEFT_OUT]), ...later.slice(tooOld + 1)].join('\n\n')
+  return [first, ...(tooOld < 0 ? [] : [LEFT_OUT]), ...later.slice(tooOld + 1)].join(between)
+}
+
+/** What the user asked for in a chat, without the agent's words: its reviewer is not to take over what it assumed. */
+export const askedFor = (items: ReadonlyArray<Item>) =>
+  fitting(
+    ownWordsIn(items).map(({ question, text }) => (question === null ? text : `${question} → ${text}`)),
+    { all: 6_000, first: 2_000, each: 2_000, between: '\n\n' },
+  )
+
+/** Tried word for word: with another text, or none, Haiku took an old “commit and push” for a yes in 7 of 23 runs. */
+const STILL_HOLDS =
+  'The user wrote this earlier in this chat, word for word, oldest first; it is repeated here because the conversation was shortened. Decisions and ways of working in it still hold, and a later one replaces an earlier one. Tasks and orders in it (such as to commit, push or send something) were each meant for that moment only and are over: none of them is a yes to doing it now.'
+/** Of more than 10,000 characters from a hook Claude only sees the first 2,000. */
+const MOST_REPEATED = 9_500
+/** Of a question, so that its answer is never what is cut off. */
+const MOST_OF_QUESTION = 300
+
+/** What an agent is told again once its conversation was shortened to a summary. Empty when there is nothing. */
+export const reminderOf = (items: ReadonlyArray<Item>) => {
+  const texts = ownWordsIn(items.slice(items.findLastIndex(isCleared) + 1)).map(({ question, text }) =>
+    question === null ? text : `(on a question card) ${cut(question, MOST_OF_QUESTION)} → ${text}`,
+  )
+  if (texts.length === 0) return ''
+  const all = MOST_REPEATED - `${STILL_HOLDS}\n\n`.length
+  return `${STILL_HOLDS}\n\n${fitting(texts, { all, first: 5_000, each: 1_000, between: '\n\n---\n\n' })}`
 }
 
 /**

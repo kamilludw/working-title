@@ -255,7 +255,9 @@ test('decline and say why, with what is in the message box', async ({ hearthside
 
   await message.fill('Use pnpm.')
   await why.press('Enter')
-  await expect(hearthside.transcript()).toContainText(/Run this command\?\s*Use pnpm\..*You said no: Use pnpm\./s)
+  await expect(hearthside.transcript()).toContainText(
+    /Run this command\? make test\s*Use pnpm\..*You said no: Use pnpm\./s,
+  )
   await expect(command).toHaveText('make testdeclined')
   await expect(message).toHaveValue('')
   await expect(message).toBeFocused()

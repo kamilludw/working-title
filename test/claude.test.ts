@@ -11,11 +11,16 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { PermissionUpdate, SDKMessage, SubagentStartHookInput } from '@anthropic-ai/claude-agent-sdk/core'
-import { Schema } from 'effect'
+import type {
+  HookInput,
+  PermissionUpdate,
+  SDKMessage,
+  SubagentStartHookInput,
+} from '@anthropic-ai/claude-agent-sdk/core'
+import { Effect, Schema } from 'effect'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { changeAhead } from '../src/backend/claude/changeAhead.ts'
-import { instructHelper, queryOptions, resolveServers } from '../src/backend/claude/config.ts'
+import { instructHelper, queryOptions, remind, resolveServers } from '../src/backend/claude/config.ts'
 import { askedOnlyInClaude, askedOnlyInCodex, findClaudeSkills, linkSkills } from '../src/backend/claude/skills.ts'
 import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
@@ -1301,6 +1306,15 @@ describe('Claude set-up', () => {
       process.env.HOME = home
       rmSync(dir, { recursive: true })
     }
+  })
+  it('tells the agent again what the user said once its chat was shortened, but no subagent', async () => {
+    const told = (input: object, reminder = 'Use pnpm.') =>
+      remind(Effect.succeed(reminder))({ hook_event_name: 'SessionStart', source: 'compact', ...input } as HookInput)
+    const output = { hookEventName: 'SessionStart', additionalContext: 'Use pnpm.' }
+    expect(await told({})).toEqual({ hookSpecificOutput: output })
+    for (const input of [{ agent_id: 'a' }, { source: 'resume' }, { source: 'clear' }])
+      expect(await told(input)).toEqual({})
+    expect(await told({}, '')).toEqual({})
   })
   it('leaves the settings, hooks and MCP servers of a stranger’s code out', () => {
     const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }

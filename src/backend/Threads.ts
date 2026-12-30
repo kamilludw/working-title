@@ -21,6 +21,7 @@ import {
   Stream,
   SubscriptionRef,
 } from 'effect'
+import { reminderOf } from '../shared/asks.ts'
 import {
   type Account,
   AccountId,
@@ -123,7 +124,7 @@ import {
 } from './handOver.ts'
 import { Images } from './Images.ts'
 import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
-import { answeredItem, askedIn, refusedItem } from './questions.ts'
+import { answeredItem, lineFor, refusedItem } from './questions.ts'
 import { holdBack, takeReplies, withoutReplies } from './replies.ts'
 import { Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
@@ -209,13 +210,6 @@ const withoutWorktree = (what: 'stopped' | 'was quit') =>
 
 const notMoved = 'This chat could not go to its new worktree. It works where it did unless you choose another folder.'
 
-/** Of an action only what it is: a whole diff would say no more here. The input of a tool starts with a lone brace. */
-const gist = (detail: string) => {
-  if (!detail.startsWith('{\n')) return detail.split('\n', 1)[0]
-  const input = detail.split('\n\n', 1)[0]?.replace(/\n\s*/g, ' ') ?? ''
-  return input.length > 200 ? `${input.slice(0, 200)}…` : input
-}
-
 /** What a thread would lose with its agent although its turn is over. Null for nothing. */
 const leftIn = ({ background, provider, state, timer }: Thread, now: number) => {
   const names = background.map(({ name }) => firstLine(name)).join(', ')
@@ -264,7 +258,7 @@ const asLegible = (approval: Approval): Approval => {
 const quitDuring = (approvals: ReadonlyArray<Approval>) => {
   if (approvals.length === 0) return 'The app was quit while the agent was working.'
   const asked = approvals.flatMap((it) =>
-    it._tag === 'Questions' ? it.questions.map(({ text }) => text) : [`${it.title} ${gist(askedIn(it))}`],
+    it._tag === 'Questions' ? it.questions.map(({ text }) => text) : [lineFor(it)],
   )
   return ['The app was quit while this waited for your answer:', ...asked].join('\n')
 }
@@ -1665,6 +1659,7 @@ export class Threads extends Context.Service<
             neverRules: Effect.map(store.neverRules, (all) =>
               all.filter((rule) => rule.projectId === null || rule.projectId === projectId),
             ),
+            reminder: Effect.sync(() => reminderOf(thread.transcript.items)),
             env: { ...(yield* ports.envOf(projectId, cwd)), HEARTHSIDE_CHAT: thread.row.id },
             resume: account.id === providerThreadOf ? providerThreadId : null,
             title: thread.row.title,
@@ -2270,7 +2265,7 @@ export class Threads extends Context.Service<
           approval._tag === 'Questions'
             ? answeredItem(approval, answer)
             : isRefusal(answer) && message === null
-              ? refusedItem(approval.title, answer)
+              ? refusedItem(approval, answer)
               : null
         if (said) {
           const item = { ...said, at: yield* Clock.currentTimeMillis }

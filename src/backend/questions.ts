@@ -15,6 +15,14 @@ export const askedIn = ({ changes = [], detail }: Pick<Action, 'changes' | 'deta
   return [names.join('\n'), detail, ...diffs].filter(Boolean).join('\n\n')
 }
 
+const short = (text: string) => (text.length > 200 ? `${text.slice(0, 200).toWellFormed()}…` : text)
+/** Which one it is, in a line: a whole diff would say no more there. The input of a tool starts with a lone brace. */
+export const lineFor = (action: Pick<Action, 'changes' | 'detail' | 'title'>) => {
+  const all = askedIn(action)
+  const what = all.startsWith('{\n') ? all.split('\n\n', 1)[0]?.replace(/\n\s*/g, ' ') : all.split('\n', 1)[0]
+  return `${action.title} ${short(what ?? '')}`.trim()
+}
+
 const saidItem = (question: string, answer: string, typed?: true): Item => ({
   id: ItemId.make(randomUUID()),
   status: 'completed',
@@ -39,4 +47,4 @@ export const answeredItem = ({ questions }: Questions, answer: Answer): Item => 
 }
 
 /** What stays of a request that the user declined with a reason. */
-export const refusedItem = (question: string, { because }: Refusal) => saidItem(question, because)
+export const refusedItem = (action: Action, { because }: Refusal) => saidItem(lineFor(action), because)

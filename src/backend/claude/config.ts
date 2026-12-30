@@ -1,4 +1,5 @@
 import type { HookInput, HookJSONOutput, McpServerConfig, Options } from '@anthropic-ai/claude-agent-sdk/core'
+import { Effect } from 'effect'
 import type { Grant, Permission } from '../../shared/domain.ts'
 import { APP_INTRO, APP_SERVER, type AppAccess } from '../appTools/access.ts'
 import { STEPS_INTRO } from '../appTools/steps.ts'
@@ -75,6 +76,15 @@ export const instructHelper = Array.from(
       return { hookSpecificOutput: { hookEventName: told.hook_event_name, additionalContext } }
     },
 )
+
+/** Answers on cards are results of a tool to Claude, so its summary of a chat can leave them out. */
+export const remind =
+  (reminder: Effect.Effect<string>) =>
+  async (told: HookInput): Promise<HookJSONOutput> => {
+    if (told.hook_event_name !== 'SessionStart' || told.source !== 'compact' || told.agent_id !== undefined) return {}
+    const additionalContext = await Effect.runPromise(reminder)
+    return additionalContext === '' ? {} : { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }
+  }
 
 /** Otherwise what a stranger's code brings would start with Claude, without a question: hooks, MCP servers, `apiKeyHelper`. */
 export const settingsFor = (isStrange: boolean) => (isStrange ? { settingSources: ['user' as const] } : {})
