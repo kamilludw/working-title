@@ -426,11 +426,9 @@ test('commit all goes on after git failed for a moment', async ({ hearthside }) 
   await expect(panel).toContainText('broken')
   rmSync(broken)
 
-  await message.press('Meta+Enter')
-  await expect(panel.getByRole('region', { name: 'Git' })).toContainText('The files changed meanwhile. Look again.')
-  await expect(panel.getByLabel('Diff of a.txt')).toContainText('two')
+  // Refused as long as the list is the old one, which may be over by now.
   await expect(async () => {
-    await message.press('Meta+Enter')
+    if ((await message.inputValue()) !== '') await message.press('Meta+Enter')
     await expect(message).toHaveValue('', { timeout: 2_000 })
   }).toPass({ timeout: 15_000 })
   expect(hearthside.git('show', 'HEAD:a.txt')).toBe('two')

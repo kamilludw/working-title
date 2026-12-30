@@ -1,6 +1,7 @@
 import { RegistryContext, useAtom, useAtomMount, useAtomValue } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
 import { useContext } from 'react'
+import { flushSync } from 'react-dom'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import type { QuickAction } from '../shared/rpc/git.ts'
 import type { SlowAction } from '../shared/rpc/slowGit.ts'
@@ -65,9 +66,13 @@ export const useSlowAction = (place: Place) => {
 export const useHandToChat = () => {
   const registry = useContext(RegistryContext)
   return (threadId: ThreadId, text: string, mayGo: () => boolean = () => true, end = '') => {
-    registry.set(addToDraftAtom, { id: threadId, text, end })
-    if (!mayGo()) return
-    registry.set(revealChatAtom, undefined)
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
+    // Drawn at once, or what is typed next would get lost until the box has the focus.
+    const goes = flushSync(() => {
+      registry.set(addToDraftAtom, { id: threadId, text, end })
+      if (!mayGo()) return false
+      registry.set(revealChatAtom, undefined)
+      return true
+    })
+    if (goes) document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus()
   }
 }

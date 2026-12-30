@@ -1,7 +1,7 @@
 import { readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { installLanguageServer } from '../languageServer.ts'
-import { expect, type Hearthside, test } from './harness.ts'
+import { drawLate, expect, type Hearthside, test } from './harness.ts'
 
 const setUp = async (hearthside: Hearthside, options?: Parameters<typeof installLanguageServer>[1]) => {
   const told = installLanguageServer(hearthside.project, options)
@@ -85,9 +85,10 @@ test('problems follow the text, and go to the chat', async ({ hearthside }) => {
 
   await message.fill('Why?')
   await editor.locator('.cm-line').first().click()
+  await drawLate(page)
   await page.keyboard.press('Meta+l')
-  await expect(message).toHaveValue('Why?\n\n`total.ts:1`\n\n')
-  await expect(message).toBeFocused()
+  await page.keyboard.type('Here?')
+  await expect(message).toHaveValue('Why?\n\n`total.ts:1`\n\nHere?')
 })
 
 test('says why there is nothing while a fork’s branch is checked out', async ({ hearthside }) => {

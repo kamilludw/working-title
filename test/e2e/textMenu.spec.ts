@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator } from '@playwright/test'
-import { expect, type Hearthside, test } from './harness.ts'
+import { drawLate, expect, type Hearthside, test } from './harness.ts'
 
 type Offered = { offered: Array<string> | null }
 
@@ -75,6 +75,8 @@ test('quote passages of a chat in one message', async ({ hearthside }) => {
   await expect(box).toHaveValue('> Echo: First point.\n\n')
   await page.keyboard.type('Why?')
 
+  // No letter may get lost meanwhile.
+  await drawLate(page)
   // Down to the start of what comes next, as far as the browser is concerned.
   await said('Last point.').last().click({ clickCount: 3 })
   await page.keyboard.press('Meta+l')

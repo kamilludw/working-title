@@ -93,7 +93,7 @@ test('an answer that only “Working…” left no room is followed again after 
 })
 
 test('an answer that fits stays at its end when what you type leaves it less room', async ({ hearthside }) => {
-  await resize(hearthside, 1200, 560)
+  await resize(hearthside, 1200, 530)
   await hearthside.send('grow 9')
   await expect(part(hearthside, 9)).toBeAttached()
   await expect(stop(hearthside)).toBeHidden()

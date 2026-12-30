@@ -183,6 +183,13 @@ export const withBreakableGit = (hearthside: Hearthside, which: string) =>
 export const withHeldGit = (hearthside: Hearthside, which: string) =>
   withOtherGit(hearthside, which, (file) => `echo "$*" >> '${file}.log'; while [ -e '${file}' ]; do sleep 0.1; done`)
 
+/** As on a busy Mac. */
+export const drawLate = (page: Page) =>
+  page.evaluate(() => {
+    const draw = window.requestAnimationFrame.bind(window)
+    window.requestAnimationFrame = (run) => window.setTimeout(() => draw(run), 300)
+  })
+
 /** `hearthside` is a running app with the project and an empty thread in it. */
 export const test = base.extend<{ hearthside: Hearthside }>({
   hearthside: async ({ browserName: _ }, use) => {

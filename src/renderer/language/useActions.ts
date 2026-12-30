@@ -14,7 +14,8 @@ import { bufferAtom, folderAtom, formatOnSaveAtom, unsavedAtom } from '../files/
 import { nameOf, parentOf } from '../files/tabs.ts'
 import { type Buffers, views } from '../files/useBuffers.ts'
 import { openFile } from '../openFile.ts'
-import { addToDraftAtom, openedAtom, revealChatAtom } from '../ui.ts'
+import { openedAtom } from '../ui.ts'
+import { useHandToChat } from '../useGit.ts'
 import { type Answer, openDocuments, positionIn, rangeIn } from './documents.ts'
 import { problemsIn } from './extension.ts'
 import { firstWordOf, nameAt } from './name.ts'
@@ -67,6 +68,7 @@ export const useActions = (
   showOutside: (file: OutsideFile) => void,
 ) => {
   const registry = useContext(RegistryContext)
+  const hand = useHandToChat()
   const call = useCall()
   const applying = useApply(place, buffers)
   return useMemo(() => {
@@ -160,9 +162,7 @@ export const useActions = (
 
     const toChat = (text: string) => {
       if (place.threadId === null) return say('Open a chat first.')
-      registry.set(addToDraftAtom, { id: place.threadId, text })
-      registry.set(revealChatAtom, undefined)
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
+      hand(place.threadId, text)
     }
 
     return {
