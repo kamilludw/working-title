@@ -1426,7 +1426,7 @@ export class Threads extends Context.Service<
             home,
             permission,
             grants,
-            env: yield* ports.envOf(projectId, cwd),
+            env: { ...(yield* ports.envOf(projectId, cwd)), HEARTHSIDE_CHAT: thread.row.id },
             resume: account.id === providerThreadOf ? providerThreadId : null,
             title: thread.row.title,
             tools: yield* tools.admit(thread.row.id).pipe(Scope.provide(sessionScope)),

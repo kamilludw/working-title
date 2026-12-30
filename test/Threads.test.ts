@@ -99,6 +99,7 @@ const setup = Effect.gen(function* () {
     slow: null as Deferred.Deferred<void> | null,
     moved: [] as Array<ReadonlyArray<string>>,
   }
+  const environments: Array<Env | undefined> = []
   /** What the provider calls the conversation, and how long it takes to close. */
   /** Whether the agent takes messages while it works. */
   const steering = { works: false }
@@ -171,8 +172,9 @@ const setup = Effect.gen(function* () {
         calls.push(`${name}${folderOf(home)}usage`)
         return []
       }),
-    start: ({ grants, home, isStrange, permission, resume }) =>
+    start: ({ env, grants, home, isStrange, permission, resume }) =>
       Effect.gen(function* () {
+        environments.push(env)
         permissions.push(permission)
         granted.push(grants)
         strange.push(isStrange)
@@ -280,6 +282,7 @@ const setup = Effect.gen(function* () {
     permissions,
     granted,
     strange,
+    environments,
     checked,
     memory,
     listing,
@@ -480,6 +483,18 @@ describe('Threads', () => {
         yield* emit({ _tag: 'TurnEnded', failure: null })
         yield* stateIs(threads, id, 'Idle')
       }
+    }),
+  )
+
+  it.live('tells the agent which chat it is, for what its commands start', () =>
+    Effect.gen(function* () {
+      const { calls, dir, environments, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* callIs(calls, 'turn a')
+      assert.deepStrictEqual(environments, [{ HEARTHSIDE_CHAT: id }])
     }),
   )
 

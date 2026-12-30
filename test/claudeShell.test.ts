@@ -8,7 +8,7 @@ import { writeShell } from '../src/backend/claude/shell.ts'
 
 let dir: string
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'claude shell-')))
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "claude's shell-")))
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -17,11 +17,11 @@ const written = Effect.map(
   (file) => file ?? assert.fail('no file'),
 )
 /** Runs a command as Claude does: the file first, when there is one, then the command by `eval`. */
-const run = (shell: string, file: string | null, command: string) =>
-  spawnSync(shell, ['-c', `${file === null ? '' : `. '${file}'; `}eval "$1"`, 'claude', command], {
+const run = (shell: string, file: string | null, command: string, before = ':') =>
+  spawnSync(shell, ['-c', `${before}; ${file === null ? '' : '. "$2"; '}eval "$1"`, 'claude', command, file ?? ''], {
     cwd: dir,
     encoding: 'utf8',
-    env: { PATH: '/usr/bin:/bin', HOME: dir },
+    env: { PATH: '/usr/bin:/bin', HOME: dir, HEARTHSIDE_CHAT: 'mine' },
   })
 
 describe('what runs before each command of Claude', () => {
@@ -49,6 +49,21 @@ describe('what runs before each command of Claude', () => {
     Effect.gen(function* () {
       const { status, stderr, stdout } = run('/bin/bash', yield* written, 'true')
       assert.deepStrictEqual({ status, stderr, stdout }, { status: 0, stderr: '', stdout: '' })
+    }),
+  )
+
+  it.live('puts the app’s pkill and killall before those of Claude and the Mac, and marks what a command starts', () =>
+    Effect.gen(function* () {
+      const file = yield* written
+      const bin = join(dir, 'app/bin')
+      for (const shell of ['/bin/zsh', '/bin/bash']) {
+        const looks = 'command -v pkill; command -v killall; echo "$HEARTHSIDE_STARTED_BY"'
+        const { stdout } = run(shell, file, looks, 'pkill() { echo no; }')
+        assert.strictEqual(stdout, `${bin}/pkill\n${bin}/killall\nmine\n`, shell)
+        // It fits nothing, and never runs the Mac's. Only the app's says why it ended nothing.
+        const none = run(shell, file, `[ "$(command -v pkill)" = "${bin}/pkill" ] && pkill -f "$(uuidgen)$(uuidgen)"`)
+        assert.deepStrictEqual([none.status, none.stdout], [1, 'Nothing ended. No program fits.\n'], shell)
+      }
     }),
   )
 

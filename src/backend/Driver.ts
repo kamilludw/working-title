@@ -161,7 +161,7 @@ export interface SessionConfig {
   readonly title: string
   readonly permission: Permission
   readonly grants: ReadonlyArray<Grant>
-  /** Variables for this folder only. */
+  /** Variables for this folder and chat only. */
   readonly env?: Env
   /** The app's own tools. Null when it has none. */
   readonly tools: AppAccess | null

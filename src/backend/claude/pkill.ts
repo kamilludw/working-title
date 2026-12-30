@@ -1,0 +1,113 @@
+/**
+ * What `pkill` and `killall` are for the commands of a chat's Claude: they end what fits and this chat started, and name
+ * the rest. All on the usual output, as Claude often hides the other one.
+ *
+ * The chat's own are what comes from its Claude, but for what is in Claude's own process group, as its MCP servers are,
+ * and what has the chat's mark in its environment, or a parent with it. Not an installed app: `open` hands the mark on.
+ * What nobody can tell, such as when `ps` fails, isn't the chat's.
+ */
+export const PKILL = String.raw`#!/bin/sh
+PATH=/usr/bin:/bin
+nothing() {
+  echo "Nothing ended. $1"
+  exit 1
+}
+
+signal=-TERM
+did=Ended
+is=
+before=0
+named=$(printf %s "$1" | sed -E 's/^-([Ss][Ii][Gg])?//')
+case $1 in
+  -[0-9]*) is=signal ;;
+  -?*) kill -l "$named" >/dev/null 2>&1 && is=signal ;;
+esac
+if [ "$is" = signal ]; then
+  signal=-$named
+  did="Sent $signal to"
+  shift
+fi
+
+tool=$(basename "$0")
+if [ "$tool" = killall ]; then
+  case $1 in -*) nothing "Here killall takes a signal and names, not \"$1\"." ;; esac
+else
+  while getopts :finoxF:G:P:U:g:t:u: option; do
+    case $option in [:?]) nothing "Here pkill doesn't take \"-$OPTARG\" like that." ;; esac
+  done
+  before=$((OPTIND - 1))
+fi
+at=0
+for word; do
+  at=$((at + 1))
+  [ $at -gt $((before + 1)) ] || continue
+  case $word in -?*) nothing "After the name, macOS takes \"$word\" as another name.
+Put options first." ;; esac
+done
+if [ "$tool" = killall ]; then
+  [ $# -gt 0 ] || nothing "No name was given."
+  # To pgrep a name is a pattern.
+  for word; do
+    shift
+    set -- "$@" "$(printf %s "$word" | sed 's/[][\.^$*+?(){}|]/\\&/g')"
+  done
+  set -- -x -- "$@"
+fi
+
+found=$(pgrep "$@" 2>/dev/null)
+case $? in
+  0) ;;
+  1) nothing "No program fits." ;;
+  *) nothing "macOS doesn't understand these options." ;;
+esac
+
+sorted=$({
+  ps -axo pid=,ppid=,pgid=,comm=
+  echo
+  ps -axEww -o pid=,command=
+} 2>/dev/null | found=$found awk '
+  function isOwn(pid,   at, top, apart, marked) {
+    for (at = pid; at in parent; at = parent[at]) {
+      if (at == claude) return apart
+      if (group[at] != group[claude]) apart = 1
+      if (at in marks) marked = 1
+      top = at
+    }
+    return at == 1 && marked && program[top] !~ /(^|\/)Applications\//
+  }
+  BEGIN {
+    claude = ENVIRON["CLAUDE_PID"]
+    chat = ENVIRON["HEARTHSIDE_STARTED_BY"]
+  }
+  NF == 0 { isTree = 1; next }
+  !isTree && $1 > 1 {
+    parent[$1] = $2
+    group[$1] = $3
+    program[$1] = $0
+    sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, "", program[$1])
+  }
+  isTree && chat != "" && index($0 " ", " HEARTHSIDE_STARTED_BY=" chat " ") { marks[$1] }
+  END {
+    count = split(ENVIRON["found"], pids, "\n")
+    for (i = 1; i <= count; i++) print (isOwn(pids[i]) ? "own" : "left"), pids[i]
+  }')
+
+ended=0
+for pid in $(echo "$sorted" | sed -n 's/^own //p'); do
+  /bin/kill "$signal" "$pid" 2>/dev/null && ended=$((ended + 1))
+done
+others=$(echo "$sorted" | sed -n 's/^left //p')
+left=$(echo "$others" | grep -c .)
+if [ $ended -gt 0 ]; then said="$did $ended."; else said="Nothing ended."; fi
+case $left in
+  0) echo "$said" ;;
+  1) echo "$said Left 1 that is not this chat's:" ;;
+  *) echo "$said Left $left that are not this chat's:" ;;
+esac
+if [ "$left" -gt 0 ]; then
+  # Without their variables, which can be secrets.
+  ps -ww -o command= -p "$(echo "$others" | head -5 | paste -sd , -)" | cut -c 1-100 | sed 's/^/  /'
+  [ "$left" -le 5 ] || echo "  and $((left - 5)) more"
+fi
+[ $ended -gt 0 ]
+`

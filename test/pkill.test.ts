@@ -1,0 +1,183 @@
+import { spawn, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, assert, beforeEach, describe, it } from 'vitest'
+import { PKILL } from '../src/backend/claude/pkill.ts'
+
+/** Never the real `kill`: a mistake here would end programs of whoever runs the tests. This one writes down what it gets. */
+const HARMLESS = PKILL.replaceAll('/bin/kill ', '"$STAND_IN" ')
+
+let dir: string
+/** In what they are started with, so that nothing else on this Mac fits. */
+let name: string
+let started: Array<number>
+beforeEach(() => {
+  assert.notInclude(HARMLESS, '/bin/kill')
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'pkill-')))
+  name = `stand-in-${randomUUID()}`
+  started = []
+  for (const tool of ['pkill', 'killall']) {
+    writeFileSync(join(dir, tool), HARMLESS)
+    chmodSync(join(dir, tool), 0o755)
+  }
+  writeFileSync(join(dir, 'stand-in'), `#!/bin/sh\necho "$@" >> '${dir}/killed'\n`)
+  chmodSync(join(dir, 'stand-in'), 0o755)
+})
+afterEach(() => {
+  // Zero would be the tests themselves.
+  for (const pid of started.filter((pid) => pid > 1)) process.kill(pid, 'SIGKILL')
+  rmSync(dir, { recursive: true, force: true })
+})
+
+const SLEEPS = 'setTimeout(() => {}, 60_000)'
+/** Starts a program that no longer has a parent, as after the command that started it. */
+const orphan = (chat: string | null, what: string, program = 'node') => {
+  const { stdout } = spawnSync(
+    '/bin/bash',
+    ['-c', 'exec -a "$1" "$2" -e "$3" "$4" >/dev/null 2>&1 & echo $!', 'bash', program, process.execPath, SLEEPS, what],
+    { encoding: 'utf8', env: { SECRET: 'hidden', ...(chat !== null && { HEARTHSIDE_STARTED_BY: chat }) } },
+  )
+  const pid = Number(stdout)
+  assert.isAbove(pid, 1)
+  started.push(pid)
+  return pid
+}
+const run = (tool: 'pkill' | 'killall', args: ReadonlyArray<string>, env: Record<string, string> = {}) => {
+  rmSync(join(dir, 'killed'), { force: true })
+  const { status, stderr, stdout } = spawnSync(join(dir, tool), args, {
+    encoding: 'utf8',
+    env: { HEARTHSIDE_STARTED_BY: 'mine', STAND_IN: join(dir, 'stand-in'), ...env },
+  })
+  assert.strictEqual(stderr, '')
+  assert.notInclude(stdout, 'hidden')
+  const killed = existsSync(join(dir, 'killed')) ? readFileSync(join(dir, 'killed'), 'utf8').trim().split('\n') : []
+  return { killed, status, stdout }
+}
+/** Until all have their own name instead of that of the shell that starts them. */
+const settled = async (count: number) => {
+  for (let i = 0; i < 200; i++) {
+    const { stdout } = spawnSync('/usr/bin/pgrep', ['-f', `^[^ ]*(node|/x) -e .*${name}`], { encoding: 'utf8' })
+    if (stdout.split('\n').filter(Boolean).length === count) return
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  assert.fail('they did not start')
+}
+
+describe('pkill for the commands of Claude', () => {
+  it('ends what this chat started, and names the rest', async () => {
+    const mine = orphan('mine', name)
+    orphan('mine-too', `${name} other`)
+    orphan(null, `${name} nobody`)
+    mkdirSync(join(dir, 'Applications/X.app'), { recursive: true })
+    // As `open` leaves it.
+    orphan('mine', `${name} app`, join(dir, 'Applications/X.app/x'))
+    await settled(4)
+    const { killed, status, stdout } = run('pkill', ['-f', name])
+    assert.deepStrictEqual(killed, [`-TERM ${mine}`])
+    assert.strictEqual(status, 0)
+    const [first, ...others] = stdout.trimEnd().split('\n')
+    assert.strictEqual(first, 'Ended 1. Left 3 that are not this chat’s:'.replace('’', "'"))
+    assert.lengthOf(others, 3)
+    for (const line of others) assert.match(line, /^ {2}\S.{0,99}$/)
+    for (const pid of started) assert.notInclude(stdout, String(pid))
+
+    assert.deepStrictEqual(run('pkill', ['-9', '-f', name]).killed, [`-9 ${mine}`])
+    assert.include(run('pkill', ['-SIGINT', '-f', name]).stdout, 'Sent -INT to 1. Left 3')
+    assert.deepStrictEqual(run('pkill', ['-P', '1', '-f', name]).killed, [`-TERM ${mine}`])
+    // Without a chat nothing has its mark.
+    assert.deepStrictEqual(run('pkill', ['-f', name], { HEARTHSIDE_STARTED_BY: '' }).killed, [])
+  })
+
+  it('leaves all when ps fails', async () => {
+    orphan('mine', name)
+    await settled(1)
+    writeFileSync(join(dir, 'pkill'), HARMLESS.replaceAll('ps -', 'false -'))
+    const { killed, status, stdout } = run('pkill', ['-f', name])
+    assert.deepStrictEqual([killed, status], [[], 1])
+    assert.include(stdout, "Nothing ended. Left 1 that is not this chat's:")
+  })
+
+  it('ends nothing when it isn’t plain what is meant', async () => {
+    orphan('mine', name)
+    await settled(1)
+    for (const [tool, args, said] of [
+      ['pkill', ['-f', name, '-n'], 'After the name, macOS takes "-n" as another name.\nPut options first.'],
+      ['pkill', ['-lf', name], `Here pkill doesn't take "-l" like that.`],
+      ['pkill', ['-vf', name], `Here pkill doesn't take "-v" like that.`],
+      ['pkill', ['-f', `${name}-none`], 'No program fits.'],
+      ['pkill', [], "macOS doesn't understand these options."],
+      ['killall', ['-m', 'n.*'], 'Here killall takes a signal and names, not "-m".'],
+      ['killall', ['-9'], 'No name was given.'],
+      ['killall', [name, '-9'], 'After the name, macOS takes "-9" as another name.\nPut options first.'],
+    ] as const)
+      assert.deepStrictEqual(
+        run(tool, args),
+        { killed: [], status: 1, stdout: `Nothing ended. ${said}\n` },
+        `${tool} ${args.join(' ')}`,
+      )
+  })
+
+  it('takes what Claude’s commands run for the chat’s, but not its MCP servers', async () => {
+    const claude = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const { spawn } = require('node:child_process')
+const start = (what, detached) => spawn(process.execPath, ['-e', ${JSON.stringify(SLEEPS)}, '${name} ' + what], { detached }).pid
+console.log(start('command', true), start('server', false))
+${SLEEPS}`,
+      ],
+      { detached: true },
+    )
+    const pids = await new Promise<string>((resolve) => claude.stdout.once('data', (data) => resolve(String(data))))
+    const [command = 0, server = 0] = pids.split(' ').map(Number)
+    started.push(claude.pid ?? 0, command, server)
+    const { killed, stdout } = run('pkill', ['-f', name], {
+      CLAUDE_PID: String(claude.pid),
+      HEARTHSIDE_STARTED_BY: 'x',
+    })
+    assert.deepStrictEqual(killed, [`-TERM ${command}`])
+    // Claude's own name has it too here.
+    assert.include(stdout, 'Ended 1. Left 2')
+  })
+
+  it('names five at most', async () => {
+    for (let i = 0; i < 7; i++) orphan('other', name)
+    await settled(7)
+    const { killed, status, stdout } = run('pkill', ['-f', name])
+    const lines = stdout.trimEnd().split('\n')
+    assert.deepStrictEqual(
+      [killed, status, lines.length, lines[0], lines[6]],
+      [[], 1, 7, "Nothing ended. Left 7 that are not this chat's:", '  and 2 more'],
+    )
+  })
+
+  it('takes a name of killall as it stands, and whole', async () => {
+    const short = `s${randomUUID().slice(0, 8)}(v1)`
+    writeFileSync(join(dir, short), '')
+    rmSync(join(dir, short))
+    spawnSync('/bin/cp', [process.execPath, join(dir, short)])
+    const { stdout } = spawnSync(
+      '/bin/bash',
+      ['-c', '"$1" -e "$2" "$3" >/dev/null 2>&1 & echo $!', 'bash', join(dir, short), SLEEPS, name],
+      { encoding: 'utf8', env: { HEARTHSIDE_STARTED_BY: 'mine' } },
+    )
+    const pid = Number(stdout)
+    started.push(pid)
+    const fits = () => run('killall', ['-KILL', short]).killed
+    for (let i = 0; i < 100 && fits().length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.deepStrictEqual(fits(), [`-KILL ${pid}`])
+    assert.deepStrictEqual(run('killall', [short.slice(0, 6)]).killed, [])
+  })
+})
