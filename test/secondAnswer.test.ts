@@ -46,6 +46,15 @@ describe('what another agent is asked', () => {
     const after = answeredLast([...items, asked(GO_ON.text), said('And so.')])
     assert.deepStrictEqual([after?.first, after?.answer], [question.id, 'And so.'])
   })
+  it('goes with what was said to it, not to what the app sent since', () => {
+    const items = [asked('why?'), said('The cart.')]
+    for (const more of [{ ran: { command: 'git status', code: 0 } }, { by: 'pullRequest' }]) {
+      const later = [...items, asked('News.', more), said('All is clean.')]
+      assert.strictEqual(answeredLast(later)?.answer, 'The cart.')
+      assert.isNull(answeredLast([...later, item({ _tag: 'FileChange', changes: [] })]))
+    }
+    assert.strictEqual(answeredLast([...items, asked(GO_ON.text, { by: 'limit' }), said('Not it.')])?.answer, 'Not it.')
+  })
   it('is nothing without an answer, or once files were changed', () => {
     const change = item({ _tag: 'FileChange', changes: [] })
     for (const items of [[], [asked('why?')], [asked('why?'), said(' ')], [asked('fix it'), change, said('Done.')]])

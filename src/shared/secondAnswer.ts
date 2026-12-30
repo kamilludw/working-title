@@ -1,5 +1,5 @@
 import type { Item, ItemId, Message } from './domain.ts'
-import { isOwnWords } from './limits.ts'
+import { isGoingOn, isOwnWords } from './limits.ts'
 import { beginsTurn } from './transcript.ts'
 
 /** What the user asked last and what came of it, for another agent to answer too. */
@@ -23,9 +23,16 @@ export const answeredLast = (items: ReadonlyArray<Item>): Answered | null => {
   )
   const first = items[start]
   if (!first) return null
-  const since = items.slice(start)
+  // What the app sent later, such as news of a pull request, has an answer of its own.
+  const end = items.findIndex(
+    (item, at) => at > start && beginsTurn(item) && item.content._tag === 'UserMessage' && !isGoingOn(item.content),
+  )
+  const since = items.slice(start, end < 0 ? undefined : end)
   const answer = saidLast(since)
-  if (answer === null || since.some(({ content, status }) => content._tag === 'FileChange' && status !== 'declined'))
+  if (
+    answer === null ||
+    items.slice(start).some(({ content, status }) => content._tag === 'FileChange' && status !== 'declined')
+  )
     return null
   // Also what they added while the agent worked.
   const asked = since.flatMap(({ content }) => (content._tag === 'UserMessage' && isOwnWords(content) ? [content] : []))
