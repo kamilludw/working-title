@@ -534,6 +534,32 @@ describe('what the user hears about', () => {
       }),
   )
 
+  it.live('is an open question, also when a turn or a notice follows it', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const { idle, news, newThread, preferences, threads, until } = yield* launch
+      yield* preferences.set({ notifications: { finished: false, needsYou: true, sound: false } })
+      const bodies = () => news().flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
+      const id = yield* newThread
+      yield* threads.sendTurn(id, 'say Shall I open the PR?\n<replies>Yes | No</replies>')
+      yield* until(() => bodies().length > 0)
+      for (const [at, send] of [
+        threads.tell(id, 'It was merged.'),
+        threads.sendTurn(id, 'hello', [], 'followUp'),
+      ].entries()) {
+        yield* send
+        // What it said before is withdrawn.
+        yield* until(() => bodies().length > at + 1)
+        assert.strictEqual(bodies().at(-1), 'Shall I open the PR?')
+        yield* idle(id)
+      }
+      yield* threads.sendTurn(id, 'hello')
+      yield* idle(id)
+      yield* Effect.sleep('300 millis')
+      assert.lengthOf(bodies(), 3)
+    }),
+  )
+
   it('takes a reply only when it shows the agent’s own last words', () => {
     const item = (content: Item['content'], status: Item['status'] = 'completed'): Item => ({
       id: ItemId.make('i'),

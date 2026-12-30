@@ -136,6 +136,17 @@ describe('a chat that is kept going', () => {
       yield* app.quit
     }))
 
+  test('tells the question at the end to who only hears of questions', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      yield* app.preferences.set({ notifications: { finished: false, needsYou: true, sound: false } })
+      yield* begin(app, 'todo write a.txt, say Nothing left.\n\nShall I open the PR?\n<replies>Yes | No</replies>')
+      yield* app.until(Effect.sync(app.told), (all) => all.length > 0)
+      yield* moment
+      assert.deepStrictEqual(app.told(), ['Shall I open the PR?'])
+      yield* app.quit
+    }))
+
   for (const isTouched of [false, true])
     test(`${isTouched ? 'waits with' : 'skips'} what Claude asks first if the user ${isTouched ? 'touched it' : 'has gone'}`, ({
       launch,

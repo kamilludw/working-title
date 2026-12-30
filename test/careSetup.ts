@@ -72,6 +72,7 @@ export const setup = Effect.gen(function* () {
     )
     const threads = Context.get(context, Threads)
     const ports = Context.get(context, Ports)
+    const preferences = Context.get(context, Preferences)
     const care = yield* careHandlers.pipe(Effect.provide(context), Scope.provide(scope))
     const { id: projectId } = yield* threads.addProject(folder)
     const itemsOf = (id: ThreadId) =>
@@ -108,7 +109,21 @@ export const setup = Effect.gen(function* () {
     /** Whether the last notification is gone again. */
     const isWithdrawnLast = () => said.findLast(({ _tag }) => _tag !== 'BusyChats')?._tag === 'Withdraw'
     return {
-      ...{ threads, care, ports, projectId, itemsOf, story, until, state, lastly, settled, told, isWithdrawnLast },
+      ...{
+        threads,
+        care,
+        ports,
+        preferences,
+        projectId,
+        itemsOf,
+        story,
+        until,
+        state,
+        lastly,
+        settled,
+        told,
+        isWithdrawnLast,
+      },
       newThread: Effect.map(threads.createThread(projectId), ({ id }) => id),
       idle: (id: ThreadId) => until(threads.findThread(id), (thread) => thread.state._tag === 'Idle'),
       quit: Scope.close(scope, Exit.void),

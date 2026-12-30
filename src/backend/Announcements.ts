@@ -16,7 +16,7 @@ import type { FollowUp } from '../shared/followUp.ts'
 import { type Answer, type BusyChat, fullTitle, PAGE_GONE, type ToMain } from '../shared/host.ts'
 import { limitOf } from '../shared/limits.ts'
 import { limitText, progressOf, runsText } from '../shared/obstacleText.ts'
-import { askingIn, questionsIn } from '../shared/openQuestions.ts'
+import { askingIn, offerIn, questionsIn } from '../shared/openQuestions.ts'
 import { checkIn, isLastWord, type Transcript } from '../shared/transcript.ts'
 import { FollowUps } from './FollowUps.ts'
 import { Preferences } from './Preferences.ts'
@@ -269,9 +269,10 @@ export const layer = (main: MainPort) =>
         const first = yield* Effect.option(Stream.runHead(threads.watch(thread.id)))
         const snapshot = Option.getOrUndefined(Option.flatten(first))
         if (snapshot?._tag !== 'Snapshot') return
-        const last = lastIn(snapshot.items)
-        // That end is a question too.
-        if (isEnd && !finished && !(last?._tag === 'AgentMessage' && last.replies)) return
+        // An open question makes that end one too, also with a notice or a failed check below it.
+        const isQuestion = isEnd && !finished
+        const offer = isQuestion && askedAt(thread.state) !== null ? offerIn(snapshot.items, thread) : undefined
+        if (isQuestion && !offer) return
         const limit = limitIn(thread, snapshot.items)
         const known = limits.get(thread.account)
         // Another chat has said so, unless somebody tried again in this one.
@@ -279,7 +280,8 @@ export const layer = (main: MainPort) =>
           const wokenAt = (yield* threads.peek(thread.id))?.wokenAt ?? null
           if (!known.tried.has(thread.id) || !isTry(snapshot.items, wokenAt)) return
         }
-        const message = notification(thread, projectOf(all, thread), snapshot, sound)
+        const items = offer ? snapshot.items.slice(0, snapshot.items.indexOf(offer) + 1) : snapshot.items
+        const message = notification(thread, projectOf(all, thread), { ...snapshot, items }, sound)
         const body =
           goesOn && thread.background.length > 0 ? `${message.body} · ${runsText(thread.background)}` : message.body
         main.postMessage({ ...message, body })

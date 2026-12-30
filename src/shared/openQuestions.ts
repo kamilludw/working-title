@@ -42,8 +42,10 @@ const openIn = (items: ReadonlyArray<Item>, { handed, queue }: Waiting, isQuesti
 export const askingIn = (items: ReadonlyArray<Item>, waiting: Waiting) => openIn(items, waiting, ({ asks }) => !!asks)
 
 /** The same for the newest question that offers replies, which is there only while the agent rests. */
+export const offerIn = (items: ReadonlyArray<Item>, waiting: Waiting) =>
+  openIn(items, waiting, ({ replies }) => !!replies).at(-1)
 export const repliesIn = (items: ReadonlyArray<Item>, waiting: Waiting): ReadonlyArray<string> => {
-  const last = openIn(items, waiting, ({ replies }) => !!replies).at(-1)?.content
+  const last = offerIn(items, waiting)?.content
   return (last?._tag === 'AgentMessage' && last.replies) || []
 }
 
