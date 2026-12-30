@@ -32,6 +32,7 @@ import { type Call, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
 import { CareSwitches, NewsButton, useAskedToKeepGoing } from './Care.tsx'
 import { Composer, renameCommand, sideCommand } from './Composer.tsx'
+import { errorAtom } from './call.ts'
 import { type Chosen, stillWaiting } from './chosen.ts'
 import { FileDiff } from './Diff.tsx'
 import { FollowUpLine } from './FollowUp.tsx'
@@ -283,6 +284,7 @@ export const ThreadView = ({
   useEffect(() => input.current?.focus(), [])
   useAnswering(threadId, transcript !== null)
   const questions = useSideQuestions(threadId)
+  const setError = useAtomSet(errorAtom)
 
   const save = (choice: Chosen, request: Call) => {
     before.current = saved
@@ -324,7 +326,11 @@ export const ThreadView = ({
     }
     if (title !== null) return call((client) => client('RenameThread', { threadId, title }))
     const aside = sideCommand(message)
-    if (aside) {
+    if (aside !== null) {
+      if (message.images.length > 0) {
+        setError('An image can’t go with a question on the side.')
+        return false
+      }
       questions.ask(aside)
       return true
     }
@@ -351,7 +357,7 @@ export const ThreadView = ({
     return call((client) => client('SendAgain', { threadId }))
   }
   const askBoth = async (message: Message) => {
-    if (renameCommand(message) !== null || sideCommand(message)) return send(message, false)
+    if (renameCommand(message) !== null || sideCommand(message) !== null) return send(message, false)
     markSent()
     if (!(await saving.current) || !(await call((client) => client('AskBoth', { threadId, message })))) return false
     compare(threadId)
@@ -568,7 +574,7 @@ export const ThreadView = ({
       <SideQuestion
         provider={thread.provider}
         questions={questions}
-        onSend={(message) => send(message, false)}
+        onSend={(text) => send({ text, images: [] }, false)}
         onClosed={() => input.current?.focus()}
       />
       <Composer

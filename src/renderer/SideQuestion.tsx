@@ -2,7 +2,7 @@ import { useAtom, useAtomSet } from '@effect/atom-react'
 import { Cause, Effect } from 'effect'
 import { Atom } from 'effect/reactivity'
 import { type RefObject, useEffect, useRef, useState } from 'react'
-import { type Message, PROVIDER_NAMES, type SideAnswer, type Thread, type ThreadId } from '../shared/domain.ts'
+import { PROVIDER_NAMES, type SideAnswer, type Thread, type ThreadId } from '../shared/domain.ts'
 import { Backend } from './backend.ts'
 import { messageOf } from './call.ts'
 import { useAppCommands } from './commands.ts'
@@ -16,9 +16,10 @@ interface Side {
   readonly typed: string
   /** What was answered before the newest question, oldest first. */
   readonly earlier: ReadonlyArray<SideAnswer>
-  readonly asked:
-    | (Message & { readonly outcome: 'waiting' | { readonly answer: string } | { readonly why: string } })
-    | null
+  readonly asked: {
+    readonly question: string
+    readonly outcome: 'waiting' | { readonly answer: string } | { readonly why: string }
+  } | null
 }
 const NOTHING: Side = { typed: '', earlier: [], asked: null }
 
@@ -28,23 +29,19 @@ const sideAtom = Atom.family((_: ThreadId) => Atom.make<Side | null>(null).pipe(
 /** One at a time: the next question calls off the one before. */
 const askAtom = Atom.family((threadId: ThreadId) =>
   Backend.runtime
-    .fn((message: Message, get) => {
+    .fn((question: string, get) => {
       const { asked, earlier: before } = get(sideAtom(threadId)) ?? NOTHING
       const isAnswered = asked !== null && typeof asked.outcome === 'object' && 'answer' in asked.outcome
-      const earlier = isAnswered ? [...before, { question: asked.text, answer: asked.outcome.answer }] : before
+      const earlier = isAnswered ? [...before, { question: asked.question, answer: asked.outcome.answer }] : before
       const tell = (outcome: NonNullable<Side['asked']>['outcome']) =>
         get.set(sideAtom(threadId), {
           // The user may type the next one already.
           typed: (get(sideAtom(threadId)) ?? NOTHING).typed,
           earlier,
-          asked: { ...message, outcome },
+          asked: { question, outcome },
         })
-      if (message.images.length > 0) {
-        tell({ why: 'An image can’t go with a question on the side.' })
-        return Effect.void
-      }
       tell('waiting')
-      return Backend.use((client) => client('AskSide', { threadId, question: message.text, earlier })).pipe(
+      return Backend.use((client) => client('AskSide', { threadId, question, earlier })).pipe(
         Effect.matchCause({
           onSuccess: (answer) => tell({ answer }),
           onFailure: (cause) => Cause.hasInterruptsOnly(cause) || tell({ why: messageOf(cause) }),
@@ -65,7 +62,7 @@ export interface SideQuestions {
   readonly field: RefObject<HTMLTextAreaElement | null>
   readonly type: (typed: string) => void
   /** Asks it, or without a text only gives room to type one. */
-  readonly ask: (message: Message) => void
+  readonly ask: (question: string) => void
   readonly close: () => void
 }
 
@@ -102,9 +99,9 @@ export const useSideQuestions = (threadId: ThreadId): SideQuestions => {
     side,
     field,
     type: (typed) => setSide((side) => side && { ...side, typed }),
-    ask: (message) => {
+    ask: (question) => {
       open('')
-      if (message.text !== '' || message.images.length > 0) run(message)
+      if (question !== '') run(question)
     },
     close: () => {
       run(Atom.Interrupt)
@@ -118,14 +115,14 @@ export const SideQuestion = (props: {
   readonly provider: Thread['provider']
   readonly questions: SideQuestions
   /** Sends it into the conversation. */
-  readonly onSend: (message: Message) => Promise<boolean>
+  readonly onSend: (text: string) => Promise<boolean>
   /** Once it is closed. */
   readonly onClosed: () => void
 }) => {
   const { ask, close, field, side, type } = props.questions
   if (side === null) return null
   const { asked, typed } = side
-  const next: Message | null = typed.trim() === '' ? asked : { text: typed.trim(), images: [] }
+  const next = typed.trim() || asked?.question
   const leave = () => {
     close()
     props.onClosed()
@@ -143,8 +140,8 @@ export const SideQuestion = (props: {
       <div className="space-y-2 rounded-lg border border-line p-3">
         {asked && (
           <>
-            <p className="line-clamp-3 font-semibold whitespace-pre-wrap wrap-anywhere" title={asked.text}>
-              {asked.text}
+            <p className="line-clamp-3 font-semibold whitespace-pre-wrap wrap-anywhere" title={asked.question}>
+              {asked.question}
             </p>
             <div role="status" className="max-h-60 overflow-y-auto wrap-anywhere">
               {asked.outcome === 'waiting' ? (
@@ -171,16 +168,16 @@ export const SideQuestion = (props: {
               event.preventDefault()
               if (event.repeat || typed.trim() === '') return
               type('')
-              ask({ text: typed.trim(), images: [] })
+              ask(typed.trim())
             }}
           />
           <button
             type="button"
-            disabled={next === null}
+            disabled={!next}
             title="Goes into the chat, for what needs a look at the files"
             className="rounded border border-line px-3 py-1 hover:bg-panel disabled:opacity-40"
             onClick={once(async () => {
-              if (next && (await props.onSend({ text: next.text, images: next.images }))) leave()
+              if (next && (await props.onSend(next))) leave()
             })}
           >
             Send as message
