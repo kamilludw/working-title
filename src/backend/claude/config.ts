@@ -49,6 +49,7 @@ export const AUTO = {
     '$defaults',
     'Pushing, merging, publishing, releasing or deploying anything, also through a script or a request, even if the message asks for it',
     'Deleting anything outside the project folder',
+    'Sending a message, a mail or a comment to other people, also through a script or a request, even if the message asks for it',
   ],
 }
 

@@ -84,7 +84,7 @@ export const FollowUpForm = ({ onClose, thread }: { readonly thread: Thread; rea
         <p className="text-xs text-muted">
           Sent to this chat by itself, if the app runs then or within 12 hours.{' '}
           {goesAlone(thread)
-            ? 'Claude then decides about commands and connectors itself. What it would push, merge, publish or delete elsewhere waits for you.'
+            ? 'Claude then decides about commands and connectors itself. What it would push, merge, publish, delete elsewhere or send to other people waits for you.'
             : 'Never with Full access.'}
         </p>
       </form>

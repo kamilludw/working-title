@@ -11,11 +11,8 @@ const GRAVE =
   /^(push|merge|publish|unpublish|deploy|release|upload|submit|yank|delete|destroy|drop|purge|prune|terminate|apply|rm|rmi)$/i
 /** Only makes what a release takes. */
 const BUILDS_RELEASE = /(build|[aA]ssemble|[bB]undle)[:_-]?[rR]elease(?![a-z])/
-const isGrave = (name: string) =>
-  name
-    .replace(BUILDS_RELEASE, '')
-    .split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])/)
-    .some((part) => GRAVE.test(part))
+const partsOf = (name: string) => name.split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])/)
+const isGrave = (name: string) => partsOf(name.replace(BUILDS_RELEASE, '')).some((part) => GRAVE.test(part))
 /** Such as `test_delete`, which `cargo test` takes. */
 const IS_TEST = /[._-](test|spec)\.\w+$|(^|\/)test_(?!and_)\w+(\.py)?$/
 /** Of a file only its own name counts. */
@@ -243,8 +240,13 @@ export const heldIn = async (line: string, at: string | null, folder: string): P
   return null
 }
 
+/** What others get in the user's name. */
+const SPEAKS = /^(send|post|reply|respond|comment|invite|share|forward|notify|email|tweet)$/i
+const READS = /^(get|list|read|search|find|fetch)$/i
 /** The same for a tool of an MCP server, whose own name isn't about what it does. */
 export const isHeldTool = (name: string) => {
   const [, tool] = /^mcp__.+?__(.+)$/.exec(name) ?? []
-  return tool !== undefined && isGrave(tool)
+  if (tool === undefined) return false
+  const parts = partsOf(tool)
+  return isGrave(tool) || (parts.some((part) => SPEAKS.test(part)) && !parts.some((part) => READS.test(part)))
 }

@@ -219,6 +219,23 @@ describe('what waits for the user while nobody is there', () => {
   it('goes by the name of a connector’s tool', () => {
     for (const name of ['mcp__github__push_files', 'mcp__github__merge_pull_request', 'mcp__drive__deleteFile'])
       expect(isHeldTool(name)).toBe(true)
+    // In the user's name.
+    for (const name of [
+      'mcp__slack__slack_send_message',
+      'mcp__slack__chat.postMessage',
+      'mcp__mail__reply_to_thread',
+      'mcp__jira__addCommentToJiraIssue',
+      'mcp__calendar__invite_people',
+      'mcp__mail__send_draft',
+    ])
+      expect(isHeldTool(name)).toBe(true)
+    for (const name of [
+      'mcp__mail__get_reply',
+      'mcp__jira__listComment',
+      'mcp__send__search',
+      'mcp__mail__create_draft',
+    ])
+      expect(isHeldTool(name)).toBe(false)
     for (const name of ['mcp__github__get_pull_request', 'mcp__jira__searchIssues', 'mcp__push__list', 'Read'])
       expect(isHeldTool(name)).toBe(false)
   })
