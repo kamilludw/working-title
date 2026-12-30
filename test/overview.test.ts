@@ -104,6 +104,30 @@ describe('what a chat does right now', () => {
     })
     assert.strictEqual(lineOf(running, asked(), plan, ran('ls')), '2 of 2: Fix the price')
   })
+  it('is how far its workflow is, whatever else it says or plans', () => {
+    const content = {
+      _tag: 'Workflow',
+      name: 'review',
+      task: 'w',
+      phases: [
+        {
+          name: 'Review',
+          failed: [{ name: 'auth', why: 'No model' }],
+          running: [{ name: 'store', since: 5, now: 'ls' }],
+          waiting: ['menu'],
+          done: ['queue'],
+          stopped: [],
+        },
+      ],
+    } as const
+    const plan = item({ _tag: 'Plan', steps: [{ text: 'Read', status: 'running' }] })
+    const rest = [plan, said('I wait.')]
+    assert.strictEqual(
+      lineOf(running, asked(), item(content, 'running'), ...rest),
+      'review: 1 of 4 done · 1 failed · Review',
+    )
+    assert.strictEqual(lineOf(running, asked(), item(content), ...rest), '1 of 1: Read')
+  })
   it('is of the turn that the agent began by itself, since it woke', () => {
     const plan = item({ _tag: 'Plan', steps: [{ text: 'Wait for the build', status: 'running' }] })
     const before = [asked(), plan, said('I wait for the build.')]

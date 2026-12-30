@@ -223,6 +223,8 @@ describe('a round', () => {
     assert.isFalse(wasShort([asked('keepGoing'), item({ _tag: 'FileChange', changes: [] })], 0))
     const helper = item({ _tag: 'Subagent', name: '', prompt: '', steps: ['a', 'b', 'c'], result: '' })
     assert.isFalse(wasShort([asked('keepGoing'), helper], 0))
+    const phase = { name: null, failed: [], running: [], waiting: [], done: ['a', 'b', 'c'], stopped: [] }
+    assert.isFalse(wasShort([asked('keepGoing'), item({ _tag: 'Workflow', name: '', phases: [phase] })], 0))
     // The user's own message is no round, nor is a check that failed.
     assert.isFalse(wasShort([asked('keepGoing'), asked()], 0))
     assert.isFalse(wasShort([asked('keepGoing'), asked('check')], 0))

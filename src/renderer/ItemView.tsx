@@ -14,6 +14,7 @@ import {
 import { commandsIn } from '../shared/neverRun.ts'
 import { newestLine, printed } from '../shared/printed.ts'
 import { isWaiting, numbered } from '../shared/transcript.ts'
+import { progressOf, type Workflow } from '../shared/workflow.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
@@ -34,6 +35,7 @@ import { ReplyContext } from './RunLink.tsx'
 import { lineOf, onlyStep, type Row, summaryOf } from './rows.ts'
 import { StayContext } from './stay.ts'
 import { useIsOver } from './useIsOver.ts'
+import { WorkflowBody } from './WorkflowBody.tsx'
 
 const STATUS: Record<ItemStatus, string | null> = {
   running: 'running',
@@ -278,6 +280,50 @@ const CheckView = (props: {
   )
 }
 
+/** Many agents that the agent has started. The chat's own Stop would end the reply too. */
+const WorkflowView = (props: {
+  readonly item: Item
+  readonly content: Workflow
+  readonly revealed: boolean
+  readonly threadId: ThreadId
+}) => {
+  const { content, item, revealed, threadId } = props
+  const { name, task } = content
+  const call = useCall()
+  return (
+    <div className="flex items-start gap-2">
+      <div className="min-w-0 flex-1">
+        <Details
+          status={item.status}
+          of={[item.id]}
+          revealed={revealed}
+          className="px-3 py-2"
+          summary={
+            <>
+              <span data-repeated className="shrink-0 text-muted">
+                Workflow
+              </span>
+              <span className={nameLook(true)}>{name}</span>
+              <span data-repeated className="flex-1 truncate text-muted tabular-nums">
+                {progressOf(content, item.status)}
+              </span>
+            </>
+          }
+        >
+          <WorkflowBody {...content} />
+        </Details>
+      </div>
+      {item.status === 'running' && task !== undefined && (
+        <IconButton
+          icon="stop"
+          label="Stop the workflow"
+          onClick={() => void call((client) => client('StopTask', { threadId, id: task }))}
+        />
+      )}
+    </div>
+  )
+}
+
 const ItemView = ({
   item,
   late,
@@ -494,6 +540,8 @@ const ItemView = ({
         </Details>
       )
     }
+    case 'Workflow':
+      return <WorkflowView item={item} content={content} revealed={revealed} threadId={threadId} />
     case 'Tool':
       return (
         <Details {...details} summary={<StepLine content={content} />}>

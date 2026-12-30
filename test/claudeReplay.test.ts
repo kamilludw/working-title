@@ -14,6 +14,7 @@ import type { ProviderEvent, Session } from '../src/backend/Driver.ts'
 import { ApprovalId, ItemId, QueuedId, UNSET } from '../src/shared/domain.ts'
 import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 import { STARTED } from '../src/shared/transcript.ts'
+import { progressOf } from '../src/shared/workflow.ts'
 import { fakeClaude, type Json, type Line, OPTIONS } from './fakeClaude.ts'
 import { claudeScenario, runTurn, STEERED, steerScenario } from './scenario.ts'
 import { soon } from './soon.ts'
@@ -160,6 +161,30 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-steer-suba
       assert.strictEqual(summary(events).at(-1), 'TurnEnded ok')
     }).pipe(Effect.scoped, soon),
   )
+
+it.live('a workflow with an agent that fails', () =>
+  Effect.gen(function* () {
+    const session = yield* openSession(OPTIONS, replay('claude-2.1.358-workflow.jsonl').launcher, null, [])
+    const events = yield* runTurn(session, 'workflow', 'accept')
+    const steps = events.flatMap((event) =>
+      event._tag === 'ItemUpdated' && event.item.content._tag === 'Workflow'
+        ? [{ content: event.item.content, status: event.item.status }]
+        : [],
+    )
+    const last = steps.at(-1)
+    if (!last) return assert.fail('no workflow')
+    assert.strictEqual(last.status, 'completed')
+    assert.strictEqual(progressOf(last.content, last.status), '3 of 4 done · 1 failed')
+    assert.deepStrictEqual(last.content.phases[0]?.failed, [{ name: 'auth', why: 'API Error: 400 The model refused.' }])
+    assert.include(
+      steps.map(({ content, status }) => progressOf(content, status)),
+      '1 of 4 done · 1 failed · Verify',
+    )
+    const shown = steps.map((step) => JSON.stringify(step))
+    assert.strictEqual(new Set(shown).size, shown.length)
+    assert.strictEqual(summary(events).at(-1), 'TurnEnded ok')
+  }).pipe(Effect.scoped, soon),
+)
 
 // Not by a replay: that says all at once, so a request overtakes what tells of its subagent.
 for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-(turns|steer-subagent)/.test(name)))

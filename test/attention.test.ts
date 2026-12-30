@@ -1472,6 +1472,31 @@ describe('search', () => {
     }),
   )
 
+  it.live('finds a workflow by its name and why it broke, also in a database from before there were any', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      const id = yield* first.newThread
+      yield* first.quit
+      const old = new DatabaseSync(join(dir, 'data.db'))
+      const made = old
+        .prepare("SELECT sql FROM sqlite_master WHERE name IN ('item_texts', 'items_added', 'items_changed')")
+        .all()
+      old.exec(`DROP TRIGGER items_added; DROP TRIGGER items_changed; DROP VIEW item_texts;
+        ${made.map(({ sql }) => `${String(sql).replaceAll("WHEN 'Workflow'", "WHEN 'Later'")};`).join('\n')}
+        DELETE FROM effect_sql_migrations WHERE migration_id = 50`)
+      old.close()
+      const { store } = yield* launch
+      const content = { _tag: 'Workflow', name: 'review-changes', phases: [], error: 'No such file' } as const
+      yield* store.saveItems(id, [item('w', content), item('x', { ...content, name: 'other', error: 'Else' })])
+      for (const word of ['review-ch', 'such file'])
+        assert.deepStrictEqual(
+          (yield* store.search([word])).found.map(({ itemId }): string | null => itemId),
+          ['w'],
+        )
+    }),
+  )
+
   it.live('finds words with and without their accents, also those from before it could', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup

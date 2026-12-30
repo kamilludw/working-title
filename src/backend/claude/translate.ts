@@ -32,6 +32,7 @@ import {
 } from '../../shared/domain.ts'
 import { newestLine } from '../../shared/printed.ts'
 import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
+import { ended as endedWorkflow } from '../../shared/workflow.ts'
 import { STEPS_CALL } from '../appTools/steps.ts'
 import { isFinal } from '../commandRules.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
@@ -43,6 +44,7 @@ import { commandsIn, gitIn } from '../shellLine.ts'
 import { withStep } from '../subagents.ts'
 import { editsIn } from './config.ts'
 import { isPlanTool, makePlan } from './plan.ts'
+import { errorIn, phasesIn } from './workflow.ts'
 
 // Tool inputs and results are typed as unknown and change with the user's Claude version. What doesn't match one of
 // these is shown as plain JSON or text instead.
@@ -362,6 +364,8 @@ export const makeConversation = (
   let planId: string | null = null
   /** Background subagents and workflows that are still working. */
   const reporting = new Set<string>()
+  /** Workflows by the call that started them. */
+  const workflows = new Map<string, { readonly name: string; readonly task: string }>()
   let background: ReadonlyArray<BackgroundTask> = []
   /** Commands that run, by Claude's id: what waits for each, how much of its output was read, and its newest line. */
   const readable = new Map<
@@ -414,6 +418,7 @@ export const makeConversation = (
     forgetSteps(() => true)
     quiet.clear()
     reporting.clear()
+    workflows.clear()
     declined.clear()
     refused.clear()
     warned.clear()
@@ -665,7 +670,22 @@ export const makeConversation = (
           (message.task_type === 'local_workflow' || (message.task_type === 'local_agent' && message.is_backgrounded))
         )
           reporting.add(message.tool_use_id)
+        if (message.tool_use_id && message.task_type === 'local_workflow')
+          workflows.set(message.tool_use_id, {
+            name: message.workflow_name ?? message.description,
+            task: message.task_id,
+          })
         return []
+      case 'task_progress': {
+        const id = message.tool_use_id ?? ''
+        const [tool, workflow, phases] = [tools.get(id), workflows.get(id), phasesIn(message)]
+        if (!tool || !workflow || !phases || !reporting.has(id)) return []
+        // Most of what else Claude tells of them isn't shown.
+        if (tool._tag === 'Workflow' && JSON.stringify(tool.phases) === JSON.stringify(phases)) return []
+        const next = { _tag: 'Workflow', ...workflow, phases } as const
+        tools.set(id, next)
+        return [updated(id, 'running', next)]
+      }
       case 'background_tasks_changed': {
         // Subagents and workflows are in the transcript, and the turn goes on until they are done.
         background = message.tasks.flatMap(({ ambient, description, task_id, task_type }) =>
@@ -688,6 +708,10 @@ export const makeConversation = (
         if (id === undefined) return []
         const status = ENDS[message.status] ?? 'interrupted'
         const tool = tools.get(id)
+        if (tool?._tag === 'Workflow' && reporting.delete(id)) {
+          const error = status === 'failed' && errorIn(message.summary)
+          return [updated(id, status, { ...endedWorkflow(tool), ...(error && { error }) })]
+        }
         if (tool && reporting.delete(id)) return [updated(id, status, withResult(tool, message.summary, undefined))]
         // For one that was stopped, the summary is only its description.
         const said = message.status === 'stopped' ? '' : message.summary

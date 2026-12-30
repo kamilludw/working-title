@@ -28,6 +28,21 @@ const CHAT: ReadonlyArray<Item> = [
   item({ _tag: 'AgentMessage', text: 'I look **first**.' }),
   item({ _tag: 'Command', command: 'cat /code/shop/a.ts', output: 'one\n```\ntwo\n' }),
   item({ _tag: 'Tool', name: 'Grep `price`', input: '{}', output: '' }),
+  item({
+    _tag: 'Workflow',
+    name: 'review',
+    phases: [
+      {
+        name: 'Review',
+        failed: [{ name: 'auth', why: 'No model' }],
+        running: [],
+        waiting: [],
+        done: ['store'],
+        stopped: [],
+      },
+      { name: null, failed: [], running: [], waiting: [], done: [], stopped: ['menu', 'queue'] },
+    ],
+  }),
   item({ _tag: 'Command', command: 'make test', says: 'Run the tests', output: '' }, 'failed'),
   item({
     _tag: 'FileChange',
@@ -67,6 +82,7 @@ I look **first**.
 
 - Ran \`cat a.ts\`
 - Used \`\` Grep \`price\` \`\`
+- Workflow \`review\`: 1 of 4 done · 1 failed
 - Ran \`make test\` (failed)
 - Changed \`a.ts\`, \`b.ts\` (new)
 
@@ -86,6 +102,9 @@ Thanks
     assert.include(text, '> Where is it?')
     assert.include(text, '- Ran `cat a.ts`\n\n  ````text\n  one\n  ```\n  two\n  ````\n\n- Used')
     assert.include(text, '  ```diff\n  -1\n  +2\n  ```')
+    const agents =
+      '  Review: 1 of 2\n\n  - `auth` (failed): No model\n  - Done: `store`\n\n  - Stopped: `menu`, `queue`'
+    assert.include(text, `1 of 4 done · 1 failed\n\n${agents}\n\n- Ran`)
   })
   it('ends a code block that was left open, or the rest of the chat would be in it', () => {
     const after = (text: string) => {

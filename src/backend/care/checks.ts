@@ -77,7 +77,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     const items = yield* itemsOf(threadId)
     const last = items.findLastIndex(({ content }) => content._tag === 'Check')
     if (last <= items.findIndex(({ id }) => id === since)) return false
-    return !items.slice(last).some(({ content }) => /^(FileChange|Command|Subagent)$/.test(content._tag))
+    return !items.slice(last).some(({ content }) => /^(FileChange|Command|Subagent|Workflow)$/.test(content._tag))
   })
 
   const hasChanged = Effect.fnUntraced(function* ({ since, threadId }: Work) {
@@ -93,7 +93,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       .some(
         ({ content, status }) =>
           (content._tag === 'FileChange' && status === 'completed') ||
-          (isInGit && /^(Command|Subagent)$/.test(content._tag)),
+          (isInGit && /^(Command|Subagent|Workflow)$/.test(content._tag)),
       )
   })
 

@@ -7048,4 +7048,27 @@ describe('Messages', () => {
       assert.deepStrictEqual([last?.status, last?.content], ['completed', plan])
     }),
   )
+
+  it.live('says of a workflow that the app quit in the middle of that it and its agents stopped', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.threads.sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      const phase = { name: null, failed: [], running: [], waiting: [], done: ['one'], stopped: [] }
+      const running = [{ name: 'two', since: 5 }]
+      const phases = [{ ...phase, running, waiting: ['three'] }]
+      const content = { _tag: 'Workflow', name: 'review', task: 'w', phases } as const
+      yield* emit({ _tag: 'ItemUpdated', item: { ...reply('running', ''), content } })
+      yield* snapshotIs(first.threads, id, ({ items }) => items.at(-1)?.content._tag === 'Workflow')
+      yield* first.quit
+      const { threads } = yield* launch
+      const { items } = yield* snapshot(threads, id)
+      const last = items.find(({ content }) => content._tag === 'Workflow')
+      const left = { _tag: 'Workflow', name: 'review', phases: [{ ...phase, stopped: ['two', 'three'] }] }
+      assert.deepStrictEqual([last?.status, last?.content], ['interrupted', left])
+    }),
+  )
 })

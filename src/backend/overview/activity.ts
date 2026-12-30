@@ -10,6 +10,7 @@ import {
 import { askingIn } from '../../shared/openQuestions.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 import { checkIn, isLastWord } from '../../shared/transcript.ts'
+import { progressOf } from '../../shared/workflow.ts'
 import { checkFailed, lastWords } from '../Announcements.ts'
 
 const LONGEST = 300
@@ -34,6 +35,8 @@ const textOf = ({ content, status }: Item): string => {
       return oneLine(changeLine(status, content.changes))
     case 'Subagent':
       return oneLine([content.name, content.steps.at(-1)].filter(Boolean).join(': '))
+    case 'Workflow':
+      return oneLine(`${content.name}: ${progressOf(content, status)}`)
     default:
       return ''
   }
@@ -83,6 +86,8 @@ export const activityOf = (
     return { threadId, line: last ? textOf(last) : '', failed, startedAt: null, at, approvals, asking }
   }
   const step = turn.findLast((item) => textOf(item) !== '')
-  const line = planned(turn) ?? (step ? textOf(step) : '')
+  // It can take hours, while the agent only says that it waits.
+  const workflow = turn.findLast(({ content, status }) => content._tag === 'Workflow' && status === 'running')
+  const line = workflow ? textOf(workflow) : (planned(turn) ?? (step ? textOf(step) : ''))
   return { threadId, line, failed: false, startedAt: wokenAt ?? items[start]?.at ?? null, at, approvals: [], asking }
 }

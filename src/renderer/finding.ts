@@ -22,6 +22,18 @@ const textOf = ({ content, status }: Item): string => {
       return content.steps.map(({ text }) => text).join('\n')
     case 'Subagent':
       return [content.name, content.prompt, printed(content.steps.join('\n')), drawnText(content.result)].join('\n')
+    case 'Workflow':
+      return [
+        content.name,
+        content.error ?? '',
+        ...content.phases.flatMap(({ done, failed, name, running, stopped }) => [
+          name ?? '',
+          ...failed.map(({ name, why }) => `${name}\n${why}`),
+          ...running.map(({ name, now = '' }) => `${name}\n${now}`),
+          done.join(', '),
+          stopped.join(', '),
+        ]),
+      ].join('\n')
     case 'Answers':
       return content.answers.map(({ answer, question }) => `${question}\n${answer ?? ''}`).join('\n')
     case 'LeftOut':

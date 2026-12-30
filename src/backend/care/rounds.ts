@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import type { Item, Thread } from '../../shared/domain.ts'
 import { continuesAt, isAhead } from '../../shared/limits.ts'
+import { agentsIn } from '../../shared/workflow.ts'
 
 const MINUTE = 60_000
 /** How long a round waits for a command or timer that the agent left. A dev server never ends. */
@@ -66,6 +67,7 @@ export const wasShort = (items: ReadonlyArray<Item>, since: number) => {
   const steps = items.slice(at + 1).map(({ content }) => {
     if (content._tag === 'FileChange') return Number.POSITIVE_INFINITY
     if (content._tag === 'Subagent') return 1 + content.steps.length
+    if (content._tag === 'Workflow') return content.phases.reduce((sum, phase) => sum + agentsIn(phase), 1)
     return content._tag === 'Command' || content._tag === 'Tool' ? 1 : 0
   })
   return steps.reduce((sum, more) => sum + more, 0) <= FEW_STEPS

@@ -33,6 +33,20 @@ const pageOf = (item: Item) => {
 const command = { _tag: 'Command', command: 'make', output: 'failed, stopped, declined, running' } as const
 const check = { _tag: 'Check', command: 'make', output: 'Check failed: 2 passed' } as const
 const errand = { _tag: 'UserMessage', by: 'check', text: 'The check failed.' } as const
+const workflow: ItemContent = {
+  _tag: 'Workflow',
+  name: 'Review-changes',
+  phases: [
+    {
+      name: null,
+      failed: [{ name: 'auth', why: 'Refused' }],
+      running: [{ name: 'store', since: 5, now: 'pnpm test' }],
+      waiting: ['menu'],
+      done: ['queue', 'ports'],
+      stopped: [],
+    },
+  ],
+}
 const change = { path: 'a.ts', kind: 'update', diff: '@@ -1 +1 @@\n-failed\n+Change' } as const
 it.each<[word: string, count: number, status: ItemStatus, content: ItemContent]>([
   ['failed', 1, 'failed', command],
@@ -57,6 +71,15 @@ it.each<[word: string, count: number, status: ItemStatus, content: ItemContent]>
     { _tag: 'Subagent', name: 'Look', prompt: 'You are a subagent.', steps: [], result: '' },
   ],
   ['look', 1, 'completed', { _tag: 'Subagent', name: 'Look', prompt: '', steps: [], result: '' }],
+  ['review', 1, 'running', workflow],
+  ['auth', 1, 'running', workflow],
+  ['refused', 1, 'running', workflow],
+  ['pnpm', 1, 'running', workflow],
+  ['queue', 1, 'running', workflow],
+  ['menu', 0, 'running', workflow],
+  ['done', 0, 'running', workflow],
+  ['waiting', 0, 'running', workflow],
+  ['broke', 1, 'failed', { ...workflow, error: 'It broke' }],
   ['file', 1, 'completed', { _tag: 'FilesRestored', to: 'fix the file', changes: [change] }],
   ['back', 0, 'completed', { _tag: 'FilesRestored', to: null, changes: [change] }],
   ['skipped', 1, 'completed', { _tag: 'Answers', answers: [{ question: 'Which are skipped?', answer: null }] }],

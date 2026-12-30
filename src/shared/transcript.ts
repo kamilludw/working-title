@@ -12,6 +12,7 @@ import {
   type ThreadEvent,
 } from './domain.ts'
 import { printed } from './printed.ts'
+import { progressOf } from './workflow.ts'
 
 export interface Transcript {
   readonly items: ReadonlyArray<Item>
@@ -44,6 +45,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Plan':
     case 'Answers':
     case 'Subagent':
+    case 'Workflow':
     case 'LeftOut':
       return content
   }
@@ -237,6 +239,8 @@ const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArr
       return `${agent} used${outcome}: ${content.name}`
     case 'Subagent':
       return `${agent} had a subagent do${outcome}: ${content.name}${content.result && `\nIt said: ${content.result}`}`
+    case 'Workflow':
+      return `${agent} ran a workflow${outcome}: ${content.name}, ${progressOf(content, status)}${content.error ? `\nIts script broke: ${content.error}` : ''}`
     case 'FilesRestored':
       return restoredText(content)
     case 'Merged':

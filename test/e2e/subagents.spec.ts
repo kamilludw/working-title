@@ -11,3 +11,25 @@ test('follow a subagent, then read what it found', async ({ hearthside }) => {
   await subagent.locator('summary').click()
   await expect(subagent).toContainText('How many?ls\nwc -l files.txtThere are 3 files.')
 })
+
+test('see how far a workflow is, there and in the overview, then stop only that', async ({ hearthside }) => {
+  const main = hearthside.page.getByRole('main')
+  await hearthside.send('flow it')
+  const workflow = main.locator('details', { hasText: 'Workflow' })
+  await expect(workflow).toContainText('review-changes2 of 6 done · 1 failed · Verify')
+  await workflow.locator('summary').click()
+  await expect(workflow).toContainText('Review 1 of 2authfailedThe model refusedDone: store')
+  // The minutes only change now and then.
+  await expect(workflow).toContainText(/Verify 1 of 4finding 2[23] mingit log -5finding 3nowDone: finding 11 waiting/)
+  await hearthside.page.keyboard.press('Meta+Shift+d')
+  await expect(main.getByRole('region', { name: 'Working', exact: true })).toContainText(
+    'review-changes: 2 of 6 done · 1 failed · Verify',
+  )
+  await main.getByRole('button', { name: /flow it shop/ }).click()
+  await main.getByRole('button', { name: 'Stop the workflow' }).click()
+  await expect(main).toContainText('You stopped it.')
+  await expect(workflow).toContainText('2 of 6 done · 1 failedstopped')
+  await expect(main.getByRole('button', { name: 'Stop the workflow' })).toBeHidden()
+  // It is still open from before.
+  await expect(workflow).toContainText('Stopped: finding 2, finding 3, finding 4')
+})

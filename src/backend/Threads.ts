@@ -91,6 +91,7 @@ import { Rejected } from '../shared/rejected.ts'
 import type { RestorePreview } from '../shared/rpc/undo.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
+import { ended } from '../shared/workflow.ts'
 import { Accounts } from './Accounts.ts'
 import { AppTools } from './appTools/access.ts'
 import { within } from './awakeTime.ts'
@@ -3188,6 +3189,7 @@ const interruptIfRunning = (item: Item): Item => {
   const { content, status } = item
   if (status !== 'running') return item
   if (content._tag === 'Plan') return { ...item, status: 'completed' }
+  if (content._tag === 'Workflow') return { ...item, status: 'interrupted', content: ended(content) }
   const hasWaited = content._tag === 'Check' && Transcript.isWaiting(content.output)
   return { ...item, status: 'interrupted', content: hasWaited ? { ...content, output: '' } : content }
 }

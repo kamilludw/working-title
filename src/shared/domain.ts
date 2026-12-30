@@ -389,6 +389,19 @@ export const PlanStep = Schema.Struct({
 })
 export type PlanStep = typeof PlanStep.Type
 
+/** Some of a workflow's agents, by how far they are. Without a name when its script has no phases. */
+export const WorkflowPhase = Schema.Struct({
+  name: Schema.NullOr(Schema.String),
+  failed: Schema.Array(Schema.Struct({ name: Schema.String, why: Schema.String })),
+  /** `since` is when it began, and `now` what it does. */
+  running: Schema.Array(
+    Schema.Struct({ name: Schema.String, since: Schema.Number, now: Schema.optionalKey(Schema.String) }),
+  ),
+  waiting: Schema.Array(Schema.String),
+  done: Schema.Array(Schema.String),
+  stopped: Schema.Array(Schema.String),
+})
+
 /** What the app itself sends an agent a message about, when the user switched that on or agreed to it. */
 export const Errand = Schema.Literals(['check', 'pullRequest', 'followUp', 'limit', 'keepGoing'])
 export type Errand = typeof Errand.Type
@@ -508,6 +521,15 @@ export const ItemContent = Schema.Union([
     prompt: Schema.String,
     steps: Schema.Array(Schema.String),
     result: Schema.String,
+  }),
+  /** Many agents that a script of the agent's has started. */
+  Schema.TaggedStruct('Workflow', {
+    name: Schema.String,
+    /** What to stop it by, while it runs. */
+    task: Schema.optionalKey(Schema.String),
+    phases: Schema.Array(WorkflowPhase),
+    /** Why the script itself broke. */
+    error: Schema.optionalKey(Schema.String),
   }),
   /** What the agent wants to do, in Markdown, for the user to agree with. */
   Schema.TaggedStruct('Proposal', { text: Schema.String }),

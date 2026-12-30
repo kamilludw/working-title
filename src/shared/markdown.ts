@@ -10,6 +10,7 @@ import {
 } from './domain.ts'
 import { printed } from './printed.ts'
 import { numbered } from './transcript.ts'
+import { agentsIn, progressOf } from './workflow.ts'
 
 /** Of a command or a tool, when the rest is left out. */
 const LONGEST = 160
@@ -120,6 +121,27 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
         output(content.steps.join('\n')),
         closed(content.result.trim()),
       )
+    case 'Workflow': {
+      const names = (what: string, all: ReadonlyArray<string>) =>
+        all.length > 0 ? [`- ${what}: ${all.map(code).join(', ')}`] : []
+      return did(
+        `Workflow ${code(content.name)}: ${progressOf(content, status)}${outcome}`,
+        content.error ? quote(content.error) : '',
+        ...content.phases.map((phase) =>
+          [
+            ...(phase.name === null ? [] : [`${phase.name}: ${phase.done.length} of ${agentsIn(phase)}\n`]),
+            ...phase.failed.map(({ name, why }) => `- ${code(name)} (failed)${why && `: ${why}`}`),
+            ...names(
+              'Running',
+              phase.running.map(({ name }) => name),
+            ),
+            ...names('Done', phase.done),
+            ...names('Stopped', phase.stopped),
+            ...names('Waiting', phase.waiting),
+          ].join('\n'),
+        ),
+      )
+    }
     case 'FilesRestored':
       return {
         by: 'You',

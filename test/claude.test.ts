@@ -473,6 +473,80 @@ describe('Claude items', () => {
     expect(workflow.map((i) => i.status)).toEqual(['running', 'failed'])
     expect(workflow[1]?.content).toMatchObject({ output: 'It broke' })
   })
+  describe('a workflow that says how far it is', () => {
+    const about = (subtype: string, value: object) => message({ type: 'system', subtype, tool_use_id: 'w', ...value })
+    const agent = (label: string, state: string, more: object = {}) => ({
+      type: 'workflow_agent',
+      label,
+      phaseIndex: 1,
+      state,
+      tokens: Math.random(),
+      ...more,
+    })
+    const list = (...agents: ReadonlyArray<object>) =>
+      about('task_progress', {
+        workflow_progress: [{ type: 'workflow_phase', index: 1, title: 'Review' }, { type: 'news' }, ...agents],
+      })
+    const begun = [
+      toolUse('w', 'Workflow', {}),
+      about('task_started', { task_type: 'local_workflow', workflow_name: 'review', task_id: 'w1' }),
+      toolResult('w', 'internal metadata'),
+    ]
+    const phase = { name: 'Review', failed: [], running: [], waiting: [], done: [], stopped: [] }
+    const last = (...messages: ReadonlyArray<SDKMessage>) => items(feed(...begun, ...messages)).at(-1)
+
+    it('keeps its place, and tells only what the window shows', () => {
+      const steps = items(
+        feed(
+          ...begun,
+          list(agent('a', 'progress', { startedAt: 5, lastToolSummary: 'ls\n  src' }), agent('b', 'start')),
+          list(agent('a', 'progress', { startedAt: 5, lastToolSummary: 'ls src' }), agent('b', 'start')),
+          about('task_progress', { workflow_agent_tool_calls: [{ index: 1, toolCalls: 2 }] }),
+          list(agent('a', 'done', { startedAt: 5 }), agent('b', 'error', { startedAt: 6, error: 'No model' })),
+          about('task_notification', { status: 'completed', summary: 'Dynamic workflow "Look" completed' }),
+        ),
+      )
+      const content = { _tag: 'Workflow', name: 'review' }
+      const over = { ...content, phases: [{ ...phase, done: ['a'], failed: [{ name: 'b', why: 'No model' }] }] }
+      const running = [{ name: 'a', since: 5, now: 'ls src' }]
+      expect(steps.slice(1).map(({ content, status }) => [status, content])).toEqual([
+        ['running', { ...content, task: 'w1', phases: [{ ...phase, running, waiting: ['b'] }] }],
+        ['running', { ...over, task: 'w1' }],
+        ['completed', over],
+      ])
+      expect(new Set(steps.map(({ id }) => id)).size).toBe(1)
+    })
+    it('says “stopped” of an agent that ended with it, was skipped or never began', () => {
+      expect(
+        last(
+          list(
+            agent('a', 'error', { startedAt: 5, error: 'Stopped', endedWithRun: 'stopped' }),
+            agent('b', 'error', { skipped: true }),
+            agent('c', 'progress', { startedAt: 5 }),
+            agent('d', 'start'),
+          ),
+          about('task_notification', { status: 'stopped', summary: 'Look' }),
+        ),
+      ).toMatchObject({ status: 'interrupted', content: { phases: [{ ...phase, stopped: ['a', 'b', 'c', 'd'] }] } })
+    })
+    it('says why its script broke', () => {
+      const summary = 'Dynamic workflow "Look" failed: Error: no such file\n    at workflow.js:4:7'
+      expect(
+        last(list(agent('a', 'done', { startedAt: 5 })), about('task_notification', { status: 'failed', summary })),
+      ).toMatchObject({ status: 'failed', content: { error: 'Error: no such file' } })
+    })
+    it('stays small with hundreds of agents', () => {
+      const all = Array.from({ length: 300 }, (_, n) =>
+        agent(`agent ${n}`, 'done', { startedAt: 5, promptPreview: 'x'.repeat(300) }),
+      )
+      expect(JSON.stringify(last(list(...all))?.content).length).toBeLessThan(6_000)
+    })
+    it('needs no phases, and shows nothing of a list that it can’t read', () => {
+      const alone = { type: 'workflow_agent', label: 'a', state: 'done', startedAt: 5 }
+      expect(last(list(alone))).toMatchObject({ content: { phases: [{ ...phase, name: null, done: ['a'] }] } })
+      expect(last(list({ type: 'workflow_agent', name: 'a' }))).toMatchObject({ content: { _tag: 'Tool' } })
+    })
+  })
   it('tells how a command in the background ended, also when its turn is long over', () => {
     const about = (subtype: string, value: object) => message({ type: 'system', subtype, tool_use_id: 't', ...value })
     const left = (stdout: string) => ({ stdout, stderr: '', backgroundTaskId: 'b' })

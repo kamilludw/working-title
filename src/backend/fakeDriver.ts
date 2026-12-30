@@ -18,6 +18,7 @@ import {
   UNSET,
 } from '../shared/domain.ts'
 import { refusal, refusedBy } from '../shared/neverRun.ts'
+import type { Workflow } from '../shared/workflow.ts'
 import type { AppAccess } from './appTools/access.ts'
 import { placeOf } from './bringIn/places.ts'
 import {
@@ -181,6 +182,7 @@ const driver = (provider: Provider): ProviderDriver => ({
       const emit = (...all: ReadonlyArray<ProviderEvent>) => Queue.offerAll(events, all)
       let wakeUp: Effect.Effect<void> = Effect.void
       let isServing = false
+      let endWorkflow: Effect.Effect<void> = Effect.void
       let isWaiting = false
       /** What comes after the first of two answers. */
       let afterFirst: Effect.Effect<unknown> | null = null
@@ -424,6 +426,41 @@ const driver = (provider: Provider): ProviderDriver => ({
               }
               case 'retry':
                 return yield* emit({ _tag: 'Retrying', retry: { _tag: 'Busy', attempt: 3, of: 10 } })
+              case 'flow': {
+                const own = id('workflow')
+                const flow = (status: Item['status'], content: Partial<Workflow>): ProviderEvent => ({
+                  _tag: 'ItemUpdated',
+                  item: {
+                    id: own,
+                    status,
+                    content: { _tag: 'Workflow', name: 'review-changes', phases: [], ...content },
+                  },
+                })
+                const failed = [{ name: 'auth', why: 'The model refused' }]
+                const review = { name: 'Review', failed, running: [], waiting: [], done: ['store'], stopped: [] }
+                const verify = { ...review, name: 'Verify', failed: [], done: ['finding 1'] }
+                const since = Date.now() - 3 * 60_000
+                const running = [
+                  { name: 'finding 2', since, now: 'git log -5' },
+                  { name: 'finding 3', since: Date.now() },
+                ]
+                const phases = [review, { ...verify, running, waiting: ['finding 4'] }]
+                yield* emit(flow('running', { task: 'flow', phases }))
+                yield* emit({
+                  _tag: 'ItemUpdated',
+                  item: {
+                    id: id('meanwhile'),
+                    status: 'completed',
+                    content: { _tag: 'AgentMessage', text: 'I wait.' },
+                  },
+                })
+                const stopped = ['finding 2', 'finding 3', 'finding 4']
+                endWorkflow = Effect.andThen(
+                  emit(flow('interrupted', { phases: [review, { ...verify, stopped }] })),
+                  finish('You stopped it.'),
+                )
+                return
+              }
               case 'delegate': {
                 const own = id('subagent')
                 const at = (status: Item['status'], steps: ReadonlyArray<string>, result = ''): ProviderEvent => ({
@@ -682,8 +719,9 @@ const driver = (provider: Provider): ProviderDriver => ({
             yield* finish(`Echo: ${text}`)
           }),
         interrupt: Effect.asVoid(emit({ _tag: 'TurnEnded', failure: null })),
-        stopTask: () =>
+        stopTask: (task) =>
           Effect.suspend(() => {
+            if (task === 'flow') return endWorkflow
             isServing = false
             return Effect.andThen(emit({ _tag: 'BackgroundChanged', tasks: [] }), wakeUp)
           }),

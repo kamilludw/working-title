@@ -43,6 +43,16 @@ const text = (value: string): Block => ({ type: 'text', text: value })
 const use = (id: string, name: string, input: object): Block => ({ type: 'tool_use', id, name, input })
 const run = (id: string) => use(id, 'Bash', { command: 'touch made && echo from-command', description: 'Run it' })
 const slow = (id: string) => use(id, 'Bash', { command: 'sleep 20; touch late', description: 'Wait' })
+const WORKFLOW = `export const meta = {
+  name: 'review-changes',
+  description: 'Look at the changes',
+  phases: [{ title: 'Review' }, { title: 'Verify' }],
+}
+phase('Review')
+await parallel([() => agent('fail', { label: 'auth' }), () => agent('run only', { label: 'store' })])
+phase('Verify')
+await parallel([1, 2].map((n) => () => agent('more', { label: 'finding ' + n })))
+`
 /** What the fake model answers, step by step. */
 const SCRIPTS: Record<string, ReadonlyArray<ReadonlyArray<Block>>> = {
   'run and edit': [
@@ -54,6 +64,7 @@ const SCRIPTS: Record<string, ReadonlyArray<ReadonlyArray<Block>>> = {
   'run never': [[slow('slow-1')]],
   'run slowly': [[slow('slow-2')]],
   'run long': [[slow('slow-3')]],
+  workflow: [[use('flow', 'Workflow', { script: WORKFLOW })]],
   delegate: [
     [use('agent', 'Agent', { description: 'Helper', prompt: 'subagent work', subagent_type: 'general-purpose' })],
   ],
@@ -82,8 +93,11 @@ const respond = (res: ServerResponse, messages: ReadonlyArray<Message>) => {
   const texts = ({ content, role }: Message) =>
     role !== 'user' ? [] : typeof content === 'string' ? [content] : content.map((block) => block.text ?? '')
   const known = [...Object.keys(SCRIPTS), 'hang', 'fail', 'more']
-  const start = messages.findLastIndex((message) => texts(message).some((t) => known.includes(t.trim())))
-  const prompt = start < 0 ? '' : (texts(messages[start] as Message).findLast((t) => known.includes(t.trim())) ?? '')
+  /** A workflow puts what its agents are told below words of its own. */
+  const promptsIn = (message: Message) =>
+    texts(message).flatMap((t) => known.find((prompt) => prompt === t.trim().split('\n').at(-1)?.trim()) ?? [])
+  const start = messages.findLastIndex((message) => promptsIn(message).length > 0)
+  const prompt = messages[start] ? (promptsIn(messages[start]).at(-1) ?? '') : ''
   const steps = messages.slice(start + 1).filter(({ role }) => role === 'assistant').length
   if (prompt === 'fail')
     return res
@@ -219,8 +233,13 @@ const program = Effect.gen(function* () {
   const resumed = yield* record('resume', id, (session) => runTurn(session, 'more', 'decline'))
   const steered = yield* record('steer', null, (session) => steerScenario(session, 'run long'))
   const joined = yield* record('steer-subagent', null, (session) => steerScenario(session, 'delegate and wait'))
+  const workflow = yield* record('workflow', null, (session) => runTurn(session, 'workflow', 'accept'))
   console.log(
-    JSON.stringify({ ...events, resumed: resumed.events, steered: steered.events, joined: joined.events }, null, 1),
+    JSON.stringify(
+      { ...events, resumed: resumed.events, steered: steered.events, joined: joined.events, workflow: workflow.events },
+      null,
+      1,
+    ),
   )
 })
 await Effect.runPromise(

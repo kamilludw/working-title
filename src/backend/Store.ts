@@ -134,6 +134,7 @@ const searchable = (json: string) => `CASE ${json} ->> '$.content._tag'
   WHEN 'AgentMessage' THEN ${json} ->> '$.content.text'
   WHEN 'Proposal' THEN ${json} ->> '$.content.text'
   WHEN 'Subagent' THEN ${json} ->> '$.content.name' || char(10) || (${json} ->> '$.content.result')
+  WHEN 'Workflow' THEN ${json} ->> '$.content.name' || char(10) || coalesce(${json} ->> '$.content.error', '')
   WHEN 'Command' THEN ${json} ->> '$.content.command'
   WHEN 'FileChange' THEN
     (SELECT group_concat(value ->> '$.path', char(10)) FROM json_each(${json}, '$.content.changes'))
@@ -416,6 +417,13 @@ const MIGRATIONS = {
   '0047_worked': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN worked TEXT`
+  }),
+  '0050_search_workflows': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`DROP VIEW item_texts`
+    yield* sql`DROP TRIGGER items_added`
+    yield* sql`DROP TRIGGER items_changed`
+    yield* followItems
   }),
 }
 
