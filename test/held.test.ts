@@ -440,6 +440,8 @@ describe('what waits for the user while nobody is there', () => {
       'mcp__jira__addCommentToJiraIssue',
       'mcp__calendar__invite_people',
       'mcp__mail__send_draft',
+      'mcp__slack__conversations_add_message',
+      'mcp__github__pull_request_review_write',
     ])
       expect(isHeldTool(name)).toBe(true)
     for (const name of [
@@ -447,6 +449,8 @@ describe('what waits for the user while nobody is there', () => {
       'mcp__jira__listComment',
       'mcp__send__search',
       'mcp__mail__create_draft',
+      'mcp__slack__conversations_history',
+      'mcp__github__pull_request_read',
     ])
       expect(isHeldTool(name)).toBe(false)
     // The same with `gh` waits.

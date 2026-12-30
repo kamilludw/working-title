@@ -495,8 +495,8 @@ export const heldIn = async (told: string, at: string | null, folder: string): P
 /** What others get in the user's name. */
 const SPEAKS = /^(send|post|reply|respond|comment|invite|share|forward|notify|email|tweet)$/i
 const READS = /^(get|list|read|search|find|fetch|view|show|describe)$/i
-/** The same as a push, a pull request or a review of `gh`. */
-const WRITES_THERE = /(create|open|update)_?(pull|merge)_?request|create_or_update_file/i
+/** The same as a push, a pull request or a review of `gh`, or a message by another name. */
+const WRITES_THERE = /(create|open|update)_?(pull|merge)_?request|create_or_update_file|review_write|add_?message$/i
 /** The same for a tool of an MCP server, whose own name isn't about what it does. */
 export const isHeldTool = (name: string) => {
   const [, tool] = /^mcp__.+?__(.+)$/.exec(name) ?? []
