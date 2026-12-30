@@ -6408,6 +6408,23 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('keeps the question open when only the end of a command of the user’s follows it', () =>
+    Effect.gen(function* () {
+      const { calls, emit, end, id, offer, threads } = yield* asked
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.tellRan(id, { ...say('It succeeded.'), ran: { command: 'make', code: 0 } }, 0)
+      yield* offer('b')
+      yield* emit(ended)
+      yield* turnIs(calls, 'It succeeded.')
+      yield* stateIs(threads, id, 'Running')
+      assert.isFalse((yield* offeredIn(threads, id)).isAsked)
+      yield* emit({ _tag: 'ItemUpdated', item: { ...reply('completed', 'Good.'), id: ItemId.make('good') } })
+      yield* end(threads)
+      assert.deepStrictEqual(yield* offeredIn(threads, id), OPEN)
+    }),
+  )
+
   it.live('offers replies only at the end of a turn that nothing follows, and not beside a plan', () =>
     Effect.gen(function* () {
       const { calls, emit, end, id, offer, threads } = yield* asked

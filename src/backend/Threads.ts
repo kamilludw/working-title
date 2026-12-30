@@ -1256,6 +1256,8 @@ export class Threads extends Context.Service<
         // One with a time waits for that, also when the agent woke before it.
         const next = thread.row.queue.find(({ at }) => at === undefined)
         if (next && !thread.restoring && (steering.size > 0 || (failure === null && !stopped && !thread.held))) {
+          // How a command of theirs ended answers no question, so that stays open.
+          if (offered && next.ran && failure === null && !stopped) yield* offerReplies(thread, offered)
           // Never idle in between: nothing else may start a turn, and nobody has to be told that this one is done.
           yield* setState(id, { _tag: 'Starting' })
           return yield* beginQueued(thread, next)
