@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { join } from 'node:path'
-import { Context, Effect, Layer, Schema, type Scope } from 'effect'
+import { Context, Effect, Layer, Schema, Scope } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 const Entry = Schema.fromJsonString(
@@ -34,7 +34,10 @@ export const signalGroup = (pid: number, signal: NodeJS.Signals | 0) => {
 /** Records running agents on disk, so that agents outliving a crash are killed on the next launch. */
 export class AgentProcesses extends Context.Service<
   AgentProcesses,
-  { readonly track: (pid: number) => Effect.Effect<void, never, Scope.Scope> }
+  {
+    /** Take it before starting the agent: what it records then outlasts the agent as the scope closes. */
+    readonly recorder: Effect.Effect<(pid: number) => Effect.Effect<void>, never, Scope.Scope>
+  }
 >()('hearthside/backend/AgentProcesses') {
   static readonly layer = (dir: string) =>
     Layer.effect(
@@ -70,16 +73,19 @@ export class AgentProcesses extends Context.Service<
         )
 
         return AgentProcesses.of({
-          track: (pid) => {
-            const file = join(dir, `${pid}.json`)
-            return Effect.acquireRelease(
-              Effect.gen(function* () {
-                const started = yield* startedAt(pid)
-                yield* Effect.promise(() => writeFile(file, JSON.stringify({ pid, started, recordedAt: Date.now() })))
-              }),
-              () => Effect.promise(() => rm(file, { force: true })),
-            )
-          },
+          recorder: Effect.gen(function* () {
+            const own = yield* Scope.fork(yield* Effect.scope)
+            return (pid) => {
+              const file = join(dir, `${pid}.json`)
+              return Effect.acquireRelease(
+                Effect.gen(function* () {
+                  const started = yield* startedAt(pid)
+                  yield* Effect.promise(() => writeFile(file, JSON.stringify({ pid, started, recordedAt: Date.now() })))
+                }),
+                () => Effect.promise(() => rm(file, { force: true })),
+              ).pipe(Scope.provide(own))
+            }
+          }),
         })
       }),
     )

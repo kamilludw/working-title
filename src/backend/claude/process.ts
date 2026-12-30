@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import type { Options } from '@anthropic-ai/claude-agent-sdk/core'
-import { Effect, Schedule, Scope } from 'effect'
+import { Effect, Schedule } from 'effect'
 import { AgentProcesses, signalGroup } from '../AgentProcesses.ts'
 
 type Spawn = NonNullable<Options['spawnClaudeCodeProcess']>
@@ -36,8 +36,7 @@ const stop = (child: ChildProcess) =>
 
 /** Runs Claude in a process group of its own, which ends with the scope. */
 export const makeLauncher = Effect.gen(function* () {
-  const processes = yield* AgentProcesses
-  const scope = yield* Effect.scope
+  const record = yield* (yield* AgentProcesses).recorder
   let child: ChildProcess | null = null
   let lastError = ''
   const kill = Effect.suspend(() => (child ? stop(child) : Effect.void))
@@ -51,9 +50,7 @@ export const makeLauncher = Effect.gen(function* () {
       child = started
       return started
     },
-    track: Effect.suspend(() =>
-      child?.pid === undefined ? Effect.void : Effect.provideService(processes.track(child.pid), Scope.Scope, scope),
-    ),
+    track: Effect.suspend(() => (child?.pid === undefined ? Effect.void : record(child.pid))),
     kill,
     lastError: () => lastError,
   } satisfies Launcher

@@ -219,13 +219,13 @@ const KILL = { killSignal: 'SIGTERM', forceKillAfter: '3 seconds' } as const
  */
 export const spawnTransport = Effect.fnUntraced(function* (binary: string, cwd: string, env: Env) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const processes = yield* AgentProcesses
+  const record = yield* (yield* AgentProcesses).recorder
   const failed = (error: { readonly message: string }) => new ProviderError({ message: `Codex: ${error.message}` })
 
   const child = yield* spawner
     .spawn(ChildProcess.make(binary, ['app-server'], { cwd, env, ...KILL }))
     .pipe(Effect.mapError(failed))
-  yield* processes.track(child.pid)
+  yield* record(child.pid)
 
   const outgoing = yield* Queue.make<string>()
   yield* Stream.fromQueue(outgoing).pipe(

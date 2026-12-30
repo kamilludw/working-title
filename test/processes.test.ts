@@ -20,18 +20,20 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { NodeServices } from '@effect/platform-node'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Context, type Duration, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream } from 'effect'
+import type { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as ClaudeDriver from '../src/backend/claude/ClaudeDriver.ts'
 import { makeLauncher } from '../src/backend/claude/process.ts'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
-import { Drivers } from '../src/backend/Driver.ts'
+import { Drivers, type ProviderError } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
 import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
 import { afterStartingOver, asFilesAtFirst, Memory, type Seen } from '../src/backend/Memory.ts'
 import { readProjectContext } from '../src/backend/projectContext.ts'
+import { runSignIn } from '../src/backend/runSignIn.ts'
 import { load, memoryKey, repoRoot } from '../src/backend/SharedContext.ts'
 import { ItemId, UNSET } from '../src/shared/domain.ts'
 import { ConversationId } from '../src/shared/rpc/bringIn.ts'
@@ -140,6 +142,39 @@ describe('agent processes', () => {
     120_000,
   )
 
+  type Needs = AgentProcesses | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
+  it.live(
+    'keeps the record of an agent until it is really gone',
+    () =>
+      Effect.gen(function* () {
+        const records = () => readdirSync(join(dir, 'agents')).length
+        const start: Record<string, (binary: string) => Effect.Effect<unknown, ProviderError, Needs>> = {
+          claude: launch,
+          codex: (binary: string) => AppServer.spawnTransport(binary, dir, { PATH: '/usr/bin:/bin' }),
+          'sign-in': (binary: string) =>
+            Effect.flatMap(Effect.scope, (scope) =>
+              runSignIn('Codex', { binary, args: [], cwd: dir, env: { PATH: '/usr/bin:/bin' } }, Stream.never).pipe(
+                Stream.runDrain,
+                Effect.forkIn(scope),
+              ),
+            ),
+        }
+        for (const [name, run] of Object.entries(start)) {
+          const binary = script(name, STUBBORN)
+          const scope = yield* Scope.make()
+          yield* Scope.provide(run(binary), scope)
+          yield* started(binary)
+          yield* Effect.sleep('20 millis').pipe(Effect.repeat({ until: () => records() === 1 }), soon)
+          const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+          yield* Effect.sleep('500 millis')
+          assert.strictEqual(records(), 1, name)
+          yield* Fiber.join(closing)
+          assert.strictEqual(records(), 0, name)
+        }
+      }).pipe(Effect.provide(processes())),
+    120_000,
+  )
+
   it.live('says why Codex stopped', () =>
     Effect.gen(function* () {
       const binary = script('codex', 'echo "config is broken" >&2; exit 3')
@@ -163,10 +198,11 @@ describe('agent processes', () => {
             for (const pid of [orphan, stranger]) if (alive(pid)) process.kill(pid, 'SIGKILL')
           }),
         )
-        // Track the orphan for real, then restore the file its clean-up removes: that is what a crash leaves behind.
+        // Record the orphan for real, then restore the file its clean-up removes: that is what a crash leaves behind.
         const file = join(dir, 'agents', `${orphan}.json`)
         const saved = yield* Effect.gen(function* () {
-          yield* (yield* AgentProcesses).track(orphan)
+          const record = yield* (yield* AgentProcesses).recorder
+          yield* record(orphan)
           return readFileSync(file, 'utf8')
         }).pipe(Effect.scoped, Effect.provide(processes()))
         writeFileSync(file, saved)

@@ -17,12 +17,13 @@ export const runSignIn = (
   Stream.unwrap(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const record = yield* (yield* AgentProcesses).recorder
       const failed = () => new ProviderError({ message: `${name} could not sign in. Try again.` })
       const { args, binary, cwd, env } = command
       const child = yield* spawner
         .spawn(ChildProcess.make(binary, args, { cwd, env, killSignal: 'SIGTERM', forceKillAfter: '3 seconds' }))
         .pipe(Effect.mapError(failed))
-      yield* (yield* AgentProcesses).track(child.pid)
+      yield* record(child.pid)
 
       let codeSent = false
       yield* codes.pipe(
