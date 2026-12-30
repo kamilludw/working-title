@@ -34,7 +34,7 @@ import {
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command, which a rule of the user's can stop, `approve for a subagent` for one, `approve both` two commands at once, `approve twice` the second one after the first answer), `ask` has questions (`ask otherwise` other ones with the same ids, `ask with previews` one with sketches, `ask for a password` a secret one, `ask for a subagent` those of one, `ask aside` goes on without the answer, `ask aside one` has a single one, `ask aside twice` the second one a moment after a command is approved, `ask aside later` once there is a file `~/go-on`), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `hold` until there is a file `~/go-on`, which it removes, `crash` kills the provider, `settings` shows
+ * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command, which a rule of the user's can stop, `approve for a subagent` for one, `approve both` two commands at once, `approve twice` the second one after the first answer), `ask` has questions (`ask otherwise` other ones with the same ids, `ask with previews` one with sketches, `ask for a password` a secret one, `ask for a subagent` those of one, `ask aside` goes on without the answer, `ask aside one` has a single one, `ask aside twice` the second one a moment after a command is approved, `ask aside later` once there is a file `~/go-on`), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `hold` until there is a file `~/go-on`, which it removes (`hold 60` after so many commands that failed), `crash` kills the provider, `settings` shows
  * what the message was sent with, `write name` writes itself to a file (`write name asks` ends with a question that has replies), `toil 61 name` does too and takes that many minutes (`toil 61 name serving` leaves a server running, `toil 61 name limit` ends at a limit, `toil 61 name done` with nothing left), `ask after 60` asks after so many, `outside /path` to one anywhere, as a change, `say text` replies with only that, `grow 90` writes a reply of so many paragraphs, one after another (`grow 90 more` 20 further ones once there is a `~/go-on`; with `run`, `ask`, `fail` or `end` it runs a command, asks to, fails or just ends then, with `again` it writes as many as another item, and `leave` leaves something running, whose Stop wakes it), `print text` runs a command that prints that and is for making the report, `think text` thinks that until there is a `~/go-on` and then replies (`rethink text` after ten commands), `enter /path` goes to work in another folder (`enter /path name` makes a file there with a command), `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one (`wake a limit` runs into the plan's limit then, `wake a limit 2026-12-31T09:30` into one that resets at that time), `serve` leaves a dev server running (`serve and print` one that prints a line, and another once there is a `~/go-on`), `test-run` runs a command that does the same and is over after another `~/go-on`, `timer 60` sets one for in so many minutes, `forward 2` puts the app's clock forward by so many, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, or at a time like `2026-12-31T09:30` (`limit` alone doesn't say when, `limit 60 name` makes a file first), `busy` into a service that is, `offline` into one that can’t be reached, `expired` into a login that no longer works, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back (`remind 180 look` in so many minutes), `retry` waits for one, `nearly` uses up most of the plan (`nearly 100` all of it). `todo write a, busy, hello` does the first of these, and the next each time that the app keeps it going, until nothing is left. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. Asked on the side, it
  * echoes too, never answers what ends with `for ever`, and needs a tool for `in the file`. Asked what a reply left out, it says what is in the project's `left-out.txt`, half a minute later when that begins with `later`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
@@ -258,16 +258,16 @@ const driver = (provider: Provider): ProviderDriver => ({
                     content: { _tag: 'Reasoning', text: message.slice(message.indexOf(' ') + 1) },
                   },
                 })
-                if (word === 'rethink')
-                  for (let at = 1; at <= 10; at++)
-                    yield* emit({
-                      _tag: 'ItemUpdated',
-                      item: {
-                        id: id(`look-${at}`),
-                        status: 'completed',
-                        content: { _tag: 'Command', command: `ls ${at}`, output: '' },
-                      },
-                    })
+                const looks = word === 'rethink' ? 10 : word === 'hold' ? Number(message.slice(5)) || 0 : 0
+                for (let at = 1; at <= looks; at++)
+                  yield* emit({
+                    _tag: 'ItemUpdated',
+                    item: {
+                      id: id(`look-${at}`),
+                      status: word === 'hold' ? 'failed' : 'completed',
+                      content: { _tag: 'Command', command: `ls ${at}`, output: '' },
+                    },
+                  })
                 if (isThought) yield* emit(thought('running'))
                 const done = isThought ? emit(thought('completed')) : Effect.void
                 yield* Effect.forkIn(Effect.all([untilGoOn, done, finish('Done at last.')]), scope)

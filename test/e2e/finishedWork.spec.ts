@@ -87,7 +87,29 @@ test('find opens the line that a match is folded into, and you can close it', as
   await expect(line(hearthside, WORK)).toBeVisible()
 })
 
-test('a queued message that goes folds nothing while you read', async ({ hearthside }) => {
+test('a queued message that goes doesn’t fold the work that you read', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  await hearthside.send('hold 60')
+  await expect(log.getByText('ls 60', { exact: true })).toBeVisible()
+  await hearthside.send('say Second answer.')
+  await log.hover()
+  await page.mouse.wheel(0, -600)
+  await expect(page.getByRole('button', { name: 'Jump to latest' })).toBeVisible()
+  await page.waitForTimeout(500)
+  const before = await top(hearthside)
+  hearthside.goOn()
+  await expect(log.getByText('Second answer.', { exact: true })).toBeAttached()
+  await page.waitForTimeout(300)
+  await expect(line(hearthside, 'Ran 60 commands')).toHaveCount(0)
+  expect(await top(hearthside)).toBe(before)
+
+  // It folds with the next one that you send.
+  await hearthside.send('hello')
+  await expect(line(hearthside, 'Ran 60 commands')).toBeAttached()
+})
+
+test('a queued message that goes leaves a line open that you opened', async ({ hearthside }) => {
   await store(hearthside, [
     asked('Long one'),
     ...Array.from({ length: 60 }, (_, n) => failed(`make ${n}`)),
