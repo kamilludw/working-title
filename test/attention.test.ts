@@ -244,6 +244,7 @@ describe('what the user hears about', () => {
           body: 'Echo: unseen',
           sound: false,
           approvalId: null,
+          canReply: true,
         },
       ])
       assert.isNumber((yield* first.threadOf(id))?.unread)
@@ -468,6 +469,86 @@ describe('what the user hears about', () => {
       assert.deepStrictEqual(news()[3], { _tag: 'Withdraw', threadId })
     }),
   )
+
+  it.live('is the end of a chat, which takes a reply, also while it works again', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const { answer, idle, news, newThread, threadOf, threads, until } = yield* launch
+      const id = yield* newThread
+      const isBusy = threads.workspace.pipe(
+        Stream.takeUntil((all) => all.threads.some(({ state }) => state._tag === 'Running')),
+        Stream.runDrain,
+      )
+      const reply = (text: string) => answer({ _tag: 'Reply', threadId: id, text })
+      const bodies = () => news().flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
+      const texts = Effect.map(Stream.runHead(threads.watch(id)), (first) =>
+        Option.isSome(first) && first.value._tag === 'Snapshot'
+          ? first.value.items.flatMap(({ content }) => ('text' in content ? [content.text] : []))
+          : [],
+      )
+      yield* threads.sendTurn(id, 'hello')
+      yield* until(() => bodies().length === 1)
+      reply('yes')
+      yield* until(() => bodies().length === 2)
+      assert.deepStrictEqual(bodies(), ['Echo: hello', 'Echo: yes'])
+      assert.deepStrictEqual(yield* texts, ['hello', 'Echo: hello', 'yes', 'Echo: yes'])
+
+      yield* threads.sendTurn(id, 'wait')
+      yield* isBusy
+      reply('and this')
+      yield* threads.workspace.pipe(
+        Stream.takeUntil((all) => all.threads.some(({ queue }) => queue[0]?.text === 'and this')),
+        Stream.runDrain,
+      )
+      yield* threads.interrupt(id)
+      yield* idle(id)
+
+      const worktree = { path: join(dir, 'gone'), base: null }
+      const { projectId } = (yield* threadOf(id)) ?? assert.fail('no chat')
+      const lost = yield* threads.createThread(projectId, { worktree })
+      answer({ _tag: 'Reply', threadId: lost.id, text: 'yes, and delete the branch' })
+      yield* until(() => bodies().some((body) => body.startsWith('Your reply')))
+      assert.deepInclude(news().at(-1), {
+        threadId: lost.id,
+        body: `Your reply could not be sent. This chat’s folder is gone: ${worktree.path}\n\nyes, and delete the branch`,
+        approvalId: null,
+      })
+      assert.notProperty(news().at(-1), 'canReply')
+    }),
+  )
+
+  it('takes a reply only when it shows the agent’s own last words', () => {
+    const item = (content: Item['content'], status: Item['status'] = 'completed'): Item => ({
+      id: ItemId.make('i'),
+      status,
+      content,
+    })
+    const canReply = (state: Thread['state'], ...items: ReadonlyArray<Item>) =>
+      'canReply' in
+      Announcements.notification(
+        { id: ThreadId.make('t'), title: 't', state } as Thread,
+        null,
+        { items, approvals: [] },
+        false,
+      )
+    const idle = { _tag: 'Idle' } as const
+    const said = item({ _tag: 'AgentMessage', text: 'All pass. Shall I merge?' })
+    assert.isTrue(canReply(idle, said))
+    const asks = [{ id: 'q', text: 'Which?', options: [], many: false, open: true, secret: false }]
+    const limit = { _tag: 'Limit', limit: null, resetsAt: null } as const
+    for (const [state, ...items] of [
+      [{ _tag: 'AwaitingApproval', since: 1, approvalId: ApprovalId.make('a') }, said],
+      [{ _tag: 'Failed', reason: 'It broke.' }, said],
+      [{ _tag: 'Failed', reason: 'It broke.' }, said, item({ _tag: 'Notice', text: 'It broke.' }, 'failed')],
+      [{ _tag: 'Failed', reason: 'Limit', obstacle: limit }, said],
+      [idle, said, item({ _tag: 'Proposal', text: 'First this.' })],
+      [idle, said, item({ _tag: 'Check', command: 'pnpm test', output: '' }, 'failed')],
+      [idle, said, item({ _tag: 'Notice', text: 'It was merged.', news: true })],
+      [idle, item({ _tag: 'AgentMessage', text: 'Which?', asks })],
+      [idle],
+    ] as ReadonlyArray<readonly [Thread['state'], ...ReadonlyArray<Item>]>)
+      assert.isFalse(canReply(state, ...items), JSON.stringify([state, items.at(-1)]))
+  })
 
   it.live('is a plan limit once for each account and reset, until somebody works on it again', () =>
     Effect.gen(function* () {

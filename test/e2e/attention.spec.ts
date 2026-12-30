@@ -262,6 +262,33 @@ test('hear of the open chat too when nobody is at the Mac', async ({ hearthside 
   await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
 })
 
+test('reply to a chat in its notification, with the window closed', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const reply = (text: string, state: 'active' | 'locked' = 'active') =>
+    app.evaluate(
+      ({ powerMonitor }, [text, state]) => {
+        powerMonitor.getSystemIdleState = () => state as 'active'
+        const [notification] = (globalThis as unknown as Shared).notifications
+        notification?.emit('reply', { reply: text } as never)
+        return notification?.hasReply
+      },
+      [text, state],
+    )
+  const bodies = async () => (await notifications(hearthside)).map(({ body }) => body)
+  await hearthside.send('hold on')
+  await expect(hearthside.sidebar()).toContainText('Working')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
+  await leaveWindow(page)
+  hearthside.goOn()
+  await expect.poll(bodies).toEqual(['Done at last.'])
+  expect(await reply('not mine', 'locked')).toBe(true)
+  await reply('  ')
+  await reply('yes, and delete the branch\n')
+  await expect.poll(bodies).toEqual(['Echo: yes, and delete the branch'])
+  await expect(hearthside.transcript()).not.toContainText('not mine')
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible())).toBe(false)
+})
+
 test('choose what to hear about', async ({ hearthside }) => {
   const switches = () => hearthside.page.getByRole('switch')
   const open = async () => {

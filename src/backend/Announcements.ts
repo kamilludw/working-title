@@ -202,6 +202,9 @@ export const notification = (
         : last?._tag === 'Check'
           ? cut(checkFailed(last.command))
           : ''
+  // Not below questions, as their options aren't in it.
+  if (said && state._tag === 'Idle' && last?._tag === 'AgentMessage' && !last.asks)
+    return { ...about, body: said, approvalId: null, canReply: true }
   return { ...about, body: said || (state._tag === 'Failed' ? state.reason : 'Finished.'), approvalId: null }
 }
 
@@ -386,11 +389,22 @@ export const layer = (main: MainPort) =>
       // What is due comes near, and passes, without anything else happening.
       yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep('1 minute'), tellBusy)))
 
+      const reply = (threadId: ThreadId, text: string) =>
+        threads
+          .queueMessage(threadId, { text, images: [] }, 'afterTurn')
+          .pipe(
+            Effect.catch(({ message }) =>
+              threads.tell(threadId, `Your reply could not be sent. ${message}\n\n${text}`),
+            ),
+          )
+
       const run = Effect.runForkWith(yield* Effect.context())
       const onMessage = ({ data }: { readonly data: unknown }) => {
         const answer = data as Answer | string
         if (answer === PAGE_GONE) return void run(Effect.ignore(threads.look([], false)))
-        if (typeof answer === 'string' || answer._tag !== 'Answer') return
+        if (typeof answer === 'string') return
+        if (answer._tag === 'Reply') return void run(Effect.ignore(reply(answer.threadId, answer.text)))
+        if (answer._tag !== 'Answer') return
         // The question may have been answered in the window meanwhile.
         run(Effect.ignore(threads.respond(answer.threadId, answer.approvalId, answer.decision)))
       }

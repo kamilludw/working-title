@@ -46,7 +46,7 @@ flowchart LR
 - Transport: Effect's own worker protocol over `MessagePort`; the backend only adapts Electron's port.
 - The preload bridge (`src/preload/index.ts`) has only what needs the main process: the port, native dialogs and menus, the clipboard, appearance.
 - Why: typed end to end, streaming, no port/token/Origin handling.
-- Beside that, a few plain messages between backend and main (`src/shared/host.ts`): what the menu bar, the Dock and notifications show, whether the Mac should stay awake, and the answer given in a notification.
+- Beside that, a few plain messages between backend and main (`src/shared/host.ts`): what the menu bar, the Dock and notifications show, whether the Mac should stay awake, and the answer or reply given in a notification.
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.

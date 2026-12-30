@@ -22,25 +22,35 @@ export type ToMain =
   /** All chats that work or need the user, those that need them first. `working`: the Mac should stay awake for them. */
   | { readonly _tag: 'BusyChats'; readonly chats: ReadonlyArray<BusyChat>; readonly working: boolean }
   /** Replaces the chat's last notification. */
-  | {
+  | ({
       readonly _tag: 'Notify'
       readonly threadId: ThreadId
       readonly title: string
       readonly body: string
       readonly sound: boolean
-      /** Set when the notification itself can answer. */
-      readonly approvalId: ApprovalId | null
-    }
+    } & (
+      | {
+          /** Set when the notification itself can answer. */
+          readonly approvalId: ApprovalId | null
+        }
+      | {
+          readonly approvalId: null
+          /** It shows the agent's own last words, so it takes a message to the chat. */
+          readonly canReply: true
+        }
+    ))
   /** The chat's last notification is no longer true, or the user has seen the chat. */
   | { readonly _tag: 'Withdraw'; readonly threadId: ThreadId }
 
 /** What the backend hears when the page crashed, which can't say itself that nobody sees it any more. */
 export const PAGE_GONE = 'page-gone'
 
-/** The answer that the user gave in a notification. */
-export interface Answer {
-  readonly _tag: 'Answer'
-  readonly threadId: ThreadId
-  readonly approvalId: ApprovalId
-  readonly decision: 'accept' | 'decline'
-}
+/** What the user said in a notification. */
+export type Answer =
+  | {
+      readonly _tag: 'Answer'
+      readonly threadId: ThreadId
+      readonly approvalId: ApprovalId
+      readonly decision: 'accept' | 'decline'
+    }
+  | { readonly _tag: 'Reply'; readonly threadId: ThreadId; readonly text: string }

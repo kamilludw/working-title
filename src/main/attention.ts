@@ -1,4 +1,4 @@
-import { type MenuItemConstructorOptions, Notification } from 'electron'
+import { type MenuItemConstructorOptions, Notification, powerMonitor } from 'electron'
 import type { ThreadId } from '../shared/domain.ts'
 import { type Answer, type BusyChat, fullTitle, shorten, type ToMain } from '../shared/host.ts'
 
@@ -51,18 +51,26 @@ export const makeAttention = (app: {
     notification.show()
   }
 
-  const notify = ({ approvalId, body, sound, threadId, title }: Extract<ToMain, { _tag: 'Notify' }>) => {
+  const notify = (message: Extract<ToMain, { _tag: 'Notify' }>) => {
+    const { approvalId, body, sound, threadId, title } = message
     withdraw(threadId)
     const notification = new Notification({
       title,
       body,
       silent: !sound,
+      hasReply: 'canReply' in message,
       actions: approvalId === null ? [] : DECISIONS.map(({ text }) => ({ type: 'button', text })),
     })
     notification.on('click', () => app.openThread(threadId))
     notification.on('action', ({ actionIndex }) => {
       const chosen = DECISIONS[actionIndex]
       if (approvalId !== null && chosen) app.answer({ _tag: 'Answer', threadId, approvalId, decision: chosen.decision })
+    })
+    notification.on('reply', ({ reply }) => {
+      const text = reply.trim()
+      // On the lock screen it may be anybody's.
+      if (text === '' || powerMonitor.getSystemIdleState(1) === 'locked') return
+      app.answer({ _tag: 'Reply', threadId, text })
     })
     shown.set(threadId, notification)
     show(notification)
