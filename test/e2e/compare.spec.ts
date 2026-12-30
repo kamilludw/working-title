@@ -50,6 +50,8 @@ test('choose by keyboard which models answer, also two of one agent', async ({ h
   // The same model as this chat's, but thinking longer.
   const last = rows(hearthside).last()
   await last.getByRole('button', { name: /^Model:/ }).press('Enter')
+  // The menu puts the focus there just after it opened.
+  await expect(page.getByRole('menuitem', { name: /^Haiku/ })).toBeFocused()
   await page.getByRole('menuitem', { name: /^Opus/ }).focus()
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Enter')
@@ -65,6 +67,8 @@ test('choose by keyboard which models answer, also two of one agent', async ({ h
   await page.keyboard.press('Shift+Tab')
   await page.keyboard.press('Enter')
   await last.getByRole('button', { name: /^Model:/ }).press('Enter')
+  // The menu puts the focus there just after it opened.
+  await expect(page.getByRole('menuitem', { name: /^Haiku/ })).toBeFocused()
   await page.getByRole('menuitem', { name: /^Opus/ }).focus()
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Enter')

@@ -31,6 +31,17 @@ const commitLines = (hearthside: Hearthside, path: string, lines: ReadonlyArray<
   hearthside.git('add', '.')
   hearthside.git('-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-qm', path)
 }
+/** Changes a file, and the list of changes waits for `.git/go-on`, as with many files. GitHub is faster then. */
+const holdChanges = (hearthside: Hearthside, path: string) => {
+  // Only the list has an index of its own.
+  hearthside.git(
+    'config',
+    'filter.slow.clean',
+    '[ -z "$GIT_INDEX_FILE" ] || until [ -e .git/go-on ]; do sleep 0.1; done; cat',
+  )
+  hearthside.write('.git/info/attributes', `${path} filter=slow\n`)
+  hearthside.write(path, 'two\n')
+}
 
 const BUSY: Partial<GitHubState> = {
   failedLog:
@@ -797,6 +808,8 @@ test('a repo whose HEAD file does not name the branch', async ({ gitHub, hearths
 })
 
 test('say why GitHub has no answer, and notice when it has', async ({ gitHub, hearthside }) => {
+  // Once the list is there, the panel asks again by itself.
+  holdChanges(hearthside, 'basket.ts')
   gitHub.set({ fail: { code: 4, stderr: 'To get started with GitHub CLI, please run:  gh auth login' } })
   await hearthside.panel('Pull request')
   const panel = panelOf(hearthside)
@@ -1109,14 +1122,7 @@ test('a commit that the first list of changes already has is in the new pull req
   hearthside.git('add', '.')
   hearthside.git('commit', '-qm', 'Prices')
   hearthside.git('push', '-q', 'origin', 'basket:main')
-  // Only the list has an index of its own. It waits as with many files, and GitHub is faster.
-  hearthside.git(
-    'config',
-    'filter.slow.clean',
-    '[ -z "$GIT_INDEX_FILE" ] || until [ -e .git/go-on ]; do sleep 0.1; done; cat',
-  )
-  hearthside.write('.git/info/attributes', 'prices.txt filter=slow\n')
-  hearthside.write('prices.txt', 'two\n')
+  holdChanges(hearthside, 'prices.txt')
   await hearthside.panel('Pull request')
   const panel = panelOf(hearthside)
   await expect(panel.getByText('Nothing is committed yet that main lacks.')).toBeVisible()
