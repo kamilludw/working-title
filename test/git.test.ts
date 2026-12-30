@@ -34,6 +34,7 @@ import { type Errand, type Item, ItemId, type Place, ProjectId, ThreadId } from 
 import { GO_ON } from '../src/shared/limits.ts'
 import { notInIt } from '../src/shared/pullRequest.ts'
 import { type ChangedFile, Commit, type Comparison, type GitAction, type Repository } from '../src/shared/rpc/git.ts'
+import { beginSlowCommit } from './slowAgent.ts'
 import { textDiff } from './textDiff.ts'
 
 const trashed: Array<string> = []
@@ -951,6 +952,21 @@ describe('git actions', () => {
       assert.strictEqual(readFileSync(join(root, 'a.txt'), 'utf8'), 'mine\n')
     }))
 
+  test('pull when another git has the index as the fetch ends', ({ folder, git, run }) =>
+    Effect.gen(function* () {
+      const server = join(folder, 'server.git')
+      execFileSync('git', ['init', '-q', '--bare', '-b', 'main', server])
+      git('remote', 'add', 'origin', server)
+      git('commit', '-q', '--allow-empty', '-m', 'Theirs')
+      git('push', '-qu', 'origin', 'main')
+      git('reset', '-q', '--hard', 'HEAD~1')
+      const lock = '.git/index.lock'
+      const pack = `touch ${lock}; (sleep 0.5; rm ${lock}) > /dev/null 2>&1 & git upload-pack`
+      git('config', 'remote.origin.uploadpack', pack)
+      yield* run({ _tag: 'Pull' })
+      assert.strictEqual(git('log', '-1', '--format=%s'), 'Theirs')
+    }))
+
   test('push no other branch than the one that was shown', ({ folder, git, refusal, run }) =>
     Effect.gen(function* () {
       const server = join(folder, 'server.git')
@@ -1035,6 +1051,23 @@ describe('git actions', () => {
       yield* run({ ...amend, amend: (yield* read()).commit })
       assert.strictEqual(git('log', '--format=%s'), 'Better\nFirst')
     }))
+
+  for (const [what, all, seconds] of [
+    ['', null, 0.6],
+    // Longer than a step waits before its checks, but not than staging waits after them.
+    [', nor while everything is staged', ALL, 1.6],
+  ] as const)
+    test(`don’t amend a commit that an agent is still making${what}`, ({ git, read, refusal, root, write }) =>
+      Effect.gen(function* () {
+        git('commit', '-q', '--allow-empty', '-m', 'Mine')
+        const { commit } = yield* read()
+        write('a.txt', 'agent\n')
+        beginSlowCommit(root, seconds)
+        write('mine.txt', 'mine\n')
+        assert.include(yield* refusal({ _tag: 'Commit', message: 'Better', amend: commit, all }), 'has changed since')
+        assert.strictEqual(git('log', '--format=%s'), 'Agent work\nMine\nFirst')
+        assert.strictEqual(git('status', '--porcelain'), '?? mine.txt')
+      }))
 
   test('know the changes of a file again, wherever they are listed', ({ git, root, write }) =>
     Effect.gen(function* () {

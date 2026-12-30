@@ -23,6 +23,7 @@ import { readConflict, saveConflict } from '../src/backend/git/conflicts.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { FileVersion, NO_STYLE } from '../src/shared/rpc/files.ts'
 import { Commit, type GitAction, type Repository, type Shown, type WayBack } from '../src/shared/rpc/git.ts'
+import { slowCommitInFetch } from './slowAgent.ts'
 
 const trashed: Array<string> = []
 const Tools = Layer.mergeAll(
@@ -135,6 +136,15 @@ describe('updating a branch', () => {
         assert.isNull((yield* read).stopped)
         assert.strictEqual(git('show', 'HEAD:a.txt'), solved.trim())
       }
+    }))
+  test('is undone back to what an agent committed during the fetch', ({ commit, git, moved, root, theirs }) =>
+    Effect.gen(function* () {
+      theirs({ 'theirs.txt': 'theirs\n' })
+      commit('Mine', { 'b.txt': 'mine\n' })
+      slowCommitInFetch(root, 0.6)
+      const way = (yield* moved({ _tag: 'Update', base: 'origin/main', how: 'merge' }))?.way
+      assert(way?._tag === 'Tip')
+      assert.strictEqual(git('log', '-1', '--format=%s', way.to), 'Agent work')
     }))
   test('is refused when it would replace a file that git ignores', ({
     commit,

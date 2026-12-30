@@ -15,6 +15,7 @@ import { Threads } from '../src/backend/Threads.ts'
 import { type Place, ProjectId } from '../src/shared/domain.ts'
 import { Commit } from '../src/shared/rpc/git.ts'
 import type { SlowAction, SlowEvent } from '../src/shared/rpc/slowGit.ts'
+import { beginSlowCommit } from './slowAgent.ts'
 
 const Tools = Layer.mergeAll(
   Exec.layer.pipe(
@@ -188,6 +189,21 @@ describe('a Stop', () => {
       const end = yield* repo.stopped(to(false), Effect.void)
       assert.isTrue(end.isStopped)
       assert.strictEqual(repo.filesOf(), 'main')
+    }))
+
+  test('of a switch that waited for an agent’s commit leaves whole files', (repo) =>
+    Effect.gen(function* () {
+      const { filesOf, git, root, stopped, text, write } = repo
+      write('a.txt', 'agent\n')
+      beginSlowCommit(root, 0.6)
+      const isWriting = Effect.sync(() => NAMES.some((name) => text(name) === 'feature')).pipe(
+        Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }),
+      )
+      const end = yield* stopped(to(false), isWriting)
+      assert.strictEqual(end.message, '')
+      assert.strictEqual(git('branch', '--show-current'), 'feature')
+      assert.strictEqual(filesOf(), 'feature')
+      isClean(repo)
     }))
 
   test('ends a hook at once when git is done with the files, and tells the way back', (repo) =>

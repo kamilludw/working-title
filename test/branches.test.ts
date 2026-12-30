@@ -31,6 +31,7 @@ import { markAsFork } from '../src/backend/worktrees/head.ts'
 import { hasForksCode, isStrange } from '../src/backend/worktrees/repo.ts'
 import type { BranchAction } from '../src/shared/rpc/branches.ts'
 import { Commit, type WayBack } from '../src/shared/rpc/git.ts'
+import { beginSlowCommit, slowCommitInFetch } from './slowAgent.ts'
 
 const Tools = Exec.layer.pipe(
   Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed({ ...process.env, GIT_EDITOR: 'false' } as Env))),
@@ -567,6 +568,22 @@ describe('branches', () => {
       assert.match(yield* refusal(run(make('-f', { _tag: 'Here' }))), /can’t be a branch name/)
     }))
 
+  test('are made with the way back to a loose commit that an agent made during the fetch', ({
+    git,
+    root,
+    step,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      git('switch', '-q', '--detach')
+      write('a.txt', 'agent\n')
+      slowCommitInFetch(root, 0.6)
+      const start = { _tag: 'Base', name: 'origin/main' } as const
+      const way = yield* step({ _tag: 'NewBranch', name: 'fresh', start, stash: false })
+      assert(way?._tag === 'Loose')
+      assert.strictEqual(git('log', '-1', '--format=%s', way.commit), 'Agent work')
+    }))
+
   test('are renamed, and then pushed under the new name', ({ git, run, step }) =>
     Effect.gen(function* () {
       git('switch', '-qc', 'typpo')
@@ -728,6 +745,25 @@ describe('commits', () => {
       assert.strictEqual(git('log', '-1', '--format=%s'), 'Two')
       assert.match(yield* refusal(run({ _tag: 'CherryPick', commit: two })), /has its changes already/)
       assert.isFalse(existsSync(join(root, '.git/CHERRY_PICK_HEAD')))
+    }))
+
+  test('that an agent is still making stay when an earlier step is undone', ({
+    commit,
+    git,
+    goBack,
+    root,
+    step,
+    text,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      write('b.txt', 'b\n')
+      const way = yield* step({ _tag: 'Revert', commit: commit('Two', { 'a.txt': 'two\n' }) })
+      write('b.txt', 'agent\n')
+      beginSlowCommit(root, 0.6)
+      assert.match(yield* refusal(goBack(way)), /has changed since/)
+      assert.strictEqual(git('log', '-1', '--format=%s'), 'Agent work')
+      assert.strictEqual(text('b.txt'), 'agent\n')
     }))
 
   test('stop at conflicts, and leave a merge to its first parent', ({ commit, git, root, run, step }) =>

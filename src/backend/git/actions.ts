@@ -7,7 +7,7 @@ import { findTarget, readGroup, readStatus } from './changes.ts'
 import { ownIndex } from './checkpoints.ts'
 import { refuseMarks, takeSide } from './conflicts.ts'
 import { fileIn, makeVersionsReader } from './diff.ts'
-import { commitAt, git, Hookless, loudGit, onPaths, setting, wholeGit } from './git.ts'
+import { commitAt, git, Hookless, indexFree, loudGit, onPaths, setting, wholeGit } from './git.ts'
 import { abort, findDropped, goOn, mergeIn, update } from './operations.ts'
 import { refuseLossOfMerge, refuseLossOfStash, refuseTaken } from './overwritten.ts'
 import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
@@ -89,7 +89,10 @@ const commit = ({ all, amend, message }: Extract<GitAction, { _tag: 'Commit' }>,
   const unstage = Effect.ignore(git(['reset', '-q', '--', '.'], { cwd: root }))
   return Stream.unwrap(
     Effect.map(ready.pipe(Effect.andThen(checkShown(root, all)), Effect.andThen(stagingAll(root))), (stage) =>
-      Stream.concat(quiet(stage), run).pipe(Stream.onExit((exit) => (exit._tag === 'Failure' ? unstage : Effect.void))),
+      // Staging waits for an agent's git too, which may have committed by then.
+      Stream.concat(quiet(Effect.andThen(stage, ready)), run).pipe(
+        Stream.onExit((exit) => (exit._tag === 'Failure' ? unstage : Effect.void)),
+      ),
     ),
   )
 }
@@ -136,6 +139,7 @@ const push = Effect.fnUntraced(function* (root: string, shown: string) {
 /** What a pull does, but with a look at what it would overwrite before it goes on from fetching. */
 const pull = (root: string) => {
   const join = Effect.gen(function* () {
+    yield* indexFree(root)
     const fetched = ((yield* readNote(yield* gitDirAt(root), 'FETCH_HEAD')) ?? '')
       .split('\n')
       .map((it) => it.split('\t'))
@@ -256,7 +260,8 @@ const runAny = (root: string, action: GitAction): Emits<GitEvent> => {
   if (action._tag === 'Update')
     return Stream.unwrap(
       Effect.map(update(root, action), ({ fetched, joined }) =>
-        Stream.concat(saying(fetched), withWayBack(root, joined, true)),
+        // An agent may have begun to commit meanwhile, which the way back must not leave out.
+        Stream.concat(saying(fetched), Stream.unwrap(Effect.as(indexFree(root), withWayBack(root, joined, true)))),
       ),
     )
   const step = run(root, action)
@@ -275,5 +280,7 @@ const runAny = (root: string, action: GitAction): Emits<GitEvent> => {
 /** Emits what git says, and the way back after a step that moved the branch. An update only begins once it has fetched. */
 export const runAction = (root: string, action: GitAction): Emits<GitEvent> =>
   Stream.unwrap(
-    Effect.map(isStrange(root), (hookless) => Stream.provideService(runAny(root, action), Hookless, hookless)),
+    Effect.map(Effect.andThen(indexFree(root), isStrange(root)), (hookless) =>
+      Stream.provideService(runAny(root, action), Hookless, hookless),
+    ),
   )

@@ -20,7 +20,19 @@ import {
 import { dropStash } from './actions.ts'
 import { readStatus } from './changes.ts'
 import { QUIET } from './checkpoints.ts'
-import { commitAt, git, Hookless, halfway, inStash, loudGit, setting, tryGit, watchHead, wholeGit } from './git.ts'
+import {
+  commitAt,
+  git,
+  Hookless,
+  halfway,
+  indexFree,
+  inStash,
+  loudGit,
+  setting,
+  tryGit,
+  watchHead,
+  wholeGit,
+} from './git.ts'
 import { findBranch, mergeIn, untilConflicts } from './operations.ts'
 import { emptyTree, lostTo, lostToStash, NOTHING, refuseLoss, refuseLossOfMerge } from './overwritten.ts'
 import { readStopped, unfinished } from './stopped.ts'
@@ -363,7 +375,10 @@ const newBranch = Effect.fnUntraced(function* (
     fetch === null ? Stream.empty : said(loudGit(fetch, { cwd: root }).pipe(Stream.catch(() => Stream.empty)))
   return Stream.concat(
     fetched,
-    noted(Stream.unwrap(switchTo(root, [...args, ref], ref, branch, stash, isFork)), isFork),
+    noted(
+      Stream.unwrap(Effect.andThen(indexFree(root), switchTo(root, [...args, ref], ref, branch, stash, isFork))),
+      isFork,
+    ),
   )
 })
 
@@ -554,5 +569,7 @@ const runAny = (root: string, action: BranchAction): Events => {
 /** Ends with `Done` or `Blocked`, unless it fails. */
 export const runBranchAction = (root: string, action: BranchAction): Events =>
   Stream.unwrap(
-    Effect.map(isStrange(root), (hookless) => Stream.provideService(runAny(root, action), Hookless, hookless)),
+    Effect.map(Effect.andThen(indexFree(root), isStrange(root)), (hookless) =>
+      Stream.provideService(runAny(root, action), Hookless, hookless),
+    ),
   )

@@ -73,6 +73,16 @@ export const git = Effect.fnUntraced(function* (args: ReadonlyArray<string>, opt
   return yield* new Rejected({ message: stderr.trim().replace(/^(fatal|error): /, '') || `git ${args[0]} failed.` })
 })
 
+/**
+ * Waits up to a second for another git, say an agent's, to let go of the index. Comes before what a step checks: that
+ * git may be about to move the branch. Nor could the step be asked again once it complains, as a hook may have run.
+ */
+export const indexFree = (root: string) =>
+  Effect.tryPromise(async () => access(join(await gitDirOf(root), 'index.lock'))).pipe(
+    Effect.repeat({ schedule: Schedule.spaced('100 millis'), times: 10 }),
+    Effect.ignore,
+  )
+
 /** The commit that a name stands for, null when there is none. A name that looks like an option isn't taken for one. */
 export const commitAt = (root: string, name: string) =>
   Effect.map(
@@ -102,15 +112,6 @@ interface LoudOptions {
   readonly input?: string
 }
 type Ran = ReturnType<typeof tryGit>
-/**
- * Waits up to a second for another git, say an agent's, to let go of the index. Before a step begins, as it can't be
- * asked again once it complains: a hook may have run by then.
- */
-const indexFree = (cwd: string) =>
-  Effect.tryPromise(async () => access(join(await gitDirOf(cwd), 'index.lock'))).pipe(
-    Effect.repeat({ schedule: Schedule.spaced('100 millis'), times: 10 }),
-    Effect.ignore,
-  )
 const loudly = (
   args: ReadonlyArray<string>,
   options: LoudOptions,
@@ -133,7 +134,7 @@ const loudly = (
           Queue.offerUnsafe(queue, text)
         },
       })
-      const ran = yield* untilStopped(Effect.andThen(indexFree(options.cwd), git))
+      const ran = yield* untilStopped(git)
       if (ran !== null && ran.code !== 0)
         return yield* new Rejected({ message: said.trim() || `git ${args[0]} failed.` })
       Queue.endUnsafe(queue)
