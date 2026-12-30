@@ -148,7 +148,7 @@ describe('what the user is asked to allow', () => {
 })
 
 describe('what a copy of a chat can go on from', () => {
-  const row = { providerThreadId: 'own', providerThreadOf: 'claude' } as ThreadRow
+  const row = { providerThreadId: 'own', providerThreadOf: 'claude', upTo: null } as ThreadRow
   const joined = { from: 'codex', to: 'claude', since: null } as const
   const itemsOf = (...sent: ReadonlyArray<readonly [Item['status'], isBack?: boolean]>): ReadonlyArray<Item> =>
     sent.flatMap(([status, isBack], at): ReadonlyArray<Item> => {
