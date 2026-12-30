@@ -279,7 +279,13 @@ export type ImageId = typeof ImageId.Type
 const upTo = Schema.optionalKey(Schema.NullOr(ItemId))
 
 /** What the user says to the agent. */
-export const Message = Schema.Struct({ text: Schema.String, images: Schema.Array(ImageId), upTo })
+export const Message = Schema.Struct({
+  text: Schema.String,
+  images: Schema.Array(ImageId),
+  upTo,
+  /** With it the user has the agent kept going, and leaves: what only they can decide has to be asked first. */
+  leaves: Schema.optionalKey(Schema.Literal(true)),
+})
 export type Message = typeof Message.Type
 
 export const QueuedId = Schema.String.pipe(Schema.brand('QueuedId'))
@@ -549,7 +555,13 @@ export const Approval = Schema.Union([
     rules: Schema.optionalKey(Schema.Array(Schema.String)),
     by,
   }),
-  Schema.TaggedStruct('Questions', { id: ApprovalId, questions: Schema.Array(Question), by }),
+  Schema.TaggedStruct('Questions', {
+    id: ApprovalId,
+    questions: Schema.Array(Question),
+    /** When it is skipped, as `Date.now()`, unless the user touches it before. */
+    skipsAt: Schema.optionalKey(Schema.Number),
+    by,
+  }),
 ])
 export type Approval = typeof Approval.Type
 export const askedBy = (name: string) => `Asked by the subagent “${name}”`
@@ -565,6 +577,7 @@ export const ThreadEvent = Schema.Union([
   Schema.TaggedStruct('ItemDelta', { itemId: ItemId, text: Schema.String }),
   Schema.TaggedStruct('TaskPrinted', { printed: Printed }),
   Schema.TaggedStruct('ApprovalAdded', { approval: Approval }),
+  Schema.TaggedStruct('ApprovalChanged', { approval: Approval }),
   Schema.TaggedStruct('ApprovalRemoved', { id: ApprovalId }),
 ])
 export type ThreadEvent = typeof ThreadEvent.Type

@@ -38,6 +38,7 @@ import { nowAtom } from './now.ts'
 import { once } from './once.ts'
 import { Picture } from './Picture.tsx'
 import { ago } from './pullRequests.ts'
+import type { useStay } from './QuestionCard.tsx'
 import { QueuedMessages } from './QueuedMessages.tsx'
 import { forgetSelection, lastSelection } from './selection.ts'
 import { templatesAtom } from './startAtoms.ts'
@@ -90,6 +91,8 @@ const Newest = ({ at, line }: Printed) => {
 
 export const Composer = (props: {
   readonly input: RefObject<HTMLTextAreaElement | null>
+  /** For what the user clicks and types in. */
+  readonly stay: ReturnType<typeof useStay>
   readonly thread: Thread
   readonly active: boolean
   readonly printed: ReadonlyArray<Printed>
@@ -395,6 +398,7 @@ export const Composer = (props: {
       <div className="flex items-end gap-2">
         {/* biome-ignore lint/a11y/noStaticElementInteractions: pasting does the same with the keyboard. */}
         <div
+          {...props.stay}
           className={`relative flex min-w-0 flex-1 flex-col rounded-lg border bg-panel outline-offset-1 outline-accent has-[textarea:focus-visible]:outline-2 ${over ? 'border-accent' : 'border-line'}`}
           onDragOver={(event) => {
             if (!event.dataTransfer.types.includes('Files')) return

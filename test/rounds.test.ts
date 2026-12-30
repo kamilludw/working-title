@@ -4,7 +4,7 @@ import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
-import { askedAt, isResting, type ThreadId } from '../src/shared/domain.ts'
+import { AccountId, type Approval, askedAt, isResting, type ThreadId, UNSET } from '../src/shared/domain.ts'
 import { setup } from './careSetup.ts'
 
 /** Long enough for what must not come. */
@@ -114,6 +114,48 @@ describe('a chat that is kept going', () => {
       assert.isNotNull(askedAt((yield* app.threads.findThread(id)).state))
       yield* app.quit
     }))
+
+  for (const isTouched of [false, true])
+    test(`${isTouched ? 'waits with' : 'skips'} what Claude asks first if the user ${isTouched ? 'touched it' : 'has gone'}`, ({
+      launch,
+    }) =>
+      Effect.gen(function* () {
+        const app = yield* launch
+        const { care, threads } = app
+        const id = yield* app.newThread
+        yield* threads.configureThread(id, AccountId.make('claude'), UNSET)
+        yield* care.KeepGoing({ threadId: id, going: { until: null } })
+        yield* threads.queueMessage(id, { text: 'todo ask, ask', images: [], leaves: true }, 'afterTurn')
+        const card = Effect.map(
+          app.until(threads.peek(id), (chat) => chat?.approvals[0]?._tag === 'Questions'),
+          (chat) => chat?.approvals[0] as Extract<Approval, { _tag: 'Questions' }>,
+        )
+        const first = yield* card
+        assert.strictEqual(first.skipsAt, START + 5 * 60_000)
+        yield* app.until(isAwake(app), (is) => is)
+        yield* TestClock.adjust('4 minutes')
+        yield* moment
+        assert.isTrue(yield* isAwake(app))
+        if (isTouched) {
+          yield* threads.stay(id, first.id)
+          assert.notProperty(yield* card, 'skipsAt')
+          yield* TestClock.adjust('10 minutes')
+          yield* moment
+          assert.strictEqual((yield* card).id, first.id)
+          assert.isFalse(yield* isAwake(app))
+          assert.strictEqual(yield* rounds(app, id), 0)
+        } else {
+          yield* TestClock.adjust('1 minute')
+          yield* untilRounds(app, id, 1)
+          // It asks again in a round, and that waits.
+          assert.notProperty(yield* card, 'skipsAt')
+          yield* app.until(isAwake(app), (is) => !is)
+          yield* TestClock.adjust('10 minutes')
+          yield* moment
+          assert.strictEqual(yield* rounds(app, id), 1)
+        }
+        yield* app.quit
+      }))
 
   test('ends after two rounds that change nothing, but not while something runs', ({ launch }) =>
     Effect.gen(function* () {

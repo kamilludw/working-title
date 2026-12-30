@@ -61,6 +61,7 @@ export const QuickAsk = () => {
   const ask = async (then: 'close' | 'open') => {
     if (!canAsk) return
     setAsking(true)
+    const kept = declined ? null : going
     let made: ThreadId | null = null
     await call((client) =>
       Effect.gen(function* () {
@@ -69,13 +70,17 @@ export const QuickAsk = () => {
           : client('CreateThread', { projectId })
         yield* Effect.forEach(pictures, ({ base64 }) => client('AddImage', { threadId, base64 })).pipe(
           Effect.flatMap((images) =>
-            client('SendTurn', { threadId, message: { text: draft, images }, when: 'afterTurn' }),
+            client('SendTurn', {
+              threadId,
+              message: { text: draft, images, ...(kept && { leaves: true }) },
+              when: 'afterTurn',
+            }),
           ),
           // All of it is still here to be sent again.
           Effect.tapError(() => Effect.ignore(client('DeleteThread', { threadId }))),
         )
         made = threadId
-        if (going && !declined) yield* client('KeepGoing', { threadId, going })
+        if (kept) yield* client('KeepGoing', { threadId, going: kept })
       }),
     )
     setAsking(false)

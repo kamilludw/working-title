@@ -2,6 +2,8 @@ import { useAtom, useAtomSet } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
 import { Fragment, useEffect, useState } from 'react'
 import { type Answer, type Approval, askedBy, type Question, type ThreadId } from '../shared/domain.ts'
+import { momentOf } from '../shared/obstacleText.ts'
+import { useCall } from './call.ts'
 import { InlineCode } from './InlineCode.tsx'
 import { once } from './once.ts'
 import { saved } from './saved.ts'
@@ -119,13 +121,23 @@ const QuestionField = (props: {
   )
 }
 
+/** For what the user clicks and types in: keeps a card that would skip itself. */
+export const useStay = (threadId: ThreadId, approvals: ReadonlyArray<Approval>) => {
+  const call = useCall()
+  const timed = approvals.find((it) => it._tag === 'Questions' && it.skipsAt !== undefined)
+  if (!timed) return {}
+  const stay = () => void call((client) => client('Stay', { threadId, approvalId: timed.id }))
+  return { onPointerDownCapture: stay, onInputCapture: stay }
+}
+
 /** What the agent wants to know before it goes on. */
 export const QuestionCard = (props: {
   readonly threadId: ThreadId
   readonly approval: Extract<Approval, { _tag: 'Questions' }>
   readonly onAnswer: (answer: Answer) => Promise<boolean>
 }) => {
-  const { by, id, questions } = props.approval
+  const { by, id, questions, skipsAt } = props.approval
+  const stay = useStay(props.threadId, [props.approval])
   const [choices, setChoices] = useAtom(choicesAtom(props.threadId))
   const [secrets, setSecrets] = useAtom(secretsAtom(props.threadId))
   // By what is asked, as agents count their questions from 0, and again in each session. More questions can join the
@@ -153,6 +165,7 @@ export const QuestionCard = (props: {
       data-waiting={id}
       tabIndex={-1}
       className="space-y-3 rounded-lg border border-warn p-3 wrap-anywhere"
+      {...stay}
       onSubmit={(event) => {
         event.preventDefault()
         if (isReady && !busy) void answer(Object.fromEntries(answers))
@@ -168,7 +181,7 @@ export const QuestionCard = (props: {
           onChange={(choice) => choose(question, choice)}
         />
       ))}
-      <div className="flex gap-2">
+      <div className="flex items-center gap-2">
         <button
           type="submit"
           disabled={busy || !isReady}
@@ -186,6 +199,11 @@ export const QuestionCard = (props: {
         >
           Skip
         </button>
+        {skipsAt !== undefined && (
+          <span className="text-xs text-muted" title="Unless you click or type here or in the message box">
+            Skips itself at {momentOf(skipsAt)}
+          </span>
+        )}
       </div>
     </form>
   )

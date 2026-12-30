@@ -90,6 +90,7 @@ import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 import { Accounts } from './Accounts.ts'
 import { AppTools } from './appTools/access.ts'
+import { within } from './awakeTime.ts'
 import { foldersOf, isStillRule, missingRules } from './commandRules.ts'
 import { CLEAR, Drivers, isClearing, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
@@ -179,6 +180,13 @@ const NOTHING_LEFT = { background: [], timer: null }
 const FAILED_TO_SAVE = 'An error stopped the agent, which ended'
 /** After this long without a turn an agent is stopped. It takes some 250 MB, and seconds to come back. */
 const IDLE = 30 * 60_000
+
+/** For a message with which the user leaves. In tags, as the user didn't write it. */
+const ASK_FIRST = `<before_you_start>
+The user leaves for hours right after this message. Look around briefly (at most 6 reads), then, before you start, use AskUserQuestion once: at most three questions in one card, only choices that are the user's to make: where a sensible owner could go either way, where another choice later would mean doing much of the work again or would surprise them, and that the repo's docs don't answer. Not how you will write the code. Each question at most 15 words, two options of at most 6 words. If there is nothing like that, ask nothing and start.
+</before_you_start>`
+/** How long such questions wait for somebody to touch them. */
+const ALONE = 5 * 60_000
 
 const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) ?? ''
 
@@ -273,6 +281,8 @@ interface Turn {
   at: 'starting' | 'connected' | 'sent'
   /** Done once the user stops it before the agent has the message, so that nobody waits for that agent. */
   readonly calledOff: Deferred.Deferred<void>
+  /** Whether the next questions skip themselves, as the user leaves. */
+  asksFirst: boolean
 }
 
 /** Everything known about a thread that has been opened since launch. */
@@ -563,6 +573,8 @@ export class Threads extends Context.Service<
     readonly continueAfterLimit: (id: ThreadId, by?: 'limit') => Effect.Effect<void, Rejected>
     readonly interrupt: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly respond: (id: ThreadId, approval: ApprovalId, answer: Answer) => Effect.Effect<void, Rejected>
+    /** Keeps questions that would skip themselves, as the user is there. */
+    readonly stay: (id: ThreadId, approval: ApprovalId) => Effect.Effect<void, Rejected>
     /** How many agents have a process now. */
     readonly agents: Effect.Effect<number>
     readonly usage: (account: AccountId) => Effect.Effect<ReadonlyArray<UsageLimit>, Rejected>
@@ -1296,7 +1308,7 @@ export class Threads extends Context.Service<
             if (thread.session) thread.session.inTurn = true
             // Not earlier: a conversation without a turn can't be resumed.
             yield* saveProviderThread(thread)
-            thread.turn ??= { at: 'sent', calledOff: yield* Deferred.make<void>() }
+            thread.turn ??= { at: 'sent', calledOff: yield* Deferred.make<void>(), asksFirst: false }
             // The agent's own, just before it gets the message.
             if (thread.turn.at !== 'sent') return
             yield* markReceived(thread)
@@ -1430,7 +1442,14 @@ export class Threads extends Context.Service<
           case 'ApprovalRequested': {
             const asked = yield* withProject(thread, event)
             if (asked === null) return
-            yield* emit(thread, { _tag: 'ApprovalAdded', approval: asLegible(asked) })
+            const { turn } = thread
+            const isTimed = turn?.asksFirst === true && asked._tag === 'Questions' && asked.by === undefined
+            const skipsAt = isTimed && { skipsAt: (yield* Clock.currentTimeMillis) + ALONE }
+            yield* emit(thread, { _tag: 'ApprovalAdded', approval: asLegible({ ...asked, ...skipsAt }) })
+            if (isTimed) {
+              turn.asksFirst = false
+              yield* Effect.forkIn(skipUntouched(thread, asked.id), thread.scope)
+            }
             return yield* refreshRunning(thread)
           }
           case 'ApprovalResolved':
@@ -1749,6 +1768,7 @@ export class Threads extends Context.Service<
             isCopy ? FILES_AS_NOW : null,
             ...(missed?.texts ?? []),
             isNew ? null : news,
+            turn.asksFirst ? ASK_FIRST : null,
           ].filter((text) => text !== null)
           const files = [...new Set([...attached, ...(missed?.images ?? []), ...added])].map((image) =>
             images.pathOf(row.id, image),
@@ -1818,7 +1838,8 @@ export class Threads extends Context.Service<
         isAttended = by === undefined,
       ) {
         const { images, text, upTo } = message
-        const turn: Turn = { at: 'starting', calledOff: yield* Deferred.make<void>() }
+        const asksFirst = message.leaves === true && thread.row.provider === 'claude'
+        const turn: Turn = { at: 'starting', calledOff: yield* Deferred.make<void>(), asksFirst }
         thread.turn = turn
         thread.held = !isAttended && thread.row.queue.length > 0
         thread.stopRequested = thread.stopped = false
@@ -2015,7 +2036,9 @@ export class Threads extends Context.Service<
         by?: Unattended,
         upTo?: Message['upTo'],
       ) {
-        const message = { text, images, ...(upTo !== undefined && { upTo }) }
+        yield* sendMessage(id, { text, images, ...(upTo !== undefined && { upTo }) }, by)
+      })
+      const sendMessage = Effect.fnUntraced(function* (id: ThreadId, message: Message, by?: Unattended) {
         if (isEmpty(message)) return yield* nothingToSend
         const thread = yield* open(id)
         const hasFailed = stateOf(id)._tag === 'Failed'
@@ -2032,8 +2055,7 @@ export class Threads extends Context.Service<
       ) {
         const thread = yield* open(id)
         const making = preparing.has(id)
-        if (!isActive(stateOf(id)) && !making)
-          return yield* sendTurn(id, message.text, message.images, undefined, message.upTo)
+        if (!isActive(stateOf(id)) && !making) return yield* sendMessage(id, message)
         if (isEmpty(message)) return yield* nothingToSend
         thread.held = false
         const { queue } = thread.row
@@ -2058,6 +2080,63 @@ export class Threads extends Context.Service<
         thread.steering.add(queued.id)
         yield* canJoin && thread.session ? steer(thread, thread.session.api, queued) : makeRoom(thread)
       })
+
+      const respond = Effect.fn('Threads.respond')(function* (id: ThreadId, approvalId: ApprovalId, answer: Answer) {
+        const thread = yield* open(id)
+        const approval = thread.transcript.approvals.find((approval) => approval.id === approvalId)
+        if (!thread.session || !approval)
+          return yield* new Rejected({ message: 'This request is no longer waiting for an answer.' })
+        const asked = thread.asking.get(approvalId)
+        // Codex takes no reason, so it gets that as a message.
+        const message = isRefusal(answer) && !asked && thread.row.provider !== 'claude' ? answer.because : null
+        const said =
+          approval._tag === 'Questions'
+            ? answeredItem(approval, answer)
+            : isRefusal(answer) && message === null
+              ? refusedItem(approval.title, answer)
+              : null
+        if (said) {
+          const item = { ...said, at: yield* Clock.currentTimeMillis }
+          // Before it is shown: when it can't be saved, the agent doesn't get it either.
+          yield* store.saveItems(id, [item])
+          // Before the agent gets it, or what that does with the answers could come first.
+          yield* emit(thread, { _tag: 'ItemUpserted', item })
+        }
+        const inProject = answer === 'acceptInProject'
+        if (inProject && approval._tag === 'Action')
+          yield* setAllowed(thread.row.projectId, (allowed) =>
+            [...new Set([...allowed, ...(approval.rules ?? [])])].sort(),
+          )
+        thread.asking.delete(approvalId)
+        yield* asked
+          ? Deferred.succeed(asked, answer)
+          : thread.session.api
+              .respond(approvalId, inProject ? 'accept' : message === null ? answer : 'decline')
+              .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
+        yield* onEvent(thread, { _tag: 'ApprovalResolved', id: approvalId })
+        if (message === null) return
+        const { items } = thread.transcript
+        // The request hid the questions, so this answers none of them.
+        const [asking] = askingIn(items, waitingOf(thread))
+        const upTo = asking && (items[items.indexOf(asking) - 1]?.id ?? null)
+        yield* queueMessage(id, { text: message, images: [], ...(upTo !== undefined && { upTo }) }, 'now')
+      })
+
+      const stay = Effect.fnUntraced(function* (id: ThreadId, approvalId: ApprovalId) {
+        const thread = yield* open(id)
+        const approval = thread.transcript.approvals.find((it) => it.id === approvalId)
+        if (approval?._tag !== 'Questions' || approval.skipsAt === undefined) return
+        const { skipsAt: _, ...rest } = approval
+        yield* emit(thread, { _tag: 'ApprovalChanged', approval: rest })
+      })
+      /** Skips questions that nobody touches. The Mac stays awake for that, or the work would never begin. */
+      const skipUntouched = (thread: Live, approvalId: ApprovalId): Effect.Effect<void> => {
+        const isUntouched = () =>
+          thread.transcript.approvals.some((it) => it.id === approvalId && it._tag === 'Questions' && it.skipsAt)
+        return within(Effect.sleep('1 second').pipe(Effect.repeat({ while: isUntouched })), ALONE, () =>
+          Effect.ignore(respond(thread.row.id, approvalId, 'decline')),
+        ).pipe(underway)
+      }
 
       return Threads.of({
         workspace: Stream.zipLatestWith(accounts.changes, SubscriptionRef.changes(workspace), (accounts, rest) => ({
@@ -2794,46 +2873,8 @@ export class Threads extends Context.Service<
           )
           return given === null || given === 'accept' || isRefusal(given) ? given : 'decline'
         }),
-        respond: Effect.fn('Threads.respond')(function* (id, approvalId, answer) {
-          const thread = yield* open(id)
-          const approval = thread.transcript.approvals.find((approval) => approval.id === approvalId)
-          if (!thread.session || !approval)
-            return yield* new Rejected({ message: 'This request is no longer waiting for an answer.' })
-          const asked = thread.asking.get(approvalId)
-          // Codex takes no reason, so it gets that as a message.
-          const message = isRefusal(answer) && !asked && thread.row.provider !== 'claude' ? answer.because : null
-          const said =
-            approval._tag === 'Questions'
-              ? answeredItem(approval, answer)
-              : isRefusal(answer) && message === null
-                ? refusedItem(approval.title, answer)
-                : null
-          if (said) {
-            const item = { ...said, at: yield* Clock.currentTimeMillis }
-            // Before it is shown: when it can't be saved, the agent doesn't get it either.
-            yield* store.saveItems(id, [item])
-            // Before the agent gets it, or what that does with the answers could come first.
-            yield* emit(thread, { _tag: 'ItemUpserted', item })
-          }
-          const inProject = answer === 'acceptInProject'
-          if (inProject && approval._tag === 'Action')
-            yield* setAllowed(thread.row.projectId, (allowed) =>
-              [...new Set([...allowed, ...(approval.rules ?? [])])].sort(),
-            )
-          thread.asking.delete(approvalId)
-          yield* asked
-            ? Deferred.succeed(asked, answer)
-            : thread.session.api
-                .respond(approvalId, inProject ? 'accept' : message === null ? answer : 'decline')
-                .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
-          yield* onEvent(thread, { _tag: 'ApprovalResolved', id: approvalId })
-          if (message === null) return
-          const { items } = thread.transcript
-          // The request hid the questions, so this answers none of them.
-          const [asking] = askingIn(items, waitingOf(thread))
-          const upTo = asking && (items[items.indexOf(asking) - 1]?.id ?? null)
-          yield* queueMessage(id, { text: message, images: [], ...(upTo !== undefined && { upTo }) }, 'now')
-        }),
+        respond,
+        stay,
 
         signIn: (id) =>
           Stream.unwrap(

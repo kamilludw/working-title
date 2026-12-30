@@ -30,7 +30,7 @@ import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
 import { type Call, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
-import { CareSwitches, NewsButton, useAskedToKeepGoing } from './Care.tsx'
+import { CareSwitches, NewsButton, useAskedToKeepGoing, useKeptGoing } from './Care.tsx'
 import { Composer, renameCommand, sideCommand } from './Composer.tsx'
 import { errorAtom } from './call.ts'
 import { type Chosen, stillWaiting } from './chosen.ts'
@@ -45,7 +45,7 @@ import { once } from './once.ts'
 import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
-import { QuestionCard, useForgetChoices } from './QuestionCard.tsx'
+import { QuestionCard, useForgetChoices, useStay } from './QuestionCard.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SideQuestion, useSideQuestions } from './SideQuestion.tsx'
 import { comparedAtom, twinAtom } from './startAtoms.ts'
@@ -317,6 +317,7 @@ export const ThreadView = ({
   }
   const active = isActive(thread.state)
   const askedToKeepGoing = useAskedToKeepGoing(threadId)
+  const isKeptGoing = useKeptGoing(threadId) !== null
   const markSent = () => setSent((sent) => new Set(sent).add(threadId))
   const send = async (message: Message, now: boolean) => {
     const title = renameCommand(message)
@@ -345,12 +346,14 @@ export const ThreadView = ({
   /** Only the message box has the switch that shows what its words do. */
   const sendFromBox = async (message: Message, now: boolean) => {
     const going = thread.planning || renameCommand(message) !== null ? null : askedToKeepGoing(message.text)
-    const isSent = await send(message, now)
+    // Not again with what is written later in the same run.
+    const isSent = await send(going && !isKeptGoing ? { ...message, leaves: true } : message, now)
     if (isSent && going) void call((client) => client('KeepGoing', { threadId, going }))
     return isSent
   }
   const { asking, card: aside } = useAside(thread, transcript, (message) => send(message, true))
   useForgetChoices(threadId, transcript?.approvals.length === 0 && asking.length === 0)
+  const stay = useStay(threadId, transcript?.approvals ?? [])
   const sendAgain = async () => {
     if (!(await saving.current)) return false
     controls.current?.follow()
@@ -579,6 +582,7 @@ export const ThreadView = ({
       />
       <Composer
         input={input}
+        stay={stay}
         thread={thread}
         active={active}
         printed={transcript?.printed ?? []}

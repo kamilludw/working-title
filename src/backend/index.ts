@@ -169,6 +169,7 @@ const handlers = BackendRpc.toLayer(
       ReadImage: ({ threadId, id }) => Effect.andThen(threads.findThread(threadId), images.read(threadId, id)),
       Interrupt: ({ threadId }) => threads.interrupt(threadId),
       Respond: ({ threadId, approvalId, answer }) => threads.respond(threadId, approvalId, answer),
+      Stay: ({ threadId, approvalId }) => threads.stay(threadId, approvalId),
       AddAccount: ({ provider }) => accounts.add(provider),
       RenameAccount: ({ accountId, name }) => accounts.rename(accountId, name),
       RemoveAccount: ({ accountId }) => threads.removeAccount(accountId),

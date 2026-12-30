@@ -225,3 +225,19 @@ test('words in a message keep the agent going, until nothing is left or you say 
   await keepGoing.click()
   await expect(page.getByText(/^Goes on by/)).toBeHidden()
 })
+
+test('what Claude asks before a long run skips itself, unless you touch it', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('todo ask, ask, keep going')
+  const card = page.getByRole('form', { name: 'Questions' })
+  const clock = card.getByText(/^Skips itself at \d\d:\d\d$/)
+  await expect(clock).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('clock.png') })
+  await page.getByLabel('Message', { exact: true }).press('x')
+  await expect(clock).toBeHidden()
+  await card.getByRole('button', { name: 'Skip' }).click()
+  // The next one comes in a round, and waits.
+  await expect(hearthside.transcript().getByText('Went on with what is left')).toHaveCount(1)
+  await expect(card).toBeVisible()
+  await expect(clock).toBeHidden()
+})

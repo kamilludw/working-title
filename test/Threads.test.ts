@@ -1108,6 +1108,42 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('has Claude ask before it starts if the user leaves with the message, also after a wait in the queue', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const asksFirst = () => calls.filter((it) => /^turn /.test(it)).map((it) => it.includes('AskUserQuestion once'))
+      const leave = { text: 'b', images: [], leaves: true } as const
+      const end = (id: ThreadId) =>
+        Effect.andThen(emit({ _tag: 'TurnEnded', failure: null }), stateIs(threads, id, 'Idle'))
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.queueMessage(id, leave, 'afterTurn')
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* Effect.suspend(() => (asksFirst().length === 2 ? Effect.void : Effect.fail('not yet'))).pipe(
+        Effect.retry(Schedule.spaced('5 millis')),
+        soon,
+      )
+      yield* stateIs(threads, id, 'Running')
+      yield* end(id)
+      yield* threads.queueMessage(id, { ...leave, text: 'c' }, 'afterTurn')
+      yield* stateIs(threads, id, 'Running')
+      yield* end(id)
+      yield* threads.sendTurn(id, 'd', [], 'keepGoing')
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual(asksFirst(), [false, true, true, false])
+      yield* end(id)
+      // Codex goes on without an answer.
+      yield* threads.configureThread(id, CODEX, UNSET)
+      yield* threads.queueMessage(id, { ...leave, text: 'e' }, 'afterTurn')
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual(asksFirst(), [false, true, true, false, false])
+    }),
+  )
+
   it.live('starts over when the provider never began the first turn', () =>
     Effect.gen(function* () {
       const { calls, dir, launch, ready } = yield* setup

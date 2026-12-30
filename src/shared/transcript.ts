@@ -77,6 +77,8 @@ export const apply = (state: Transcript, event: ThreadEvent): Transcript => {
     }
     case 'ApprovalAdded':
       return { ...state, approvals: [...state.approvals, event.approval] }
+    case 'ApprovalChanged':
+      return { ...state, approvals: state.approvals.map((it) => (it.id === event.approval.id ? event.approval : it)) }
     case 'ApprovalRemoved':
       return { ...state, approvals: state.approvals.filter((approval) => approval.id !== event.id) }
   }
