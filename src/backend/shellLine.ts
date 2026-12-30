@@ -17,3 +17,6 @@ export const commandsIn = (line: string): ReadonlyArray<string> =>
     .split(/[;|&\n()`]+/)
     .map((command) => command.trim().replace(BEFORE, '').replace(/^\$$/, ''))
     .filter((command) => command !== '')
+
+/** What a command has git do, such as `commit`. */
+export const gitIn = (command: string) => /^git\s+(?:-[Cc]\s+\S+\s+|-\S+\s+)*([\w-]+)/.exec(command)?.[1]

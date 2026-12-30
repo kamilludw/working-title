@@ -123,6 +123,8 @@ export const queryOptions = (input: {
       useAutoModeDuringPlan: false,
       // Otherwise Claude's thinking arrives as empty blocks.
       showThinkingSummaries: true,
+      // By default only some models tell which files a command changed, and only with full access.
+      bashEditDiffEnabled: true,
       ...(input.askedOnly?.length && {
         skillOverrides: Object.fromEntries(input.askedOnly.map((name) => [name, 'user-invocable-only' as const])),
       }),

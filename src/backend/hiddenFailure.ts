@@ -1,10 +1,12 @@
 import type { Item, ItemContent, Wrong } from '../shared/domain.ts'
 import { printed } from '../shared/printed.ts'
-import { commandsIn } from './shellLine.ts'
+import { commandsIn, gitIn } from './shellLine.ts'
 
 /** Commands that only read or tidy up: what they print of a failure is that of another run. */
 const READS =
-  /^(?:xargs\s+(?:-\S+\s+)*)?(?:(?:awk|bat|cat|cd|chmod|column|cp|curl|cut|date|diff|done|echo|egrep|esac|exit|export|fd|fgrep|fi|find|for|gh|grep|head|jq|less|ls|mkdir|mv|nl|printf|pwd|rg|rm|sed|sleep|sort|stat|tail|tee|test|touch|tr|tree|true|uniq|wait|wc|yq|\[|_|\}|>)(?=\s|$)|docker (?:compose )?logs\b|git\s+(?:-C\s+\S+\s+|-\S+\s+)*(?:blame|diff|grep|log|show|status)\b)/
+  /^(?:xargs\s+(?:-\S+\s+)*)?(?:(?:awk|bat|cat|cd|chmod|column|cp|curl|cut|date|diff|done|echo|egrep|esac|exit|export|fd|fgrep|fi|find|for|gh|grep|head|jq|less|ls|mkdir|mv|nl|printf|pwd|rg|rm|sed|sleep|sort|stat|tail|tee|test|touch|tr|tree|true|uniq|wait|wc|yq|\[|_|\}|>)(?=\s|$)|docker (?:compose )?logs\b)/
+const GIT_READS = /^(?:blame|diff|grep|log|show|status)$/
+const reads = (command: string) => READS.test(command) || GIT_READS.test(gitIn(command) ?? '')
 
 /** Nothing longer is a line of a summary. */
 const LONGEST = 500
@@ -99,7 +101,7 @@ const outcomesIn = (output: string) => {
  * Null when nothing says so. `noticed` is what the agent's own look at it found.
  */
 export const hiddenFailure = (command: string, output: string, noticed: Wrong | null = null): Wrong | null => {
-  if (commandsIn(command).every((part) => READS.test(part))) return null
+  if (commandsIn(command).every(reads)) return null
   const { hasErrors, runs } = outcomesIn(output)
   if (runs.includes(true)) return 'tests'
   if (hasErrors) return 'errors'

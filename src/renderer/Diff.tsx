@@ -34,7 +34,7 @@ export const FileDiff = (props: {
   readonly written?: Written | null
   readonly className?: string
 }) => {
-  const { diff, kind, path } = props.change
+  const { diff, kind, lacksDiff, path } = props.change
   const { written } = props
   const place = useAtomValue(placeAtom)
   const name = <ShortPaths>{path}</ShortPaths>
@@ -52,7 +52,7 @@ export const FileDiff = (props: {
           </FileLink>
         )}
         {/* The app's word, which the search in a chat must not find. */}
-        {diff === '' && <span data-repeated> (empty)</span>}
+        {diff === '' && <span data-repeated> ({lacksDiff ? 'no diff' : 'empty'})</span>}
       </p>
       <Diff kind={kind} diff={diff} {...(props.className !== undefined && { className: props.className })} />
     </div>

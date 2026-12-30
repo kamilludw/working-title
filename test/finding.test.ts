@@ -109,3 +109,12 @@ it('says of a command what went wrong in it, where that is known', () => {
   expect(htmlOf(item('errors'))).toContain('text-bad">errors found<')
   expect(htmlOf(item())).toContain('text-bad">failed<')
 })
+
+it('says that a change has no diff to show, and that a new file is empty', () => {
+  const html = (more: object) => {
+    const changes = [{ path: 'a.png', kind: 'add' as const, diff: '', ...more }]
+    return htmlOf({ id: ItemId.make('a'), status: 'completed', content: { _tag: 'FileChange', changes } })
+  }
+  expect(html({ lacksDiff: true })).toContain(' (no diff)<')
+  expect(html({})).toContain(' (empty)<')
+})

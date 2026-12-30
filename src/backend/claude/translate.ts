@@ -36,6 +36,7 @@ import { isInside } from '../files/paths.ts'
 import { judged } from '../hiddenFailure.ts'
 import { purposeOf, saysOf } from '../legible.ts'
 import { signInNotice } from '../SharedContext.ts'
+import { commandsIn, gitIn } from '../shellLine.ts'
 import { withStep } from '../subagents.ts'
 import { editsIn } from './config.ts'
 import { isPlanTool, makePlan } from './plan.ts'
@@ -61,6 +62,16 @@ const Hunk = Struct({
   lines: Schema.Array(Str),
 })
 const fileResult = decode(Struct({ type: optionalKey(Str), structuredPatch: Schema.Array(Hunk) }))
+const shellResult = decode(
+  Struct({
+    bashEditDiff: Struct({
+      files: Schema.Array(Struct({ filePath: Str, hunks: Schema.Array(Hunk) })),
+      changedFiles: Schema.Array(Str),
+      createdFiles: optionalKey(Schema.Array(Str)),
+      deletedFiles: optionalKey(Schema.Array(Str)),
+    }),
+  }),
+)
 const textBlock = decode(Struct({ type: Schema.Literal('text'), text: Str }))
 /** Missing from the SDK's types: what failed in a command whose shell said that it went well. */
 const noticed = decode(Struct({ hiddenRunFailure: Schema.Literals(['tests', 'other']) }))
@@ -173,6 +184,29 @@ const lacksEnd = (output: string) => {
   return missing >= 20_000 && missing < 21_000
 }
 
+const patchOf = (hunks: ReadonlyArray<typeof Hunk.Type>) =>
+  hunks
+    .map((h) => [`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`, ...h.lines].join('\n'))
+    .join('\n')
+
+/** What git does that puts other files in the folder. Claude leaves some of it out by itself, but not all. */
+const MOVES = /^(checkout|switch|restore|reset|pull|merge|rebase|stash|cherry-pick|revert)$/
+const movesFiles = (command: string) => MOVES.test(gitIn(command) ?? '') || /^gh\s+pr\s+checkout\b/.test(command)
+
+/** The files that a command changed. Claude gives the changes in a few of them. */
+const changedBy = (command: string, value: unknown): ReadonlyArray<FileChange> => {
+  const report = shellResult(value)?.bashEditDiff
+  if (!report || commandsIn(command).some(movesFiles)) return []
+  const hunks = new Map(report.files.map((file) => [file.filePath, file.hunks]))
+  return report.changedFiles.map((path) => {
+    const kind = report.createdFiles?.includes(path) ? 'add' : report.deletedFiles?.includes(path) ? 'delete' : 'update'
+    const known = hunks.get(path)
+    // Of a new or deleted file, none is all there is: it is empty.
+    const lacksDiff = !known || (known.length === 0 && kind === 'update')
+    return { path, kind, diff: patchOf(known ?? []), ...(lacksDiff && { lacksDiff }) }
+  })
+}
+
 const withResult = (content: ItemContent, output: string, value: unknown, end: string | null = null): ItemContent => {
   switch (content._tag) {
     case 'Command': {
@@ -192,9 +226,7 @@ const withResult = (content: ItemContent, output: string, value: unknown, end: s
     case 'FileChange': {
       const result = fileResult(value)
       if (!result) return content
-      const patch = result.structuredPatch
-        .map((h) => [`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`, ...h.lines].join('\n'))
-        .join('\n')
+      const patch = patchOf(result.structuredPatch)
       const kind = result.type === 'create' ? 'add' : 'update'
       return { ...content, changes: content.changes.map((c) => ({ ...c, kind, diff: patch || c.diff })) }
     }
@@ -550,7 +582,12 @@ export const makeConversation = (
       const event = updated(part.tool_use_id, ended.status, ended.content)
       const seen = imagesIn(part.content)
       const path = part.is_error ? undefined : movedTo(tool, message.tool_use_result)
-      return [seen.length > 0 ? { ...event, seen } : event, ...(path ? [{ _tag: 'Moved', path } as const] : [])]
+      const changes = isOver && tool._tag === 'Command' ? changedBy(tool.command, message.tool_use_result) : []
+      return [
+        seen.length > 0 ? { ...event, seen } : event,
+        ...(changes.length > 0 ? [{ _tag: 'CommandChanged', command: event.item.id, changes } as const] : []),
+        ...(path ? [{ _tag: 'Moved', path } as const] : []),
+      ]
     })
   }
 

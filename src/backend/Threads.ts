@@ -886,7 +886,7 @@ export class Threads extends Context.Service<
 
       const putItem = Effect.fnUntraced(function* (thread: Live, item: Item) {
         const known = thread.transcript.items.findLast(({ id }) => id === item.id)
-        const at = known ? known.at : yield* Clock.currentTimeMillis
+        const at = known ? known.at : (item.at ?? (yield* Clock.currentTimeMillis))
         yield* emit(thread, { _tag: 'ItemUpserted', item: { ...item, ...(at !== undefined && { at }) } })
         // The transcript merges, so save its version rather than the argument.
         const merged = thread.transcript.items.findLast((i) => i.id === item.id)
@@ -1343,6 +1343,28 @@ export class Threads extends Context.Service<
             if (item?.content._tag !== 'Command' || item.status === 'running') return
             const output = [item.content.output, event.said].filter(Boolean).join('\n')
             return yield* putItem(thread, { ...item, status: event.status, content: { ...item.content, output } })
+          }
+          case 'CommandChanged': {
+            const began = thread.transcript.items.findLast(({ id }) => id === event.command)?.at ?? thread.startedAt
+            // Nobody can tell its edits from those of another chat that was busy in the same folder meanwhile.
+            const busy = SubscriptionRef.getUnsafe(workspace).threads.filter(
+              ({ id, state }) => id !== thread.row.id && (isActive(state) || (live.get(id)?.endedAt ?? 0) >= began),
+            )
+            const { id: threadId, projectId } = thread.row
+            const isAlone =
+              busy.length === 0 ||
+              (yield* folderOf({ projectId, threadId }).pipe(
+                Effect.flatMap((cwd) => findBeside(cwd, busy)),
+                Effect.match({ onSuccess: (other) => other === null, onFailure: () => false }),
+              ))
+            if (!isAlone) return
+            // As of then, as it may have committed them itself.
+            return yield* putItem(thread, {
+              id: ItemId.make(`${event.command}/changes`),
+              status: 'completed',
+              content: { _tag: 'FileChange', changes: event.changes },
+              at: began,
+            })
           }
           case 'ItemDelta':
             yield* goesOn(thread)

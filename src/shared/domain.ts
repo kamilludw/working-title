@@ -348,7 +348,12 @@ export const PathChange = Schema.Struct({
   kind: Schema.Literals(['add', 'delete', 'update']),
 })
 export type PathChange = typeof PathChange.Type
-export const FileChange = Schema.Struct({ ...PathChange.fields, diff: Schema.String })
+export const FileChange = Schema.Struct({
+  ...PathChange.fields,
+  diff: Schema.String,
+  /** Only that it changed is known. Without this an empty diff is one of an empty file. */
+  lacksDiff: Schema.optionalKey(Schema.Literal(true)),
+})
 export type FileChange = typeof FileChange.Type
 
 /** What went wrong in a command, where that is known. */

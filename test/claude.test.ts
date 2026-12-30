@@ -354,6 +354,73 @@ describe('Claude items', () => {
       changes: [{ path: '/r/n', kind: 'add', diff: 'x' }],
     })
   })
+  // As Claude 2.1.358 reports it.
+  const shell = (command: string, bashEditDiff: object, more: object = {}) =>
+    feed(toolUse('c', 'Bash', { command }), toolResult('c', '', {}, { stdout: '', bashEditDiff, ...more })).slice(2)
+  const hunk = (...lines: ReadonlyArray<string>) => ({ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines })
+  const edited = {
+    files: [{ filePath: '/r/a.ts', hunks: [hunk('-1', '+2')] }],
+    moreFiles: 0,
+    changedFiles: ['/r/a.ts'],
+    screened: false,
+  }
+  it('tells which files a command changed, with the changes that Claude gives', () => {
+    const report = {
+      files: [
+        { filePath: '/r/a.ts', hunks: [hunk('-1', '+2'), hunk('-3', '+4')] },
+        { filePath: '/r/old.ts', hunks: [hunk('-gone')], deleted: true },
+        { filePath: '/r/new.ts', hunks: [hunk('+new')], created: true },
+        { filePath: '/r/empty.ts', hunks: [], created: true },
+        { filePath: '/r/mode.sh', hunks: [] },
+      ],
+      moreFiles: 3,
+      changedFiles: ['a.ts', 'old.ts', 'new.ts', 'empty.ts', 'mode.sh', 'b.ts', 'c.png', 'd.png'].map(
+        (it) => `/r/${it}`,
+      ),
+      createdFiles: ['/r/new.ts', '/r/empty.ts', '/r/c.png'],
+      deletedFiles: ['/r/old.ts', '/r/d.png'],
+      screened: false,
+    }
+    const at = '@@ -1,1 +1,1 @@'
+    expect(shell('sh fix.sh', report)).toEqual([
+      {
+        _tag: 'CommandChanged',
+        command: 'c',
+        changes: [
+          { path: '/r/a.ts', kind: 'update', diff: `${at}\n-1\n+2\n${at}\n-3\n+4` },
+          { path: '/r/old.ts', kind: 'delete', diff: `${at}\n-gone` },
+          { path: '/r/new.ts', kind: 'add', diff: `${at}\n+new` },
+          { path: '/r/empty.ts', kind: 'add', diff: '' },
+          { path: '/r/mode.sh', kind: 'update', diff: '', lacksDiff: true },
+          { path: '/r/b.ts', kind: 'update', diff: '', lacksDiff: true },
+          { path: '/r/c.png', kind: 'add', diff: '', lacksDiff: true },
+          { path: '/r/d.png', kind: 'delete', diff: '', lacksDiff: true },
+        ],
+      },
+    ])
+  })
+  it('leaves out what git moved, what goes on, and what it can’t read', () => {
+    for (const command of [
+      'git switch topic && echo x >> a',
+      'cd /r; git -C /r -c a.b=c checkout -q main',
+      '(git stash) && make',
+      'git --no-pager pull | tail -1',
+      'if true; then git reset --hard; fi',
+      'gh pr checkout 12',
+      'X=$(git merge topic)',
+    ])
+      expect([command, shell(command, edited)]).toEqual([command, []])
+    for (const command of [
+      'sed -i \'\' s/1/2/ a.ts && git commit -m "switch to v2; git checkout"',
+      'git merge-base a b > a.ts',
+      'echo git switch topic > a.ts # git stash',
+      "cat > a.ts <<'EOF'\ngit switch topic\nEOF",
+    ])
+      expect([command, tags(shell(command, edited))]).toEqual([command, ['CommandChanged']])
+    expect(shell('make', edited, { backgroundTaskId: 'b' })).toEqual([])
+    expect(shell('make', { files: [], changedFiles: [] })).toEqual([])
+    expect(shell('make', { files: 'many' })).toEqual([])
+  })
   it('tells a declined command from a failed one', () => {
     const run = (declined: boolean) => {
       const conversation = makeConversation('s', [], '/home/plans')
@@ -1048,6 +1115,7 @@ describe('Claude set-up', () => {
       settings: {
         autoMemoryDirectory: '/m',
         showThinkingSummaries: true,
+        bashEditDiffEnabled: true,
         permissions: { allow: ['Read(//home/.agents/skills/**)', 'Read(//b/**)'] },
       },
     })

@@ -8,6 +8,7 @@ import {
   type Catalog,
   type ContextFill,
   type Failure,
+  type FileChange,
   type Grant,
   type Item,
   ItemId,
@@ -82,6 +83,12 @@ export type ProviderEvent =
       readonly status: ItemStatus
       /** What its output doesn't tell. */
       readonly said: string
+    }
+  /** The files in the folder that are no longer as they were when a command began, whoever changed them. */
+  | {
+      readonly _tag: 'CommandChanged'
+      readonly command: ItemId
+      readonly changes: ReadonlyArray<FileChange>
     }
   | { readonly _tag: 'ItemDelta'; readonly itemId: ItemId; readonly text: string }
   | {

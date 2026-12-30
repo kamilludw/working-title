@@ -307,6 +307,11 @@ const setup = Effect.gen(function* () {
     ready,
     launch,
     emit: (event: ProviderEvent) => Queue.offer(events, event),
+    /** The same for the agent that started last, also once another has. */
+    emitter: () => {
+      const own = events
+      return (event: ProviderEvent) => Queue.offer(own, event)
+    },
     crash: () => Queue.fail(events, new ProviderError({ message: 'gone' })),
   }
 })
@@ -3489,6 +3494,57 @@ describe('going back', () => {
         ).pipe(Effect.retry(Schedule.spaced('20 millis')), soon)
       }),
     120_000,
+  )
+
+  it.live(
+    'shows what a command changed as of when it began, unless another chat was busy there meanwhile',
+    () =>
+      Effect.gen(function* () {
+        const { dir: home, emitter, launch, ready } = yield* setup
+        yield* Deferred.succeed(ready, undefined)
+        const { threads } = yield* launch
+        const [dir, tree] = [join(realpathSync(home), 'repo'), join(realpathSync(home), 'tree')]
+        mkdirSync(join(dir, 'apps'), { recursive: true })
+        const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+        git('init', '-qb', 'main')
+        git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'x', '--allow-empty')
+        git('worktree', 'add', '-q', '-b', 'topic', tree)
+        const begin = Effect.fnUntraced(function* (id: ThreadId) {
+          yield* threads.sendTurn(id, 'go')
+          yield* stateIs(threads, id, 'Running')
+          const emit = emitter()
+          yield* emit({ _tag: 'TurnStarted' })
+          return emit
+        })
+        const [elsewhere, inside] = [yield* newThread(threads, tree), yield* newThread(threads, join(dir, 'apps'))]
+        yield* begin(elsewhere)
+        const beside = yield* begin(inside)
+        const id = yield* newThread(threads, dir)
+        const emit = yield* begin(id)
+        const run = (name: string, meanwhile: Effect.Effect<unknown, unknown> = Effect.void) =>
+          Effect.gen(function* () {
+            const [command, content] = [ItemId.make(name), { _tag: 'Command', command: name, output: '' } as const]
+            yield* emit({ _tag: 'ItemUpdated', item: { id: command, status: 'running', content } })
+            yield* snapshotIs(threads, id, ({ items }) => items.some((item) => item.id === command))
+            yield* Effect.sleep('20 millis')
+            yield* meanwhile
+            yield* emit({ _tag: 'ItemUpdated', item: { id: command, status: 'completed', content } })
+            const changes = [{ path: join(dir, 'a.ts'), kind: 'update', diff: '-1\n+2' }] as const
+            yield* emit({ _tag: 'CommandChanged', command, changes })
+            yield* emit({ _tag: 'Notice', text: `${name} is over` })
+            const isOver = ({ content }: Item) => content._tag === 'Notice' && content.text === `${name} is over`
+            yield* snapshotIs(threads, id, ({ items }) => items.some(isOver))
+            const { items } = yield* snapshot(threads, id)
+            const ran = items.findIndex((item) => item.id === command)
+            const [did, next] = items.slice(ran, ran + 2)
+            return next?.content._tag === 'FileChange' ? next.at === did?.at && next.status : null
+          })
+        assert.isNull(yield* run('while it works'))
+        const end = Effect.andThen(beside({ _tag: 'TurnEnded', failure: null }), stateIs(threads, inside, 'Idle'))
+        assert.isNull(yield* run('it ended since', end))
+        assert.strictEqual(yield* run('long after'), 'completed')
+      }),
+    60_000,
   )
 
   it.live('sends your own message before “Continue at …” when the agent has woken by itself', () =>
