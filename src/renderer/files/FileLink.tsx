@@ -8,6 +8,7 @@ import { useCall } from '../call.ts'
 import { Icon } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
 import { placeAtom, showPanelAtom } from '../ui.ts'
+import { parseLocation } from './find.ts'
 import {
   candidates,
   fileIn,
@@ -120,7 +121,8 @@ const PlaceLink = (props: LinkTo & { readonly place: Place }) => {
           Effect.sync(() => {
             const all = files.split('\0')
             const [first = path, ...others] = candidates(all, path)
-            const elsewhere = all.includes(first) || path.includes('/') ? null : writtenNamed(written, folder, path)
+            // By the text: a path to the top of the folder is also only a name by now.
+            const elsewhere = all.includes(first) ? null : writtenNamed(written, folder, parseLocation(props.text).path)
             if (elsewhere) use.written(elsewhere)
             else if (others.length === 0) use.own(first)
             else registry.set(quickOpenAtom, line === undefined ? path : `${path}:${line}`)

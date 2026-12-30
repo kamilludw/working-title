@@ -806,6 +806,24 @@ test('a file that an agent wrote outside the project opens from its reply', asyn
   await expect(file).toBeHidden()
 })
 
+test('the path of a file that git ignores opens it, not one of its name elsewhere', async ({ hearthside }) => {
+  const { page } = hearthside
+  const own = join(hearthside.project, 'report.md')
+  const other = join(hearthside.home, 'report.md')
+  const reply = hearthside.transcript()
+  hearthside.write('.gitignore', 'report.md\n')
+  await hearthside.send(`outside ${own}`)
+  await page.getByText('Changed report.md').click()
+  await hearthside.send(`outside ${other}`)
+  await hearthside.send(`say Not \`${other}\` but \`${own}\` or \`./report.md\`.`)
+  for (const text of ['report.md', own, './report.md']) {
+    await reply.getByRole('button', { name: other, exact: true }).click()
+    await expect(editor(hearthside)).toHaveText(`outside ${other}`)
+    await reply.getByRole('button', { name: text, exact: true }).click()
+    await expect(editor(hearthside)).toHaveText(`outside ${own}`)
+  }
+})
+
 /** What would open in the browser is only written down. */
 const catchPages = ({ app }: Hearthside) =>
   app.evaluate(({ app }) => {
