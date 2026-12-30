@@ -115,6 +115,27 @@ describe('a chat that is kept going', () => {
       yield* app.quit
     }))
 
+  test('goes on past a question at the end of a turn, which is there again when it is over', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const ask = 'say Shall I open the PR?\n<replies>Yes | No</replies>'
+      const id = yield* begin(app, `todo ${ask}, slow, write b.txt`)
+      const waits = Effect.map(app.threads.findThread(id), ({ state }) => askedAt(state) !== null)
+      yield* untilRounds(app, id, 1)
+      assert.isFalse(yield* waits)
+      yield* TestClock.adjust('1 second')
+      yield* app.until(Effect.andThen(TestClock.adjust('100 millis'), app.story(id)), (all) =>
+        (all.at(-1) ?? '').startsWith('Kept going'),
+      )
+      yield* app.until(waits, (is) => is)
+      yield* app.until(Effect.sync(app.told), (all) => all.length > 0)
+      yield* moment
+      // The clock is moved while it waits, so the minute depends on the Mac.
+      assert.lengthOf(app.told(), 1)
+      assert.match(app.told()[0] ?? '', /^Kept going until 23:\d\d, 3 rounds\.$/)
+      yield* app.quit
+    }))
+
   for (const isTouched of [false, true])
     test(`${isTouched ? 'waits with' : 'skips'} what Claude asks first if the user ${isTouched ? 'touched it' : 'has gone'}`, ({
       launch,

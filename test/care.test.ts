@@ -11,6 +11,7 @@ import { type RawPullRequest, toPullRequest } from '../src/backend/github/querie
 import { markAsFork } from '../src/backend/worktrees/head.ts'
 import { askToAddress, askToFix, PUSH_IT, quoted } from '../src/shared/asks.ts'
 import {
+  askedAt,
   type Errand,
   type Item,
   type ItemContent,
@@ -536,6 +537,27 @@ describe('checks after a turn', () => {
         // Switched on now, it goes at once.
         yield* care.SetFixing({ threadId: id, on: true })
         assert.include(yield* story(id), 'check')
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'tell that they failed also after a question, which stays open',
+    () =>
+      Effect.gen(function* () {
+        const { care, lastly, newThread, projectId, quit, told, threads, until } = yield* (yield* setup).launch
+        const id = yield* newThread
+        yield* care.SetCheckCommand({ projectId, command: 'exit 1' })
+        yield* threads.sendTurn(id, 'write a.txt asks')
+        yield* lastly(id, 'check failed')
+        const { state } = yield* until(
+          threads.findThread(id),
+          ({ state }) => state._tag === 'Idle' && state.checking === undefined,
+        )
+        assert.isNotNull(askedAt(state))
+        yield* until(Effect.sync(told), (all) => all.length > 1)
+        assert.deepStrictEqual(told(), ['Go on?', 'Check failed: exit 1'])
         yield* quit
       }),
     120_000,

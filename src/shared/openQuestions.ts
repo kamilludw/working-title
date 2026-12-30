@@ -1,4 +1,4 @@
-import type { Answers, Approval, Item, Message, Provider, Question, Thread } from './domain.ts'
+import type { Answers, Approval, Item, ItemContent, Message, Provider, Question, Thread } from './domain.ts'
 import { isOwnWords } from './limits.ts'
 import { isSlashCommand } from './slashCommand.ts'
 
@@ -15,12 +15,10 @@ export const seenIn = (items: ReadonlyArray<Item>) => ({
     )?.id ?? null,
 })
 
-/**
- * The messages of the agent with a question that the user hasn't answered: with a message in the chat, or with one that
- * the agent has but didn't read yet. What the app sends by itself is no answer, nor is Go on.
- */
-export const askingIn = (items: ReadonlyArray<Item>, { handed, queue }: Waiting) => {
-  const asking = items.filter(({ content }) => content._tag === 'AgentMessage' && content.asks)
+type Said = Extract<ItemContent, { _tag: 'AgentMessage' }>
+/** Those of them that the user hasn't answered since. */
+const openIn = (items: ReadonlyArray<Item>, { handed, queue }: Waiting, isQuestion: (said: Said) => boolean) => {
+  const asking = items.filter(({ content }) => content._tag === 'AgentMessage' && isQuestion(content))
   if (asking.length === 0) return asking
   const ids = items.map(({ id }) => id)
   const seenBy = ({ upTo }: Pick<Message, 'upTo'>, at: number) =>
@@ -37,9 +35,24 @@ export const askingIn = (items: ReadonlyArray<Item>, { handed, queue }: Waiting)
   return asking.filter(({ id }) => ids.indexOf(id) > seen)
 }
 
-/** When the last of them came, in milliseconds. Null when there is none. */
-export const askedLast = (items: ReadonlyArray<Item>, waiting: Waiting) => {
-  const last = askingIn(items, waiting).at(-1)
+/**
+ * The messages of the agent with a question that the user hasn't answered: with a message in the chat, or with one that
+ * the agent has but didn't read yet. What the app sends by itself is no answer, nor is Go on.
+ */
+export const askingIn = (items: ReadonlyArray<Item>, waiting: Waiting) => openIn(items, waiting, ({ asks }) => !!asks)
+
+/** The same for the newest question that offers replies, which is there only while the agent rests. */
+export const repliesIn = (items: ReadonlyArray<Item>, waiting: Waiting): ReadonlyArray<string> => {
+  const last = openIn(items, waiting, ({ replies }) => !!replies).at(-1)?.content
+  return (last?._tag === 'AgentMessage' && last.replies) || []
+}
+
+/**
+ * When the last of them came, in milliseconds. Null when there is none. While the agent works, or goes on by itself,
+ * only what it asks meanwhile counts.
+ */
+export const askedLast = (items: ReadonlyArray<Item>, waiting: Waiting, rests: boolean) => {
+  const last = openIn(items, waiting, ({ asks, replies }) => !!asks || (rests && !!replies)).at(-1)
   return last ? (last.at ?? 0) : null
 }
 

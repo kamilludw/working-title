@@ -517,6 +517,23 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live(
+    'is a question at the end of a turn, also for who only hears of questions, without the line for the app',
+    () =>
+      Effect.gen(function* () {
+        const { launch } = yield* setup
+        const { news, newThread, preferences, threads, until } = yield* launch
+        yield* preferences.set({ notifications: { finished: false, needsYou: true, sound: false } })
+        const [asks, ends] = [yield* newThread, yield* newThread]
+        yield* threads.sendTurn(ends, 'hello')
+        yield* threads.sendTurn(asks, 'say All green.\n\nShall I open the PR?\n\n<replies>Yes | No</replies>')
+        yield* until(() => news().length > 0)
+        assert.deepInclude(news()[0], { threadId: asks, body: 'Shall I open the PR?', canReply: true })
+        yield* Effect.sleep('100 millis')
+        assert.strictEqual(news().length, 1)
+      }),
+  )
+
   it('takes a reply only when it shows the agent’s own last words', () => {
     const item = (content: Item['content'], status: Item['status'] = 'completed'): Item => ({
       id: ItemId.make('i'),

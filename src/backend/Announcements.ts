@@ -151,7 +151,7 @@ const isTry = (items: Transcript['items'], wokenAt: number | null) => {
 const isStep = ({ background, provider, state }: Thread, items: Transcript['items'], wokenAt: number | null) => {
   if (provider !== 'claude' || state._tag !== 'Idle' || background.length === 0 || wokenAt === null) return false
   const last = lastIn(items)
-  if (last?._tag !== 'AgentMessage' || last.text.includes('?')) return false
+  if (last?._tag !== 'AgentMessage' || last.replies || last.text.includes('?')) return false
   return !items.some(({ at, content }) => ['UserMessage', 'Answers'].includes(content._tag) && (at ?? 0) >= wokenAt)
 }
 
@@ -254,20 +254,24 @@ export const layer = (main: MainPort) =>
           seen.set(thread.id, { news: told.get(thread.id), at })
         })
         if (threads.isLookedAt(thread.id)) return yield* asSeen
-        if (askedAtWork(thread.state) !== null || needsModel(thread)) {
+        const isEnd = askedAtWork(thread.state) === null && !needsModel(thread)
+        if (!isEnd) {
           if (!needsYou) return
           // Below others it may be out of sight.
           const isOnly = busyChats(all).filter(({ needsYou }) => needsYou).length === 1
           if (isOnly && threads.seesQuestions()) return yield* asSeen
         } else {
           // An earlier turn, once it goes on after a question. Whether it is finished is for the check to say.
-          if (!finished || isActive(thread.state) || isChecking(thread.state)) return
+          if (!(finished || needsYou) || isActive(thread.state) || isChecking(thread.state)) return
           if (threads.isSetUnread(thread)) return
         }
         // Deleted since, perhaps.
         const first = yield* Effect.option(Stream.runHead(threads.watch(thread.id)))
         const snapshot = Option.getOrUndefined(Option.flatten(first))
         if (snapshot?._tag !== 'Snapshot') return
+        const last = lastIn(snapshot.items)
+        // That end is a question too.
+        if (isEnd && !finished && !(last?._tag === 'AgentMessage' && last.replies)) return
         const limit = limitIn(thread, snapshot.items)
         const known = limits.get(thread.account)
         // Another chat has said so, unless somebody tried again in this one.

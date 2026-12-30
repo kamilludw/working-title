@@ -1115,7 +1115,9 @@ describe('Claude set-up', () => {
       additionalDirectories: ['/b'],
       systemPrompt: {
         preset: 'claude_code',
-        append: expect.stringMatching(/^Be brief\.\n\nThe user sees the newest line/),
+        append: expect.stringMatching(
+          /^Be brief\.\n\nWhen your message ends with a question.*\n\nThe user sees the newest line/,
+        ),
       },
       settings: {
         autoMemoryDirectory: '/m',

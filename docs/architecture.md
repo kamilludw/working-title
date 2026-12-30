@@ -107,6 +107,7 @@ flowchart LR
 
 - A change closes the session; the next turn resumes the conversation with the new permission, once the old session has stopped. Each Codex session has its own app-server: a shared one keeps the thread loaded, and with it the old permissions, its subagents and what was allowed for the session.
 - Approval flow: driver emits `ApprovalRequested` → the thread waits → UI decision → `respond`. Every request resolves (cancel on scope close) so nothing hangs.
+- A question at the end of a turn is no request: the agent offers replies in a last line, which `backend/replies.ts` asks for and takes out, and an answer is a message (ADR 350, 351).
 - Cards show what decides the answer: command and its directory, changed paths, MCP arguments.
 - Claude: "Allow for this session" uses the rule Claude suggests, but never saves it to a settings file (Claude's own default is the repo's). For edits Claude suggests `acceptEdits`, which also lets it run `rm` in the project without asking, so we grant the rule of “Edit files” instead; Claude still asks for `.git`, `.claude`, `.mcp.json` and dotfiles such as `.zshrc`, each time, so a card for one of those doesn't offer the session. The card says what is covered.
 - Always allowed in a project (`commandRules.ts`) is answered by the app, for both agents. It needs to know which program runs and where (ADR 123): Codex sends the folder with its request, Claude in the `PreToolUse` hook before it.

@@ -456,6 +456,8 @@ export const ItemContent = Schema.Union([
     text: Schema.String,
     /** What it would like to know while it goes on. The text says it too. The next message of a user who saw it is the answer. */
     asks: Schema.optionalKey(Schema.Array(Question)),
+    /** What the user may want to say to the question at its end, once the turn is over. Gone when they want to say nothing. */
+    replies: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
   Schema.TaggedStruct('Reasoning', { text: Schema.String }),
   Schema.TaggedStruct('Command', {

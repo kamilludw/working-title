@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -57,7 +58,7 @@ import {
 } from '../src/shared/domain.ts'
 import { SET_BY_AGENT } from '../src/shared/followUp.ts'
 import { GO_ON, stoppedBy, unsentIn } from '../src/shared/limits.ts'
-import { askingIn } from '../src/shared/openQuestions.ts'
+import { askingIn, repliesIn } from '../src/shared/openQuestions.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 import { soon } from './soon.ts'
@@ -6135,6 +6136,149 @@ describe('Messages', () => {
       const { threads } = yield* launch
       yield* threads.queueMessage(id, GO_ON, 'afterTurn')
       yield* asksIs(threads, id, true)
+    }),
+  )
+
+  const OFFER = 'Shall I open the PR?\n\n<replies>Yes | No, leave it</replies>'
+  /** What is offered in the chat, and since when it needs the user. */
+  const offeredIn = Effect.fnUntraced(function* (threads: Service, id: ThreadId) {
+    const thread = yield* threads.findThread(id)
+    const { items } = yield* snapshot(threads, id)
+    return { replies: repliesIn(items, thread), isAsked: askedAt(thread.state) !== null }
+  })
+  const OPEN = { replies: ['Yes', 'No, leave it'], isAsked: true }
+  const CLOSED = { replies: [], isAsked: false }
+  /** A chat whose first turn has ended with a question. */
+  const asked = Effect.gen(function* () {
+    const built = yield* setup
+    const { dir, emit, launch, ready } = built
+    yield* Deferred.succeed(ready, undefined)
+    const first = yield* launch
+    const id = yield* newThread(first.threads, dir)
+    const offer = (name: string) =>
+      emit({ _tag: 'ItemUpdated', item: { ...reply('completed', OFFER), id: ItemId.make(name) } })
+    yield* first.threads.sendTurn(id, 'a')
+    yield* stateIs(first.threads, id, 'Running')
+    yield* offer('first')
+    const end = (threads: Service) => Effect.andThen(emit(ended), stateIs(threads, id, 'Idle'))
+    yield* end(first.threads)
+    return { ...built, ...first, id, offer, end }
+  })
+
+  it.live('needs the user while the question at its end is open, also after a restart and a follow-up', () =>
+    Effect.gen(function* () {
+      const { emit, end, id, launch, offer, quit, threads: before } = yield* asked
+      assert.deepStrictEqual(yield* offeredIn(before, id), OPEN)
+      yield* before.look([id], true)
+      yield* quit
+      const { threads } = yield* launch
+      assert.deepStrictEqual(yield* offeredIn(threads, id), OPEN)
+
+      // It goes on by itself.
+      yield* threads.sendTurn(id, 'Is it green?', [], 'followUp')
+      yield* stateIs(threads, id, 'Running')
+      assert.isFalse((yield* offeredIn(threads, id)).isAsked)
+      yield* emit({ _tag: 'ItemUpdated', item: { ...reply('completed', 'It is.'), id: ItemId.make('second') } })
+      yield* end(threads)
+      assert.deepStrictEqual(yield* offeredIn(threads, id), OPEN)
+
+      yield* threads.queueMessage(id, say('Yes'), 'afterTurn')
+      yield* stateIs(threads, id, 'Running')
+      yield* offer('third')
+      yield* threads.interrupt(id)
+      yield* end(threads)
+      // Stopped, so nothing was asked.
+      assert.deepStrictEqual(yield* offeredIn(threads, id), CLOSED)
+    }),
+  )
+
+  it.live('no longer needs the user once there is nothing to answer, nor in the archive or in a fork', () =>
+    Effect.gen(function* () {
+      const { end, id, offer, threads } = yield* asked
+      yield* threads.leaveUnanswered(id)
+      assert.deepStrictEqual(yield* offeredIn(threads, id), CLOSED)
+      const again = Effect.gen(function* () {
+        yield* threads.sendTurn(id, 'again')
+        yield* stateIs(threads, id, 'Running')
+        yield* offer(randomUUID())
+        yield* end(threads)
+        assert.deepStrictEqual(yield* offeredIn(threads, id), OPEN)
+      })
+      yield* again
+      yield* threads.archive(id, 'leaving')
+      yield* threads.archive(id, false)
+      assert.deepStrictEqual(yield* offeredIn(threads, id), OPEN)
+      yield* threads.archive(id, true)
+      yield* threads.archive(id, false)
+      assert.deepStrictEqual(yield* offeredIn(threads, id), CLOSED)
+
+      yield* again
+      yield* threads.sendTurn(id, 'Yes')
+      yield* stateIs(threads, id, 'Running')
+      yield* end(threads)
+      const { items } = yield* snapshot(threads, id)
+      const last = items.findLast(({ content }) => content._tag === 'UserMessage')
+      if (!last) return assert.fail('nothing sent')
+      const fork = yield* threads.forkThread(id, last.id)
+      assert.deepStrictEqual(yield* offeredIn(threads, fork.id), CLOSED)
+    }),
+  )
+
+  it.live('offers replies only at the end of a turn that nothing follows, and not beside a plan', () =>
+    Effect.gen(function* () {
+      const { calls, emit, end, id, offer, threads } = yield* asked
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.queueMessage(id, say('c'), 'afterTurn')
+      yield* offer('b')
+      yield* emit(ended)
+      yield* turnIs(calls, 'c')
+      yield* stateIs(threads, id, 'Running')
+      yield* offer('c')
+      yield* emit({
+        _tag: 'ItemUpdated',
+        item: { id: ItemId.make('run'), status: 'completed', content: { _tag: 'Command', command: 'ls', output: '' } },
+      })
+      yield* end(threads)
+      assert.deepStrictEqual(yield* offeredIn(threads, id), CLOSED)
+      yield* threads.sendTurn(id, 'd')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({
+        _tag: 'ItemUpdated',
+        item: { id: ItemId.make('plan'), status: 'completed', content: { _tag: 'Proposal', text: '1. Go' } },
+      })
+      yield* offer('d')
+      yield* end(threads)
+      assert.deepStrictEqual(yield* offeredIn(threads, id), CLOSED)
+    }),
+  )
+
+  it.live('never shows the line with the replies, nor when it is cut off', () =>
+    Effect.gen(function* () {
+      const { emit, end, id, threads } = yield* asked
+      const seen: Array<string> = []
+      yield* threads.watch(id).pipe(
+        Stream.runForEach((event) => Effect.sync(() => seen.push(JSON.stringify(event)))),
+        Effect.forkChild({ startImmediately: true }),
+      )
+      const isShown = (text: string) =>
+        snapshotIs(threads, id, ({ items }) =>
+          items.some(({ content }) => content._tag === 'AgentMessage' && content.text.trimEnd() === text),
+        )
+      const itemId = ItemId.make('streamed')
+      const start = { _tag: 'ItemUpdated', item: { ...reply('running', ''), id: itemId } } as const
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit(start)
+      for (const text of OFFER.replace('Shall', 'If a < b, shall').slice(0, -12))
+        yield* emit({ _tag: 'ItemDelta', itemId, text })
+      yield* isShown('If a < b, shall I open the PR?')
+      yield* threads.interrupt(id)
+      yield* end(threads)
+      yield* isShown('If a < b, shall I open the PR?')
+      assert.notInclude(seen.join('\n'), '<re')
+      assert.notInclude(seen.join('\n'), 'leave it</')
+      assert.deepStrictEqual(yield* offeredIn(threads, id), CLOSED)
     }),
   )
 

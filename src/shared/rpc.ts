@@ -117,6 +117,8 @@ export const BackendRpc = RpcGroup.make(
     payload: { threadId: ThreadId, approvalId: ApprovalId, answer: Answer },
     error: Rejected,
   }),
+  /** The user has nothing to say to the question that offers replies. */
+  Rpc.make('LeaveUnanswered', { payload: { threadId: ThreadId }, error: Rejected }),
   /** The user touched questions that would skip themselves, so they wait. */
   Rpc.make('Stay', { payload: { threadId: ThreadId, approvalId: ApprovalId }, error: Rejected }),
   Rpc.make('AddAccount', { payload: { provider: HostedProvider }, success: Account, error: Rejected }),

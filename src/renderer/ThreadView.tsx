@@ -14,6 +14,7 @@ import {
   type Decision,
   type Item,
   isActive,
+  isChecking,
   isRefusal,
   isRestoring,
   type Message,
@@ -25,7 +26,15 @@ import {
 } from '../shared/domain.ts'
 import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
 import { progressOf } from '../shared/obstacleText.ts'
-import { answeredBy, answersAsText, askingIn, DECIDE_YOURSELF, questionsIn, seenIn } from '../shared/openQuestions.ts'
+import {
+  answeredBy,
+  answersAsText,
+  askingIn,
+  DECIDE_YOURSELF,
+  questionsIn,
+  repliesIn,
+  seenIn,
+} from '../shared/openQuestions.ts'
 import { itemsAfter, type Transcript as Said, toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
@@ -202,6 +211,8 @@ export const ApprovalView = (props: {
 
 /** The card of what the agent asks while it goes on. */
 const ASIDE = ApprovalId.make('aside')
+/** The buttons for the question at the end of a turn. */
+const REPLIES = ApprovalId.make('replies')
 /** What the agent asks while it goes on. `onSend` is for the answer, as it gets that as a message. */
 export const AsideCard = (props: {
   readonly threadId: ThreadId
@@ -459,6 +470,8 @@ export const ThreadView = ({
   const opensAt = !isNews ? 'before' : unread !== null && thread.state._tag === 'Idle' ? { replyTo: unreadFrom } : 'end'
   const last = transcript?.items.findLast(({ content }) => ['UserMessage', 'Proposal'].includes(content._tag))?.content
   const proposal = thread.planning && last?._tag === 'Proposal' ? last.text : null
+  const rests = !active && !isChecking(thread.state) && !obstacle && !unsent
+  const replies = rests && !aside && proposal === null ? repliesIn(items, thread) : []
   const build = async () => {
     const moveOn = passFocus()
     void plan(false)
@@ -608,6 +621,35 @@ export const ThreadView = ({
           </button>
           <span className="text-xs text-muted">or say what to change</span>
         </div>
+      )}
+      {replies.length > 0 && (
+        <section
+          data-asks
+          data-waiting={REPLIES}
+          tabIndex={-1}
+          aria-label="Replies"
+          className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-5 pb-2"
+        >
+          {/* First, as ⇧Tab from the message box goes to the last one. */}
+          <span className="order-last ml-auto flex">
+            <IconButton
+              icon="close"
+              label="Nothing to answer"
+              onClick={() => void thenFocus(() => call((client) => client('LeaveUnanswered', { threadId })))}
+            />
+          </span>
+          {replies.map((text) => (
+            <button
+              key={text}
+              type="button"
+              className={`${CARD_BUTTON} text-left wrap-anywhere`}
+              onClick={once(() => void thenFocus(() => send({ text, images: [] }, false)))}
+            >
+              {text}
+            </button>
+          ))}
+          <span className="text-xs text-muted">or say something else</span>
+        </section>
       )}
       <FollowUpLine active={active} threadId={threadId} />
       <SideQuestion

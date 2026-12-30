@@ -447,10 +447,14 @@ describe('mcp.json for Codex', () => {
     })
     // A project that could guess the name could add to it.
     expect(threadParams('/repo', context, none, 'ask', ['memory']).config.default_permissions).not.toBe(profile)
-    const [plain, withGrant] = [introFor('/m', 'ask', [], null), introFor('/m', 'ask', ['memory'], null)].map(String)
+    const [plain, withGrant] = [introFor('/m', 'ask', [], null), introFor('/m', 'ask', ['memory'], null)].map(
+      ([, it]) => it,
+    )
     expect(plain).toMatch(/^<permissions>\nThe current folder is read-only: .* request approval/)
     expect(withGrant).toMatch(/^<permissions>\nOnly the shared memory in \/m .* The current folder is read-only: /)
-    expect([...introFor('/m', 'edit', ['memory'], null), ...introFor('/m', 'full', [], null)]).toEqual([])
+    // Whatever it may do, and also without the app's tools, it knows how to offer replies.
+    for (const permission of ['edit', 'full'] as const)
+      expect(introFor('/m', permission, ['memory'], null)).toEqual([expect.stringMatching(/^<app>\nWhen .*<replies>/)])
     expect(threadParams('/repo', context, none, 'edit', ['memory']).config).not.toHaveProperty('permissions')
     expect(threadParams('/repo', context, none, 'full', []).approvalPolicy).toBe('never')
     expect(threadParams('/repo', context, none, 'edit', []).config).not.toHaveProperty('shell_environment_policy')

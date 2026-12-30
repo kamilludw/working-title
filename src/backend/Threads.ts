@@ -124,6 +124,7 @@ import { Images } from './Images.ts'
 import { legible } from './legible.ts'
 import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
 import { answeredItem, askedIn, refusedItem } from './questions.ts'
+import { holdBack, takeReplies, withoutReplies } from './replies.ts'
 import { Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
 import { mayHideRepo } from './worktrees/head.ts'
@@ -177,7 +178,12 @@ const realOf = (path: string) => Effect.promise(() => realpath(path).catch(() =>
  */
 const ELSEWHERE = { providerThreadId: null, context: null, upTo: null, away: {} }
 /** For the window, while a check decides. A question stays open meanwhile. */
-const unsettled = (checking: true | 'resting', { row }: Pick<Live, 'row'>) => ({ ...idleOf(row), checking }) as const
+const unsettled = (checking: true | 'resting', thread: Pick<Live, 'handed' | 'row' | 'transcript'>) => {
+  // It goes on without a reply.
+  const asks = askedLast(thread.transcript.items, waitingOf(thread), false)
+  return { ...idleOf({ ...thread.row, asks }), checking } as const
+}
+const waitingOf = ({ handed, row }: Pick<Live, 'handed' | 'row'>) => ({ queue: row.queue, handed: [...handed] })
 /** For the window, and so that nothing else begins, while files are put back. */
 const RESTORING = { _tag: 'Starting', restoring: true } as const
 /** For the window, once an agent is gone. */
@@ -338,6 +344,10 @@ interface Live {
   endedAt: number
   /** What was streamed since it was last saved. */
   readonly grown: Set<ItemId>
+  /** What was streamed and isn't shown yet, as it may be the line that offers replies. */
+  readonly heldBack: Map<ItemId, string>
+  /** What the newest message of the agent offers. That counts once it is the end of a turn. */
+  offered: { readonly by: ItemId; readonly replies: ReadonlyArray<string> } | null
   /** What undo lacks for the last message, as the user was told once. It may be so for every one. */
   undoLacks: string | null
   /** The message after which it has been working without a pause. Null while it is idle. */
@@ -589,6 +599,8 @@ export class Threads extends Context.Service<
      */
     readonly continueAfterLimit: (id: ThreadId, by?: 'limit') => Effect.Effect<void, Rejected>
     readonly interrupt: (id: ThreadId) => Effect.Effect<void, Rejected>
+    /** The user has nothing to say to the question at the end of a turn. */
+    readonly leaveUnanswered: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly respond: (id: ThreadId, approval: ApprovalId, answer: Answer) => Effect.Effect<void, Rejected>
     /** Keeps questions that would skip themselves, as the user is there. */
     readonly stay: (id: ThreadId, approval: ApprovalId) => Effect.Effect<void, Rejected>
@@ -917,6 +929,8 @@ export class Threads extends Context.Service<
           startedAt: 0,
           endedAt: 0,
           grown: new Set(),
+          heldBack: new Map(),
+          offered: null,
           undoLacks: null,
           workingSince: null,
           lostTimer: false,
@@ -1138,6 +1152,9 @@ export class Threads extends Context.Service<
       ) {
         // At once, as two may tell of the same end.
         thread.turn = null
+        const { offered } = thread
+        thread.offered = null
+        thread.heldBack.clear()
         // Nothing goes on by itself any more. A message that wasn't read can be sent again, which is better.
         const isCutOff = thread.lostTimer && !thread.transcript.items.some(isOnItsWay)
         const failure =
@@ -1201,7 +1218,8 @@ export class Threads extends Context.Service<
         yield* noteWorking
         const unread = isNews ? Date.now() : thread.row.unread
         if (isNews) yield* saveRow(thread, { unread })
-        yield* noteAsks(thread)
+        if (offered && failure === null && !stopped) yield* offerReplies(thread, offered)
+        yield* noteAsks(thread, true)
         const isDone = failure === null && !stopped && !(wokenAt !== null && halted.has(id))
         const patch =
           isDone && workingSince !== null && !thread.row.archived && isDecided(thread.row)
@@ -1217,12 +1235,25 @@ export class Threads extends Context.Service<
         if (failure?.obstacle?._tag === 'Limit' && !stopped && !wasHalted) yield* PubSub.publish(limited, id)
       })
 
-      const waitingOf = ({ handed, row }: Live) => ({ queue: row.queue, handed: [...handed] })
-      const noteAsks = (thread: Live) =>
+      const noteAsks = (thread: Live, rests = false) =>
         Effect.suspend(() => {
-          const asks = askedLast(thread.transcript.items, waitingOf(thread))
+          const asks = askedLast(thread.transcript.items, waitingOf(thread), rests)
           return asks === thread.row.asks ? Effect.void : saveRow(thread, { asks })
         })
+      /** Not beside a plan, which has buttons of its own. */
+      const offerReplies = Effect.fnUntraced(function* (thread: Live, { by, replies }: NonNullable<Live['offered']>) {
+        const { items } = thread.transcript
+        const turn = items.slice(items.findLastIndex(Transcript.beginsTurn) + 1)
+        const item = turn.find(({ id }) => id === by)
+        if (item?.content._tag !== 'AgentMessage' || turn.some(({ content }) => content._tag === 'Proposal')) return
+        yield* putItem(thread, { ...item, content: { ...item.content, replies } })
+      })
+      /** Leaves the question without an answer. */
+      const dropReplies = Effect.fnUntraced(function* (thread: Live) {
+        for (const item of thread.transcript.items)
+          if (item.content._tag === 'AgentMessage' && item.content.replies) yield* putItem(thread, withoutReplies(item))
+        yield* noteAsks(thread, !isActive(stateOf(thread.row.id)))
+      })
       const asksOf = ({ row: { asks } }: Live) => asks !== null && { asks }
       const refreshRunning = Effect.fnUntraced(function* (thread: Live) {
         const { id } = thread.row
@@ -1390,7 +1421,15 @@ export class Threads extends Context.Service<
           case 'ItemUpdated': {
             yield* goesOn(thread)
             const before = thread.transcript.items.findLast(({ id }) => id === event.item.id)
-            yield* putItem(thread, event.seen ? yield* withImages(thread, event.item, event.seen) : event.item)
+            // Something after it, so it was no end.
+            if (!before) thread.offered = null
+            const item = withoutReplies(event.item)
+            if (event.item.content._tag === 'AgentMessage') {
+              thread.heldBack.delete(item.id)
+              const { replies } = takeReplies(event.item.content.text)
+              thread.offered = replies.length > 0 ? { by: item.id, replies } : null
+            }
+            yield* putItem(thread, event.seen ? yield* withImages(thread, item, event.seen) : item)
             if (event.item.content._tag === 'AgentMessage' && event.item.content.asks) yield* refreshRunning(thread)
             // It went on after its turn, which `finishTurn` calls completed. Claude hears of the end, and wakes for it.
             const { content, status } = event.item
@@ -1430,10 +1469,24 @@ export class Threads extends Context.Service<
               at: began,
             })
           }
-          case 'ItemDelta':
+          case 'ItemDelta': {
             yield* goesOn(thread)
-            thread.grown.add(event.itemId)
-            return yield* emit(thread, event)
+            const { itemId } = event
+            const held = thread.heldBack.get(itemId) ?? ''
+            const content =
+              held || event.text.includes('<')
+                ? thread.transcript.items.findLast(({ id }) => id === itemId)?.content
+                : undefined
+            const { shown, ...rest } =
+              content?._tag === 'AgentMessage' || content?._tag === 'Proposal'
+                ? holdBack(content.text, held + event.text)
+                : { shown: event.text, held: '' }
+            if (rest.held) thread.heldBack.set(itemId, rest.held)
+            else thread.heldBack.delete(itemId)
+            if (shown === '') return
+            thread.grown.add(itemId)
+            return yield* emit(thread, { ...event, text: shown })
+          }
           case 'Moved':
             // The project was deleted meanwhile.
             return yield* Effect.ignore(follow(thread, event.path))
@@ -2326,7 +2379,7 @@ export class Threads extends Context.Service<
           const index = message === null ? all.length : all.findIndex((item) => item.id === message)
           if (index < 0) return yield* gone
           const cwd = yield* Effect.orElseSucceed(folderOf({ projectId: row.projectId, threadId: id }), () => null)
-          const items = transcript.items.slice(0, index)
+          const items = transcript.items.slice(0, index).map(withoutReplies)
           const fork: ThreadRow = {
             ...row,
             id: ThreadId.make(randomUUID()),
@@ -2347,7 +2400,7 @@ export class Threads extends Context.Service<
             archived: false,
             unread: null,
             unreadFrom: null,
-            asks: askedLast(items, { queue: [], handed: [] }),
+            asks: askedLast(items, { queue: [], handed: [] }, true),
           }
           yield* images.copyAll(id, fork.id)
           const kept = items.map((item) => item.id)
@@ -2466,7 +2519,8 @@ export class Threads extends Context.Service<
 
         adoptThread: Effect.fn('Threads.adoptThread')(function* (projectId, account, conversation) {
           yield* findProject(projectId)
-          const { items, providerThreadId, title, worktree } = conversation
+          const { providerThreadId, title, worktree } = conversation
+          const items = conversation.items.map(withoutReplies)
           const latest = SubscriptionRef.getUnsafe(workspace).threads.find((thread) => thread.account === account.id)
           const row = {
             id: ThreadId.make(randomUUID()),
@@ -2488,7 +2542,7 @@ export class Threads extends Context.Service<
             unreadFrom: null,
             away: {},
           } as const
-          const asks = askedLast(items, { queue: [], handed: [] })
+          const asks = askedLast(items, { queue: [], handed: [] }, true)
           yield* store.addThread(
             { ...row, providerThreadId, sharedSeen: null, upTo: null, copyOf: null, asks },
             items.map(interruptIfRunning),
@@ -2593,6 +2647,7 @@ export class Threads extends Context.Service<
             return yield* Effect.andThen(update(thread, { ...patch, queue: kept }, choose), putState)
           }
           yield* setUndoable(id, on === 'leaving')
+          if (on === true) yield* dropReplies(thread)
           yield* Effect.gen(function* () {
             yield* choose(thread, patch)
             yield* patchThread(id, patch)
@@ -2962,9 +3017,10 @@ export class Threads extends Context.Service<
             const why = isSoon ? 'is still starting. Ask again in a moment.' : 'isn’t running in this chat now.'
             return yield* new Rejected({ message: `${PROVIDER_NAMES[row.provider]} ${why}` })
           }
-          return yield* session.api
-            .askSide(question, earlier)
-            .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
+          return yield* session.api.askSide(question, earlier).pipe(
+            Effect.map((answer) => takeReplies(answer).text),
+            Effect.mapError((e) => new Rejected({ message: e.message })),
+          )
         }),
 
         continueAfterLimit: Effect.fn('Threads.continueAfterLimit')(function* (id, by) {
@@ -3016,6 +3072,11 @@ export class Threads extends Context.Service<
         }),
         respond,
         stay,
+        leaveUnanswered: Effect.fn('Threads.leaveUnanswered')(function* (id) {
+          const thread = yield* open(id)
+          yield* dropReplies(thread)
+          yield* setState(id, restingAs(stateOf(id), thread.row))
+        }),
         cancelLeave: Effect.fn('Threads.cancelLeave')(function* (id) {
           const thread = yield* open(id)
           if (thread.turn) thread.turn.asksUntil = null

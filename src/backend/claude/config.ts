@@ -2,6 +2,7 @@ import type { HookInput, HookJSONOutput, McpServerConfig, Options } from '@anthr
 import type { Grant, Permission } from '../../shared/domain.ts'
 import { APP_INTRO, APP_SERVER, type AppAccess } from '../appTools/access.ts'
 import type { Env } from '../LoginEnv.ts'
+import { REPLIES_INTRO } from '../replies.ts'
 import { readInstructions, type SharedContext } from '../SharedContext.ts'
 
 const REFERENCE = /\$\{(\w+)\}/g
@@ -109,7 +110,7 @@ export const queryOptions = (input: {
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
-      append: [input.context.instructions, input.nested, input.tools && APP_INTRO, OUTPUT_IS_SEEN]
+      append: [input.context.instructions, input.nested, input.tools && APP_INTRO, REPLIES_INTRO, OUTPUT_IS_SEEN]
         .filter(Boolean)
         .join('\n\n'),
     },

@@ -733,3 +733,65 @@ test('a command that runs for a while shows the newest line that it printed', as
   await expect(step).toHaveText('pnpm test')
   await expect(log.locator('pre')).toHaveText('$ pnpm test\nPassed')
 })
+
+test('answer the question at the end with one of its replies, or say that there is nothing to answer', async ({
+  hearthside,
+}) => {
+  // Another one after a restart.
+  const page = () => hearthside.page
+  const replies = () => page().getByRole('region', { name: 'Replies' })
+  const button = (name: string) => page().getByRole('button', { name, exact: true })
+  const box = () => page().getByLabel('Message', { exact: true })
+  const ask = 'say Shall I open it?\n<replies>Yes, open it | No, leave it</replies>'
+  await hearthside.newThread()
+  // Nothing may ever have shown it, however briefly.
+  await page().evaluate(() => {
+    const all = window as unknown as { seen: boolean }
+    all.seen = false
+    new MutationObserver(() => {
+      const text = document.querySelector('[role="log"]')?.textContent ?? ''
+      // Twice in what the test itself sent.
+      if (text.split('replies>').length > 3) all.seen = true
+    }).observe(document.body, { subtree: true, childList: true, characterData: true })
+  })
+  await hearthside.send(ask)
+  await expect(replies().getByRole('button')).toHaveText(['', 'Yes, open it', 'No, leave it'])
+  await expect(hearthside.sidebar()).toContainText('Needs you')
+  await box().fill('a draft')
+  await box().press('Shift+Tab')
+  await expect(button('No, leave it')).toBeFocused()
+  await button('Yes, open it').click()
+  await expect(hearthside.transcript()).toContainText('Echo: Yes, open it')
+  await expect(replies()).toHaveCount(0)
+  await expect(hearthside.sidebar()).not.toContainText('Needs you')
+  await expect(box()).toHaveValue('a draft')
+  await expect(box()).toBeFocused()
+  expect(await page().evaluate(() => (window as unknown as { seen: boolean }).seen)).toBe(false)
+
+  // Seen is not answered, nor after a restart.
+  await hearthside.send(ask)
+  await expect(replies()).toBeVisible()
+  await hearthside.newThread()
+  await expect(replies()).toHaveCount(0)
+  await hearthside.restart()
+  await hearthside.newThread()
+  await expect(hearthside.sidebar()).toContainText('Needs you')
+  await page().keyboard.press('Meta+Shift+a')
+  await expect(replies()).toBeFocused()
+  await button('Nothing to answer').click()
+  await expect(replies()).toHaveCount(0)
+  await expect(box()).toBeFocused()
+  await expect(hearthside.sidebar()).not.toContainText('Needs you')
+
+  await hearthside.send(ask)
+  await expect(replies()).toBeVisible()
+  await page().keyboard.press('Meta+Shift+d')
+  const row = page().getByRole('region', { name: 'Needs you', exact: true }).getByRole('listitem')
+  await expect(row).toContainText('Shall I open it?')
+  await expect(row).not.toContainText('replies')
+  await row.getByRole('button', { name: /shop/ }).click()
+
+  await hearthside.send('say It ends with:\n\n```\n<replies>Yes | No</replies>\n```')
+  await expect(hearthside.transcript().locator('pre').last()).toContainText('<replies>Yes | No</replies>')
+  await expect(replies()).toHaveCount(0)
+})
