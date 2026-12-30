@@ -15,7 +15,7 @@ import { Store } from '../src/backend/Store.ts'
 import { Threads, UndoPatience } from '../src/backend/Threads.ts'
 import { Watch } from '../src/backend/Watch.ts'
 import { Ports } from '../src/backend/worktrees/Ports.ts'
-import type { ThreadId } from '../src/shared/domain.ts'
+import { isActive, type ThreadId } from '../src/shared/domain.ts'
 import type { ToMain } from '../src/shared/host.ts'
 import type { Care } from '../src/shared/rpc/care.ts'
 import { pretending } from './agents.ts'
@@ -102,11 +102,21 @@ export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending)
       )
     const state = Effect.map(Stream.runHead(care.WatchCare()), (first): Care => Option.getOrThrow(first))
     const lastly = (id: ThreadId, text: string) => until(story(id), (all) => all.at(-1)?.includes(text) === true)
-    /** Once whatever follows a turn is over, so that what isn't there won't come. Never ends while a check hangs. */
-    const settled = Effect.andThen(
-      Effect.promise(() => setTimeout(500)),
-      until(Effect.map(Stream.runHead(threads.isUnderway), Option.getOrThrow), (is) => !is),
-    )
+    const isQuiet = Effect.gen(function* () {
+      if (Option.getOrThrow(yield* Stream.runHead(threads.isUnderway))) return false
+      const { threads: chats } = Option.getOrThrow(yield* Stream.runHead(threads.workspace))
+      return !chats.some(({ state }) => isActive(state) && state._tag !== 'AwaitingApproval')
+    })
+    /**
+     * Once an agent and whatever follows its turn are over, so that what isn't there won't come. Quiet for a while, as
+     * one thing leads to the next. Never ends while a check hangs.
+     */
+    const settled = Effect.gen(function* () {
+      for (let quiet = 0; quiet < 10; ) {
+        yield* Effect.promise(() => setTimeout(50))
+        quiet = (yield* isQuiet) ? quiet + 1 : 0
+      }
+    })
     /** What macOS was asked to show. */
     const told = () => said.flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
     /** Each time that changed: whether a chat is at work, for a quit and on battery. */
