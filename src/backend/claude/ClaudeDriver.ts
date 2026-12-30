@@ -666,7 +666,15 @@ export const make = (folder: string) =>
         title,
       }
       const notices = [...context.notices, ...mcp.notices, ...skipped]
-      return yield* openSession(options, yield* makeLauncher, resume, notices, neverRules, aroundCommand, isStrange).pipe(
+      return yield* openSession(
+        options,
+        yield* makeLauncher,
+        resume,
+        notices,
+        neverRules,
+        aroundCommand,
+        isStrange,
+      ).pipe(
         Effect.mapError((error) =>
           resume !== null && error.message.startsWith('No conversation found')
             ? new ProviderError({ message: error.message, isLost: true })
