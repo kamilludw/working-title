@@ -114,6 +114,16 @@ const LazyRow = (props: {
 const NOTHING = finderFor('')
 /** How long what was gone to is marked. */
 const FLASH = 2_000
+
+/** In each box that scrolls: `scrollIntoView` only knows elements, and the one around a match can be longer than its box. */
+const centre = (range: Range) => {
+  for (let box = range.startContainer.parentElement; box; box = box.parentElement) {
+    if (!/auto|scroll/.test(getComputedStyle(box).overflowY)) continue
+    const [match, seen] = [range.getBoundingClientRect(), box.getBoundingClientRect()]
+    box.scrollTop += (match.top + match.bottom - seen.top - seen.bottom) / 2
+  }
+}
+
 const isElsewhere = () => document.activeElement?.closest('.cm-editor, [data-screen]') != null
 
 export interface TranscriptControls {
@@ -383,10 +393,12 @@ export const Transcript = ({
       const now = ranges[Math.min(match.nth, ranges.length - 1)]
       CSS.highlights.set('find', new Highlight(...ranges))
       CSS.highlights.set('find-now', new Highlight(...(now ? [now] : [])))
-      return now?.startContainer.parentElement
+      return now
     }
-    const target = mark() ?? element
+    const now = mark()
+    const target = now?.startContainer.parentElement ?? element
     target.scrollIntoView({ block: 'center' })
+    if (now) centre(now)
     // Text that streams in, or code that gets its colours, leaves the marks behind.
     const observer = new MutationObserver(mark)
     observer.observe(element, { childList: true, characterData: true, subtree: true })

@@ -1,6 +1,6 @@
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Locator } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
 
 /** The last one. Only replies can be passed on. */
@@ -572,4 +572,55 @@ test('find counts the words of a link, not its address, and marks each of them',
     await page.keyboard.press('Enter')
   }
   await expect.poll(() => page.evaluate(() => CSS.highlights.get('find')?.size)).toBe(5)
+})
+
+/** Whether the marked match is in sight, also in the box that it scrolls in. */
+const seesMatch = (page: Page, text: string) =>
+  page.evaluate((text) => {
+    const [range] = CSS.highlights.get('find-now') ?? []
+    if (!(range instanceof Range) || !range.startContainer.textContent?.includes(text)) return false
+    const { bottom, top } = range.getBoundingClientRect()
+    const boxes = ['pre', '[role="log"]'].map((box) => range.startContainer.parentElement?.closest(box))
+    return [boxes[0], boxes[1]?.parentElement].every((box) => {
+      const seen = box?.getBoundingClientRect()
+      return !seen || (top >= seen.top && bottom <= seen.bottom)
+    })
+  }, text)
+
+test('find brings each match into sight, also deep in a long output', async ({ hearthside }) => {
+  const { page } = hearthside
+  const lines = Array.from({ length: 2_000 }, (_, at) => ([200, 1_000, 1_900].includes(at) ? `ostrich ${at}` : `${at}`))
+  await hearthside.send(`print ${lines.join('\n')}`)
+  await expect(hearthside.transcript()).toContainText('It ran.')
+  await page.keyboard.press('Meta+f')
+  await page.keyboard.type('ostrich')
+  // The first three are in your own message.
+  for (const at of [6, 5, 4]) {
+    await expect(page.getByRole('search')).toContainText(`${at} of 6`)
+    await expect.poll(() => seesMatch(page, 'ostrich')).toBe(true)
+    await page.keyboard.press('Enter')
+  }
+})
+
+test('a word near the end of a long message is in sight, from both searches', async ({ hearthside }) => {
+  const { page } = hearthside
+  const lines = Array.from({ length: 200 }, (_, at) => (at === 190 ? 'an ostrich' : `line ${at}`))
+  await hearthside.send(`think ${lines.join('\n')}`)
+  await expect(hearthside.transcript()).toContainText('Thinking')
+  hearthside.goOn()
+  await expect(hearthside.transcript()).toContainText('Done at last.')
+  await page.keyboard.press('Meta+f')
+  await page.keyboard.type('ostrich')
+  for (const at of [2, 1]) {
+    await expect(page.getByRole('search')).toContainText(`${at} of 2`)
+    await expect.poll(() => seesMatch(page, 'ostrich')).toBe(true)
+    await page.keyboard.press('Enter')
+  }
+  await hearthside.newThread()
+  await page.keyboard.press('Meta+Shift+k')
+  await page.keyboard.type('ostrich')
+  const found = page.getByRole('dialog', { name: 'Search all chats' }).getByRole('option')
+  await expect(found).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect.poll(() => seesMatch(page, 'ostrich')).toBe(true)
 })
