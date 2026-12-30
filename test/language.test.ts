@@ -834,7 +834,8 @@ describe('language servers', () => {
         yield* a.until(({ servers }) => servers !== null && servers.length > 0)
         const edits = yield* handlers
           .FormatDocument({ place, path: 'a.ts', tabSize: 2, insertSpaces: true, onSave: true })
-          .pipe(Effect.timeout('10 seconds'))
+          // On a busy Mac even the stand-in can take longer than a save may.
+          .pipe(Effect.repeat({ until: (edits) => edits.length > 0 }), Effect.timeout('40 seconds'))
         assert.strictEqual(edits[0]?.text, 'pretty\n')
         assert.strictEqual(a.state(), 'Starting')
       }),

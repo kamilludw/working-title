@@ -104,7 +104,7 @@ describe('a chat that looks after its pull request', () => {
     'hears nothing more of a comment that the user sent it, whoever answers there later',
     () =>
       Effect.gen(function* () {
-        const { gitHub, launch } = yield* setup
+        const { folder, gitHub, launch } = yield* setup
         const discussing = (...comments: ReadonlyArray<readonly ['User' | 'Bot', string]>) => {
           const nodes = comments.map(([__typename, id]) => ({
             ...{ id, body: `${id}?`, author: { login: 'ben', __typename }, authorAssociation: 'MEMBER' },
@@ -129,6 +129,14 @@ describe('a chat that looks after its pull request', () => {
         yield* threads.sendTurn(id, `\`src/basket.ts:3\`\n\`\`\`text\n@ben: c1?\n\`\`\`\n\n${PUSH_IT}`)
         yield* idle(id)
         yield* look
+        // It knows the comment by its text, so it has to have noted it before somebody answers.
+        const noted = Effect.sync(() => {
+          const db = new DatabaseSync(join(folder, '..', 'data.db'))
+          const row = db.prepare('SELECT pullRequest FROM care WHERE threadId = ?').get(id)
+          db.close()
+          return JSON.parse(String(row?.pullRequest)).seen
+        })
+        yield* until(noted, (seen) => seen.length > 0)
         discussing(['User', 'c1'], ['Bot', 'c2'])
         yield* look
         assert.deepStrictEqual(yield* story(id), ['user'])
