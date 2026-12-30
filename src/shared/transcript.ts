@@ -134,6 +134,8 @@ export const STARTS_ANEW = 'starts anew. It gets the messages above, but not all
 export const GOES_ON = 'goes on. It gets what was done meanwhile, but not all that commands and tools returned.'
 /** The end of such a notice before it said more than that. It starts with the agent's name. */
 export const TOOK_OVER = 'takes over. It gets the messages above, but not what commands and tools returned.'
+/** What the notice at the end of a fork starts with. */
+export const FORKED_FROM = 'Forked from '
 /** Null when it is no notice of an agent that comes to the chat. */
 export const joinedIn = (content: ItemContent): Joined | null => {
   if (content._tag === 'Merged') return content.joined

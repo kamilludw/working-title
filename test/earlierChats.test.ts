@@ -266,6 +266,37 @@ describe('earlier_chats', () => {
     ),
   )
 
+  it.live('never finds a fork of what was said to a local model', () =>
+    running(
+      Effect.fnUntraced(function* (dir) {
+        const threads = yield* Threads
+        const store = yield* Store
+        const { id: projectId } = yield* threads.addProject(dir)
+        const here = yield* chat(projectId, 'codex', 'Now')
+        // Claude took over with the message that the fork begins at, so its notice stays behind.
+        const joined = { from: 'local', to: 'claude', since: null } as const
+        const taken = yield* chat(projectId, 'claude', 'taken', [
+          ...answer,
+          user('q2', 'And now?'),
+          item('n', { _tag: 'Notice', text: 'Claude takes over.', joined }),
+        ])
+        const early = yield* threads.forkThread(taken, ItemId.make('q2'))
+        const earlier = yield* threads.forkThread(early.id, ItemId.make('a'))
+        // Claude was only picked here.
+        const { id: picked } = yield* threads.createThread(projectId)
+        const row = (yield* store.thread(picked)) ?? assert.fail()
+        const local = { providerThreadId: 'x', providerThreadOf: AccountId.make('local') }
+        yield* store.saveThread({ ...row, ...local, provider: 'claude', account: AccountId.make('claude') })
+        yield* store.saveItems(picked, answer)
+        const whole = yield* threads.forkThread(picked, null)
+
+        assert.strictEqual(yield* ask(here, { words: 'worker' }, 'codex'), NOTHING)
+        for (const { id } of [early, earlier, whole])
+          assert.strictEqual(yield* ask(here, { place: `${id}#q` }, 'codex'), NO_PLACE)
+      }),
+    ),
+  )
+
   it.live('finds in its own chat only what it has no longer', () =>
     running(
       Effect.fnUntraced(function* (dir) {

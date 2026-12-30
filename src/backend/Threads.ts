@@ -2520,18 +2520,24 @@ export class Threads extends Context.Service<
               Effect.catchCause((cause) => Effect.logWarning('checkpoints not copied', cause)),
             )
           const { account, provider } = row
+          // The agent that is picked may not have come yet, or only after the part that is copied.
+          const next = all.slice(index).flatMap(({ content }) => Transcript.joinedIn(content) ?? [])[0]
+          const worked = row.providerThreadOf ?? row.copyOf?.account ?? account
+          const by = (yield* accounts.all).find(({ id }) => id === ownerOf(worked))?.provider ?? provider
+          const from = next ? next.from : by
           // Says whose work that was, also to the agent that goes on.
           const line: Item = {
             ...{ id: ItemId.make(randomUUID()), status: 'completed', at: yield* Clock.currentTimeMillis },
             content: {
               _tag: 'Notice',
-              text: `Forked from “${row.title}”.`,
-              joined: { from: provider, to: provider, account, since: null },
+              text: `${Transcript.FORKED_FROM}“${row.title}”.`,
+              joined: { from, to: provider, account, since: null },
             },
           }
           yield* store.addThread(fork, [
             ...items.map(interruptIfRunning).map(asHistory),
-            ...(message === null ? [line] : []),
+            // What a local model was told is not for others to look up, and only this tells.
+            ...(message === null || (from === 'local' && items.length > 0) ? [line] : []),
           ])
           const thread: Thread = { ...forWindow(fork), state: idleOf(fork), ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
