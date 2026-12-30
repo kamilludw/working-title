@@ -169,6 +169,9 @@ const isWithin = async (folder: string, place: string) => {
   return inside && !real.slice(folder.length).split(sep).includes('.git')
 }
 
+/** Parts of a line may run in a shell of their own, whose `cd` doesn't move this one. */
+const HAS_OTHER_SHELL = /[(`]|(?<!\|)\|(?!\|)|(?<![&>])&(?![&>])|sh\s+-\w*c\b/
+
 /**
  * The first command in a line that waits for the user while nobody is there: one that pushes, publishes or changes
  * something for others, or deletes outside `folder`. `at`: where the shell is. It goes by names, and in doubt it waits,
@@ -176,13 +179,21 @@ const isWithin = async (folder: string, place: string) => {
  */
 export const heldIn = async (line: string, at: string, folder: string): Promise<string | null> => {
   const root = await realOf(folder)
-  let here: string | null = at
+  const isOutside = async (place: string | null) => place === null || !(await isWithin(root, place))
+  const isApart = HAS_OTHER_SHELL.test(line)
+  /** All that it may be in. */
+  let here: ReadonlyArray<string | null> = [at]
   for (const words of startedIn(line).flatMap(withStarted)) {
-    const [program = '', to = ''] = words
-    const places = losesFrom(words, here)
-    const isOutside = async (place: string | null) => place === null || !(await isWithin(root, place))
+    const [program = '', ...args] = words
+    const [to = ''] = args
+    const places = here.flatMap((from) => losesFrom(words, from))
     if (reaches(words) || (await Promise.all(places.map(isOutside))).includes(true)) return words.join(' ')
-    if (/^(cd|pushd|popd)$/.test(program)) here = to === '' ? null : placeOf(to, here)
+    if (/^(cd|pushd|popd)$/.test(program)) {
+      const moved = here.map((from) => (to === '' ? null : placeOf(to, from)))
+      here = isApart ? [...new Set([...here, ...moved])] : moved
+      // Each `cd` may double them.
+      if (here.length > 50) here = [null]
+    }
   }
   return null
 }

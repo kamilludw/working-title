@@ -108,6 +108,13 @@ describe('what waits for the user while nobody is there', () => {
     'rm -rf .',
     'rm -rf .git',
     'fd . .. -X rm',
+    '(cd src && ls) && rm -rf ../other',
+    'x=$(cd src && pwd); rm -rf ../other',
+    'x=`cd src && pwd`; rm -rf ../other',
+    'cd src && ls & rm -rf ../other',
+    'cd src | cat; rm -rf ../other',
+    "bash -c 'cd src && ls' && rm -rf ../other",
+    '(cd src && ls); rm -rf linked/',
   ])('holds %s, which deletes outside the folder', async (line) => {
     expect(await held(line)).not.toBeNull()
   })
@@ -152,6 +159,10 @@ describe('what waits for the user while nobody is there', () => {
     'rm -f src/a.ts "src/b c.ts"',
     'cd src && rm a.ts',
     'cd src && rm ../dist/a.js',
+    'cd src && rm -rf dist && pnpm build 2>&1 | tail -5',
+    '(cd src && pnpm build) && rm -rf dist',
+    'cd src && rm ../dist/a.js 2>&1',
+    'cd src || exit 1; rm ../dist/a.js',
     'rm linked',
     'find . -name "*.log" -delete',
     'mv src/a.ts src/b.ts',
