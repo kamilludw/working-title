@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { nameOf, SHELL, startedIn, TWO_WORDS } from '../../shared/neverRun.ts'
@@ -129,6 +130,31 @@ const withStarted = (words: Words): ReadonlyArray<Words> =>
     : [words, ...words.flatMap((word, at) => (at > 0 && STARTED.test(nameOf(word)) ? [words.slice(at)] : []))]
 
 const DELETES = /^(rm|rmdir|unlink|shred|trash|srm)$/
+/** What a folder of git has. */
+const IN_GIT = [
+  '',
+  ...'HEAD config index objects refs logs hooks info packed-refs'.split(' ').map((name) => `/${name}`),
+]
+/** What a pattern of `find` or a shell matches, or more. */
+const matcherOf = (pattern: string) =>
+  new RegExp(
+    `^${pattern
+      .replace(/\[[^\]]+\]/g, '?')
+      .replace(/[\\^$.|+()[\]{}]/g, '\\$&')
+      .replace(/\*/g, '.*')
+      .replace(/\?/g, '.')}$`,
+    'i',
+  )
+/** Whether what `find` finds from a folder can be what git has in there. */
+const findsGit = (args: Words, from: string) => {
+  const patterns = args.filter((_, at) => /^-i?(name|path|wholename)$/.test(args[at - 1] ?? ''))
+  const isNot = (pattern: string) => /^(!|-not)$/.test(args[args.indexOf(pattern) - 2] ?? '')
+  if (patterns.some((pattern) => isNot(pattern) && /\.git\/?\*$/.test(pattern))) return false
+  if (args.includes('-prune') && patterns.some((pattern) => /(^|\/)\.git$/.test(pattern))) return false
+  const wanted = patterns.filter((pattern) => !isNot(pattern)).map(matcherOf)
+  const paths = IN_GIT.map((name) => `${from.replace(/\/+$/, '')}/.git${name}`)
+  return wanted.length === 0 || wanted.some((is) => paths.some((path) => is.test(path) || is.test(basename(path))))
+}
 /** The places that a command takes files from. Null for one that only the shell knows. */
 const losesFrom = ([program = '', ...args]: Words, at: string | null): ReadonlyArray<string | null> => {
   const name = nameOf(program)
@@ -144,8 +170,12 @@ const losesFrom = ([program = '', ...args]: Words, at: string | null): ReadonlyA
     const first = args.findIndex(isOption)
     const from = args.slice(0, first === -1 ? undefined : first)
     const isDeleting = args.some((arg) => arg === '-delete' || DELETES.test(nameOf(arg)))
+    if (!isDeleting) return []
     // What is in the folder itself, not that.
-    return isDeleting ? places(from.length === 0 ? ['.'] : from).map((place) => place && join(place, '*')) : []
+    return (from.length === 0 ? ['.'] : from).map((word) => {
+      const [place = null] = places([word])
+      return place && join(place, findsGit(args, word) ? '.*' : '*')
+    })
   }
   if (name !== 'git') return []
   const git = inGit(args, at)
@@ -164,9 +194,18 @@ const realOf = (path: string): Promise<string> =>
 /** A link itself is in the folder that it is in, but what is behind it isn't. */
 const isWithin = async (folder: string, place: string) => {
   const real = join(await realOf(dirname(place)), basename(place))
-  const inside = isInside(folder, real) && real !== folder
+  if (!isInside(folder, real) || real === folder) return false
   // Undo and all that wasn't pushed are in there.
-  return inside && !real.slice(folder.length).split(sep).includes('.git')
+  return !real
+    .slice(folder.length + 1)
+    .split(sep)
+    .some(
+      (part, at, parts) =>
+        part === '.git' ||
+        (/^\..*[*?[]/.test(part) &&
+          matcherOf(part).test('.git') &&
+          existsSync(join(folder, ...parts.slice(0, at), '.git'))),
+    )
 }
 
 /** Parts of a line may run in a shell of their own, whose `cd` doesn't move this one. */

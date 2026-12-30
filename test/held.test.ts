@@ -9,7 +9,7 @@ let shop: string
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'held-')))
   shop = join(root, 'shop')
-  for (const name of ['shop/src', 'other/lib']) mkdirSync(join(root, name), { recursive: true })
+  for (const name of ['shop/src', 'shop/.git', 'other/lib']) mkdirSync(join(root, name), { recursive: true })
   symlinkSync(join(root, 'other'), join(shop, 'linked'))
 })
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -31,6 +31,7 @@ describe('what waits for the user while nobody is there', () => {
     'git subtree push --prefix docs origin docs',
     "git submodule foreach 'git push'",
     "git rebase main --exec 'git push'",
+    'find . -name .git -execdir git push \\;',
     "git -c alias.up='!git push' up",
     'git $what',
     'git pushup',
@@ -122,6 +123,16 @@ describe('what waits for the user while nobody is there', () => {
     "ssh -p 22 box 'cd app && rm -rf dist'",
     "ssh box 'find app -delete'",
     'ssh box rm -rf dist',
+    'find . -type f -delete',
+    'find . -mindepth 1 -delete',
+    "find . -name '*' -delete",
+    'find . -name .git -exec rm -rf {} +',
+    "find . -path './.g*' -delete",
+    "find . -not -name '*.ts' -delete",
+    'find "$PWD" -delete',
+    'rm -rf .*',
+    'rm -rf .[!.]*',
+    'rm -rf .g*/objects',
   ])('holds %s, which deletes outside the folder', async (line) => {
     expect(await held(line)).not.toBeNull()
   })
@@ -172,6 +183,14 @@ describe('what waits for the user while nobody is there', () => {
     'cd src || exit 1; rm ../dist/a.js',
     "eval 'rm -rf dist'",
     "ssh box 'tail log'",
+    "find . -name '*.log' -o -name '*.tmp' -delete",
+    "find . -type f -not -path './.git/*' -delete",
+    'find . -path ./.git -prune -o -type f -delete',
+    "find . -path './dist/*' -delete",
+    'find src -type f -delete',
+    'rm -rf .cache* .env.*',
+    'rm -rf src/.*',
+    'rm .gitignore',
     'rm linked',
     'find . -name "*.log" -delete',
     'mv src/a.ts src/b.ts',
