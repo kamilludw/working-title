@@ -10,6 +10,7 @@ import { catalogsAtom, claudeNotesAtom, memoryAtom, modelsAtom, projectContextAt
 import { CheckCommand } from './Care.tsx'
 import { IconButton } from './Icon.tsx'
 import { usable } from './modelLists.ts'
+import { NeverRules } from './NeverRun.tsx'
 import { PortsSwitch } from './Ports.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
@@ -206,6 +207,12 @@ export const ProjectView = (props: {
                   </ul>
                 </>
               )}
+            </Row>
+            <Row
+              name="Never run"
+              about="Agents are refused these without asking you, also with Full access. Right-click a command in a chat to add it. It goes by names: another spelling, such as -f for --force, still runs, and so does what a script, npx or uv run starts."
+            >
+              <NeverRules projectId={project.id} />
             </Row>
           </Group>
           <Group name="Chats">

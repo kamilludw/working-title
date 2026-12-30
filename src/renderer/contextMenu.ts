@@ -1,7 +1,7 @@
-/** What the keyboard is at: a button, or the marked row of a tree. */
+/** What the keyboard is at: a button, a line that opens, or the marked row of a tree. */
 const marked = () => {
   const focused = document.activeElement
-  if (!focused?.matches('button, [role=tree]')) return null
+  if (!focused?.matches('button, summary, [role=tree]')) return null
   return document.getElementById(focused.getAttribute('aria-activedescendant') ?? '') ?? focused
 }
 export const hasMenuFocus = () => marked() !== null

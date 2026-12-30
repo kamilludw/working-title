@@ -132,6 +132,9 @@ const bridge = {
   /** Shows the right-click menu of a project or thread where that was clicked. Null when nothing was chosen. */
   itemMenu: (actions: ReadonlyArray<ItemAction>): Promise<ItemAction | null> =>
     ipcRenderer.invoke('item-menu', actions, clicked),
+  /** The same for a step, with what the user may want agents never to run. Resolves to the one that was chosen. */
+  neverRunMenu: (commands: ReadonlyArray<string>): Promise<string | null> =>
+    ipcRenderer.invoke('never-run-menu', commands, clicked),
   /** In Finder, or whatever the system uses. Resolves to what went wrong, or null. */
   openFolder: (path: string): Promise<string | null> => ipcRenderer.invoke('open-folder', path),
   /** Shows the right-click menu of a file or folder where that was clicked. */

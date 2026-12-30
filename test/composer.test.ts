@@ -151,8 +151,8 @@ describe('transcript rows', () => {
     expect(summaryOf([thinks('a'), thinks('b')])).toBe('Thought')
   })
   it('name a step that only has thoughts around it', () => {
-    expect(onlyStep([thinks('a'), run('b'), thinks('c')])).toEqual(run('b').content)
-    expect(onlyStep([thinks('a'), tool('b', 'Read /x')])).toEqual(tool('b', 'Read /x').content)
+    expect(onlyStep([thinks('a'), run('b'), thinks('c')])).toEqual({ id: 'b', content: run('b').content })
+    expect(onlyStep([thinks('a'), tool('b', 'Read /x')])).toEqual({ id: 'b', content: tool('b', 'Read /x').content })
     expect(onlyStep([thinks('a'), run('b'), run('c')])).toBeUndefined()
     expect(onlyStep([thinks('a'), thinks('b')])).toBeUndefined()
   })

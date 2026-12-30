@@ -641,13 +641,14 @@ const driver = (provider: Provider): ProviderDriver => ({
             }
             if (command.content._tag === 'Command' && command.content.command === '')
               return yield* finish(`You said ${JSON.stringify(decision)}`)
+            const asked = command.content._tag === 'Command' ? command.content.command : 'make test'
             const declined = decision === 'decline' || isRefusal(decision)
             yield* emit({
               _tag: 'ItemUpdated',
               item: {
                 ...command,
                 status: declined ? 'declined' : 'completed',
-                content: { _tag: 'Command', command: 'make test', output: declined ? '' : 'ok' },
+                content: { _tag: 'Command', command: asked, output: declined ? '' : 'ok' },
               },
             })
             yield* finish(isRefusal(decision) ? `You said no: ${decision.because}` : `You chose ${decision}`)

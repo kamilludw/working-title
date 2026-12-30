@@ -1,5 +1,5 @@
-import { useAtomValue } from '@effect/atom-react'
-import { createContext, memo, type ReactNode, type RefCallback, useContext, useMemo } from 'react'
+import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { createContext, type MouseEvent, memo, type ReactNode, type RefCallback, useContext, useMemo } from 'react'
 import { flushSync } from 'react-dom'
 import {
   changeLine,
@@ -11,6 +11,7 @@ import {
   type ThreadId,
   WRONG,
 } from '../shared/domain.ts'
+import { commandsIn } from '../shared/neverRun.ts'
 import { newestLine, printed } from '../shared/printed.ts'
 import { isWaiting, numbered } from '../shared/transcript.ts'
 import { CodeBlock } from './CodeBlock.tsx'
@@ -21,6 +22,7 @@ import { ShortPaths } from './files/FileLink.tsx'
 import { Icon, IconButton } from './Icon.tsx'
 import { InlineCode } from './InlineCode.tsx'
 import { MessageActions } from './MessageActions.tsx'
+import { NeverRunHere, neverRunFromAtom } from './NeverRun.tsx'
 import { todayAtom } from './now.ts'
 import { useOpen } from './opened.ts'
 import { partsOf, startOf } from './ownText.ts'
@@ -480,22 +482,41 @@ export const RowView = memo(
     /** Told of the element of each item. */
     readonly keep: RefCallback<HTMLElement>
   }) => {
+    const setNeverRun = useAtomSet(neverRunFromAtom(threadId))
+    const step = onlyStep(items)
+    const offerNeverRun = async (event: MouseEvent) => {
+      const summary = event.target instanceof Element && event.target.closest('summary')
+      if (!summary) return
+      const id = summary.closest('[data-item]')?.getAttribute('data-item') ?? step?.id
+      const item = items.find((item) => item.id === id)
+      const commands = item?.content._tag === 'Command' ? commandsIn(item.content.command) : []
+      if (!item || commands.length === 0) return
+      event.preventDefault()
+      const command = await window.bridge.neverRunMenu(commands)
+      if (command !== null) setNeverRun({ step: item.id, command })
+    }
     const views = items.map((item) => (
       <div key={item.id} ref={keep} data-item={item.id}>
         <ItemView item={item} threadId={threadId} revealed={revealed === item.id} working={working} />
       </div>
     ))
-    if (items.length === 1) return views
-    const step = onlyStep(items)
     return (
-      <Details
-        summary={step ? <StepLine content={step} /> : summaryOf(items)}
-        of={items.map(({ id }) => id)}
-        revealed={revealed !== null}
-        className="space-y-2 p-2"
-      >
-        {views}
-      </Details>
+      // biome-ignore lint/a11y/noStaticElementInteractions: the summaries in it are buttons, also for the keyboard.
+      <div onContextMenu={(event) => void offerNeverRun(event)}>
+        {items.length === 1 ? (
+          views
+        ) : (
+          <Details
+            summary={step ? <StepLine content={step.content} /> : summaryOf(items)}
+            of={items.map(({ id }) => id)}
+            revealed={revealed !== null}
+            className="space-y-2 p-2"
+          >
+            {views}
+          </Details>
+        )}
+        <NeverRunHere steps={items.map(({ id }) => id)} threadId={threadId} />
+      </div>
     )
   },
   (before, now) =>

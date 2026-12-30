@@ -760,19 +760,29 @@ const inWindow = ({ x, y }: Point, { webContents }: BrowserWindow) => ({
   y: Math.round(y * webContents.getZoomFactor()),
 })
 
-ipcMain.handle('item-menu', (event, actions: ReadonlyArray<ItemAction>, at: Point) => {
-  const parent = window
-  if (!isOurs(event) || !parent) return null
-  return new Promise<ItemAction | null>((resolve) => {
-    const items = actions.map((action) => ({ label: ITEM_ACTIONS[action], click: () => resolve(action) }))
-    Menu.buildFromTemplate(items).popup({
+/** Resolves to what was chosen, or null. */
+const choose = <A extends string>(
+  parent: BrowserWindow,
+  at: Point,
+  choices: ReadonlyArray<A>,
+  label: (choice: A) => string,
+) =>
+  new Promise<A | null>((resolve) => {
+    Menu.buildFromTemplate(choices.map((choice) => ({ label: label(choice), click: () => resolve(choice) }))).popup({
       window: parent,
       ...inWindow(at, parent),
       // Not at once: where the menu closes before the click is reported, that would lose the choice.
       callback: () => setTimeout(resolve, 100, null),
     })
   })
-})
+
+ipcMain.handle('item-menu', (event, actions: ReadonlyArray<ItemAction>, at: Point) =>
+  isOurs(event) && window ? choose(window, at, actions, (action) => ITEM_ACTIONS[action]) : null,
+)
+
+ipcMain.handle('never-run-menu', (event, commands: ReadonlyArray<string>, at: Point) =>
+  isOurs(event) && window ? choose(window, at, commands, (command) => `Never Run “${command}”…`) : null,
+)
 
 const FILE_MENU = {
   openBeside: 'Open Beside',

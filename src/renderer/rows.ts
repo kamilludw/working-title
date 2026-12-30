@@ -71,9 +71,9 @@ export const lineOf = (text: string, status: ItemStatus) =>
 
 /** The command or tool of a row in which everything else is a thought. */
 export const onlyStep = (items: ReadonlyArray<Item>) => {
-  const [step, another] = items
-    .map(({ content }) => content)
-    .filter((content) => content._tag === 'Command' || content._tag === 'Tool')
+  const [step, another] = items.flatMap(({ content, id }) =>
+    content._tag === 'Command' || content._tag === 'Tool' ? [{ id, content }] : [],
+  )
   return another ? undefined : step
 }
 
