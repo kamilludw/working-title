@@ -15,15 +15,15 @@ export const askedIn = ({ changes = [], detail }: Pick<Action, 'changes' | 'deta
   return [names.join('\n'), detail, ...diffs].filter(Boolean).join('\n\n')
 }
 
-const saidItem = (question: string, answer: string): Item => ({
+const saidItem = (question: string, answer: string, typed?: true): Item => ({
   id: ItemId.make(randomUUID()),
   status: 'completed',
-  content: { _tag: 'Answers', answers: [{ question, answer }] },
+  content: { _tag: 'Answers', answers: [{ question, answer }], ...(typed && { typed }) },
 })
 
 /** What stays in the transcript once the user has answered an agent's questions, or skipped them. */
 export const answeredItem = ({ questions }: Questions, answer: Answer): Item => {
-  if (isWords(answer)) return saidItem(questions.map(({ text }) => text).join(' '), answer.text)
+  if (isWords(answer)) return saidItem(questions.map(({ text }) => text).join(' '), answer.text, true)
   const answers = answersIn(answer)
   return {
     id: ItemId.make(randomUUID()),

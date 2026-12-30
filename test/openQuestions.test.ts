@@ -1,4 +1,5 @@
 import { assert, describe, it } from '@effect/vitest'
+import { answeredItem } from '../src/backend/questions.ts'
 import {
   ApprovalId,
   ImageId,
@@ -9,7 +10,7 @@ import {
   QueuedId,
 } from '../src/shared/domain.ts'
 import { GO_ON } from '../src/shared/limits.ts'
-import { answeredBy, answersAsText, askingIn, seenIn } from '../src/shared/openQuestions.ts'
+import { answeredBy, answersAsText, askingIn, repliesIn, seenIn } from '../src/shared/openQuestions.ts'
 
 const item = (content: ItemContent, index: number): Item => ({
   id: ItemId.make(`${index}`),
@@ -32,6 +33,15 @@ describe('a question that the agent goes on without', () => {
       askingIn([item(question, 0)], { queue: [{ id, ...message }], handed: [id] }).length
     assert.strictEqual(openWith(GO_ON), 1)
     assert.strictEqual(openWith({ text: 'SQLite', images: [] }), 0)
+  })
+
+  it('is answered by what the user typed at a later card, not by what they chose there', () => {
+    const card = { _tag: 'Questions', id: ApprovalId.make('1'), questions: [asks] } as const
+    const offer = item({ _tag: 'AgentMessage', text: 'Shall I open the PR?', replies: ['Yes', 'No'] }, 0)
+    const openAfter = (...later: ReadonlyArray<Item>) => repliesIn([offer, ...later], { queue: [], handed: [] }).length
+    assert.strictEqual(openAfter(answeredItem(card, { db: ['Postgres'] })), 2)
+    assert.strictEqual(openAfter(answeredItem(card, 'decline')), 2)
+    assert.strictEqual(openAfter(answeredItem(card, { _tag: 'Words', text: 'Postgres, and yes, open the PR' })), 0)
   })
 
   it('is only answered by a message that was written after it', () => {

@@ -1206,6 +1206,7 @@ describe('Threads', () => {
       assert.deepStrictEqual(items.at(-1)?.content, {
         _tag: 'Answers',
         answers: [{ question: 'Which?', answer: 'yes' }],
+        typed: true,
       })
       assert.deepStrictEqual(
         (yield* threads.findThread(id)).queue.map(({ text }) => text),

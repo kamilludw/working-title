@@ -492,6 +492,8 @@ export const ItemContent = Schema.Union([
   /** To an agent's questions. Null for one that was skipped. */
   Schema.TaggedStruct('Answers', {
     answers: Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.NullOr(Schema.String) })),
+    /** Set when it was typed in the message box, so it may answer more than these. */
+    typed: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.TaggedStruct('Notice', {
     text: Schema.String,
