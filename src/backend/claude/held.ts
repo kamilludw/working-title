@@ -8,11 +8,17 @@ type Words = ReadonlyArray<string>
 /** What reaches others or can't be taken back, as a part of a name: `deploy:web`, `publishNow`. */
 const GRAVE =
   /^(push|merge|publish|unpublish|deploy|release|upload|submit|yank|delete|destroy|drop|purge|prune|terminate|apply|rm|rmi)$/i
-const isGrave = (name: string) => name.split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])/).some((part) => GRAVE.test(part))
-/** Names of what only tests or builds it. */
-const HARMLESS = /^(t|tst|test|lint|check|build|e2e)(?![a-z])|[._-](test|spec)\.\w+$|(^|\/)test_/
+/** Only makes what a release takes. */
+const BUILDS_RELEASE = /(build|[aA]ssemble|[bB]undle)[:_-]?[rR]elease(?![a-z])/
+const isGrave = (name: string) =>
+  name
+    .replace(BUILDS_RELEASE, '')
+    .split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])/)
+    .some((part) => GRAVE.test(part))
+/** Such as `test_delete`, which `cargo test` takes. */
+const IS_TEST = /[._-](test|spec)\.\w+$|(^|\/)test_(?!and_)\w+(\.py)?$/
 /** Of a file only its own name counts. */
-const isGraveProgram = (name: string) => !HARMLESS.test(name) && isGrave(basename(name))
+const isGraveProgram = (name: string) => !IS_TEST.test(name) && isGrave(basename(name))
 
 /** These reach others whatever they are given. */
 const PUBLISHES = /^(np|now|vercel|surge|gh-pages|semantic-release|ngrok|localtunnel|sendmail|mail)$/
