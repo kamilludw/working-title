@@ -50,6 +50,6 @@ Not doing
 
 ## Differentiating ideas
 - **One context, two agents** (built): same instructions, skills, memory, MCP for Claude and Codex.
-- **Cross-provider best-of-N** (two agents built, as Ask both).
+- **Cross-provider best-of-N** (two agents built, as Compare models).
 - **Local-first:** RAM-aware model suggestion.
 - **Measurably minimal:** published cold-start and idle-memory budgets.
