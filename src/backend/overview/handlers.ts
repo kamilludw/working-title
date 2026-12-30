@@ -1,5 +1,5 @@
 import { Effect, Semaphore, Stream } from 'effect'
-import type { Place, Thread, ThreadId } from '../../shared/domain.ts'
+import { askedAt, type Place, type Thread, type ThreadId } from '../../shared/domain.ts'
 import { totalOf } from '../../shared/rpc/git.ts'
 import { type Activity, OverviewRpc } from '../../shared/rpc/overview.ts'
 import { branchIn } from '../../shared/rpc/worktrees.ts'
@@ -24,7 +24,10 @@ export const overviewHandlers = Effect.gen(function* () {
   const read = Effect.fnUntraced(function* (id: ThreadId) {
     const thread = yield* threads.findThread(id)
     const transcript = yield* threads.peek(id)
-    return activityOf(thread, transcript ?? { items: yield* store.lastWord(id), approvals: [], wokenAt: null })
+    if (transcript) return activityOf(thread, transcript)
+    // The card has all that is asked, wherever that is.
+    const items = yield* askedAt(thread.state) === null ? store.lastWord(id) : store.items(id)
+    return activityOf(thread, { items, approvals: [] })
   })
   const readAll = (ids: Iterable<ThreadId>) =>
     Effect.forEach(new Set(ids), (id) => Effect.catch(read(id), () => Effect.succeed(null))).pipe(

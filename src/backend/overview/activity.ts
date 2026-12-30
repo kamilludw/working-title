@@ -1,4 +1,12 @@
-import { type Approval, changeLine, errandLine, type Item, isActive, type Thread } from '../../shared/domain.ts'
+import {
+  type Approval,
+  askedAt,
+  changeLine,
+  errandLine,
+  type Item,
+  isActive,
+  type Thread,
+} from '../../shared/domain.ts'
 import { askingIn } from '../../shared/openQuestions.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 import { checkIn, isLastWord } from '../../shared/transcript.ts'
@@ -62,19 +70,17 @@ export const activityOf = (
   const at = items.findLast((item) => item.at !== undefined)?.at ?? null
   const start = items.findLastIndex(({ content }) => content._tag === 'UserMessage' && !content.during)
   const turn = items.slice(start + 1).filter((item) => wokenAt === null || (item.at ?? 0) >= wokenAt)
-  if (!isActive(state) || state._tag === 'AwaitingApproval') {
-    // A question is about this turn: what the agent said before would seem to belong to it.
-    const last = isActive(state) ? (lastWordIn(turn) ?? items[start]) : lastWordIn(items)
+  const asking = state._tag !== 'AwaitingApproval' && askedAt(state) !== null ? askingIn(items, thread) : []
+  if (!isActive(state) || askedAt(state) !== null) {
+    // A question is about this turn: what the agent said before would seem to belong to it. Its card says what it asks.
+    const last =
+      askedAt(state) === null
+        ? lastWordIn(items)
+        : (lastWordIn(turn.filter((item) => !asking.includes(item))) ?? items[start])
     const failed =
       last?.status === 'failed' &&
       ((last.content._tag === 'Notice' && last.content.obstacle?._tag !== 'CutOff') || last.content._tag === 'Check')
-    return { threadId, line: last ? textOf(last) : '', failed, startedAt: null, at, approvals, asking: [] }
-  }
-  const asking = askingIn(items, thread)
-  if (asking.length > 0) {
-    // Its card says what it asks.
-    const last = lastWordIn(turn.filter((item) => !asking.includes(item))) ?? items[start]
-    return { threadId, line: last ? textOf(last) : '', failed: false, startedAt: null, at, approvals: [], asking }
+    return { threadId, line: last ? textOf(last) : '', failed, startedAt: null, at, approvals, asking }
   }
   const step = turn.findLast((item) => textOf(item) !== '')
   const line = planned(turn) ?? (step ? textOf(step) : '')

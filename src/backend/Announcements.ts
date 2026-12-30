@@ -2,6 +2,7 @@ import { Clock, Effect, FiberMap, Layer, Option, Stream } from 'effect'
 import {
   type AccountId,
   askedAt,
+  askedAtWork,
   askedBy,
   isActive,
   isChecking,
@@ -55,7 +56,7 @@ const newsIn = (thread: Thread) => {
   const { archived, state, unread } = thread
   if (archived) return null
   if (state._tag === 'AwaitingApproval') return `question ${state.approvalId}`
-  if (askedAt(state) !== null) return `question ${askedAt(state)}`
+  if (askedAtWork(state) !== null) return `question ${askedAtWork(state)}`
   if (needsModel(thread)) return 'model'
   // Whether it is finished is for the check to say.
   if (isChecking(state) || unread === null) return null
@@ -170,7 +171,7 @@ export const notification = (
     const isAnswerable = options.includes('accept') && options.includes('decline')
     return { ...about, body: question, approvalId: isAnswerable ? id : null }
   }
-  if (askedAt(state) !== null) {
+  if (askedAtWork(state) !== null) {
     const asked = questionsIn(askingIn(items, thread)).map(({ text }) => text)
     return { ...about, body: cut(asked.join('\n')), approvalId: null }
   }
@@ -230,7 +231,7 @@ export const layer = (main: MainPort) =>
       const tell = Effect.fnUntraced(function* (thread: Thread) {
         const { finished, needsYou, sound } = (yield* preferences.current).notifications
         if (threads.isLookedAt(thread.id)) return
-        if (askedAt(thread.state) !== null || needsModel(thread)) {
+        if (askedAtWork(thread.state) !== null || needsModel(thread)) {
           if (!needsYou) return
           // Below others it may be out of sight.
           const isOnly = busyChats(all).filter(({ needsYou }) => needsYou).length === 1

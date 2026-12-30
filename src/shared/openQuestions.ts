@@ -36,6 +36,12 @@ export const askingIn = (items: ReadonlyArray<Item>, { handed, queue }: Waiting)
   return asking.filter(({ id }) => ids.indexOf(id) > seen)
 }
 
+/** When the last of them came, in milliseconds. Null when there is none. */
+export const askedLast = (items: ReadonlyArray<Item>, waiting: Waiting) => {
+  const last = askingIn(items, waiting).at(-1)
+  return last ? (last.at ?? 0) : null
+}
+
 /** What they ask, with ids that differ between messages. */
 export const questionsIn = (asking: ReadonlyArray<Item>): ReadonlyArray<Question> =>
   asking.flatMap(({ content, id }) =>

@@ -195,8 +195,14 @@ export const Retry = Schema.Union([
 export type Retry = typeof Retry.Type
 
 export const ThreadState = Schema.Union([
-  /** `checking`: a check decides whether the agent goes on, so it isn't known yet whether this is the end. */
-  Schema.TaggedStruct('Idle', { checking: Schema.optionalKey(Schema.Literal(true)) }),
+  /**
+   * `checking`: a check decides whether the agent goes on, so it isn't known yet whether this is the end. `asks` as for
+   * one that runs: the question is still open. Never both.
+   */
+  Schema.TaggedStruct('Idle', {
+    checking: Schema.optionalKey(Schema.Literal(true)),
+    asks: Schema.optionalKey(Schema.Number),
+  }),
   /** `restoring`: no agent starts, the files are put back. */
   Schema.TaggedStruct('Starting', { restoring: Schema.optionalKey(Schema.Literal(true)) }),
   /** `asks`, in milliseconds, is when it last asked something that it goes on without. */
@@ -210,7 +216,13 @@ export type ThreadState = typeof ThreadState.Type
 export const isActive = (state: ThreadState) => state._tag !== 'Idle' && state._tag !== 'Failed'
 /** Since when the user has a question to answer, in milliseconds. Null when there is none. */
 export const askedAt = (state: ThreadState) =>
-  state._tag === 'AwaitingApproval' ? state.since : state._tag === 'Running' ? (state.asks ?? null) : null
+  state._tag === 'AwaitingApproval'
+    ? state.since
+    : state._tag === 'Running' || state._tag === 'Idle'
+      ? (state.asks ?? null)
+      : null
+/** The same while it works. Once it has finished, that is the news, and the question only stays open. */
+export const askedAtWork = (state: ThreadState) => (isActive(state) ? askedAt(state) : null)
 /** Whether its local model is gone. Only the user starts that again, so it may wait for ever. */
 export const needsModel = ({ provider, state }: Pick<Thread, 'provider' | 'state'>) =>
   provider === 'local' && state._tag === 'Running' && state.retry?._tag === 'Offline'

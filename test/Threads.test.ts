@@ -1132,6 +1132,7 @@ describe('Threads', () => {
         'archived',
         'unread',
         'unreadFrom',
+        'asks',
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules; ALTER TABLE projects DROP COLUMN setup')
@@ -3111,7 +3112,7 @@ describe('Threads', () => {
       withoutUsage(old)
       withoutCare(old)
       withoutStart(old)
-      for (const column of ['pinned', 'archived', 'unread', 'unreadFrom'])
+      for (const column of ['pinned', 'archived', 'unread', 'unreadFrom', 'asks'])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       withoutSearch(old)
       old.exec('DELETE FROM effect_sql_migrations WHERE migration_id > 3')

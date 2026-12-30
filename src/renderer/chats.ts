@@ -48,7 +48,7 @@ export const isAsNew = (thread: Thread) =>
 
 /** Whether the user can make it unread, to come back to it. One that works or asks something shows that. */
 export const canMarkUnread = ({ archived, state, unread }: Thread) =>
-  !archived && unread === null && !isActive(state) && !isChecking(state)
+  !archived && unread === null && !isActive(state) && !isChecking(state) && askedAt(state) === null
 
 type Chats = Pick<Workspace, 'projects' | 'threads'>
 const folderOf = ({ projects }: Chats, { projectId, worktree }: Thread) =>

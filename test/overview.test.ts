@@ -168,6 +168,15 @@ describe('what a chat does right now', () => {
     assert.deepInclude(told(running, question, asked(), ran('ls')), { line: 'ls', asking: [] })
     assert.deepStrictEqual(told(waiting(1), question).asking, [])
     assert.deepStrictEqual(told(idle, question).asking, [])
+    // The turn is over, and the question still open.
+    const open: ThreadState = { _tag: 'Idle', asks: 1 }
+    assert.deepInclude(told(open, question, said('Answer when you like.')), {
+      line: 'Answer when you like.',
+      asking: [question],
+      startedAt: null,
+    })
+    const check = item({ _tag: 'Check', command: 'pnpm test', output: 'no' }, 'failed')
+    assert.deepInclude(told(open, question, check), { line: 'Check failed: pnpm test', failed: true })
   })
   it('is that the check failed, until something newer is said', () => {
     const check = (status: Item['status']) => item({ _tag: 'Check', command: 'pnpm test', output: 'no' }, status)
@@ -219,6 +228,7 @@ describe('the overview', () => {
         chat('older', idle),
         chat('late question', waiting(9)),
         chat('question', waiting(3)),
+        chat('open question', { _tag: 'Idle', asks: 5 }, { unread: 7 }),
         chat('young', running),
         chat('working', running),
         chat('without its model', { _tag: 'Running', retry: { _tag: 'Offline' } }, { provider: 'local' }),
@@ -250,7 +260,7 @@ describe('the overview', () => {
     assert.deepStrictEqual(
       groups.map(({ chats, name }) => [name, chats.map(({ since, thread }) => `${thread.id} ${since}`)]),
       [
-        ['Needs you', ['question 3', 'late question 9', 'without its model null']],
+        ['Needs you', ['question 3', 'open question 5', 'late question 9', 'without its model null']],
         [
           'Stopped',
           ['cut off 6', 'cut off, seen 5', 'cut off, moved 4.5', 'at its limit 4', 'cut off before its first turn 3'],

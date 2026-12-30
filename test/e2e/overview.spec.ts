@@ -138,6 +138,44 @@ test('answer there what an agent asks as it goes on', async ({ hearthside }) => 
   await expect(group(hearthside, 'Unread')).toContainText('Echo: Decide that yourself.')
 })
 
+test('a question stays under “Needs you” once its agent has finished', async ({ hearthside }) => {
+  const row = () => hearthside.sidebar().getByRole('button', { name: 'Claude ask aside one' })
+  const badge = () => hearthside.app.evaluate(({ app }) => app.dock?.getBadge())
+  await hearthside.send('ask aside one')
+  await expect(hearthside.transcript()).toContainText('Answer when you like.')
+  await expect(hearthside.page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+  await expect(row()).toContainText('Needs you')
+  await expect.poll(badge).toBe('1')
+
+  await hearthside.restart()
+  const { page } = hearthside
+  const card = page.getByRole('form', { name: 'Questions' })
+  await expect(row()).toContainText('Needs you')
+  await show(hearthside)
+  await expect(group(hearthside, 'Needs you')).toContainText('Answer when you like.')
+  await expect(group(hearthside, 'Needs you').getByText('Which database?')).toBeVisible()
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(heading(hearthside, 'ask aside one')).toBeVisible()
+  await expect(card).toBeFocused()
+
+  await show(hearthside)
+  await chat(hearthside, 'ask aside one').getByRole('button', { name: 'Archive' }).click()
+  await expect(group(hearthside, 'Needs you')).toBeHidden()
+  await expect.poll(badge).toBe('')
+
+  for (const button of ['Answer', 'Skip']) {
+    await hearthside.newThread()
+    await hearthside.send('ask aside one')
+    await expect(hearthside.transcript()).toContainText('Answer when you like.')
+    await show(hearthside)
+    await expect(group(hearthside, 'Needs you').getByRole('listitem')).toHaveCount(1)
+    if (button === 'Answer') await card.getByRole('radio', { name: 'SQLite' }).check()
+    await card.getByRole('button', { name: button, exact: true }).click()
+    await expect(group(hearthside, 'Needs you')).toBeHidden()
+    await expect.poll(badge).toBe('')
+  }
+})
+
 test('questions with the same id in two chats have their own answers', async ({ hearthside }) => {
   await hearthside.send('ask one')
   await expect(heading(hearthside, 'ask one')).toBeVisible()

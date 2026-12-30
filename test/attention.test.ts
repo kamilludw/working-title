@@ -28,6 +28,7 @@ import { Threads } from '../src/backend/Threads.ts'
 import { makeAwake } from '../src/main/awake.ts'
 import {
   ApprovalId,
+  askedAt,
   type FileChange,
   type Item,
   ItemId,
@@ -148,6 +149,53 @@ describe('what the user hears about', () => {
       )
       assert.strictEqual(first.news().filter((it) => it._tag === 'Notify' && it.body.startsWith('Which')).length, 1)
       yield* first.quit
+      void dir
+    }),
+  )
+
+  it.live('is that such an agent finished, once, while its question goes on needing them', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      const id = yield* first.newThread
+      const waitingIn = ({ busy, until }: typeof first, count: number) =>
+        until(() => {
+          const last = busy()
+          return last?._tag === 'BusyChats' && last.chats.filter(({ needsYou }) => needsYou).length === count
+        })
+      yield* first.preferences.set({ notifications: { finished: true, needsYou: false, sound: false } })
+      yield* first.threads.look([], true)
+      yield* first.threads.sendTurn(id, 'ask aside one')
+      yield* first.idle(id)
+      yield* first.until(() => first.news().length > 0)
+      yield* waitingIn(first, 1)
+      const bodies = first.news().flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
+      assert.deepStrictEqual(bodies, ['Answer when you like.'])
+      // Reading it answers nothing.
+      yield* first.threads.look([id], true)
+      yield* first.until(() => first.news().at(-1)?._tag === 'Withdraw')
+      const asks = askedAt((yield* first.threadOf(id))?.state ?? { _tag: 'Idle' })
+      assert.isNumber(asks)
+      yield* first.quit
+
+      const next = yield* launch
+      assert.deepStrictEqual((yield* next.threadOf(id))?.state, { _tag: 'Idle', asks: asks ?? 0 })
+      yield* waitingIn(next, 1)
+      yield* next.threads.archive(id, true)
+      yield* waitingIn(next, 0)
+      yield* next.quit
+      const last = yield* launch
+      assert.deepStrictEqual((yield* last.threadOf(id))?.state, { _tag: 'Idle' })
+      yield* last.threads.archive(id, false)
+      yield* waitingIn(last, 1)
+      const copy = yield* last.threads.watch(id).pipe(Stream.runHead)
+      const [message] = Option.isSome(copy) && copy.value._tag === 'Snapshot' ? copy.value.items : []
+      if (message) assert.deepStrictEqual((yield* last.threads.forkThread(id, message.id)).state, { _tag: 'Idle' })
+      yield* last.threads.sendTurn(id, 'SQLite')
+      yield* last.idle(id)
+      yield* waitingIn(last, 0)
+      assert.deepStrictEqual((yield* last.threadOf(id))?.state, { _tag: 'Idle' })
+      yield* last.quit
       void dir
     }),
   )

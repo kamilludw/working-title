@@ -8,7 +8,7 @@ import {
   type Approval,
   ApprovalId,
   accountLabel,
-  askedAt,
+  askedAtWork,
   askedBy,
   type Decision,
   type Item,
@@ -406,7 +406,7 @@ export const ThreadView = ({
   }
 
   /** What is new goes before where the user was. Only a reply is read from its start. */
-  const isNews = unread !== null || askedAt(thread.state) !== null
+  const isNews = unread !== null || askedAtWork(thread.state) !== null
   const opensAt = !isNews ? 'before' : thread.state._tag === 'Idle' ? { replyTo: unreadFrom } : 'end'
   const last = transcript?.items.findLast(({ content }) => ['UserMessage', 'Proposal'].includes(content._tag))?.content
   const proposal = thread.planning && last?._tag === 'Proposal' ? last.text : null

@@ -137,13 +137,20 @@ export const mayGoOnAlone = (
   return didSomething && times.length < TIMES
 }
 
+/** `asks` is since when a question of its agent is open. In the archive it needs nobody. */
+type Asked = Pick<Thread, 'archived'> & { readonly asks: number | null }
+export const idleOf = ({ archived, asks }: Asked): ThreadState => ({
+  _tag: 'Idle',
+  ...(!archived && asks !== null && { asks }),
+})
+
 /** How a thread starts with the app: idle, unless something still keeps it from going on. */
-export const stateAtStart = (thread: Owner, items: ReadonlyArray<Item>): ThreadState => {
+export const stateAtStart = (thread: Owner & Asked, items: ReadonlyArray<Item>): ThreadState => {
   const failure = failureIn(items)
-  if (!failure?.obstacle) return { _tag: 'Idle' }
+  if (!failure?.obstacle) return idleOf(thread)
   const isUnsent = failure.obstacle._tag === 'CutOff' && unsentIn(items) !== null
   const obstacle: Obstacle = isUnsent ? { _tag: 'CutOff', unsent: true } : failure.obstacle
-  return isInTheWay(thread, obstacle) ? { _tag: 'Failed', reason: failure.text, obstacle } : { _tag: 'Idle' }
+  return isInTheWay(thread, obstacle) ? { _tag: 'Failed', reason: failure.text, obstacle } : idleOf(thread)
 }
 
 export const GO_ON: Message = { text: 'Go on where you stopped.', images: [] }

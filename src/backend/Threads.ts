@@ -70,8 +70,17 @@ import {
   type Worktree,
 } from '../shared/domain.ts'
 import { SET_BY_AGENT } from '../shared/followUp.ts'
-import { continuesAt, GO_ON, isAhead, limitReached, obstacleIn, stateAtStart, unsentIn } from '../shared/limits.ts'
-import { askingIn, seenIn } from '../shared/openQuestions.ts'
+import {
+  continuesAt,
+  GO_ON,
+  idleOf,
+  isAhead,
+  limitReached,
+  obstacleIn,
+  stateAtStart,
+  unsentIn,
+} from '../shared/limits.ts'
+import { askedLast, askingIn, seenIn } from '../shared/openQuestions.ts'
 import { Rejected } from '../shared/rejected.ts'
 import type { RestorePreview } from '../shared/rpc/undo.ts'
 import { nameFrom } from '../shared/rpc.ts'
@@ -336,6 +345,7 @@ const forWindow = <Row extends Partial<ThreadRow>>({
   providerThreadId: __,
   upTo: ___,
   copyOf: ____,
+  asks: _____,
   ...row
 }: Row) => ({
   ...row,
@@ -1118,13 +1128,14 @@ export class Threads extends Context.Service<
         yield* noteWorking
         const unread = isNews ? Date.now() : thread.row.unread
         if (isNews) yield* saveRow(thread, { unread })
+        yield* noteAsks(thread)
         const isDone = failure === null && !stopped && !(wokenAt !== null && halted.has(id))
         const patch =
           isDone && workingSince !== null && !thread.row.archived && isDecided(thread.row)
             ? UNSETTLED
             : {
                 unread,
-                state: failure === null ? ({ _tag: 'Idle' } as const) : ({ _tag: 'Failed', ...failure } as const),
+                state: failure === null ? idleOf(thread.row) : ({ _tag: 'Failed', ...failure } as const),
               }
         if (thread.restoring) thread.restoring = patch.state
         yield* patchThread(id, thread.restoring ? { ...patch, state: RESTORING } : patch)
@@ -1132,20 +1143,22 @@ export class Threads extends Context.Service<
         if (failure?.obstacle?._tag === 'Limit' && !stopped && !wasHalted) yield* PubSub.publish(limited, id)
       })
 
-      const askingOf = ({ handed, row, transcript }: Live) =>
-        askingIn(transcript.items, { queue: row.queue, handed: [...handed] })
-      const asksOf = (thread: Live) => {
-        const asking = askingOf(thread).at(-1)
-        return asking && { asks: asking.at ?? 0 }
-      }
-      const refreshRunning = (thread: Live) => {
+      const waitingOf = ({ handed, row }: Live) => ({ queue: row.queue, handed: [...handed] })
+      const noteAsks = (thread: Live) =>
+        Effect.suspend(() => {
+          const asks = askedLast(thread.transcript.items, waitingOf(thread))
+          return asks === thread.row.asks ? Effect.void : saveRow(thread, { asks })
+        })
+      const asksOf = ({ row: { asks } }: Live) => asks !== null && { asks }
+      const refreshRunning = Effect.fnUntraced(function* (thread: Live) {
         const { id } = thread.row
+        yield* noteAsks(thread)
         const [approval] = thread.transcript.approvals
-        if (!approval) return setState(id, { _tag: 'Running', ...asksOf(thread) })
+        if (!approval) return yield* setState(id, { _tag: 'Running', ...asksOf(thread) })
         const before = stateOf(id)
         const since = before._tag === 'AwaitingApproval' ? before.since : Date.now()
-        return setState(id, { _tag: 'AwaitingApproval', since, approvalId: approval.id })
-      }
+        return yield* setState(id, { _tag: 'AwaitingApproval', since, approvalId: approval.id })
+      })
 
       /** After a change in which messages the agent has, as one of them may be the answer. */
       const tellAsks = (thread: Live) =>
@@ -1153,7 +1166,10 @@ export class Threads extends Context.Service<
           const state = stateOf(thread.row.id)
           if (state._tag !== 'Running') return Effect.void
           const { asks: _, ...rest } = state
-          return setState(thread.row.id, { ...rest, ...asksOf(thread) })
+          return Effect.andThen(
+            noteAsks(thread),
+            Effect.suspend(() => setState(thread.row.id, { ...rest, ...asksOf(thread) })),
+          )
         })
 
       /** Something came, so it no longer waits to try again. */
@@ -1781,7 +1797,7 @@ export class Threads extends Context.Service<
       const sendFirst = Effect.fnUntraced(function* (thread: Live, by?: 'limit') {
         yield* claimTurn(thread)
         const [next] = thread.row.queue
-        yield* next ? orGiveUp(thread, beginQueued(thread, next, by)) : setState(thread.row.id, { _tag: 'Idle' })
+        yield* next ? orGiveUp(thread, beginQueued(thread, next, by)) : setState(thread.row.id, idleOf(thread.row))
       })
 
       const stopTurn = Effect.fnUntraced(function* (thread: Live) {
@@ -2035,7 +2051,14 @@ export class Threads extends Context.Service<
             unreadFrom: null,
             away: {},
           }
-          yield* store.saveThread({ ...row, providerThreadId: null, sharedSeen: null, upTo: null, copyOf: null })
+          yield* store.saveThread({
+            ...row,
+            providerThreadId: null,
+            sharedSeen: null,
+            upTo: null,
+            copyOf: null,
+            asks: null,
+          })
           if (aside) yield* store.setAside(row.id)
           const thread: Thread = { ...row, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
@@ -2121,6 +2144,7 @@ export class Threads extends Context.Service<
           const index = transcript.items.findIndex((item) => item.id === message)
           if (index < 0) return yield* gone
           const cwd = yield* Effect.orElseSucceed(folderOf({ projectId: row.projectId, threadId: id }), () => null)
+          const items = transcript.items.slice(0, index)
           const fork: ThreadRow = {
             ...row,
             id: ThreadId.make(randomUUID()),
@@ -2141,9 +2165,9 @@ export class Threads extends Context.Service<
             archived: false,
             unread: null,
             unreadFrom: null,
+            asks: askedLast(items, { queue: [], handed: [] }),
           }
           yield* images.copyAll(id, fork.id)
-          const items = transcript.items.slice(0, index)
           const kept = items.map((item) => item.id)
           if (cwd !== null)
             yield* copyCheckpoints(cwd, id, fork.id, kept).pipe(
@@ -2151,7 +2175,7 @@ export class Threads extends Context.Service<
               Effect.catchCause((cause) => Effect.logWarning('checkpoints not copied', cause)),
             )
           yield* store.addThread(fork, items.map(interruptIfRunning).map(asHistory))
-          const thread: Thread = { ...forWindow(fork), state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
+          const thread: Thread = { ...forWindow(fork), state: idleOf(fork), ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -2180,11 +2204,12 @@ export class Threads extends Context.Service<
             unreadFrom: null,
             away: {},
           } as const
+          const asks = askedLast(items, { queue: [], handed: [] })
           yield* store.addThread(
-            { ...row, providerThreadId, sharedSeen: null, upTo: null, copyOf: null },
+            { ...row, providerThreadId, sharedSeen: null, upTo: null, copyOf: null, asks },
             items.map(interruptIfRunning),
           )
-          const thread: Thread = { ...row, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
+          const thread: Thread = { ...row, state: idleOf({ ...row, asks }), ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -2271,20 +2296,26 @@ export class Threads extends Context.Service<
         archive: Effect.fn('Threads.archive')(function* (id, on) {
           const thread = yield* open(id)
           const patch = { archived: on !== false, unread: null, unreadFrom: null }
+          /** A question needs nobody while it is put away, and is still there afterwards. */
+          const putState = Effect.suspend(() => {
+            const state = stateOf(id)
+            return state._tag === 'Idle' && !isChecking(state) ? setState(id, idleOf(thread.row)) : Effect.void
+          })
           if (on === false) {
             const { archived, queue } = thread.row
-            if (!archived || undoable.has(id)) return yield* update(thread, patch, choose)
+            if (!archived || undoable.has(id)) return yield* Effect.andThen(update(thread, patch, choose), putState)
             const now = yield* Clock.currentTimeMillis
             // Bringing it back is no yes to an agent at work.
             const kept = queue.map((next) =>
               next.at !== undefined && next.at <= now ? { ...next, missed: true as const } : next,
             )
-            return yield* update(thread, { ...patch, queue: kept }, choose)
+            return yield* Effect.andThen(update(thread, { ...patch, queue: kept }, choose), putState)
           }
           yield* setUndoable(id, on === 'leaving')
           yield* Effect.gen(function* () {
             yield* choose(thread, patch)
             yield* patchThread(id, patch)
+            yield* putState
             thread.session = null
             yield* loseLeft(thread, 'Putting the chat away ended')
             // While its files are put back there is no turn to end. That goes on, and lets go of the chat itself.
@@ -2506,7 +2537,8 @@ export class Threads extends Context.Service<
         letGoOn: Effect.fnUntraced(function* (id) {
           yield* setHalted(id, false)
           // As after a restart: a failure would halt it again with the next message that goes by itself.
-          if (stateOf(id)._tag === 'Failed') yield* setState(id, { _tag: 'Idle' })
+          if (stateOf(id)._tag !== 'Failed') return
+          yield* Effect.ignore(Effect.flatMap(open(id), ({ row }) => setState(id, idleOf(row))))
         }),
         putItem: (id, item) => Effect.flatMap(open(id), (thread) => putItem(thread, item)),
         appendText: (id, itemId, text) =>
@@ -2708,7 +2740,7 @@ export class Threads extends Context.Service<
           if (message === null) return
           const { items } = thread.transcript
           // The request hid the questions, so this answers none of them.
-          const [asking] = askingOf(thread)
+          const [asking] = askingIn(items, waitingOf(thread))
           const upTo = asking && (items[items.indexOf(asking) - 1]?.id ?? null)
           yield* queueMessage(id, { text: message, images: [], ...(upTo !== undefined && { upTo }) }, 'now')
         }),

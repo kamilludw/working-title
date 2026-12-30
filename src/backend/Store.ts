@@ -56,6 +56,8 @@ const ThreadRow = Schema.Struct({
   archived: Schema.BooleanFromBit,
   unread: Schema.NullOr(Schema.Number),
   unreadFrom: Schema.NullOr(ItemId),
+  /** When the agent asked what the user has yet to answer, while it went on. */
+  asks: Schema.NullOr(Schema.Number),
   /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
   providerThreadOf: Schema.NullOr(AccountId),
@@ -378,6 +380,10 @@ const MIGRATIONS = {
   '0039_ran_for': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE schedules ADD COLUMN ranFor TEXT`
+  }),
+  '0040_asks': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN asks INTEGER`
   }),
 }
 

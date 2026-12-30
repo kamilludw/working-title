@@ -16,7 +16,6 @@ import {
   type Account,
   type Approval,
   accountLabel,
-  askedAt,
   type Item,
   type Obstacle,
   type Place,
@@ -603,7 +602,7 @@ export const Overview = (props: {
     const how = finishing(thread, { projects: props.projects, threads: chats.map((chat) => chat.thread) }, followUps)
     const obstacle = name === 'Stopped' ? stoppedBy(thread) : null
     const approvals = state._tag === 'AwaitingApproval' ? (activity?.approvals ?? []) : []
-    const asking = state._tag === 'Running' && askedAt(state) !== null ? (activity?.asking ?? []) : []
+    const asking = name === 'Needs you' ? (activity?.asking ?? []) : []
     return (
       <PlaceContext key={id} value={place}>
         <Row
