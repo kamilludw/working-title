@@ -2738,7 +2738,8 @@ export class Threads extends Context.Service<
             permission: row.permission === 'full' ? 'ask' : row.permission,
             providerThreadId: null,
             providerThreadOf: null,
-            copyOf: cwd === null ? null : cutAt(row, transcript.items, index, cwd),
+            // A copy would be under the folder that the chat left, and its agent go back there.
+            copyOf: cwd === null || row.moves?.isConversationLeft ? null : cutAt(row, transcript.items, index, cwd),
             context: null,
             sharedSeen: null,
             moves: null,

@@ -24,8 +24,10 @@ export const takeUp = (row: ThreadRow, items: ReadonlyArray<Item>): Partial<Thre
   if (account === providerThreadOf && providerThreadId !== null) return null
   const { [account]: own, ...others } = row.away
   const upTo = row.upTo ?? lastKnown(items)
+  // Under a folder that the chat has left since, it would take its agent back there.
+  const isLeft = row.moves?.isConversationLeft
   const away =
-    providerThreadId === null || providerThreadOf === null || upTo === null
+    providerThreadId === null || providerThreadOf === null || upTo === null || isLeft
       ? others
       : { ...others, [providerThreadOf]: { providerThreadId, sharedSeen, context, upTo } }
   if (own && !itemsAfter(items, own.upTo).some(isCleared)) return { ...own, providerThreadOf: account, away }

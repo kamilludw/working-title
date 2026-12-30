@@ -7,7 +7,7 @@ import { Effect, Layer } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { findWork, mostlyIn, stepsIn } from '../src/backend/workElsewhere.ts'
-import { type Item, type ItemContent, ItemId, type ThreadId } from '../src/shared/domain.ts'
+import { AccountId, type Item, type ItemContent, ItemId, type ThreadId } from '../src/shared/domain.ts'
 import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 import { setup } from './careSetup.ts'
 import { checkRun, checksOf, rawPullRequest } from './fakeGh.ts'
@@ -282,6 +282,35 @@ describe('a chat whose work went on in another repo', () => {
       yield* Effect.sleep('2 seconds')
       assert.notInclude(yield* story(id), 'pullRequest')
       assert.isNull((yield* app.state).threads[id]?.pullRequest)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('hands over what was said when its conversation is still under the folder that it left', () =>
+    Effect.gen(function* () {
+      const { app, till } = yield* start()
+      const { idle, itemsOf, newThread, threads } = app
+      const last = (id: ThreadId) =>
+        Effect.map(itemsOf(id), (items) => {
+          const content = items.findLast(({ content }) => content._tag === 'AgentMessage')?.content
+          return content?._tag === 'AgentMessage' ? content.text : ''
+        })
+      const id = yield* newThread
+      yield* threads.sendTurn(id, 'say one')
+      yield* idle(id)
+      yield* threads.sendTurn(id, `elsewhere ${till} first`)
+      yield* isAt(app, id, 'Asks')
+      yield* threads.answerMove(id, 'go')
+      const second = (yield* itemsOf(id)).findLast(({ content }) => content._tag === 'UserMessage')
+      const fork = yield* threads.forkThread(id, second?.id ?? null)
+      const { account } = yield* thread(app, id)
+      for (const other of [AccountId.make(account === 'codex' ? 'claude' : 'codex'), account]) {
+        yield* threads.configureThread(id, other, (yield* thread(app, id)).settings)
+        yield* threads.sendTurn(id, 'hello')
+        yield* idle(id)
+      }
+      yield* threads.sendTurn(fork.id, 'hello')
+      yield* idle(fork.id)
+      for (const chat of [id, fork.id]) assert.match(yield* last(chat), /^Echo: /)
     }).pipe(Effect.scoped),
   )
 })
