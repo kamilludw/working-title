@@ -33,6 +33,9 @@ const takesValue = (option: string) => NAMES_PLACE.test(option) || /^-[cf]$/.tes
 /** Those that run the same script with `run` before it. */
 const SCRIPTS = /^(npm|pnpm|yarn|bun|turbo|composer)$/
 
+/** What `case` compares with, up to its commands. */
+const PATTERN = /(?!\s*esac\b)[^)]*\)/y
+
 const nameOf = (program: string) => program.replace(/^.*\//, '')
 
 /** What a command starts, without what goes before it. */
@@ -69,6 +72,11 @@ const read = (line: string): ReadonlyArray<ReadonlyArray<string>> => {
     texts = []
   }
 
+  const skipPattern = () => {
+    PATTERN.lastIndex = at
+    if (PATTERN.test(line)) at = PATTERN.lastIndex
+  }
+
   /** Reads commands until `close`, or the end. */
   const commands = (close: string | null) => {
     let words: Array<string> = []
@@ -80,6 +88,10 @@ const read = (line: string): ReadonlyArray<ReadonlyArray<string>> => {
       if (redirect === null) {
         if (words.length === 0) found.push(words)
         words.push(word)
+        if (word === 'in' && words.at(-3) === 'case' && words.slice(0, -3).every((word) => BEFORE.has(word))) {
+          skipPattern()
+          words = []
+        }
       } else if (redirect !== 'file') texts.push({ end: word, indented: redirect === 'indented text' })
       word = redirect = null
     }
@@ -87,12 +99,18 @@ const read = (line: string): ReadonlyArray<ReadonlyArray<string>> => {
       endWord()
       words = []
     }
+    /** Between `[[` and `]]`, where brackets and bars start nothing. */
+    const isTest = () => words.find((word) => !BEFORE.has(word)) === '[[' && (word ?? words.at(-1)) !== ']]'
     const inner = (end: string) => {
       word = `${word ?? ''}$`
       commands(end)
     }
     while (at < line.length) {
       const char = line.charAt(at++)
+      if (/[(|&)]/.test(char) && isTest()) {
+        endWord()
+        continue
+      }
       if (char === close) return endCommand()
       const rest = line.slice(at - 1, at + 2)
       if (char === '\\') {
@@ -102,6 +120,13 @@ const read = (line: string): ReadonlyArray<ReadonlyArray<string>> => {
         const end = line.indexOf("'", at)
         word = (word ?? '') + line.slice(at, end === -1 ? undefined : end)
         at = end === -1 ? line.length : end + 1
+      } else if (rest.startsWith("$'")) {
+        word ??= ''
+        for (at++; at < line.length && line[at] !== "'"; at++) {
+          if (line[at] === '\\') at++
+          word += line.charAt(at)
+        }
+        at++
       } else if (char === '"') {
         word ??= ''
         while (at < line.length && line[at] !== '"') {
@@ -138,6 +163,10 @@ const read = (line: string): ReadonlyArray<ReadonlyArray<string>> => {
       } else if (char === '\n') {
         endCommand()
         skipTexts()
+      } else if (/^;[;&]/.test(rest)) {
+        endCommand()
+        at++
+        skipPattern()
       } else if (/[;&|)]/.test(char)) endCommand()
       else if (/\s/.test(char)) endWord()
       else word = (word ?? '') + char

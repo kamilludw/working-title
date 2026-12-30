@@ -127,8 +127,33 @@ describe('a rule for a command that never runs', () => {
       "bash run.sh 'pnpm format'",
       'cat <<< "pnpm format"',
       "echo 'pnpm format",
+      "git commit -m $'Don\\'t stop\\n\\n; pnpm format'",
     ])
       expect(refuses('pnpm format', line), line).toBe(false)
+  })
+  it('does not count in a pattern', () => {
+    for (const line of [
+      'case $x in a) b;; pkill) c;; esac',
+      'case $x in a|pkill) b;; (c | pkill) d;; esac',
+      'if a; then case $x in\n  pkill | a) b ;;\n  pkill)\n c ;;\nesac; fi',
+      '[[ $a =~ (x|pkill) ]]',
+      'if ! [[ $a =~ ^(pkill)$ && pkill == $b ]]; then c; fi',
+      '([[ $a =~ (x|pkill) ]])',
+    ])
+      expect(refuses('pkill', line), line).toBe(false)
+    for (const line of [
+      'case $x in a) pkill b;; esac',
+      'case $x in a) b;; c) pkill d;; esac',
+      'case $x in a) b;; esac; pkill c',
+      'case $x in a) b;;\nesac\n(pkill c)',
+      'echo $(case $x in a) b;; esac) && pkill c',
+      '[[ $a =~ (x|y) ]] && pkill b',
+      '[[ $a =~ x ]]; pkill b',
+      '[[ -n $(pkill b) ]]',
+      'for ((;;)); do pkill a; done',
+      "echo $'a\\'b' ; pkill c",
+    ])
+      expect(refuses('pkill', line), line).toBe(true)
   })
   it('does not see what a script, `uv run` or `npx` starts', () => {
     expect(refuses('pytest', 'pytest -q')).toBe(true)
