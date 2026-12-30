@@ -45,7 +45,7 @@ export const QueuedMessages = (props: {
       >
         {message.at !== undefined && <Moment at={message.at} missed={message.missed === true} />}
         <span className="flex-1 truncate" title={message.text}>
-          {lineInstead(message, 'completed') ?? message.text}
+          {(message.ran && lineInstead(message, 'completed')) ?? message.text}
         </span>
         {message.images.length > 0 && (
           <span className="flex items-center gap-1 text-muted">
