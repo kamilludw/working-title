@@ -2,9 +2,9 @@ import {
   type Approval,
   askedAt,
   changeLine,
-  errandLine,
   type Item,
   isActive,
+  lineInstead,
   type Thread,
 } from '../../shared/domain.ts'
 import { askingIn } from '../../shared/openQuestions.ts'
@@ -18,7 +18,7 @@ const oneLine = (text: string) => text.slice(0, LONGEST).replace(/\s+/g, ' ').tr
 const textOf = ({ content, status }: Item): string => {
   switch (content._tag) {
     case 'UserMessage':
-      return oneLine(content.by === undefined ? content.text : errandLine(content.by, status))
+      return oneLine(lineInstead(content, status) ?? content.text)
     case 'AgentMessage':
     case 'Proposal':
       return lastWords(content.text)

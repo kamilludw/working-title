@@ -1,5 +1,5 @@
 import { useAtomValue } from '@effect/atom-react'
-import type { QueuedId, QueuedMessage } from '../shared/domain.ts'
+import { lineInstead, type QueuedId, type QueuedMessage } from '../shared/domain.ts'
 import { LATE } from '../shared/limits.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import { Icon, IconButton } from './Icon.tsx'
@@ -45,7 +45,7 @@ export const QueuedMessages = (props: {
       >
         {message.at !== undefined && <Moment at={message.at} missed={message.missed === true} />}
         <span className="flex-1 truncate" title={message.text}>
-          {message.text}
+          {lineInstead(message, 'completed') ?? message.text}
         </span>
         {message.images.length > 0 && (
           <span className="flex items-center gap-1 text-muted">
@@ -67,7 +67,9 @@ export const QueuedMessages = (props: {
           </span>
         ) : (
           <>
-            <IconButton icon="pencil" label="Edit queued" onClick={once(() => props.onEdit(message))} />
+            {!message.ran && (
+              <IconButton icon="pencil" label="Edit queued" onClick={once(() => props.onEdit(message))} />
+            )}
             <IconButton icon="trash" label="Delete queued" onClick={() => props.onDelete(message)} />
           </>
         )}

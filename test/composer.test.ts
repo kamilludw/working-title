@@ -5,6 +5,7 @@ import { filesMatching, mentionAt, mentionFile, putFiles } from '../src/renderer
 import { lineOf, onlyStep, ownMessage, summaryOf, toRows } from '../src/renderer/rows.ts'
 import { diffLines } from '../src/shared/diffLines.ts'
 import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
+import { lineCommand, offeredIn } from '../src/shared/lineCommand.ts'
 
 const item = (id: string, content: ItemContent, status: ItemStatus = 'completed'): Item => ({
   id: ItemId.make(id),
@@ -15,6 +16,22 @@ const run = (id: string, status?: ItemStatus) => item(id, { _tag: 'Command', com
 const tool = (id: string, name: string) => item(id, { _tag: 'Tool', name, input: '', output: '' })
 const thinks = (id: string, status?: ItemStatus) => item(id, { _tag: 'Reasoning', text: id }, status)
 const says = (id: string, text: string) => item(id, { _tag: 'AgentMessage', text })
+
+describe('a command in the message box', () => {
+  it('begins with `!`, but not after a space', () => {
+    expect(lineCommand({ text: '! gh auth login\n' })).toBe('gh auth login')
+    expect(lineCommand({ text: '!ls\nls -l' })).toBe('ls\nls -l')
+    expect(lineCommand({ text: '! ' })).toBe('')
+    for (const text of [' ! ls', 'ls !', '']) expect(lineCommand({ text })).toBeNull()
+  })
+  it('is offered by inline code, but not by code that only begins with `!`', () => {
+    expect(offeredIn('! gh auth login')).toBe('gh auth login')
+    expect(offeredIn('! ls')).toBe('ls')
+    expect(offeredIn('!gcloud auth login')).toBe('gcloud auth login')
+    for (const code of ['!important', '!isReady && x', '!', '! ', 'ls ! x', '!(a b)', '!!'])
+      expect(offeredIn(code)).toBeNull()
+  })
+})
 
 describe('@ mentions', () => {
   it('begin at a word, and end at the caret', () => {

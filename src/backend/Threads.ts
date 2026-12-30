@@ -73,6 +73,7 @@ import {
   type Worktree,
 } from '../shared/domain.ts'
 import { SET_BY_AGENT } from '../shared/followUp.ts'
+import { legible } from '../shared/legible.ts'
 import {
   continuesAt,
   endedAs,
@@ -120,7 +121,6 @@ import {
   WORKS_IN,
 } from './handOver.ts'
 import { Images } from './Images.ts'
-import { legible } from './legible.ts'
 import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
 import { answeredItem, askedIn, refusedItem } from './questions.ts'
 import { holdBack, takeReplies, withoutReplies } from './replies.ts'
@@ -590,6 +590,11 @@ export class Threads extends Context.Service<
     readonly sendAgain: (id: ThreadId) => Effect.Effect<Message, Rejected>
     /** Sends a message when the turn ends, or stops the turn for it. At once when there is none. */
     readonly queueMessage: (id: ThreadId, message: Message, when: 'afterTurn' | 'now') => Effect.Effect<void, Rejected>
+    /**
+     * Tells the agent how a command of the user's ended, like a message of theirs. It only waits in the queue when they
+     * put the chat away, or stopped it since: `wasHalted` is what `isHalted` said when the command started.
+     */
+    readonly tellRan: (id: ThreadId, message: Message, wasHalted: boolean) => Effect.Effect<void, Rejected>
     readonly unqueueMessage: (id: ThreadId, message: QueuedId) => Effect.Effect<void, Rejected>
     /** Sends the first queued message. The others follow. `by` when it isn't the user who sends it. */
     readonly sendQueued: (id: ThreadId, by?: 'limit') => Effect.Effect<void, Rejected>
@@ -1940,7 +1945,7 @@ export class Threads extends Context.Service<
         isAttended = by === undefined,
         since?: number,
       ) {
-        const { images, text, upTo } = message
+        const { images, ran, text, upTo } = message
         const asksFirst = message.leaves === true && thread.row.provider === 'claude'
         const asksUntil = asksFirst ? (yield* Clock.currentTimeMillis) + ALONE : null
         const turn: Turn = { at: 'starting', calledOff: yield* Deferred.make<void>(), asksUntil }
@@ -1953,7 +1958,8 @@ export class Threads extends Context.Service<
         thread.steering.clear()
         thread.startedAt = Date.now()
         const { title: before, worked } = thread.row
-        const title = before === NEW_THREAD || before === NEW_REVIEW ? titleFrom(text) || before : before
+        const title =
+          before === NEW_THREAD || before === NEW_REVIEW ? titleFrom(ran?.command ?? text) || before : before
         // One that a crash cut off has no end, only what it did last.
         const ended = worked?.to ?? thread.transcript.items.at(-1)?.at ?? 0
         const from = worked && since !== undefined && ended >= since ? worked.from : yield* Clock.currentTimeMillis
@@ -1968,6 +1974,7 @@ export class Threads extends Context.Service<
           ...(images.length > 0 && { images }),
           ...(by && by !== 'later' && { by }),
           ...(upTo !== undefined && { upTo }),
+          ...(ran && { ran }),
         } as const
         // Until the agent has begun with it. One that never gets it is told with the next.
         yield* putItem(thread, { id, status: 'running', content })
@@ -2164,14 +2171,15 @@ export class Threads extends Context.Service<
       const queueMessage = Effect.fn('Threads.queueMessage')(function* (
         id: ThreadId,
         message: Message,
-        when: 'afterTurn' | 'now',
+        /** `waits`: until the user sends it, or something else. */
+        when: 'afterTurn' | 'now' | 'waits',
       ) {
         const thread = yield* open(id)
         const making = preparing.has(id)
-        if (!isActive(stateOf(id)) && !making) return yield* sendMessage(id, message)
+        if (when !== 'waits' && !isActive(stateOf(id)) && !making) return yield* sendMessage(id, message)
         if (isEmpty(message)) return yield* nothingToSend
-        thread.held = false
         const { queue } = thread.row
+        thread.held = when === 'waits' && (thread.held || queue.length === 0)
         const at = when === 'now' ? queue.findLastIndex(({ id }) => thread.urgent.has(id)) + 1 : queue.length
         // Not past a question or a plan that is being made: what the user says now takes their place.
         const canJoin =
@@ -2187,12 +2195,20 @@ export class Threads extends Context.Service<
         const queued = { id: QueuedId.make(randomUUID()), ...seenIn(thread.transcript.items), ...message }
         if (when === 'now') thread.urgent.add(queued.id)
         yield* update(thread, { queue: queue.toSpliced(at, 0, queued) }, choose)
-        if (when === 'afterTurn' || making) return
+        if (when !== 'now' || making) return
         // The turn ended meanwhile, and the next began with it.
         if (!thread.row.queue.some(({ id }) => id === queued.id)) return
         thread.stopped = false
         thread.steering.add(queued.id)
         yield* canJoin && thread.session ? steer(thread, thread.session.api, queued) : makeRoom(thread)
+      })
+
+      const tellRan = Effect.fn('Threads.tellRan')(function* (id: ThreadId, message: Message, wasHalted: boolean) {
+        const { row } = yield* open(id)
+        const wait = queueMessage(id, message, 'waits')
+        if (row.archived || (halted.has(id) && !wasHalted)) return yield* wait
+        // What keeps it from going now, such as a sign-in, mustn't lose it.
+        yield* Effect.catch(queueMessage(id, message, 'afterTurn'), () => wait)
       })
 
       const respond = Effect.fn('Threads.respond')(function* (id: ThreadId, approvalId: ApprovalId, answer: Answer) {
@@ -3022,6 +3038,7 @@ export class Threads extends Context.Service<
         }),
 
         queueMessage,
+        tellRan,
 
         unqueueMessage: Effect.fn('Threads.unqueueMessage')(function* (id, message) {
           const thread = yield* open(id)

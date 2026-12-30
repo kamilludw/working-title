@@ -217,6 +217,7 @@ describe('how agents get the tools', () => {
     expect(config).toMatchObject({ shell_environment_policy: { exclude: Object.keys(mcp.env) } })
     expect(Object.values(mcp.env)).toEqual(['secret'])
     expect(introFor('/m', 'ask', [], tools).join()).toContain('follow_up')
+    expect(introFor('/m', 'ask', [], tools).join()).toContain('`! gh auth login`')
   })
   it('keeps what they ask this computer away from the user’s proxy', () => {
     expect(pastProxies({})).toEqual({})

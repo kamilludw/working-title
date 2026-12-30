@@ -278,6 +278,11 @@ export type ImageId = typeof ImageId.Type
  */
 const upTo = Schema.optionalKey(Schema.NullOr(ItemId))
 
+/** A command that the user ran here from the message box, and how it ended. */
+export const Ran = Schema.Struct({ command: Schema.String, code: Schema.Number })
+export type Ran = typeof Ran.Type
+const ran = Schema.optionalKey(Ran)
+
 /** What the user says to the agent. */
 export const Message = Schema.Struct({
   text: Schema.String,
@@ -285,6 +290,8 @@ export const Message = Schema.Struct({
   upTo,
   /** With it the user has the agent kept going, and leaves: what only they can decide has to be asked first. */
   leaves: Schema.optionalKey(Schema.Literal(true)),
+  /** The text tells of this instead of what the user wrote. */
+  ran,
 })
 export type Message = typeof Message.Type
 
@@ -411,6 +418,15 @@ const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> 
 export const errandLine = (by: Errand, status: ItemStatus) =>
   ERRANDS[by][status === 'failed' || status === 'interrupted' ? 'lost' : 'sent']
 
+/** The line in place of a message that the user didn't write: what the app sent, or how their command ended. Null for their own words. */
+export const lineInstead = (
+  { by, ran }: { readonly by?: Errand; readonly ran?: Ran },
+  status: ItemStatus,
+): string | null => {
+  if (ran) return `You ran ${ran.command.replace(/\s+/g, ' ')}${ran.code === 0 ? '' : ', which failed'}`
+  return by === undefined ? null : errandLine(by, status)
+}
+
 /** What a step does to files. One that was declined or stopped may have changed nothing, or only some of them. */
 export const changeLine = (
   status: ItemStatus,
@@ -456,6 +472,7 @@ export const ItemContent = Schema.Union([
     /** The agent got it while it worked on the message before, with which the files are kept. */
     during: Schema.optionalKey(Schema.Literal(true)),
     upTo,
+    ran,
   }),
   Schema.TaggedStruct('AgentMessage', {
     text: Schema.String,

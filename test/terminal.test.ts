@@ -26,7 +26,7 @@ import { commandLine, justRecipes, makeTargets } from '../src/backend/terminal/p
 import { terminalEnv, terminalHandlers } from '../src/backend/terminal/terminals.ts'
 import { Ports } from '../src/backend/worktrees/Ports.ts'
 import { pathsIn, placesIn } from '../src/renderer/terminal/text.ts'
-import { type Place, ProjectId, ThreadId, type Workspace } from '../src/shared/domain.ts'
+import { type Message, type Place, ProjectId, ThreadId, type Workspace } from '../src/shared/domain.ts'
 import { inCodeBlock } from '../src/shared/failure.ts'
 import type { Command, Terminal, TerminalEvent, TerminalId } from '../src/shared/rpc/terminal.ts'
 import { pretending } from './agents.ts'
@@ -257,6 +257,8 @@ const setup = Effect.fnUntraced(function* (
     projects: [{ id: projectId, name: 'shop', path: root }],
     threads: [{ id: PLACE.threadId }],
   } as unknown as Workspace)
+  /** What the agent heard of how commands ended. */
+  const told: Array<{ readonly id: ThreadId; readonly message: Message; readonly wasHalted: boolean }> = []
   const threads = {
     workspace: SubscriptionRef.changes(workspace),
     folderOf: () => Effect.sync(() => folder.now),
@@ -266,6 +268,9 @@ const setup = Effect.fnUntraced(function* (
         return thread ? Effect.succeed(thread) : Effect.fail('gone')
       }),
     workIn: <A, E>(_: string, work: Effect.Effect<A, E>) => work,
+    isHalted: () => Effect.succeed(false),
+    tellRan: (id: ThreadId, message: Message, wasHalted: boolean) =>
+      Effect.sync(() => told.push({ id, message, wasHalted })),
   }
   const scope = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
   const env = { PATH: `${root}/bin:/usr/bin:/bin`, HOME: root, SHELL, PS1: '$ ' }
@@ -306,7 +311,7 @@ const setup = Effect.fnUntraced(function* (
     return { seen, fiber }
   })
   const type = (terminalId: TerminalId, data: string) => api.WriteTerminal({ terminalId, data })
-  return { api, root, folder, scope, workspace, open, watch, type, list: () => list }
+  return { api, root, folder, scope, workspace, open, watch, type, told, list: () => list }
 })
 const live = (name: string, test: () => Effect.Effect<void, unknown, Scope.Scope>) =>
   it.live(name, () => test().pipe(Effect.scoped, Effect.provide(NodeServices.layer)), 20_000)
@@ -320,6 +325,83 @@ const realThreads = (root: string) =>
     ),
     Layer.provideMerge(Store.layer(join(root, 'data.db'))),
   )
+
+const lineOf = (line: string) => ({ kind: 'line', line }) as const
+
+describe('a command from the message box', () => {
+  live('runs with the user’s aliases, and tells the agent how it ended', () =>
+    Effect.gen(function* () {
+      const { api, list, open, told } = yield* setup({ '.zshrc': "alias greet='echo hello'\n" }, { SHELL: '/bin/zsh' })
+      yield* open(lineOf('greet $((40 + 2)); false'))
+      const [first] = yield* until(() => told.length === 1 && told)
+      assert.deepStrictEqual(first?.message.ran, { command: 'greet $((40 + 2)); false', code: 1 })
+      assert.include(first?.message.text, 'It failed with code 1.')
+      assert.include(first?.message.text, '\n```\nhello 42\n```')
+      yield* until(() => list().length === 0)
+      const nowhere = { place: { projectId, threadId: null }, command: lineOf('ls'), ...SIZE }
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(api.OpenTerminal(nowhere))))
+    }),
+  )
+
+  live('ends by itself where a pager would wait', () =>
+    Effect.gen(function* () {
+      const { open, root, told } = yield* setup()
+      const git = (...args: ReadonlyArray<string>) =>
+        execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@e', ...args], { cwd: root })
+      git('init', '-q')
+      git('commit', '-q', '--allow-empty', '-m', Array.from({ length: 100 }, (_, line) => `line ${line}`).join('\n'))
+      yield* open(lineOf('git log'))
+      const [first] = yield* until(() => told.length === 1 && told)
+      assert.deepStrictEqual(first?.message.ran, { command: 'git log', code: 0 })
+      assert.include(first?.message.text, 'line 99')
+    }),
+  )
+
+  live('says once it goes on after its first output, as it may wait for the user', () =>
+    Effect.gen(function* () {
+      const { list, open, told, type } = yield* setup()
+      const id = yield* open(lineOf('printf "Secret: "; read -rs it; echo; echo "$it" | wc -c'))
+      yield* until(() => {
+        const state = list()[0]?.state
+        return state?._tag === 'Running' && state.lasts
+      })
+      yield* type(id, 'hunter2\r')
+      const [first] = yield* until(() => told.length === 1 && told)
+      assert.include(first?.message.text, '8\n')
+      assert.notInclude(first?.message.text, 'hunter2')
+    }),
+  )
+
+  live('tells nothing after ⌃C, Stop, or when all terminals end, unless a key came after ⌃C', () =>
+    Effect.gen(function* () {
+      const { api, list, open, scope, told, type, watch } = yield* setup()
+      // It ends well after ⌃C, as many servers do. A program of its own: the shell gives each `sleep` its own ⌃C.
+      const server = lineOf(`/bin/sh -c "trap 'echo bye; exit 0' INT; echo ready; while :; do sleep 0.1; done"`)
+      const start = Effect.fnUntraced(function* (command: Command) {
+        const id = yield* open(command)
+        const { seen } = yield* watch(id)
+        yield* until(() => seen.text.includes('ready'))
+        return id
+      })
+      yield* type(yield* start(server), '\x03')
+      yield* until(() => list().length === 0)
+      yield* api.CloseTerminal({ terminalId: yield* start(server), ask: false })
+      assert.deepStrictEqual(told, [])
+
+      const asking = yield* start(
+        lineOf(`trap 'echo really?' INT; echo ready; until read -r it; do :; done; echo "$it"`),
+      )
+      yield* type(asking, '\x03')
+      yield* type(asking, 'no\r')
+      yield* until(() => told.length === 1)
+
+      yield* start(server)
+      yield* Scope.close(scope, Exit.void)
+      yield* Effect.sleep('300 millis')
+      assert.strictEqual(told.length, 1)
+    }),
+  )
+})
 
 describe('terminals', () => {
   live('leave nothing behind when they end', () =>

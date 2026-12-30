@@ -80,10 +80,10 @@ export const unsentIn = (items: ReadonlyArray<Item>): (Message & { readonly by?:
   const last = items.findLast(({ content }) => content._tag === 'UserMessage')
   // It is interrupted when the user stopped it, or when it is still in the queue or the message box.
   if (last?.status !== 'failed' || last.content._tag !== 'UserMessage') return null
-  const { by, images = [], text, upTo } = last.content
+  const { by, images = [], ran, text, upTo } = last.content
   // What a check or a pull request had to say may no longer be so, and a round has the time in it.
   if (by === 'check' || by === 'pullRequest' || by === 'keepGoing') return null
-  return { text, images, ...(upTo !== undefined && { upTo }), ...(by && { by }) }
+  return { text, images, ...(upTo !== undefined && { upTo }), ...(by && { by }), ...(ran && { ran }) }
 }
 
 type Owner = Pick<Thread, 'account' | 'providerThreadOf'>
@@ -167,9 +167,9 @@ export const stateAtStart = (thread: Owner & Asked, items: ReadonlyArray<Item>):
 }
 
 export const GO_ON: Message = { text: 'Go on where you stopped.', images: [] }
-/** Whether a message says what the user wants. Go on only takes a click. */
-export const isOwnWords = ({ by, text }: { readonly by?: Errand; readonly text: string }) =>
-  by === undefined && text !== GO_ON.text
+/** Whether a message says what the user wants. Go on only takes a click, and how their command ended is no wish. */
+export const isOwnWords = ({ by, ran, text }: Pick<Message, 'ran' | 'text'> & { readonly by?: Errand }) =>
+  by === undefined && ran === undefined && text !== GO_ON.text
 /** Whether a message only makes the agent go on with what it was asked before, by itself after a limit or by a click. */
 export const isGoingOn = ({ by, text }: { readonly by?: Errand; readonly text: string }) =>
   by === 'limit' || (by === undefined && text === GO_ON.text)

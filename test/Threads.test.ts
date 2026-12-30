@@ -5879,6 +5879,54 @@ describe('Messages', () => {
     }),
   )
 
+  it.live(
+    'tells how a command of the user’s ended like a message, but only queues it after Stop or in the archive',
+    () =>
+      Effect.gen(function* () {
+        const { calls, dir, emit, launch, ready } = yield* setup
+        yield* Deferred.succeed(ready, undefined)
+        const { threads } = yield* launch
+        const ran = (text: string) => ({ ...say(text), ran: { command: `run ${text}`, code: 0 } })
+        const id = yield* newThread(threads, dir)
+        yield* threads.sendTurn(id, 'a')
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* threads.tellRan(id, ran('b'), false)
+        assert.deepStrictEqual(yield* queued(threads, id), ['b'])
+        yield* emit(ended)
+        yield* turnIs(calls, 'b')
+        const { items } = yield* snapshot(threads, id)
+        const last = items.findLast(({ content }) => content._tag === 'UserMessage')?.content
+        assert.deepInclude(last, { text: 'b', ran: { command: 'run b', code: 0 } })
+
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* threads.interrupt(id)
+        yield* emit(ended)
+        yield* stateIs(threads, id, 'Idle')
+        yield* threads.tellRan(id, ran('c'), false)
+        assert.deepStrictEqual(yield* queued(threads, id), ['c'])
+        assert.strictEqual((yield* threads.findThread(id)).state._tag, 'Idle')
+        // One that the user started after their Stop is a reason to go on.
+        yield* threads.tellRan(id, ran('d'), true)
+        yield* turnIs(calls, 'd')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit(ended)
+        yield* turnIs(calls, 'c')
+        yield* emit(ended)
+        yield* stateIs(threads, id, 'Idle')
+
+        yield* threads.archive(id, true)
+        yield* threads.tellRan(id, ran('e'), false)
+        assert.deepStrictEqual(yield* queued(threads, id), ['e'])
+        assert.isTrue((yield* threads.findThread(id)).archived)
+
+        const fresh = yield* newThread(threads, dir)
+        yield* threads.tellRan(fresh, ran('f'), false)
+        yield* turnIs(calls, 'f')
+        assert.strictEqual((yield* threads.findThread(fresh)).title, 'run f')
+      }),
+  )
+
   it.live('keeps the queue after Stop, a failure and a restart, until the user sends it', () =>
     Effect.gen(function* () {
       const { calls, crash, dir, emit, launch, ready } = yield* setup

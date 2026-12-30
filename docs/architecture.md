@@ -81,6 +81,7 @@ flowchart LR
 ## Terminals
 - node-pty in the backend, xterm in the renderer. A place (chat or project) owns its terminals; they end with it or with the app.
 - Shells start with `LoginEnv`. Commands also get `FolderEnv`: what the shell adds in a folder with an `.nvmrc`, `.envrc` or the like (ADR 151). Claude's commands only get its `PATH`.
+- What is typed after `!` in the message box is a `Command` of kind `line`. When it ends, its terminal closes and `Threads.tellRan` sends or queues the result (ADR 346, 347), also without the window.
 - Each keeps its last ~2 MB as output, sizes and clears in order. Every subscription replays that, then goes on live. While replaying, what xterm answers to old output is dropped, or it would reach the program as typed text. Only the first subscription answers: nobody has yet.
 - Pastes lose their escape characters: with the sequence that ends a paste in it, copied text could run commands.
 - Flow control: Effect RPC waits for the renderer after every chunk. When a reader is 512 K behind, the program is paused, but never for more than 100 ms: hidden pages hardly run, and node-pty drops what is unread 200 ms after an exit. A reader that falls out of the 2 MB starts again.

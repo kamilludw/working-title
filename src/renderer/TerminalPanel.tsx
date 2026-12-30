@@ -98,7 +98,8 @@ const SendFailure = (props: { readonly threadId: ThreadId; readonly name: string
 }
 
 /** Where a command belongs, when its name doesn't say so. */
-const whereOf = (command: Command) => (command.kind === 'test' ? command.path : command.folder)
+const whereOf = (command: Command) =>
+  command.kind === 'test' ? command.path : command.kind === 'line' ? command.line : command.folder
 const titleOf = ({ command, state }: Terminal) =>
   [command && whereOf(command), state._tag === 'NoPass' && NO_PASS].filter(Boolean).join('\n') || undefined
 /** For the agent, which has no tab to look at. */
@@ -194,8 +195,11 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
     const before = shown.current
     shown.current = { place, active, terminals }
     if (!before.active || before.place !== place || terminals.some(({ id }) => id === before.active?.id)) return
-    // The user, or its program, ended the one that was shown. The next one takes its position.
-    const next = terminals[before.terminals.indexOf(before.active)] ?? terminals.at(-1)
+    // The user, or its program, ended the one that was shown. The next one takes its position, unless one was chosen.
+    const next =
+      terminals.find(({ id }) => id === activeId) ??
+      terminals[before.terminals.indexOf(before.active)] ??
+      terminals.at(-1)
     if (!next) return toggle(false)
     setActive(next.id)
     if (document.activeElement === document.body) setFocus(next.id)

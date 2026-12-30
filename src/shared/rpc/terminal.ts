@@ -35,11 +35,15 @@ export const TestRun = Schema.Struct({
 })
 export type TestRun = typeof TestRun.Type
 
-export const Command = Schema.Union([ProjectCommand, TestRun])
+/** What the user typed in a chat's message box after `!`. */
+export const TypedLine = Schema.Struct({ kind: Schema.Literal('line'), line: Schema.String })
+export type TypedLine = typeof TypedLine.Type
+
+export const Command = Schema.Union([ProjectCommand, TestRun, TypedLine])
 export type Command = typeof Command.Type
 
 export const isSameCommand = (a: Command, b: Command) => {
-  if (a.kind === 'test' || b.kind === 'test') return JSON.stringify(a) === JSON.stringify(b)
+  if (!('folder' in a) || !('folder' in b)) return JSON.stringify(a) === JSON.stringify(b)
   return a.kind === b.kind && a.name === b.name && a.folder === b.folder
 }
 
@@ -53,7 +57,8 @@ export const Terminal = Schema.Struct({
   /** Null for a shell. */
   command: Schema.NullOr(Command),
   state: Schema.Union([
-    Schema.TaggedStruct('Running', {}),
+    /** `lasts`, only for a typed line: it goes on a second after its first output, so it may wait for the user. */
+    Schema.TaggedStruct('Running', { lasts: Schema.optionalKey(Schema.Literal(true)) }),
     Schema.TaggedStruct('Ended', { code: Schema.Number }),
     /** Tests that ended well, but none was seen to pass: a wrong name or a skipped test runs nothing. */
     Schema.TaggedStruct('NoPass', {}),
@@ -84,7 +89,7 @@ const Id = { terminalId: TerminalId }
 export const TerminalRpc = RpcGroup.make(
   /** Those of every place, oldest first. */
   Rpc.make('WatchTerminals', { success: Schema.Array(Terminal), stream: true }),
-  /** A shell, or a command. One that is running already is not started again, except tests. */
+  /** A shell, or a command. One that is running already is not started again, except tests and typed lines. */
   Rpc.make('OpenTerminal', {
     payload: { place: Place, command: Schema.NullOr(Command), ...Size },
     success: TerminalId,

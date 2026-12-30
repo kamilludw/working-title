@@ -108,6 +108,7 @@ describe('the words that keep an agent going', () => {
       '> keep going until 10\nWhat does that mean?',
       'I work until 10',
       '/btw keep going until 10?\nKeep going.',
+      '! echo a; keep going until 10',
       '',
     ])
       assert.isNull(keepGoingIn(text, evening), text)

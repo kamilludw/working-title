@@ -3,11 +3,11 @@ import { createContext, type MouseEvent, memo, type ReactNode, type RefCallback,
 import { flushSync } from 'react-dom'
 import {
   changeLine,
-  errandLine,
   type ImageId,
   type Item,
   type ItemId,
   type ItemStatus,
+  lineInstead,
   type ThreadId,
   WRONG,
 } from '../shared/domain.ts'
@@ -30,6 +30,7 @@ import { PassOn } from './PassOn.tsx'
 import { Picture } from './Picture.tsx'
 import { PlanView } from './PlanView.tsx'
 import { Prose } from './Prose.tsx'
+import { ReplyContext } from './RunLink.tsx'
 import { lineOf, onlyStep, type Row, summaryOf } from './rows.ts'
 import { StayContext } from './stay.ts'
 import { useIsOver } from './useIsOver.ts'
@@ -294,7 +295,7 @@ const ItemView = ({
   const details = { status, of: [item.id], revealed, className: 'space-y-3 px-3 py-2' }
   switch (content._tag) {
     case 'UserMessage':
-      if (content.by !== undefined)
+      if (content.by !== undefined || content.ran)
         return (
           <div className="group relative flex flex-wrap items-start gap-1">
             {item.at !== undefined && <Time at={item.at} late={late} />}
@@ -303,7 +304,23 @@ const ItemView = ({
                 of={[item.id]}
                 revealed={revealed}
                 className="px-3 py-2"
-                summary={<span data-repeated>{errandLine(content.by, status)}</span>}
+                summary={
+                  content.ran ? (
+                    <>
+                      <span data-repeated className="shrink-0">
+                        You ran
+                      </span>
+                      <Code repeated>{content.ran.command}</Code>
+                      {content.ran.code !== 0 && (
+                        <span data-repeated className="shrink-0 text-bad">
+                          failed
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span data-repeated>{lineInstead(content, status)}</span>
+                  )
+                }
               >
                 <Output>{content.text}</Output>
               </Details>
@@ -331,7 +348,9 @@ const ItemView = ({
     case 'AgentMessage':
       return (
         <Said item={item} reply={{ text: content.text, from: threadId }}>
-          <Prose keepsLines text={content.text} />
+          <ReplyContext value={threadId}>
+            <Prose keepsLines text={content.text} />
+          </ReplyContext>
         </Said>
       )
     case 'Reasoning':

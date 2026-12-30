@@ -21,6 +21,7 @@ import {
   type QueuedMessage,
   type Thread,
 } from '../shared/domain.ts'
+import { lineCommand } from '../shared/lineCommand.ts'
 import { wakesText } from '../shared/obstacleText.ts'
 import { blankLeft, fill, namesIn, nextBlank, type Range } from '../shared/placeholders.ts'
 import { branchIn } from '../shared/rpc/worktrees.ts'
@@ -40,9 +41,10 @@ import { Picture } from './Picture.tsx'
 import { ago } from './pullRequests.ts'
 import type { useStay } from './QuestionCard.tsx'
 import { QueuedMessages } from './QueuedMessages.tsx'
+import { RunningLines } from './RunLine.tsx'
 import { forgetSelection, lastSelection } from './selection.ts'
 import { templatesAtom } from './startAtoms.ts'
-import { draftAtom, draftImagesAtom, openedProjectAtom, placeOf } from './ui.ts'
+import { commandInBoxAtom, draftAtom, draftImagesAtom, openedProjectAtom, placeOf, setAsideAtom } from './ui.ts'
 import { useCommands } from './useCommands.ts'
 import { useFiles } from './useFiles.ts'
 import { useIsOver } from './useIsOver.ts'
@@ -131,6 +133,8 @@ export const Composer = (props: {
   const templates = useAtomValue(templatesAtom)
   const [text, setText] = useAtom(draftAtom(threadId))
   const [images, setImages] = useAtom(draftImagesAtom(threadId))
+  const [setAside, putAside] = useAtom(setAsideAtom(threadId))
+  const line = lineCommand({ text })
   const registry = useContext(RegistryContext)
   /** Images on their way to the app's folder. */
   const [adding, setAdding] = useState(0)
@@ -138,8 +142,8 @@ export const Composer = (props: {
   const [over, setOver] = useState(false)
   const escaped = useRef(Number.NEGATIVE_INFINITY)
   const isEmpty = text.trim() === '' && images.length === 0
-  const blocked = adding > 0 || isEmpty
-  const isAnswer = !isEmpty && props.isAnswer({ text, images })
+  const blocked = adding > 0 || isEmpty || line === ''
+  const isAnswer = !isEmpty && line === null && props.isAnswer({ text, images })
 
   const menu = useId()
   const [closed, setClosed] = useState(false)
@@ -158,8 +162,17 @@ export const Composer = (props: {
     if (box.selectionStart === text.length) box.scrollTop = box.scrollHeight
   }, [text, input])
 
+  useEffect(() => {
+    if (setAside === null || text !== '' || images.length > 0) return
+    putAside(null)
+    change(setAside.text)
+    setImages(setAside.images)
+    nextSelection.current = { from: setAside.text.length, to: setAside.text.length }
+  }, [setAside, text, images])
+
   const own = templates.filter((template) => template.projectId === null || template.projectId === projectId)
-  const mention = closed ? null : mentionAt(text, caret)
+  // Or Enter on `! npm i @types/node` would pick a file.
+  const mention = closed || line !== null ? null : mentionAt(text, caret)
   const typed = closed ? null : typedIn(text, own)
   // Chats in the project's folder share a list, which is then there at once.
   const skillsPlace = placeOf(projectId, thread.worktree && threadId)
@@ -250,7 +263,9 @@ export const Composer = (props: {
     change('')
     setImages([])
     if (await deliver({ text: text.trimEnd(), images })) return forgetSelection()
-    setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
+    // What is in the box by now would be part of the command.
+    if (line !== null) registry.set(commandInBoxAtom, { id: threadId, line })
+    else setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
     setImages((added) => [...images, ...added])
   }
   const send = async (deliver: Deliver) => {
@@ -324,9 +339,11 @@ export const Composer = (props: {
   }
   const editLatest = () => {
     const queued = queue.findLast(({ id }) => !handed.includes(id))
-    if (queued) return void takeBack(queued)
+    if (queued && !queued.ran) return void takeBack(queued)
     const { content } = props.latest ?? {}
-    if (content?._tag === 'UserMessage') edit({ text: content.text, images: content.images ?? [] })
+    const latest = queued ?? (content?._tag === 'UserMessage' ? content : null)
+    if (latest?.ran) edit({ text: `! ${latest.ran.command}`, images: [] })
+    else if (latest) edit({ text: latest.text, images: latest.images ?? [] })
   }
 
   /** Whether the menu took the key. */
@@ -406,6 +423,7 @@ export const Composer = (props: {
           })}
         </ul>
       )}
+      <RunningLines place={placeOf(projectId, threadId)} />
       {queue.length > 0 && (
         <QueuedMessages
           queue={queue}
@@ -474,7 +492,7 @@ export const Composer = (props: {
             aria-controls={completions.length > 0 ? menu : undefined}
             aria-activedescendant={choice && `${menu}-${marked}`}
             placeholder={`Ask ${PROVIDER_NAMES[provider]} to do something`}
-            className="field-sizing-content max-h-60 min-h-10.5 resize-none rounded-lg bg-transparent px-3 py-2.5"
+            className={`field-sizing-content max-h-60 min-h-10.5 resize-none rounded-lg bg-transparent px-3 py-2.5 ${line === null ? '' : 'font-mono'}`}
             // The whole box shows it.
             style={{ outline: 'none' }}
             value={text}
@@ -519,7 +537,7 @@ export const Composer = (props: {
             title={
               isAnswer
                 ? 'Answers the questions, with what you chose there'
-                : active
+                : active && line === null
                   ? 'Send when the agent is done (⌘⏎ sends now)'
                   : undefined
             }
@@ -529,13 +547,13 @@ export const Composer = (props: {
               void send((message) => props.onSend(message, false))
             }}
           >
-            {isAnswer ? 'Answer' : active || making ? 'Queue' : 'Send'}
+            {line !== null ? 'Run' : isAnswer ? 'Answer' : active || making ? 'Queue' : 'Send'}
           </button>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 pt-2 text-xs text-muted *:min-h-6">
         {props.children}
-        {others && !making && (
+        {others && !making && line === null && (
           <button
             type="button"
             disabled={blocked}

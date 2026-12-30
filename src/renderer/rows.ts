@@ -1,4 +1,4 @@
-import type { Item, ItemId, ItemStatus } from '../shared/domain.ts'
+import { type Item, type ItemId, type ItemStatus, lineInstead } from '../shared/domain.ts'
 import { beginsTurn } from '../shared/transcript.ts'
 
 /** What the transcript shows as one thing: an item, or several commands, tools and thoughts in a row. */
@@ -41,7 +41,8 @@ export const comesLate = (rows: ReadonlyArray<Row>, at: number) => {
 
 /** The next message that the user wrote, or the one before, from the row at `at`. That may be between two. */
 export const ownMessage = (rows: ReadonlyArray<Row>, at: number, step: 1 | -1) => {
-  const isOwn = ({ items: [{ content }] }: Row) => content._tag === 'UserMessage' && content.by === undefined
+  const isOwn = ({ items: [{ content, status }] }: Row) =>
+    content._tag === 'UserMessage' && lineInstead(content, status) === null
   const row =
     step === 1
       ? rows.find((row, index) => index > at && isOwn(row))

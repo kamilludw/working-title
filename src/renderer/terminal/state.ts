@@ -1,10 +1,10 @@
 import { RegistryContext, useAtomSet } from '@effect/atom-react'
 import { Effect, Exit, Stream } from 'effect'
-import { Atom } from 'effect/reactivity'
+import { AsyncResult, Atom, type AtomRegistry } from 'effect/reactivity'
 import { useCallback, useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { Command, Terminal, TerminalId } from '../../shared/rpc/terminal.ts'
-import { askForFocus } from '../areas.ts'
+import { askForFocus, askToOpen, isFocusFree } from '../areas.ts'
 import { Backend, send } from '../backend.ts'
 import { reporting } from '../call.ts'
 import { catchTyping } from '../earlyTyping.ts'
@@ -60,6 +60,58 @@ export const useShowTerminal = () => {
     registry.set(openedAtom, threadId ?? projectId)
     registry.set(terminalAtom, true)
     registry.set(focusAtom, id)
+  }
+}
+
+/** Shows the terminal of a typed line once it may wait for the user, and puts back what that changed when it ends. */
+const followLine = (registry: AtomRegistry.AtomRegistry, place: Place, id: TerminalId, mayFocus: () => boolean) => {
+  const active = activeAtom(place)
+  const isOpened = () => registry.get(openedAtom) === place.threadId
+  let isListed = false
+  let before: { readonly active: TerminalId | null; readonly open: boolean; readonly focus: Element | null } | null =
+    null
+  const stop = registry.subscribe(terminalsAtom, (result) => {
+    const terminal = AsyncResult.getOrElse(result, () => []).find((one) => one.id === id)
+    if (terminal) {
+      isListed = true
+      if (before !== null || terminal.state._tag !== 'Running' || !terminal.state.lasts) return
+      before = { active: registry.get(active), open: registry.get(terminalAtom), focus: document.activeElement }
+      registry.set(active, id)
+      if (!isOpened()) return
+      registry.set(terminalAtom, true)
+      if (mayFocus()) registry.set(focusAtom, id)
+      return
+    }
+    // The answer that it started can come before the list with it.
+    if (!isListed) return
+    stop()
+    if (before === null || registry.get(active) !== id) return
+    registry.set(active, before.active)
+    if (!isOpened()) return
+    // The screen may be gone already, and its place have gone to the next one.
+    const wasInIt = isFocusFree() || document.activeElement?.closest('[data-screen]')
+    if (wasInIt && before.focus instanceof HTMLElement) {
+      registry.set(focusAtom, null)
+      before.focus.focus()
+    }
+    if (!before.open) registry.set(terminalAtom, false)
+  })
+}
+
+/** Runs what the user typed after `!` in a chat. Resolves to whether it started. */
+export const useRunLine = (place: Place) => {
+  const run = useRun()
+  const registry = useContext(RegistryContext)
+  return async (line: string) => {
+    // Not only while the focus is elsewhere: what the user types next in the message box is no answer to it.
+    const mayFocus = askToOpen(() => registry.get(openedAtom))
+    const exit = await run((client) =>
+      client('OpenTerminal', { place, command: { kind: 'line', line }, ...likelySize() }).pipe(
+        Effect.tap((id) => Effect.sync(() => followLine(registry, place, id, mayFocus))),
+      ),
+    )
+    reporting(registry)(new Set(['OpenTerminal']), exit)
+    return Exit.isSuccess(exit)
   }
 }
 

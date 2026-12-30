@@ -26,6 +26,8 @@ describe('a question that the agent goes on without', () => {
       askingIn([question, ...said].map(item), { queue: [], handed: [] }).length
     assert.strictEqual(openAfter({ _tag: 'AgentMessage', text: 'Going on.' }), 1)
     assert.strictEqual(openAfter({ _tag: 'UserMessage', text: 'Fix what it found.', by: 'check' }), 1)
+    const ran = { command: 'ls', code: 0 }
+    assert.strictEqual(openAfter({ _tag: 'UserMessage', text: 'I ran ls.', ran }), 1)
     assert.strictEqual(openAfter({ _tag: 'UserMessage', text: GO_ON.text }), 1)
     assert.strictEqual(openAfter({ _tag: 'UserMessage', text: 'SQLite' }), 0)
     const id = QueuedId.make('q')

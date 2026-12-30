@@ -25,6 +25,7 @@ import {
   type ThreadId,
 } from '../shared/domain.ts'
 import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
+import { lineCommand } from '../shared/lineCommand.ts'
 import { progressOf } from '../shared/obstacleText.ts'
 import {
   answeredBy,
@@ -63,8 +64,18 @@ import { SideQuestion, useSideQuestions } from './SideQuestion.tsx'
 import { comparedAtom, groupAtom, mainOfAtom } from './startAtoms.ts'
 import { ThreadTicket } from './TicketLink.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
+import { useRunLine } from './terminal/state.ts'
 import { NearLimit } from './Usage.tsx'
-import { draftAtom, draftImagesAtom, draftsAtom, openedAtom, openedProjectAtom, sentAtom, targetAtom } from './ui.ts'
+import {
+  draftAtom,
+  draftImagesAtom,
+  draftsAtom,
+  openedAtom,
+  openedProjectAtom,
+  placeOf,
+  sentAtom,
+  targetAtom,
+} from './ui.ts'
 import { nextCard, useAnswering } from './useAnswering.ts'
 import { MERGES, useMerge } from './useMerge.ts'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
@@ -338,6 +349,7 @@ export const ThreadView = ({
   const active = isActive(thread.state)
   const askedToKeepGoing = useAskedToKeepGoing(threadId)
   const isKeptGoing = useKeptGoing(threadId) !== null
+  const runLine = useRunLine(placeOf(thread.projectId, threadId))
   const markSent = () => setSent((sent) => new Set(sent).add(threadId))
   const send = async (message: Message, now: boolean) => {
     const title = renameCommand(message)
@@ -372,8 +384,14 @@ export const ThreadView = ({
     if (done) forget(card)
     return done
   }
-  /** Only the message box has the switch that shows what its words do. */
+  /** Only the message box shows what its words do: that they are a command, and the switch. */
   const sendFromBox = async (message: Message, now: boolean) => {
+    const line = lineCommand(message)
+    if (line !== null) {
+      if (message.images.length === 0) return runLine(line)
+      setError('An image can’t go with a command.')
+      return false
+    }
     const card = cardFor(message)
     const going = thread.planning || renameCommand(message) !== null ? null : askedToKeepGoing(message.text)
     // Not again with what is written later in the same run.

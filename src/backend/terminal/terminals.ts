@@ -6,6 +6,7 @@ import { basename, relative, resolve, sep } from 'node:path'
 import { Cache, Cause, Deferred, Effect, Fiber, FiberSet, Latch, Semaphore, Stream, SubscriptionRef } from 'effect'
 import * as pty from 'node-pty'
 import type { Place } from '../../shared/domain.ts'
+import { ranAsText } from '../../shared/failure.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import {
   type Command,
@@ -13,6 +14,7 @@ import {
   type Terminal,
   type TerminalEvent,
   TerminalId,
+  type TypedLine,
 } from '../../shared/rpc/terminal.ts'
 import { Exec } from '../Exec.ts'
 import { listFiles } from '../files/list.ts'
@@ -40,6 +42,10 @@ const LONGEST_PAUSE = 100
 const NAME_DELAY = 300
 /** When to look again for a program that starts later and prints nothing, in milliseconds after the look before. */
 const LATER_LOOKS = [700, 1_500, 3_000, 6_000]
+/** How long after its first output a typed line may still be about to end, in milliseconds. */
+const ABOUT_TO_END = 1_000
+/** Nobody is there to leave a pager. In the line, as the user's startup files may set their own. */
+const NO_PAGER = 'export PAGER=cat GIT_PAGER=cat GH_PAGER=cat AWS_PAGER='
 
 /** The user's own environment with all that a folder chooses, but without what is left over from starting this app. */
 export const terminalEnv = (login: Env, folder: EnvChange = {}): Env => ({
@@ -66,6 +72,10 @@ interface Open {
   /** Opens when it is closed. */
   readonly closed: Latch.Latch
   typedIn: boolean
+  /** Whether the user's last key was ⌃C: a program may end well after it. */
+  calledOff: boolean
+  /** Set once a typed line has printed something. */
+  lasting: ReturnType<typeof setTimeout> | null
   /** The jobs that the shell had before the user's first line. Null until they type. */
   startedWith: Fiber.Fiber<ReadonlySet<number>> | null
   /** Where the shell was when that was last looked up. */
@@ -82,6 +92,7 @@ type Size = { readonly cols: number; readonly rows: number }
 
 const nameOfFolder = (folder: string) => (folder === homedir() ? '~' : basename(folder) || folder)
 const nameOfCommand = (command: Command) => {
+  if (command.kind === 'line') return command.line
   if (command.kind !== 'test')
     return command.folder === '' ? command.name : `${basename(command.folder)} ${command.name}`
   return command.tests._tag === 'One' ? (command.tests.names.at(-1)?.join('…') ?? '') : basename(command.path)
@@ -237,6 +248,8 @@ export const terminalHandlers = Effect.gen(function* () {
     line: { readonly file: string; readonly args: Array<string>; readonly cwd: string; readonly env?: Env },
     size: { readonly cols: number; readonly rows: number },
     env: Env,
+    /** Instead of showing how it ended. */
+    whenEnded?: (terminal: Open, code: number) => Effect.Effect<void>,
   ) {
     const { args, cwd, file } = line
     // Commands may start in a folder of the place's.
@@ -262,6 +275,8 @@ export const terminalHandlers = Effect.gen(function* () {
       ended: false,
       closed: Latch.makeUnsafe(false),
       typedIn: false,
+      calledOff: false,
+      lasting: null,
       startedWith: null,
       folder: cwd,
       pause: null,
@@ -271,6 +286,11 @@ export const terminalHandlers = Effect.gen(function* () {
     open.set(terminal.id, terminal)
     process.onData((data) => {
       log(terminal, { _tag: 'Output', data })
+      if (terminal.command?.kind === 'line')
+        terminal.lasting ??= setTimeout(
+          () => run(patch(terminal.id, { state: { _tag: 'Running', lasts: true } })),
+          ABOUT_TO_END,
+        )
       if (terminal.command !== null) return
       // Programs start and end with output, if only the line that the user entered.
       terminal.nameCheck ??= setTimeout(() => {
@@ -281,9 +301,11 @@ export const terminalHandlers = Effect.gen(function* () {
     process.onExit(({ exitCode, signal }) => {
       terminal.ended = true
       if (terminal.pause !== null) clearTimeout(terminal.pause)
+      const code = signal ? 128 + signal : exitCode
+      if (whenEnded) return void run(whenEnded(terminal, code))
       // A shell that ends by itself has something to say about that.
       if (terminal.command === null && terminal.typedIn) run(close(terminal.id))
-      else run(patch(terminal.id, { state: howItEnded(terminal, signal ? 128 + signal : exitCode) }))
+      else run(patch(terminal.id, { state: howItEnded(terminal, code) }))
     })
     const { command, id, place } = terminal
     const letIn = yield* Deferred.make<void, Rejected>()
@@ -308,8 +330,33 @@ export const terminalHandlers = Effect.gen(function* () {
       Effect.uninterruptible,
     )
   })
+  /** With `-i` for the user's aliases. */
+  const openLine = Effect.fnUntraced(function* (place: Place, root: string, command: TypedLine, size: Size) {
+    const { threadId } = place
+    if (threadId === null) return yield* new Rejected({ message: 'Only a chat can hear how it ends.' })
+    const [file, env] = [yield* shell, yield* login]
+    const wasHalted = yield* threads.isHalted(threadId)
+    const tell = Effect.fnUntraced(function* ({ calledOff, id, log }: Open, code: number) {
+      // Whoever closed it, or quits, wants no more of it.
+      if (!open.has(id)) return
+      yield* close(id)
+      if (calledOff) return
+      const ran = { command: command.line, code }
+      const message = { text: ranAsText(ran, log.text()), images: [], ran }
+      yield* Effect.ignore(threads.tellRan(threadId, message, wasHalted), { log: 'Error' })
+    })
+    const args = ['-l', '-i', '-c', `${NO_PAGER}\n${command.line}`]
+    return yield* start({ place, command }, { file, args, cwd: root }, size, env, tell).pipe(
+      // A quick one may be over by now.
+      Effect.tap((terminal) =>
+        SubscriptionRef.update(list, (all) => (open.has(terminal.id) ? [...all, terminal] : all)),
+      ),
+      Effect.map(({ id }) => id),
+      Effect.uninterruptible,
+    )
+  })
   const openCommand = Effect.fnUntraced(
-    function* (place: Place, root: string, command: Command, size: Size) {
+    function* (place: Place, root: string, command: Exclude<Command, TypedLine>, size: Size) {
       // What still runs in the folder that a chat has left goes on with the code there.
       const here = SubscriptionRef.getUnsafe(list).filter((one) => one.root === root && isSamePlace(one.place, place))
       const earlier =
@@ -359,7 +406,10 @@ export const terminalHandlers = Effect.gen(function* () {
         const root = yield* threads.folderOf(place)
         if (!statSync(root, { throwIfNoEntry: false })?.isDirectory())
           return yield* new Rejected({ message: `${root} is not there any more.` })
-        return yield* command === null ? openShell(place, root, size) : openCommand(place, root, command, size)
+        if (command === null) return yield* openShell(place, root, size)
+        return yield* command.kind === 'line'
+          ? openLine(place, root, command, size)
+          : openCommand(place, root, command, size)
       },
       // It goes on when the window is loaded again, but preparing it, which can take seconds, doesn't hold up a quit.
       Effect.forkIn(scope),
@@ -402,6 +452,8 @@ export const terminalHandlers = Effect.gen(function* () {
       const terminal = open.get(terminalId)
       if (!terminal || terminal.ended) return
       terminal.typedIn = true
+      // What the screen answers by itself is no key.
+      if (!data.startsWith('\x1b')) terminal.calledOff = data.endsWith('\x03')
       const isLine = /[\r\n]/.test(data)
       // At the first key, so that Enter needs no wait. Not at what the screen answers to a startup file.
       if (terminal.command === null && (isLine || !data.startsWith('\x1b')))

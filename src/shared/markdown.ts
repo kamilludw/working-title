@@ -1,9 +1,9 @@
 import {
   changeLine,
-  errandLine,
   type FileChange,
   type Item,
   type ItemStatus,
+  lineInstead,
   type PathChange,
   type PlanStep,
   WRONG,
@@ -73,7 +73,8 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
   }
   switch (content._tag) {
     case 'UserMessage': {
-      if (content.by !== undefined) return did(errandLine(content.by, status), block(content.text))
+      const line = lineInstead(content, status)
+      if (line !== null) return did(line, block(content.text))
       const images = content.images?.length ? `*${count(content.images.length, 'image')}*` : ''
       return { by: 'You', text: [closed(content.text.trim()), images].filter(Boolean).join('\n\n') }
     }

@@ -80,6 +80,28 @@ export const draftsAtom = Atom.writable(
   },
 )
 
+/** What was in the message box before a command took its place. It comes back once the box is empty. */
+export const setAsideAtom = Atom.family((threadId: ThreadId) =>
+  saved<Pick<Message, 'images' | 'text'> | null>(`set-aside-${threadId}`, null),
+)
+/** Puts a command in the message box of a chat. */
+export const commandInBoxAtom = Atom.writable(
+  () => null,
+  (ctx, { id, line }: { readonly id: ThreadId; readonly line: string }) => {
+    const [text, images] = [ctx.get(draftAtom(id)), ctx.get(draftImagesAtom(id))]
+    // Another command only takes the place of the one before.
+    if (!text.startsWith('!') && (text !== '' || images.length > 0)) {
+      const before = ctx.get(setAsideAtom(id)) ?? { text: '', images: NO_IMAGES }
+      ctx.set(setAsideAtom(id), {
+        text: [before.text, text].filter(Boolean).join('\n\n'),
+        images: [...before.images, ...images],
+      })
+    }
+    ctx.set(draftAtom(id), `! ${line}`)
+    ctx.set(draftImagesAtom(id), NO_IMAGES)
+  },
+)
+
 export interface Target {
   readonly threadId: ThreadId
   readonly itemId: ItemId

@@ -1,4 +1,4 @@
-import type { Item, ItemId } from '../shared/domain.ts'
+import { type Item, type ItemId, lineInstead } from '../shared/domain.ts'
 import { printed } from '../shared/printed.ts'
 import { fold, wordsIn } from '../shared/search.ts'
 import { drawnText } from './drawnText.ts'
@@ -8,7 +8,7 @@ import { partsOf } from './ownText.ts'
 const LEFT_OUT = /[\s*_`~#]/
 const lettersOf = (text: string) => fold(text).replace(/[\s*_`~#]+/g, '')
 
-const textOf = ({ content }: Item): string => {
+const textOf = ({ content, status }: Item): string => {
   switch (content._tag) {
     case 'Command':
       return [content.says ?? '', printed(`${content.command}\n${content.output}`)].join('\n')
@@ -32,7 +32,7 @@ const textOf = ({ content }: Item): string => {
       return `Merged from the fork with ${content.with}`
     case 'UserMessage':
       // Without the language of a block, which isn't shown.
-      return content.by === undefined
+      return lineInstead(content, status) === null
         ? partsOf(content.text)
             .map((part) => (part._tag === 'Text' ? part.text : part.code))
             .join('\n')

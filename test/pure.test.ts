@@ -15,7 +15,6 @@ import { turnSettings } from '../src/backend/codex/models.ts'
 import { translateNotification } from '../src/backend/codex/translate.ts'
 import { cutAt, hasMissed, lastKnown, missedBefore } from '../src/backend/handOver.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
-import { legible } from '../src/backend/legible.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
 import { newsOf } from '../src/backend/Memory.ts'
 import { clipIndex, memoryKey, withMemory } from '../src/backend/SharedContext.ts'
@@ -42,6 +41,7 @@ import {
   type Settings,
   UNSET,
 } from '../src/shared/domain.ts'
+import { legible } from '../src/shared/legible.ts'
 import type { Rival } from '../src/shared/rpc/start.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 import { clearedBy, handOver as handOverTo, imagesToHandOver, TOOK_OVER } from '../src/shared/transcript.ts'

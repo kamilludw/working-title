@@ -14,6 +14,7 @@ import { limitMarkdown } from './limitMarkdown.ts'
 import { lineBreaks } from './lineBreaks.ts'
 import { linkTickets } from './linkTickets.ts'
 import { loneDefinitions } from './loneDefinitions.ts'
+import { RunLink } from './RunLink.tsx'
 import { markSpacedPaths } from './spacedPaths.ts'
 import { ticketAddressesAtom } from './TicketLink.tsx'
 import { placeAtom } from './ui.ts'
@@ -70,9 +71,11 @@ const components: Components = {
     ) : children.startsWith(FORMULA) ? (
       <Formula code={children.slice(FORMULA.length)} />
     ) : (
-      <FileLink text={children}>
-        <code>{children}</code>
-      </FileLink>
+      <RunLink text={children}>
+        <FileLink text={children}>
+          <code>{children}</code>
+        </FileLink>
+      </RunLink>
     ),
   // Loading a remote image would tell its server that, and when, the user read this.
   img: ({ alt, src = '' }) => (
