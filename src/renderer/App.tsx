@@ -19,10 +19,21 @@ import { BringIn } from './BringIn.tsx'
 import { followUpsAtom, workspaceAtom } from './backend.ts'
 import { useKeptGoing } from './Care.tsx'
 import { ChatSearch } from './ChatSearch.tsx'
+import { ChooseModels, useCompare } from './ChooseModels.tsx'
 import { CommandPalette } from './CommandPalette.tsx'
 import { CompareView } from './CompareView.tsx'
 import { errorAtom, useCall } from './call.ts'
-import { canMarkUnread, inOrder, isAsNew, isUnused, neighbour, nextAfter, nextNeeding, shownProjects } from './chats.ts'
+import {
+  canFork,
+  canMarkUnread,
+  inOrder,
+  isAsNew,
+  isUnused,
+  neighbour,
+  nextAfter,
+  nextNeeding,
+  shownProjects,
+} from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { hasMenuFocus, openMenu } from './contextMenu.ts'
 import { DayReport } from './DayReport.tsx'
@@ -103,6 +114,8 @@ export const App = () => {
   const [sidebar, setSidebar] = useAtom(sidebarAtom)
   const [exported, setExported] = useAtom(exportedAtom)
   const [followingUp, setFollowingUp] = useAtom(followingUpAtom)
+  const compareWith = useCompare()
+  const [forking, setForking] = useState<ThreadId | null>(null)
   const trail = useRef<Trail>({ back: [], now: opened, forward: [] })
   useEffect(() => {
     trail.current = visit(trail.current, opened)
@@ -325,6 +338,7 @@ export const App = () => {
             run: () => archiveThread(alone.id, !alone.archived),
           },
           { id: 'follow-up' as const, run: () => setFollowingUp(alone.id) },
+          ...(canFork(alone) ? [{ id: 'fork' as const, run: () => setForking(alone.id) }] : []),
           ...(isKeptGoing || !(alone.archived || alone.planning || isUnused(alone))
             ? [
                 {
@@ -349,6 +363,7 @@ export const App = () => {
   const project = projects.find(({ id }) => id === opened)
   const isFirstRun = shownProjects(projects, threads).length === 0 && !thread && !project
   const toExport = threads.find(({ id }) => id === exported)
+  const toFork = threads.find(({ id }) => id === forking)
   const toFollowUp = threads.find(({ id }) => id === followingUp)
 
   const deleteProject = async ({ id, name, path }: Project) => {
@@ -405,6 +420,7 @@ export const App = () => {
             onArchiveThread={archiveThread}
             onExportThread={setExported}
             onFollowUp={setFollowingUp}
+            onFork={setForking}
             onDeleteThread={deleteThread}
             onDeleteProject={deleteProject}
           />
@@ -464,6 +480,7 @@ export const App = () => {
                   onArchive={archiveThread}
                   onExport={setExported}
                   onFollowUp={setFollowingUp}
+                  onFork={setForking}
                 />
               )}
             </Boundary>
@@ -496,6 +513,20 @@ export const App = () => {
       {palette && <CommandPalette onOpen={show} onClose={() => setPalette(false)} />}
       {toExport && <ExportChat thread={toExport} onClose={() => setExported(null)} />}
       {toFollowUp && <FollowUpForm thread={toFollowUp} onClose={() => setFollowingUp(null)} />}
+      {toFork && (
+        <ChooseModels
+          thread={toFork}
+          accounts={accounts}
+          kind="fork"
+          onConfigure={() => {}}
+          onChoose={(others, alone) =>
+            void call(compareWith({ threadId: toFork.id, others, message: null, alone })).then(
+              (done) => done && setSettings(null),
+            )
+          }
+          onClose={() => setForking(null)}
+        />
+      )}
       {ticketing && nearestProject && (
         <StartTickets
           project={nearestProject}

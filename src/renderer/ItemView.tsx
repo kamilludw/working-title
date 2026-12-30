@@ -401,6 +401,20 @@ const ItemView = ({
           <MessageActions threadId={threadId} itemId={item.id} message={null} working={working} />
         </div>
       )
+    case 'Merged': {
+      const { changes, with: model } = content
+      return (
+        <div className="flex flex-wrap items-center gap-1 text-muted">
+          <p title={changes.map(({ path }) => path).join('\n')}>
+            Merged from the fork with {model}
+            {changes.length > 0 && `, ${changes.length === 1 ? '1 file' : `${changes.length} files`}`}
+          </p>
+          {changes.length > 0 && (
+            <MessageActions threadId={threadId} itemId={item.id} message={null} working={working} />
+          )}
+        </div>
+      )
+    }
     case 'Check':
       return <CheckView item={item} content={content} revealed={revealed} threadId={threadId} />
     case 'Command':

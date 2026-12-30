@@ -1,15 +1,17 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
+import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useContext, useLayoutEffect, useRef, useState } from 'react'
-import type { Account, Settings, Thread } from '../shared/domain.ts'
+import type { Account, Message, Settings, Thread, ThreadId } from '../shared/domain.ts'
 import { MOST_COMPARED, type Rival } from '../shared/rpc/start.ts'
 import { ModelChoice } from './AgentPicker.tsx'
-import { catalogsAtom, workspaceAtom } from './backend.ts'
+import { type Call, catalogsAtom, workspaceAtom } from './backend.ts'
 import { isFinishKey } from './finishKey.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { otherAgent } from './secondOpinion.ts'
 import { resolve } from './settings.ts'
-import { rivalsAtom } from './startAtoms.ts'
+import { comparedAtom, rivalsAtom } from './startAtoms.ts'
+import { openedAtom } from './ui.ts'
 import { useModal } from './useModal.ts'
 
 /** The models that were chosen last, as far as they are still offered, or else the other agent. */
@@ -36,16 +38,53 @@ const rivalOf = ({ account, settings }: Pick<Thread, 'account' | 'settings'>): R
   settings: { ...settings, speed: null, ultracode: null },
 })
 
+/** Sends a message to the models that were chosen, or only makes the forks, and shows them. */
+export const useCompare = () => {
+  const registry = useContext(RegistryContext)
+  return (request: {
+    readonly threadId: ThreadId
+    readonly others: Rivals
+    readonly message: Message | null
+    readonly alone: boolean
+  }): Call =>
+    (client) =>
+      client('Compare', request).pipe(
+        Effect.tap((id) =>
+          Effect.sync(() => {
+            registry.set(openedAtom, id)
+            registry.set(comparedAtom, request.others.length + (request.alone ? 0 : 1) > 1 ? id : null)
+          }),
+        ),
+      )
+}
+
+type Rivals = readonly [Rival, ...ReadonlyArray<Rival>]
+/** `new`: nothing was said yet. `talk`: the others are forks. `fork`: only one is made, without a message. */
+type Kind = 'new' | 'talk' | 'fork'
+
+const TITLES: Record<Kind, string> = {
+  new: 'Compare models',
+  talk: 'Compare models',
+  fork: 'Fork with another model',
+}
+const EXPLAINED: Record<Kind, string> = {
+  new: 'Each answer counts towards its plan.',
+  talk: 'Others go on in a copy of this chat. Each answer counts towards its plan.',
+  fork: 'It goes on in a copy of this chat, which you can merge back.',
+}
+
 /** Asks which models answer, beside the chat's own. */
 export const ChooseModels = (props: {
   readonly thread: Thread
   readonly accounts: ReadonlyArray<Account>
+  readonly kind: Kind
   /** Changes the chat's own. */
   readonly onConfigure: (account: Account, settings: Settings) => void
-  readonly onChoose: (others: readonly [Rival, ...ReadonlyArray<Rival>]) => void
+  /** `alone`: the chat itself doesn't answer. */
+  readonly onChoose: (others: Rivals, alone: boolean) => void
   readonly onClose: () => void
 }) => {
-  const { accounts, thread } = props
+  const { accounts, kind, thread } = props
   const { close, dialog } = useModal(props.onClose)
   const registry = useContext(RegistryContext)
   const add = useRef<HTMLButtonElement>(null)
@@ -55,20 +94,22 @@ export const ChooseModels = (props: {
   const next = useRef(0)
   const withKey = (rival: Rival) => ({ key: next.current++, rival })
   const last = useLastRivals(thread)
-  const [rows, setRows] = useState(() => last.map(withKey))
+  const [rows, setRows] = useState(() => last.slice(0, kind === 'fork' ? 1 : undefined).map(withKey))
+  const [alone, setAlone] = useState(kind === 'fork')
+  const isFull = rows.length + (alone ? 0 : 1) >= MOST_COMPARED
   const providerOf = (rival: Rival) => accounts.find(({ id }) => id === rival.accountId)?.provider ?? thread.provider
   const submit = () => {
     const [first, ...rest] = rows.map(({ rival }) => rival)
     if (!first) return
-    registry.set(rivalsAtom, [first, ...rest])
+    registry.set(rivalsAtom, [first, ...(kind === 'fork' ? last.slice(1) : rest)])
     close()
-    props.onChoose([first, ...rest])
+    props.onChoose([first, ...rest], alone)
   }
   const ROW = 'flex min-h-9 items-center gap-x-4 px-3 text-xs text-muted'
   return (
     <dialog
       {...dialog}
-      aria-label="Compare models"
+      aria-label={TITLES[kind]}
       className="mx-auto mt-[12vh] w-[min(28rem,90vw)] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
     >
       <form
@@ -84,12 +125,24 @@ export const ChooseModels = (props: {
           submit()
         }}
       >
-        <h2 className="font-semibold">Compare models</h2>
+        <h2 className="font-semibold">{TITLES[kind]}</h2>
         <ul aria-label="Models" className="divide-y divide-line rounded-lg border border-line bg-bg">
-          <li className={ROW}>
-            <ModelChoice agent={thread} accounts={accounts} disabled={false} onChange={props.onConfigure} />
-            <span className="ml-auto">This chat</span>
-          </li>
+          {!alone && (
+            <li className={ROW}>
+              <ModelChoice agent={thread} accounts={accounts} disabled={false} onChange={props.onConfigure} />
+              <span className="ml-auto">This chat</span>
+              {kind === 'talk' && (
+                <IconButton
+                  icon="trash"
+                  label="Leave this chat out"
+                  onClick={() => {
+                    setAlone(true)
+                    add.current?.focus()
+                  }}
+                />
+              )}
+            </li>
+          )}
           {rows.map(({ key, rival }) => (
             <li key={key} className={ROW}>
               <ModelChoice
@@ -123,30 +176,32 @@ export const ChooseModels = (props: {
           ))}
         </ul>
         <div className="flex items-center gap-2">
-          <button
-            ref={add}
-            type="button"
-            // Stays, or removing one could not give it the focus.
-            aria-disabled={rows.length + 1 >= MOST_COMPARED}
-            className="flex items-center gap-1.5 rounded px-1 py-1 text-xs text-muted hover:text-text aria-disabled:opacity-40"
-            onClick={() => {
-              const model = rows.at(-1)?.rival
-              if (model && rows.length + 1 < MOST_COMPARED) setRows([...rows, withKey(model)])
-            }}
-          >
-            <Icon name="plus" />
-            Add model
-          </button>
+          {kind !== 'fork' && (
+            <button
+              ref={add}
+              type="button"
+              // Stays, or removing one could not give it the focus.
+              aria-disabled={isFull}
+              className="flex items-center gap-1.5 rounded px-1 py-1 text-xs text-muted hover:text-text aria-disabled:opacity-40"
+              onClick={() => {
+                const model = rows.at(-1)?.rival
+                if (model && !isFull) setRows([...rows, withKey(model)])
+              }}
+            >
+              <Icon name="plus" />
+              Add model
+            </button>
+          )}
           <button
             ref={go}
             type="submit"
             className="ml-auto rounded-lg bg-accent px-4 py-1.5 text-bg"
-            title="Send to all of them (⌘⏎)"
+            title={kind === 'fork' ? 'Make the copy (⌘⏎)' : 'Send to all of them (⌘⏎)'}
           >
-            Compare
+            {alone && rows.length === 1 ? 'Fork' : 'Compare'}
           </button>
         </div>
-        <p className="text-xs text-muted">Each answer counts towards its plan.</p>
+        <p className="text-xs text-muted">{EXPLAINED[kind]}</p>
       </form>
     </dialog>
   )

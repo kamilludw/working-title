@@ -14,10 +14,11 @@ import { Prose } from './Prose.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { offerRemoval } from './removeWorktrees.ts'
-import { comparedAtom, sideNamesAtom } from './startAtoms.ts'
+import { comparedAtom, mainOfAtom, sideNamesAtom } from './startAtoms.ts'
 import { ApprovalView, useAside } from './ThreadView.tsx'
 import { openedAtom, panelAtom, placeOf, targetAtom, terminalTallAtom } from './ui.ts'
 import { useAnswering } from './useAnswering.ts'
+import { MERGES, useMerge } from './useMerge.ts'
 import { headAtom, makingAtom } from './worktrees.ts'
 
 /** What a thread changed since its branch began, as one line. */
@@ -64,11 +65,13 @@ const Side = (props: {
   readonly onOpenChanges: () => void
   readonly onOpenItem: (id: ItemId) => void
   readonly onKeep: () => void
+  readonly onMerge: () => void
 }) => {
   const { name, thread } = props
   const { id: threadId, provider, state } = thread
   const call = useCall()
   const result = useAtomValue(transcriptAtom(threadId))
+  const main = useAtomValue(mainOfAtom(threadId))
   const making = useAtomValue(makingAtom(threadId))
   const head = useAtomValue(headAtom(thread.worktree?.path ?? null))
   const transcript = AsyncResult.isSuccess(result) ? result.value : null
@@ -134,13 +137,13 @@ const Side = (props: {
         )}
         <button
           type="button"
-          aria-label={`Keep ${name}’s`}
-          disabled={props.busy}
-          className="ml-auto rounded-lg border border-line px-3 py-1.5 hover:bg-panel disabled:opacity-40"
-          title="Archives the others"
-          onClick={props.onKeep}
+          aria-label={main ? `Merge ${name}’s into ${main.title}` : `Keep ${name}’s`}
+          disabled={props.busy || (main !== null && (isActive(state) || isActive(main.state)))}
+          className="ml-auto max-w-56 truncate rounded-lg border border-line px-3 py-1.5 hover:bg-panel disabled:opacity-40"
+          title={main ? MERGES : 'Archives the others'}
+          onClick={main ? props.onMerge : props.onKeep}
         >
-          Keep this one
+          {main ? `Merge into ${main.title}` : 'Keep this one'}
         </button>
       </div>
     </section>
@@ -159,6 +162,7 @@ export const CompareView = (props: { readonly sides: ReadonlyArray<Thread> }) =>
   const setScope = useAtomSet(scopeAtom)
   const setTarget = useAtomSet(targetAtom)
   const [busy, setBusy] = useState(false)
+  const { busy: merging, merge } = useMerge()
   const show = ({ id }: Thread) => {
     setCompared(null)
     open(id)
@@ -193,7 +197,7 @@ export const CompareView = (props: { readonly sides: ReadonlyArray<Thread> }) =>
             key={thread.id}
             name={names.get(thread.id) ?? ''}
             thread={thread}
-            busy={busy}
+            busy={busy || merging}
             onOpen={() => show(thread)}
             onOpenChanges={() => {
               setScope('branch')
@@ -205,6 +209,7 @@ export const CompareView = (props: { readonly sides: ReadonlyArray<Thread> }) =>
               show(thread)
             }}
             onKeep={() => void keep(thread)}
+            onMerge={() => void merge(thread)}
           />
         ))}
       </div>

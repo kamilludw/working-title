@@ -451,7 +451,7 @@ export class Threads extends Context.Service<
       message: ItemId,
       shown: RestorePreview['changes'],
     ) => Effect.Effect<void, Rejected>
-    /** A new thread with what came before a message, or with all when null. */
+    /** A new thread with what came before a message, or with all and a line that says so when null. */
     readonly forkThread: (id: ThreadId, message: ItemId | null) => Effect.Effect<Thread, Rejected>
     /**
      * Brings what a fork did since `upTo` to the thread that it came from: its changes to the files, uncommitted, and what
@@ -2349,7 +2349,20 @@ export class Threads extends Context.Service<
               Effect.provideService(Exec, exec),
               Effect.catchCause((cause) => Effect.logWarning('checkpoints not copied', cause)),
             )
-          yield* store.addThread(fork, items.map(interruptIfRunning).map(asHistory))
+          const { account, provider } = row
+          // Says whose work that was, also to the agent that goes on.
+          const line: Item = {
+            ...{ id: ItemId.make(randomUUID()), status: 'completed', at: yield* Clock.currentTimeMillis },
+            content: {
+              _tag: 'Notice',
+              text: `Forked from “${row.title}”.`,
+              joined: { from: provider, to: provider, account, since: null },
+            },
+          }
+          yield* store.addThread(fork, [
+            ...items.map(interruptIfRunning).map(asHistory),
+            ...(message === null ? [line] : []),
+          ])
           const thread: Thread = { ...forWindow(fork), state: idleOf(fork), ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread

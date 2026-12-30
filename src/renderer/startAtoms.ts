@@ -2,7 +2,7 @@ import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { PROVIDER_NAMES, type ProjectId, type Thread, type ThreadId } from '../shared/domain.ts'
 import type { Rival, Template } from '../shared/rpc/start.ts'
-import { nameSides } from '../shared/sides.ts'
+import { nameSides, type Side } from '../shared/sides.ts'
 import { Backend, catalogsAtom, workspaceAtom } from './backend.ts'
 import { saved } from './saved.ts'
 import { resolve } from './settings.ts'
@@ -27,18 +27,30 @@ export const groupAtom = Atom.family((id: ThreadId | null) =>
     return found.length > 1 && found.some((thread) => thread.id === id) ? found : null
   }),
 )
+/** The model of a thread as the user knows it. */
+export const sideOf = (get: <A>(atom: Atom.Atom<A>) => A, { account, projectId, provider, settings }: Thread): Side => {
+  const catalog = get(catalogsAtom(projectId)).get(account)
+  const now = catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, settings, provider) : null
+  const { effort, model } = now?.shown ?? settings
+  return { model: now?.model?.name ?? model ?? PROVIDER_NAMES[provider], effort }
+}
 /** What these threads are called beside each other, by their models. */
 export const sideNamesAtom = Atom.family((id: ThreadId | null) =>
   Atom.make((get): ReadonlyMap<ThreadId, string> => {
     const group = get(groupAtom(id)) ?? []
-    const sides = group.map(({ account, projectId, provider, settings }) => {
-      const catalog = get(catalogsAtom(projectId)).get(account)
-      const now = catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, settings, provider) : null
-      const { effort, model } = now?.shown ?? settings
-      return { model: now?.model?.name ?? model ?? PROVIDER_NAMES[provider], effort }
-    })
-    const names = nameSides(sides)
+    const names = nameSides(group.map((thread) => sideOf(get, thread)))
     return new Map(group.map((thread, at) => [thread.id, names[at] ?? '']))
+  }),
+)
+const watchedForks = Backend.runtime
+  .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchForks', undefined)))))
+  .pipe(Atom.keepAlive)
+/** The thread that a fork can be merged into. Null for any other thread. */
+export const mainOfAtom = Atom.family((id: ThreadId) =>
+  Atom.make((get): Thread | null => {
+    const fork = AsyncResult.getOrElse(get(watchedForks), () => []).find(({ threadId }) => threadId === id)
+    const { threads } = AsyncResult.getOrElse(get(workspaceAtom), () => ({ threads: [] as ReadonlyArray<Thread> }))
+    return threads.find((thread) => thread.id === fork?.main) ?? null
   }),
 )
 /** The thread that is shown beside its group, instead of by itself. */

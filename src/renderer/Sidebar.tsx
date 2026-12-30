@@ -20,7 +20,7 @@ import type { ItemAction } from '../shared/menu.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import { branchIn } from '../shared/rpc/worktrees.ts'
 import { ticketIn } from '../shared/ticket.ts'
-import { canMarkUnread, needsFilter } from './chats.ts'
+import { canFork, canMarkUnread, needsFilter } from './chats.ts'
 import { keysOf } from './commands.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { useUndoDelete } from './Leaving.tsx'
@@ -172,6 +172,7 @@ const ThreadRow = (props: {
   readonly onArchive: (on: boolean) => void
   readonly onExport: () => void
   readonly onFollowUp: () => void
+  readonly onFork: () => void
   readonly onDelete: () => void
 }) => {
   const { onArchive, onPin, thread } = props
@@ -179,11 +180,17 @@ const ThreadRow = (props: {
   const { renaming, onContextMenu, onDone, onStart } = useRename(
     props.onRename,
     thread.archived
-      ? { unarchive: () => onArchive(false), followUp: props.onFollowUp, export: props.onExport }
+      ? {
+          unarchive: () => onArchive(false),
+          followUp: props.onFollowUp,
+          ...(canFork(thread) && { fork: props.onFork }),
+          export: props.onExport,
+        }
       : {
           ...(thread.pinned ? { unpin: () => onPin(false) } : { pin: () => onPin(true) }),
           ...(canMarkUnread(thread) && { unread: props.onMarkUnread }),
           followUp: props.onFollowUp,
+          ...(canFork(thread) && { fork: props.onFork }),
           archive: () => onArchive(true),
           export: props.onExport,
         },
@@ -329,6 +336,7 @@ export const Sidebar = (props: {
   readonly onArchiveThread: (id: ThreadId, on: boolean) => void
   readonly onExportThread: (id: ThreadId) => void
   readonly onFollowUp: (id: ThreadId) => void
+  readonly onFork: (id: ThreadId) => void
   readonly onDeleteThread: (thread: Thread) => void
   /** Resolves to whether it was deleted. */
   readonly onDeleteProject: (project: Project) => Promise<boolean>
@@ -366,6 +374,7 @@ export const Sidebar = (props: {
       onArchive={(on) => props.onArchiveThread(thread.id, on)}
       onExport={() => props.onExportThread(thread.id)}
       onFollowUp={() => props.onFollowUp(thread.id)}
+      onFork={() => props.onFork(thread.id)}
       onDelete={() => props.onDeleteThread(thread)}
     />
   )

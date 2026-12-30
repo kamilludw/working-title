@@ -258,7 +258,9 @@ describe('forks', () => {
         yield* until(app, one, 'second')
         const told = yield* until(app, fork, 'second')
         // It knows what was said, and has the files as they are.
-        assert.match(told.at(-1) ?? '', /<earlier_conversation>.*User: first.*second$/s)
+        const name = PROVIDER_NAMES[(yield* threads.findThread(one)).provider]
+        assert.include(told.at(-1) ?? '', `User: first\n\n${name}: Echo: first`)
+        assert.match(told.at(-1) ?? '', /second$/)
         const { archived, title, worktree } = yield* answered(fork)
         assert.deepStrictEqual([archived, title], [false, 'Prices · fork'])
         const folder = worktree?.path ?? ''

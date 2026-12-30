@@ -396,7 +396,13 @@ test('pin and archive chats, and go through them with the keyboard', async ({ he
   await hearthside.page.keyboard.type('archive this')
   await hearthside.page.keyboard.press('Enter')
   await expect(hearthside.sidebar().getByRole('button', { name: 'Archived (1)' })).toBeVisible()
-  expect(await choose(hearthside, 'one', 'Bring Back')).toEqual(['Rename', 'Bring Back', 'Follow Up…', 'Export…'])
+  expect(await choose(hearthside, 'one', 'Bring Back')).toEqual([
+    'Rename',
+    'Bring Back',
+    'Follow Up…',
+    'Fork with Another Model…',
+    'Export…',
+  ])
   await expect(hearthside.sidebar().getByRole('button', { name: 'Archived (1)' })).toBeHidden()
 })
 
@@ -452,7 +458,15 @@ test('mark a chat as unread, to come back to it', async ({ hearthside }) => {
     await expect(hearthside.transcript()).toContainText(`Echo: ${title}`)
   }
   const label = 'Mark as Unread'
-  expect(await choose(hearthside, 'one', label)).toEqual(['Rename', 'Pin', label, 'Follow Up…', 'Archive', 'Export…'])
+  expect(await choose(hearthside, 'one', label)).toEqual([
+    'Rename',
+    'Pin',
+    label,
+    'Follow Up…',
+    'Fork with Another Model…',
+    'Archive',
+    'Export…',
+  ])
   await expect(row(hearthside, 'one')).toContainText('Unread')
   // The open one too, until the user has gone elsewhere in the app.
   await page.keyboard.press('Meta+k')
@@ -482,7 +496,7 @@ test('mark a chat as unread, to come back to it', async ({ hearthside }) => {
   await inOverview.click({ button: 'right' })
   await expect
     .poll(() => hearthside.app.evaluate(() => (globalThis as unknown as { offered: unknown }).offered))
-    .toEqual(['Pin', 'Follow Up…', 'Archive', 'Export…'])
+    .toEqual(['Pin', 'Follow Up…', 'Fork with Another Model…', 'Archive', 'Export…'])
   expect(await notifications(hearthside)).toEqual([])
 })
 

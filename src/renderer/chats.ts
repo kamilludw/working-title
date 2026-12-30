@@ -50,6 +50,9 @@ export const isAsNew = (thread: Thread) =>
 export const canMarkUnread = ({ archived, state, unread }: Thread) =>
   !archived && unread === null && !isActive(state) && !isChecking(state) && askedAt(state) === null
 
+/** Whether there is a conversation that another model could go on with. */
+export const canFork = ({ providerThreadOf, state }: Thread) => providerThreadOf !== null && !isActive(state)
+
 type Chats = Pick<Workspace, 'projects' | 'threads'>
 const folderOf = ({ projects }: Chats, { projectId, worktree }: Thread) =>
   worktree?.path ?? projects.find(({ id }) => id === projectId)?.path

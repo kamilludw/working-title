@@ -49,6 +49,7 @@ const GROUPS = {
     'follow-up': { title: 'Follow up…' },
     'side-question': { title: 'Ask on the side', keys: '⌘;' },
     'keep-going': { title: 'Keep going, or no longer' },
+    fork: { title: 'Fork with another model…' },
     archive: { title: 'Archive this chat' },
     finish: { title: 'Finish this chat' },
     export: { title: 'Export this chat' },

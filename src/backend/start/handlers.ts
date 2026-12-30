@@ -178,7 +178,8 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
       for (const { accountId, settings } of others) {
         const other = yield* last === null ? threads.createThread(projectId) : threads.forkThread(id, null)
         made.push(other.id)
-        if (last !== null) yield* bind(other.id, id, last)
+        const line = last === null ? null : yield* lastIn(other.id)
+        if (line !== null) yield* bind(other.id, id, line)
         // What costs extra is chosen for each thread.
         yield* threads.configureThread(other.id, accountId, { ...settings, speed: null, ultracode: null })
         // As for every new thread, full access is the user's to give.

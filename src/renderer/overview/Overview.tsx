@@ -32,7 +32,7 @@ import { age, dateOf } from '../ages.ts'
 import { isFocusFree } from '../areas.ts'
 import { type Call, followUpsAtom } from '../backend.ts'
 import { useCall } from '../call.ts'
-import { canMarkUnread, finishing } from '../chats.ts'
+import { canFork, canMarkUnread, finishing } from '../chats.ts'
 import { useAppCommands } from '../commands.ts'
 import { aboutFinishing, useFinishChat } from '../FinishChat.tsx'
 import { PlaceContext, ShortPaths } from '../files/FileLink.tsx'
@@ -437,6 +437,7 @@ export const Overview = (props: {
   readonly onArchive: (id: ThreadId, on: boolean) => void
   readonly onExport: (id: ThreadId) => void
   readonly onFollowUp: (id: ThreadId) => void
+  readonly onFork: (id: ThreadId) => void
 }) => {
   const groups = useAtomValue(overviewAtom)
   const followUps = AsyncResult.getOrElse(useAtomValue(followUpsAtom), () => null)
@@ -532,11 +533,13 @@ export const Overview = (props: {
           thread.pinned ? 'unpin' : 'pin',
           ...(canMarkUnread(thread) ? (['unread'] as const) : []),
           'followUp',
+          ...(canFork(thread) ? (['fork'] as const) : []),
           'archive',
           'export',
         ])
         if (chosen === 'unread') return props.onMarkUnread(id)
         if (chosen === 'followUp') return props.onFollowUp(id)
+        if (chosen === 'fork') return props.onFork(id)
         if (chosen === 'export') return props.onExport(id)
         if (chosen === 'archive') return latest.current(id, 'archive')
         if (chosen !== null) return props.onPin(id, chosen === 'pin')
@@ -588,6 +591,15 @@ export const Overview = (props: {
             title: `Follow up in “${thread.title}”…`,
             run: () => props.onFollowUp(thread.id),
           },
+          ...(canFork(thread)
+            ? [
+                {
+                  id: 'fork' as const,
+                  title: `Fork “${thread.title}” with another model…`,
+                  run: () => props.onFork(thread.id),
+                },
+              ]
+            : []),
           { id: 'archive', title: `Archive “${thread.title}”`, run: () => act(thread.id, 'archive') },
           { id: 'export', title: `Export “${thread.title}”`, run: () => props.onExport(thread.id) },
         ]

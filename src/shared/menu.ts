@@ -5,6 +5,7 @@ export const ITEM_ACTIONS = {
   unpin: 'Unpin',
   unread: 'Mark as Unread',
   followUp: 'Follow Up…',
+  fork: 'Fork with Another Model…',
   archive: 'Archive',
   unarchive: 'Bring Back',
   export: 'Export…',

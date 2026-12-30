@@ -31,7 +31,7 @@ import { askForFocus } from './areas.ts'
 import { type Call, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
 import { CareSwitches, NewsButton, useAskedToKeepGoing, useKeptGoing } from './Care.tsx'
-import { ChooseModels } from './ChooseModels.tsx'
+import { ChooseModels, useCompare } from './ChooseModels.tsx'
 import { Composer, renameCommand, type Send, sideCommand } from './Composer.tsx'
 import { errorAtom } from './call.ts'
 import { type Chosen, stillWaiting } from './chosen.ts'
@@ -49,12 +49,13 @@ import { PanelButtons } from './panels.tsx'
 import { QuestionCard, useForgetChoices, useStay } from './QuestionCard.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SideQuestion, useSideQuestions } from './SideQuestion.tsx'
-import { comparedAtom, groupAtom } from './startAtoms.ts'
+import { comparedAtom, groupAtom, mainOfAtom } from './startAtoms.ts'
 import { ThreadTicket } from './TicketLink.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
 import { NearLimit } from './Usage.tsx'
 import { draftAtom, draftImagesAtom, draftsAtom, openedAtom, openedProjectAtom, sentAtom, targetAtom } from './ui.ts'
 import { nextCard, useAnswering } from './useAnswering.ts'
+import { MERGES, useMerge } from './useMerge.ts'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
 const DECISIONS: Record<Decision, string> = {
@@ -280,6 +281,8 @@ export const ThreadView = ({
       : undefined
 
   const group = useAtomValue(groupAtom(threadId))
+  const main = useAtomValue(mainOfAtom(threadId))
+  const { busy: merging, merge } = useMerge()
   /** Sends the message once the models for it are chosen. */
   const [choosing, setChoosing] = useState<Send | null>(null)
   const compare = useAtomSet(comparedAtom)
@@ -366,11 +369,15 @@ export const ThreadView = ({
     if (renameCommand(message) !== null || sideCommand(message) !== null) return send(message, false)
     markSent()
     if (!(await saving.current) || !(await call(ask(message)))) return false
-    compare(threadId)
     return true
   }
-  const askAll = askOthers((message) => (client) => client('AskAll', { threadId, message }))
+  const askAll = askOthers(
+    (message) => (client) =>
+      client('AskAll', { threadId, message }).pipe(Effect.tap(() => Effect.sync(() => compare(threadId)))),
+  )
+  const compareWith = useCompare()
   const items = transcript?.items ?? []
+  const isTalk = items.some(({ content }) => content._tag === 'UserMessage')
   const failure = active ? null : obstacleIn(items)
   const obstacle = failure && isInTheWay(thread, failure) ? failure : null
   const unsent = active ? null : unsentIn(items)
@@ -485,6 +492,17 @@ export const ThreadView = ({
             {thread.archived && <span className="shrink-0 text-xs text-muted">Archived</span>}
           </>
         )}
+        {main && !renaming && (
+          <button
+            type="button"
+            disabled={merging || active || isActive(main.state)}
+            title={MERGES}
+            className="max-w-56 min-w-16 truncate rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-40"
+            onClick={() => void merge(thread)}
+          >
+            Merge into {main.title}
+          </button>
+        )}
         {group && <IconButton icon="columns" label="Compare" onClick={() => compare(threadId)} />}
         <PanelButtons />
       </header>
@@ -596,7 +614,7 @@ export const ThreadView = ({
         others={
           group
             ? { label: 'Ask all', title: 'Send to all that are compared', onAsk: (send) => void send(askAll) }
-            : thread.providerThreadOf === null && !active
+            : !active
               ? {
                   label: 'Compare models…',
                   title: 'Send to several models, and compare',
@@ -634,10 +652,9 @@ export const ThreadView = ({
           thread={thread}
           accounts={accounts}
           onConfigure={configure}
-          onChoose={(others) =>
-            void choosing(
-              askOthers((message) => (client) => client('Compare', { threadId, others, message, alone: false })),
-            )
+          kind={isTalk ? 'talk' : 'new'}
+          onChoose={(others, alone) =>
+            void choosing(askOthers((message) => compareWith({ threadId, others, message, alone })))
           }
           onClose={() => setChoosing(null)}
         />
