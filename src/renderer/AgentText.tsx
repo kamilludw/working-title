@@ -2,6 +2,7 @@ import { useAtomValue } from '@effect/atom-react'
 import type { ItemId, ItemStatus, ThreadId } from '../shared/domain.ts'
 import { type Finding, findingsIn, placeOf } from '../shared/findings.ts'
 import { Icon } from './Icon.tsx'
+import { InlineCode } from './InlineCode.tsx'
 import { Prose } from './Prose.tsx'
 import { openIn, stateOf, titleOf } from './reviewFindings.ts'
 import { cardOf, decisionsAtom, useFindings } from './tour.ts'
@@ -52,7 +53,9 @@ export const FindingsCard = (props: {
                   <span className="max-w-1/2 shrink-0 truncate font-mono text-xs">
                     {placeOf({ ...finding, file: nameOf(finding.file) })}
                   </span>
-                  <span className="min-w-0 flex-1 truncate">{finding.summary}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    <InlineCode text={finding.summary} />
+                  </span>
                   {state !== 'open' && (
                     <span data-repeated className="shrink-0 text-xs text-muted">
                       {state}

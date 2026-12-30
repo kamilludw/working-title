@@ -1288,6 +1288,33 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('tells an agent that starts with nobody there that an answer is enough for what waits', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      for (const [permission, nobody] of [
+        ['edit', { worksApart: false }],
+        ['edit', undefined],
+        // That one stops to ask.
+        ['ask', { worksApart: false }],
+      ] as const) {
+        yield* threads.setPermission(id, permission)
+        yield* threads.sendTurn(id, 'a', [], 'later', undefined, undefined, nobody)
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      }
+      const turns = calls.filter((call) => /^turn /.test(call))
+      assert.deepStrictEqual(
+        turns.map((call) => call.includes('nobody_there')),
+        [true, false, false],
+      )
+    }),
+  )
+
   it.live('lets questions wait once the user is back with another message', () =>
     Effect.gen(function* () {
       const { dir, emit, launch, ready, steering } = yield* setup

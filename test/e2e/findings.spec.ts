@@ -16,7 +16,13 @@ const FINDINGS = [
     summary: 'The total is always 0',
     failure_scenario: 'Every order is free.',
   },
-  { file: 'src/cart.ts', line: 20, code: 'export const total20 = 0', summary: 'No test', failure_scenario: '' },
+  {
+    file: 'src/cart.ts',
+    line: 20,
+    code: 'export const total20 = 0',
+    summary: 'No test for `total20`',
+    failure_scenario: '',
+  },
   {
     file: 'docs/prices.md',
     line: 3,
@@ -51,7 +57,7 @@ test('go through what a reviewer found at its lines, and hand over what is to be
   await expect(card(page)).toContainText('3 findings')
   await expect(card(page).getByRole('listitem')).toHaveText([
     'cart.ts:152The total is always 0',
-    'cart.ts:20No test',
+    'cart.ts:20No test for total20',
     'prices.md:3Out of date',
   ])
   await expect(hearthside.transcript()).toContainText('Nearly there.')
@@ -246,7 +252,9 @@ test('findings are a list where they are passed on, and a card for each model th
   await hearthside.send(`say ${text}`)
   await page.getByRole('button', { name: 'Pass on to another chat' }).last().click()
   await page.getByRole('option').first().click()
-  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(/Fine\.\n\n- `src\/cart\.ts:20`: No test\n/)
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(
+    /Fine\.\n\n- `src\/cart\.ts:20`: No test for `total20`\n/,
+  )
 
   await hearthside.newThread()
   await hearthside.compare(`say ${text}`)

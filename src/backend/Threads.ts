@@ -216,6 +216,11 @@ const WORK_APART = `<scheduled>
 This was started by a schedule. The project folder may have changes that are not committed and not yours. Leave them, the branch and the folder as they are: before you change a file, go into a worktree of your own with EnterWorktree, and work there.
 </scheduled>`
 
+/** With the first message of a schedule or a follow-up that Claude finishes alone: it told the user to change its settings. */
+const NOBODY_THERE = `<nobody_there>
+Nobody is at the computer now. Do whatever you can. A push, a merge, a release, a message to others, a change on another machine and a deletion outside the project wait, even if the message asks for them. The user only has to answer here, such as “push it”: no setting has to change. End with what waits, if anything does.
+</nobody_there>`
+
 const workedUntil = ({ row: { worked } }: Pick<Live, 'row'>, to: number) => worked && { ...worked, to }
 
 const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) ?? ''
@@ -312,7 +317,7 @@ interface Turn {
   readonly calledOff: Deferred.Deferred<void>
   /** Until when questions skip themselves, as the user leaves. Null when they wait, as those after the first do. */
   asksUntil: number | null
-  /** Nobody is there, and the agent is to leave the project's folder as it is. */
+  /** Only when nobody is there from this message on: whether the agent is to leave the project's folder as it is. */
   readonly worksApart?: boolean
   /** The agent began it itself, without a message, so it has heard nothing new. */
   readonly woken?: true
@@ -2134,6 +2139,7 @@ export class Threads extends Context.Service<
             ...(missed?.texts ?? []),
             isNew ? null : news,
             turn.asksUntil ? ASK_FIRST : null,
+            turn.worksApart !== undefined && isAlone(thread) ? NOBODY_THERE : null,
             turn.worksApart && isAlone(thread) && (yield* Effect.provideService(findRoot(cwd), Exec, exec)) !== null
               ? WORK_APART
               : null,

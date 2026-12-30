@@ -4,6 +4,7 @@ import { type Finding, placeOf } from '../shared/findings.ts'
 import { legible } from '../shared/legible.ts'
 import type { Comparison } from '../shared/rpc/git.ts'
 import { isShortcut } from '../shared/shortcuts.ts'
+import { InlineCode } from './InlineCode.tsx'
 import { cutQuote } from './review.ts'
 import { commentOf, type FoundAt, stateOf } from './reviewFindings.ts'
 import { decisionsAtom, type Tour, useTourSteps } from './tour.ts'
@@ -65,8 +66,14 @@ export const FindingBox = (props: {
       {spot === null && finding.code.trim() !== '' && (
         <pre className="mt-1 overflow-x-auto font-mono text-muted">{legible(cutQuote(finding.code).join('\n'))}</pre>
       )}
-      <p className="mt-1 text-sm font-medium wrap-anywhere">{finding.summary}</p>
-      {finding.failure !== '' && <p className="mt-1 wrap-anywhere">{finding.failure}</p>}
+      <p className="mt-1 text-sm font-medium wrap-anywhere">
+        <InlineCode text={finding.summary} />
+      </p>
+      {finding.failure !== '' && (
+        <p className="mt-1 wrap-anywhere">
+          <InlineCode text={finding.failure} />
+        </p>
+      )}
       <div className="mt-2 flex gap-2">
         <button ref={first} type="button" className={BUTTON} onClick={() => decide('fix', comment())}>
           Fix <kbd className="ml-1 font-sans text-muted">⏎</kbd>
