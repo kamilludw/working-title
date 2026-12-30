@@ -450,11 +450,11 @@ export const ItemContent = Schema.Union([
   Schema.TaggedStruct('Reasoning', { text: Schema.String }),
   Schema.TaggedStruct('Command', {
     command: Schema.String,
-      /** What the agent says it is for. Codex and older steps have none. */
-      says: Schema.optionalKey(Schema.String),
-      output: Schema.String,
-      /** Set on one that failed by what it printed, though its shell said that it went well. */
-      wrong: Schema.optionalKey(Wrong),
+    /** What the agent says it is for. Codex and older steps have none. */
+    says: Schema.optionalKey(Schema.String),
+    output: Schema.String,
+    /** Set on one that failed by what it printed, though its shell said that it went well. */
+    wrong: Schema.optionalKey(Wrong),
   }),
   /** The project's check command, which the app ran after a turn. `completed` when it passed. */
   Schema.TaggedStruct('Check', { command: Schema.String, output: Schema.String }),

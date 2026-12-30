@@ -1611,7 +1611,10 @@ describe('Threads', () => {
       yield* stateIs(threads, id, 'Idle')
       const { unread } = yield* threads.findThread(id)
       assert.isNotNull(unread)
-      yield* threads.decideBy(() => true)
+      yield* threads.decideBy(
+        () => true,
+        () => false,
+      )
       yield* emit({ _tag: 'TurnStarted' })
       yield* stateIs(threads, id, 'Running')
       yield* emit({ _tag: 'TurnEnded', failure: null })

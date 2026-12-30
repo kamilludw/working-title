@@ -997,8 +997,9 @@ describe('what the user hears about', () => {
               seesQuestions: () => false,
               isSetUnread: () => false,
               isAwaiting: () => Effect.sync(() => isAwaiting),
-              peek: () => Effect.sync(() => ({ items, approvals: [], wokenAt })),
-              watch: () => Stream.suspend(() => Stream.succeed({ _tag: 'Snapshot', items, approvals: [] })),
+              peek: () => Effect.sync(() => ({ items, approvals: [], printed: [], wokenAt })),
+              watch: () =>
+                Stream.suspend(() => Stream.succeed({ _tag: 'Snapshot', items, approvals: [], printed: [] })),
             }),
           ),
           Layer.provide(Layer.mock(FollowUps, { all: Stream.make([]) })),
