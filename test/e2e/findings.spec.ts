@@ -255,6 +255,24 @@ test('Claude’s own review is a card in its chat, which then says what became o
   await expect(card(hearthside.page).getByRole('button', { name: 'Go to it' })).toBeVisible()
 })
 
+test('what Claude says of its findings counts at once for the one that the user is at', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('src/cart.ts', cart([20, 150]))
+  await hearthside.send(report(REPORT))
+  await card(page).getByRole('button', { name: 'Go through them' }).click()
+  const box = page.getByRole('region', { name: /^Finding \d of 3$/ })
+  await expect(box.getByRole('button', { name: 'Fix' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(box).toContainText('Claude · 2 of 3')
+  await hearthside.send(
+    report(REPORT.map((it, at) => ({ ...it, outcome: ['fixed', 'no_change_needed', 'skipped'][at] }))),
+  )
+  await expect(card(page)).toContainText('1 fixed, 1 needs no change, 1 open')
+  await expect(box).toContainText('Claude · 2 of 3 · needs no change')
+  await box.getByRole('button', { name: 'Fix' }).click()
+  await expect(card(page)).toContainText('1 fixed, 1 to fix, 1 open')
+})
+
 test('findings look right', async ({ hearthside }) => {
   test.skip(shots === undefined, 'Only for looking at')
   const { page } = hearthside

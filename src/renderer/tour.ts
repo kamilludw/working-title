@@ -3,10 +3,11 @@ import { Effect, Option, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext } from 'react'
 import { flushSync } from 'react-dom'
-import { PROVIDER_NAMES, type Thread, type ThreadId } from '../shared/domain.ts'
+import { type ItemId, PROVIDER_NAMES, type Thread, type ThreadId } from '../shared/domain.ts'
 import type { Finding } from '../shared/findings.ts'
+import * as Transcript from '../shared/transcript.ts'
 import { askToOpen } from './areas.ts'
-import { workspaceAtom } from './backend.ts'
+import { transcriptAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { NO_COMMENTS, reviewAtom } from './changes.ts'
 import { folderAtom } from './files/state.ts'
@@ -18,7 +19,8 @@ import { openedAtom, placeOf, revealAtom, showPanelAtom } from './ui.ts'
 import { useHandToChat } from './useGit.ts'
 
 const UNDECIDED: Decisions = {}
-/** What the user decided in a card, by the chat and item that it is in. */
+export const cardOf = (threadId: ThreadId, itemId: ItemId) => `${threadId} ${itemId}`
+/** What the user decided in a card, by its `cardOf`. */
 export const decisionsAtom = Atom.family((card: string) => saved(`findings-${card}`, UNDECIDED))
 
 /** The chat whose changes a chat was made to review. */
@@ -38,6 +40,8 @@ const chatOfAtom = Atom.family((id: ThreadId) =>
 /** The findings that the user goes through, one at a time. */
 export interface Tour {
   readonly card: string
+  /** The chat that the card is in. */
+  readonly review: ThreadId
   /** The chat in whose changes they are shown. */
   readonly chat: ThreadId
   /** Who found them. */
@@ -48,9 +52,21 @@ export interface Tour {
   readonly where: { readonly key: string | null; readonly path: string } | null
 }
 export const tourAtom = Atom.make<Tour | null>(null).pipe(Atom.keepAlive)
+/** The findings of the card as it is now: Claude may say meanwhile what became of them. */
+const findingsAtom = Atom.make((get) => {
+  const tour = get(tourAtom)
+  if (tour === null) return []
+  const { items } = AsyncResult.getOrElse(get(transcriptAtom(tour.review)), () => Transcript.empty)
+  const content = items.find(({ id }) => cardOf(tour.review, id) === tour.card)?.content
+  return content?._tag === 'Findings' ? content.findings : tour.findings
+})
+const currentAtom = Atom.make((get) => {
+  const tour = get(tourAtom)
+  return tour && { ...tour, findings: get(findingsAtom) }
+})
 /** The tour in a chat's changes. */
 export const useTour = (threadId: ThreadId | null) => {
-  const tour = useAtomValue(tourAtom)
+  const tour = useAtomValue(currentAtom)
   return tour?.chat === threadId ? tour : null
 }
 
@@ -131,7 +147,7 @@ export const useFindings = (threadId: ThreadId, card: string, findings: Readonly
     // A panel that fills the window hides which chat it is of.
     registry.set(revealAtom, undefined)
     registry.set(showPanelAtom, 'changes')
-    registry.set(tourAtom, { card, chat: found.chat.id, by: found.by, findings, at, where: null })
+    registry.set(tourAtom, { card, review: threadId, chat: found.chat.id, by: found.by, findings, at, where: null })
   }
   const fixAll = async () => {
     const found = target()

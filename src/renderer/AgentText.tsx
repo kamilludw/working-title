@@ -4,7 +4,7 @@ import { type Finding, findingsIn, placeOf } from '../shared/findings.ts'
 import { Icon } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
 import { openIn, stateOf, titleOf } from './reviewFindings.ts'
-import { decisionsAtom, useFindings } from './tour.ts'
+import { cardOf, decisionsAtom, useFindings } from './tour.ts'
 import { nameOf } from './worktrees.ts'
 
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel'
@@ -16,7 +16,7 @@ export const FindingsCard = (props: {
   readonly findings: ReadonlyArray<Finding>
 }) => {
   const { findings, itemId, threadId } = props
-  const card = `${threadId} ${itemId}`
+  const card = cardOf(threadId, itemId)
   const decisions = useAtomValue(decisionsAtom(card))
   const { fixAll, goThrough } = useFindings(threadId, card, findings)
   const [next, ...others] = openIn(findings, decisions)
