@@ -66,6 +66,10 @@ const ASKED_WITH =
 const IS_HERE =
   /^(https?:\/\/)?((\w[\w-]*\.)*(localhost|test)|127\.[\d.]+|0\.0\.0\.0|\[::1\]|host\.docker\.internal)?(:[\w${}]+)?([/?]|$)/
 const DROPS = /\b(drop\w*|truncate|delete\s+from|delete(One|Many)|flush(all|db))\b/i
+/** These also read what to do from a pipe or a text after them, so there the whole line counts. */
+const DATABASE = /^(psql|mysql|mariadb|mongosh|redis-cli)$/
+const FEEDS_DATABASE =
+  /(?<!\|)\|(?!\|)[^|;]*\b(psql|mysql|mariadb|mongosh|redis-cli)\b|\b(psql|mysql|mariadb|mongosh|redis-cli)\b([^|;\n]|\\\n)*</
 /** On another machine only these are sure to change nothing. */
 const LOOKS =
   /^(cat|tail|head|less|ls|ll|pwd|e?grep|rg|wc|du|df|free|uptime|ps|w|who|whoami|id|uname|hostname|date|echo|env|printenv|stat|file|which|cd|test|\[|sort|uniq|awk|cut|tr|jq|diff|(sed -n.*)|sleep|exit|true|journalctl|((sudo )?systemctl (status|is-|list-|show|cat).*)|((sudo )?docker (compose )?(ps|logs|inspect|images|stats|version|info)\b.*)|(git (status|log|diff|show|rev-parse)\b.*))$/
@@ -247,7 +251,7 @@ const reaches = ([program = '', ...args]: Words): boolean => {
   if (/^(curl|wget|https?|xhs?)$/.test(name)) return sends(name, args)
   if (/^(scp|rsync|rclone)$/.test(name)) return copiesAway(args, /^(rsync:\/\/|[\w.@$-]+:)/)
   if (name === 'ansible-playbook') return !args.some((arg) => /^(-C|--(check|syntax-check|list-\w+))$/.test(arg))
-  if (/^(psql|mysql|mariadb|mongosh|redis-cli)$/.test(name)) return args.some((arg) => DROPS.test(arg))
+  if (DATABASE.test(name)) return args.some((arg) => DROPS.test(arg))
   if (name === 'osascript' && args.some((arg) => /\bsend\b/i.test(arg))) return true
   const asks = ONLY_ASKS.get(name)
   if (asks) {
@@ -456,6 +460,7 @@ export const heldIn = async (told: string, at: string | null, folder: string): P
   )
   const isOutside = async (place: string | null) => place === null || !(await isWithin(root, place))
   const isApart = HAS_OTHER_SHELL.test(line)
+  const dropsByText = FEEDS_DATABASE.test(line) && DROPS.test(line)
   /** All that it may be in. */
   let here: ReadonlyArray<string | null> = [at]
   for (const words of startedIn(line).flatMap(withStarted)) {
@@ -464,6 +469,7 @@ export const heldIn = async (told: string, at: string | null, folder: string): P
     const [program = '', ...args] = words
     const [to = ''] = args
     const places = here.flatMap((from) => losesFrom(words, from))
+    if (dropsByText && DATABASE.test(nameOf(program))) return words.join(' ')
     if (reaches(words) || (await Promise.all(places.map(isOutside))).includes(true)) return words.join(' ')
     if (RUNS_TEXT.test(nameOf(program)))
       for (const from of here)

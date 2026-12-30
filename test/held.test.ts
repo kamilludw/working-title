@@ -169,6 +169,12 @@ describe('what waits for the user while nobody is there', () => {
     'rsync dist/ me@host:/srv -avz --delete',
     'scp dist.tgz host:/srv -r',
     'gsutil cp x gs://b -r',
+    'psql shop <<SQL\nDROP TABLE orders;\nSQL',
+    'docker compose exec -T db psql \\\n  shop <<SQL\nDROP TABLE orders;\nSQL',
+    'echo "DROP TABLE x" | psql',
+    'cat drop.sql | psql shop',
+    'mysql shop < drop.sql',
+    "echo 'FLUSHALL' | redis-cli",
   ])('holds %s', async (line) => {
     expect(await held(line)).not.toBeNull()
   })
@@ -388,6 +394,8 @@ describe('what waits for the user while nobody is there', () => {
     'kubectl exec web-0 -- env',
     'aws s3 cp s3://bucket/x -',
     'rsync -av host:/srv/ ./x -e ssh',
+    'psql shop <<SQL\nselect 1;\nSQL',
+    'psql -l && git commit -m "drop the old table"',
   ])('lets %s through', async (line) => {
     expect(await held(line)).toBeNull()
   })
