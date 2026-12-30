@@ -635,6 +635,34 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('awaits a command and a monitor, but not a server, nor what it can’t look into', () =>
+    Effect.gen(function* () {
+      const { launcher, say } = scripted()
+      const isPending = (file: string) => Effect.succeed(file === '/out/tests')
+      const { isAwaiting } = yield* openSession(OPTIONS, { ...launcher, isPending }, null, [])
+      const answered = (tool_use_result: object, parent_tool_use_id: string | null = null) => ({
+        type: 'user',
+        uuid: 'u',
+        session_id: 's',
+        parent_tool_use_id,
+        message: { role: 'user', content: [] },
+        tool_use_result,
+      })
+      const left = (id: string) => ({ stdout: '', backgroundTaskId: id, backgroundOutputPath: `/out/${id}` })
+      const withTasks = (...ids: ReadonlyArray<string>) => {
+        const tasks = ids.map((id) => ({ task_id: id, task_type: 'local_bash', description: id }))
+        say(system('background_tasks_changed', { tasks }))
+        return Effect.andThen(settle, isAwaiting)
+      }
+      // The first is a subagent's.
+      say(answered(left('tests'), 'agent'), answered(left('server')), answered({ taskId: 'watch', timeoutMs: 9 }))
+      assert.isTrue(yield* withTasks('server', 'tests'))
+      assert.isTrue(yield* withTasks('server', 'watch'))
+      assert.isFalse(yield* withTasks('server', 'other'))
+      assert.isFalse(yield* withTasks())
+    }),
+  )
+
   it.effect('asks Claude what fills the context, and drops the answer when it was cleared meanwhile', () =>
     Effect.gen(function* () {
       const usage = { totalTokens: 12, categories: [], mcpTools: [], memoryFiles: [] }

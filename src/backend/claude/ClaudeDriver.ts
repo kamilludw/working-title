@@ -420,6 +420,13 @@ export const openSession = Effect.fnUntraced(function* (
       }),
     stopTask: (id) => Effect.tryPromise({ try: () => claude.stopTask(id), catch: failed }),
     isNeeded: Effect.sync(() => hasSetOne || timer !== null || conversation.hasBackground()),
+    isAwaiting: Effect.suspend(() => {
+      const outputs = conversation.outputs()
+      const files = outputs.filter((file) => file !== null)
+      // A monitor ends by itself.
+      if (files.length < outputs.length) return Effect.succeed(true)
+      return Effect.map(Effect.forEach(files, launcher.isPending), (pending) => pending.includes(true))
+    }),
     usage: within(
       Effect.tryPromise({ try: () => usageOf(claude), catch: failed }),
       5_000,

@@ -3,6 +3,8 @@ import { once } from 'node:events'
 import type { Options } from '@anthropic-ai/claude-agent-sdk/core'
 import { Effect, Schedule } from 'effect'
 import { AgentProcesses, signalGroup } from '../AgentProcesses.ts'
+import { Exec } from '../Exec.ts'
+import { writesWithoutPort } from '../terminal/processes.ts'
 
 type Spawn = NonNullable<Options['spawnClaudeCodeProcess']>
 
@@ -12,6 +14,8 @@ export interface Launcher {
   /** Call after `spawn`, which the SDK runs synchronously. */
   readonly track: Effect.Effect<void>
   readonly kill: Effect.Effect<void>
+  /** Whether a command that writes to this file runs and is no server. False when nobody can tell. */
+  readonly isPending: (output: string) => Effect.Effect<boolean>
   /** The last thing Claude printed to its error output. */
   readonly lastError: () => string
 }
@@ -37,6 +41,7 @@ const stop = (child: ChildProcess) =>
 /** Runs Claude in a process group of its own, which ends with the scope. */
 export const makeLauncher = Effect.gen(function* () {
   const record = yield* (yield* AgentProcesses).recorder
+  const exec = yield* Exec
   let child: ChildProcess | null = null
   let lastError = ''
   const kill = Effect.suspend(() => (child ? stop(child) : Effect.void))
@@ -52,6 +57,9 @@ export const makeLauncher = Effect.gen(function* () {
     },
     track: Effect.suspend(() => (child?.pid === undefined ? Effect.void : record(child.pid))),
     kill,
+    // Claude itself has the file of a command open while it waits for it, and its MCP servers may have ports.
+    isPending: (output) =>
+      Effect.suspend(() => writesWithoutPort(output, child?.pid)).pipe(Effect.provideService(Exec, exec)),
     lastError: () => lastError,
   } satisfies Launcher
 })

@@ -110,6 +110,26 @@ export const isInForeground = Effect.fnUntraced(function* (first: number) {
   )
 })
 
+/**
+ * Whether something writes to this file and has no port that others can reach, nor has anything it started. `but`: one
+ * that only has it open too. False when that can't be told.
+ */
+export const writesWithoutPort = Effect.fnUntraced(
+  function* (file: string, but: number | undefined) {
+    const exec = yield* Exec
+    const lsof = (...args: ReadonlyArray<string>) => exec.run('/usr/sbin/lsof', args, { cwd: '/', timeout: 5_000 })
+    const { stdout: open } = yield* lsof('-t', '--', file)
+    const all = yield* list
+    const writers = open.split('\n').filter((pid) => pid !== '' && Number(pid) !== but)
+    const pids = new Set(writers.flatMap((pid) => [...processesOf(Number(pid), all)]))
+    if (pids.size === 0) return false
+    // Its code is 1 both when there is none and when something went wrong.
+    const found = yield* lsof('-w', '-nP', '-a', '-p', [...pids].join(','), '-iTCP', '-sTCP:LISTEN')
+    return found.stdout === '' && found.stderr === ''
+  },
+  Effect.orElseSucceed(() => false),
+)
+
 /** The folder a process works in, null when it can't be told. */
 export const folderOfProcess = Effect.fnUntraced(function* (pid: number) {
   const exec = yield* Exec

@@ -66,7 +66,13 @@ const script = (name: string, body: string) => {
   chmodSync(file, 0o755)
   return file
 }
-const processes = () => AgentProcesses.layer(join(dir, 'agents')).pipe(Layer.provideMerge(NodeServices.layer))
+const processes = () =>
+  AgentProcesses.layer(join(dir, 'agents')).pipe(
+    Layer.provideMerge(NodeServices.layer),
+    Layer.provideMerge(
+      Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin' })))),
+    ),
+  )
 
 /** Answers `initialize`, starts a child of its own, and ignores polite requests to stop. */
 const STUBBORN = `trap '' TERM
@@ -127,6 +133,35 @@ describe('agent processes', () => {
   )
 
   it.live(
+    'knows a command that Claude waits for from a server, whatever Claude itself has open',
+    () =>
+      Effect.gen(function* () {
+        const listen = `require('node:net').createServer().listen(0, '127.0.0.1', () => console.log('up'))`
+        const node = `'${process.execPath}' -e "${listen}"`
+        // As Claude does: each command in a group of its own, with its output in a file.
+        const binary = script(
+          'claude',
+          `set -m
+(sleep 300; :) > "$0.tests" 2>&1 & echo $! > "$0.child"
+(${node}; :) > "$0.server" 2>&1 & echo $! >> "$0.child"
+exec 3> "$0.mine"
+trap 'kill -9 -$(sed -n 1p "$0.child") -$(sed -n 2p "$0.child"); exit 0' TERM
+echo $$ > "$0.pid"
+while :; do sleep 0.1; done`,
+        )
+        const { launcher } = yield* launch(binary)
+        yield* started(binary)
+        const isUp = Effect.sync(() => readFileSync(`${binary}.server`, 'utf8') === 'up\n')
+        yield* Effect.sleep('20 millis').pipe(Effect.andThen(isUp), Effect.repeat({ until: (up) => up }), soon)
+        const pending = yield* Effect.forEach(['tests', 'server', 'mine', 'nothing'], (name) =>
+          launcher.isPending(`${binary}.${name}`),
+        )
+        assert.deepStrictEqual(pending, [true, false, false, false])
+      }).pipe(Effect.provide(processes())),
+    120_000,
+  )
+
+  it.live(
     'kills a Claude that ignores that, and keeps its last words',
     () =>
       Effect.gen(function* () {
@@ -142,7 +177,7 @@ describe('agent processes', () => {
     120_000,
   )
 
-  type Needs = AgentProcesses | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
+  type Needs = AgentProcesses | Exec | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
   it.live(
     'keeps the record of an agent until it is really gone',
     () =>

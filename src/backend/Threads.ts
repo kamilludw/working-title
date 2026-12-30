@@ -478,6 +478,8 @@ export class Threads extends Context.Service<
     readonly findThread: (id: ThreadId) => Effect.Effect<Thread, Rejected>
     /** Whether its agent has left something running, or a timer, that would end with it. */
     readonly isNeeded: (id: ThreadId) => Effect.Effect<boolean>
+    /** Whether something that its agent left running is likely to wake it, as `isAwaiting` tells. */
+    readonly isAwaiting: (id: ThreadId) => Effect.Effect<boolean>
     /** What a thread has now, if it has been opened since launch, and when its agent began the turn by itself. */
     readonly peek: (id: ThreadId) => Effect.Effect<(Transcript.Transcript & Pick<Live, 'wokenAt'>) | null>
     /** Every thread in which something happens, but for text that is streamed. */
@@ -2554,6 +2556,7 @@ export class Threads extends Context.Service<
         folderOf,
         findBeside,
         isNeeded: (id) => Effect.suspend(() => live.get(id)?.session?.api.isNeeded ?? Effect.succeed(false)),
+        isAwaiting: (id) => Effect.suspend(() => live.get(id)?.session?.api.isAwaiting ?? Effect.succeed(false)),
         peek: (id) =>
           Effect.sync(() => {
             const thread = live.get(id)

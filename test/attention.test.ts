@@ -49,6 +49,7 @@ import { pretending } from './agents.ts'
 import { soon } from './soon.ts'
 
 const NONE: Thread['queue'] = []
+const NOTHING: Thread['background'] = []
 
 const setup = Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
@@ -640,7 +641,7 @@ describe('what the user hears about', () => {
       yield* preferences.set({ notifications: { finished: false, needsYou: true, sound: false } })
       const threadId = ThreadId.make('t')
       const thread = (state: Thread['state'], unread: number | null) =>
-        ({ id: threadId, title: 't', archived: false, queue: NONE, state, unread }) as Thread
+        ({ id: threadId, title: 't', archived: false, queue: NONE, background: NOTHING, state, unread }) as Thread
       const workspace = yield* SubscriptionRef.make<Workspace>({ accounts: [], grants: [], projects: [], threads: [] })
       const show = (only: Thread) => SubscriptionRef.update(workspace, (all) => ({ ...all, threads: [only] }))
       const said: Array<ToMain['_tag']> = []
@@ -723,6 +724,7 @@ describe('what the user hears about', () => {
                   title: 't',
                   archived: false,
                   queue: NONE,
+                  background: NOTHING,
                   unread: null,
                   provider,
                   state,
@@ -784,6 +786,159 @@ describe('what the user hears about', () => {
         assert.lengthOf(told(), 1)
       }),
   )
+
+  describe('while something that Claude left running may wake it', () => {
+    const id = ThreadId.make('t')
+    const task = { id: 'b', name: 'Run all tests' }
+    const item = (content: Item['content'], at: number): Item => ({
+      id: ItemId.make(`${at}`),
+      status: 'completed',
+      content,
+      at,
+    })
+    const started = Effect.gen(function* () {
+      const workspace = yield* SubscriptionRef.make<Workspace>({ accounts: [], grants: [], projects: [], threads: [] })
+      const said: Array<ToMain> = []
+      let items: ReadonlyArray<Item> = []
+      let wokenAt: number | null = null
+      let isAwaiting = true
+      const wait = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 30)))
+      const show = (state: Thread['state'], unread: number | null, background: Thread['background']) =>
+        Effect.andThen(
+          SubscriptionRef.update(workspace, (all) => ({
+            ...all,
+            threads: [
+              { id, title: 't', archived: false, queue: NONE, provider: 'claude', unread, background, state } as Thread,
+            ],
+          })),
+          wait,
+        )
+      yield* Layer.build(
+        Announcements.layer({ postMessage: (message) => said.push(message), on: () => {}, off: () => {} }).pipe(
+          Layer.provide(
+            Layer.mock(Threads, {
+              cutOff: [],
+              unfinished: [],
+              workspace: SubscriptionRef.changes(workspace),
+              isUnderway: Stream.make(false),
+              isLookedAt: () => false,
+              seesQuestions: () => false,
+              isSetUnread: () => false,
+              isAwaiting: () => Effect.sync(() => isAwaiting),
+              peek: () => Effect.sync(() => ({ items, approvals: [], wokenAt })),
+              watch: () => Stream.suspend(() => Stream.succeed({ _tag: 'Snapshot', items, approvals: [] })),
+            }),
+          ),
+          Layer.provide(Layer.mock(FollowUps, { all: Stream.make([]) })),
+          Layer.provide(Layer.mock(Preferences, { current: Effect.succeed(DEFAULT_PREFERENCES) })),
+        ),
+      )
+      yield* wait
+      let unread: number | null = null
+      return {
+        /** A turn with this end, which began with a message or by itself. */
+        turn: Effect.fnUntraced(function* (
+          text: string,
+          {
+            left = [task],
+            by = 'itself',
+            failed = false,
+          }: {
+            left?: Thread['background']
+            by?: 'you' | 'itself' | 'itself, then you'
+            failed?: boolean
+          } = {},
+        ) {
+          yield* TestClock.adjust(1000)
+          const now = yield* Clock.currentTimeMillis
+          wokenAt = by === 'you' ? null : now
+          if (by !== 'itself') items = [...items, item({ _tag: 'UserMessage', text: 'Go on' }, now)]
+          yield* show({ _tag: 'Running' }, by === 'you' ? null : unread, left)
+          items = [...items, item({ _tag: 'AgentMessage', text }, now + 1)]
+          unread = now
+          yield* show(failed ? { _tag: 'Failed', reason: 'It broke.' } : { _tag: 'Idle' }, unread, left)
+        }),
+        /** Of the turn that is about to end. */
+        check: show({ _tag: 'Idle', checking: true }, null, [task]),
+        /** Nothing else happens but that. */
+        leave: (background: Thread['background']) => show({ _tag: 'Idle' }, unread, background),
+        serveOnly: () => {
+          isAwaiting = false
+        },
+        pass: (time: Duration.Input) => Effect.andThen(TestClock.adjust(time), wait),
+        told: () => said.flatMap((it) => (it._tag === 'Notify' ? [it.body] : [])),
+        withdrawn: () => said.some(({ _tag }) => _tag === 'Withdraw'),
+      }
+    })
+
+    it.effect('is the reply and the end, not each step between', () =>
+      Effect.gen(function* () {
+        const { check, pass, told, turn, withdrawn } = yield* started
+        yield* turn('The tests run.', { by: 'you' })
+        assert.deepStrictEqual(told(), ['The tests run.'])
+        for (const text of ['Two fail. Running them again.', 'Fixed the other.']) {
+          yield* pass('11 minutes')
+          yield* check
+          yield* turn(text)
+        }
+        yield* pass('11 minutes')
+        assert.isFalse(withdrawn(), 'the first one stays until there is more to tell')
+        yield* turn('All 214 pass.', { left: [] })
+        assert.deepStrictEqual(told(), ['The tests run.', 'All 214 pass.'])
+      }),
+    )
+
+    it.effect('is at once what wants something from the user, failed, or answers them', () =>
+      Effect.gen(function* () {
+        const { told, turn } = yield* started
+        yield* turn('Which one do you want?\n\n1. This\n2. That')
+        yield* turn('It got no further.', { failed: true })
+        yield* turn('As you like.', { by: 'itself, then you' })
+        assert.lengthOf(told(), 3)
+      }),
+    )
+
+    it.effect('is after a minute that only a server is left', () =>
+      Effect.gen(function* () {
+        const { pass, serveOnly, told, turn } = yield* started
+        serveOnly()
+        yield* turn('Done.')
+        yield* pass('59 seconds')
+        assert.deepStrictEqual(told(), [])
+        yield* pass('1 second')
+        assert.deepStrictEqual(told(), ['Done.'])
+      }),
+    )
+
+    it.effect('is after a minute the end of a command that no turn follows', () =>
+      Effect.gen(function* () {
+        const { leave, pass, serveOnly, told, turn } = yield* started
+        yield* turn('Running them again.')
+        yield* pass('10 minutes')
+        serveOnly()
+        yield* leave([])
+        assert.deepStrictEqual(told(), [])
+        yield* pass('1 minute')
+        assert.deepStrictEqual(told(), ['Running them again.'])
+      }),
+    )
+
+    it.effect('is once after two hours that it still runs, however many steps came between', () =>
+      Effect.gen(function* () {
+        const { check, pass, told, turn } = yield* started
+        yield* turn('It watches.')
+        yield* pass('1 hour')
+        yield* check
+        yield* turn('It still watches.')
+        yield* pass('59 minutes')
+        assert.deepStrictEqual(told(), [])
+        yield* pass('1 minute')
+        assert.deepStrictEqual(told(), ['It still watches. · Still running: Run all tests'])
+        yield* pass('5 hours')
+        assert.lengthOf(told(), 1)
+      }),
+    )
+  })
 
   it('is that the check failed, rather than what the agent said before it', () => {
     const item = (content: Item['content'], status: Item['status']): Item => ({ id: ItemId.make('i'), status, content })

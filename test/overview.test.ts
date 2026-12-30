@@ -201,7 +201,7 @@ describe('the overview', () => {
   const chat = (name: string, state: ThreadState, over: Partial<Thread> = {}) =>
     ({
       id: ThreadId.make(name),
-      ...{ state, unread: null, archived: false, queue: [], timer: null },
+      ...{ state, unread: null, archived: false, queue: [], background: [], timer: null },
       ...{ account: AccountId.make('claude'), providerThreadOf: AccountId.make('claude') },
       ...over,
     }) as Thread
@@ -360,6 +360,19 @@ describe('the overview', () => {
     assert.strictEqual(lineFor(idle, { at: null }, ''), 'Wakes itself later')
     assert.strictEqual(lineFor(idle, { at: at - 1 }), 'I look again later.')
     assert.strictEqual(lineFor(running, { at }), 'I look again later.')
+  })
+  it('says what its agent left running, once it is idle', () => {
+    const background = [
+      { id: 'a', name: 'Run all tests\nand more' },
+      { id: 'b', name: 'pnpm dev' },
+    ]
+    const lineFor = (state: ThreadState) =>
+      lineOf(
+        { thread: chat('t', state, { background }), activity: activity('t', { line: 'Fixed.' })[1], since: null },
+        0,
+      ).line
+    assert.strictEqual(lineFor(idle), 'Fixed. · Still running: Run all tests, pnpm dev')
+    assert.strictEqual(lineFor(running), 'Fixed.')
   })
   it('says when a plan limit ends, as far as that is known', () => {
     const resetsAt = Date.now()

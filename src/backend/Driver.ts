@@ -157,6 +157,11 @@ export interface Session {
   readonly stopTask: (id: string) => Effect.Effect<void, ProviderError>
   /** Whether something would be lost with the session between two turns: a command or a timer the agent left running. */
   readonly isNeeded: Effect.Effect<boolean>
+  /**
+   * Whether something it left running is likely to end and wake it, so not a server. False when nobody can tell. Only
+   * from agents that wake for that.
+   */
+  readonly isAwaiting?: Effect.Effect<boolean>
   /** As the driver's, for an agent that would have to be started for that one. */
   readonly usage?: Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError>
 }

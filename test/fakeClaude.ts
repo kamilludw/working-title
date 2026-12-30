@@ -65,6 +65,7 @@ export const fakeClaude = (onLine: (line: Line, say: (...lines: ReadonlyArray<ob
       spawn: () => process as unknown as SpawnedProcess,
       track: Effect.void,
       kill: Effect.sync(() => exit(143)),
+      isPending: () => Effect.succeed(false),
       lastError: () => lastError,
     } satisfies Launcher,
   }

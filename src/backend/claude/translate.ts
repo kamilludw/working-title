@@ -76,6 +76,9 @@ const textBlock = decode(Struct({ type: Schema.Literal('text'), text: Str }))
 /** Missing from the SDK's types: what failed in a command whose shell said that it went well. */
 const noticed = decode(Struct({ hiddenRunFailure: Schema.Literals(['tests', 'other']) }))
 const leftRunning = decode(Struct({ stdout: Str, backgroundTaskId: Str }))
+/** The first of these is missing from the SDK's types. The file is open for as long as the command runs. */
+const writing = decode(Struct({ backgroundOutputPath: Str, backgroundTaskId: Str }))
+const monitoring = decode(Struct({ taskId: Str, timeoutMs: Schema.Number }))
 const tooLong = decode(Struct({ stdout: Str, persistedOutputPath: Str }))
 const agentInput = decode(Struct({ description: Str, prompt: Str }))
 const agentResult = decode(Struct({ content: Schema.Array(Schema.Unknown) }))
@@ -361,6 +364,8 @@ export const makeConversation = (
   const forgetSteps = (isOver: (step: ItemId) => boolean) => {
     for (const [id, { step }] of readable) if (step !== null && isOver(step)) readable.delete(id)
   }
+  /** By task, the file that a command in the background writes to. Null for a monitor, which has none. */
+  const outputs = new Map<string, string | null>()
   /** The text or thinking block that is streaming now. Finished blocks arrive without their index. */
   let block: Writing | null = null
   /** Blocks that the connection broke in. Claude says them anew, but goes on from those that it had finished. */
@@ -733,6 +738,11 @@ export const makeConversation = (
 
   /** `end` is that of output which was too long for Claude to pass on. */
   const receive = (message: SDKMessage, end: string | null = null): ReadonlyArray<ProviderEvent> => {
+    if (message.type === 'user') {
+      const [command, monitor] = [writing(message.tool_use_result), monitoring(message.tool_use_result)]
+      if (command) outputs.set(command.backgroundTaskId, command.backgroundOutputPath)
+      if (monitor) outputs.set(monitor.taskId, null)
+    }
     if ('parent_tool_use_id' in message && message.parent_tool_use_id !== null)
       return onSubagent(message.parent_tool_use_id, message)
     const told = lifecycle(message)
@@ -802,6 +812,12 @@ export const makeConversation = (
     /** The commands to `read`, by Claude's id. */
     readable: () => [...readable.keys()],
     read,
+    /** Of what runs in the background and could wake it: the file it writes to, or null for a monitor. */
+    outputs: () =>
+      background.flatMap(({ id }) => {
+        const file = outputs.get(id)
+        return file === undefined ? [] : [file]
+      }),
     /** The turn that can be given a message. */
     steerable: () => (open && tellsOfMessages ? turns : null),
     steer: (id: QueuedId) => void steered.add(id),

@@ -16,6 +16,8 @@ import { openSession } from '../src/backend/claude/ClaudeDriver.ts'
 import { queryOptions } from '../src/backend/claude/config.ts'
 import { makeLauncher } from '../src/backend/claude/process.ts'
 import type { ProviderError, Session } from '../src/backend/Driver.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { parseVersion } from '../src/backend/locate.ts'
 import { claudeScenario, runTurn, steerScenario } from './scenario.ts'
 
@@ -224,7 +226,12 @@ const program = Effect.gen(function* () {
 await Effect.runPromise(
   program.pipe(
     Effect.timeout('60 seconds'),
-    Effect.provide(AgentProcesses.layer(join(root, 'agents')).pipe(Layer.provideMerge(NodeServices.layer))),
+    Effect.provide(
+      AgentProcesses.layer(join(root, 'agents')).pipe(
+        Layer.provideMerge(NodeServices.layer),
+        Layer.provideMerge(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
+      ),
+    ),
   ),
 ).finally(() => {
   server.close()

@@ -15,7 +15,7 @@ import {
 import type { FollowUp } from '../shared/followUp.ts'
 import { type Answer, type BusyChat, fullTitle, PAGE_GONE, type ToMain } from '../shared/host.ts'
 import { limitOf } from '../shared/limits.ts'
-import { limitText, progressOf } from '../shared/obstacleText.ts'
+import { limitText, progressOf, runsText } from '../shared/obstacleText.ts'
 import { askingIn, questionsIn } from '../shared/openQuestions.ts'
 import { checkIn, isLastWord, type Transcript } from '../shared/transcript.ts'
 import { FollowUps } from './FollowUps.ts'
@@ -26,6 +26,10 @@ import { Threads } from './Threads.ts'
 const LONGEST = 180
 /** Restarting the program that has the local model takes less, and is no news. */
 const MODEL_IS_GONE = '30 seconds'
+/** How often the app looks whether anything can still wake Claude. */
+const LOOK = '30 seconds'
+/** After this long it is told anyway, in milliseconds: what runs may never end. */
+const PATIENCE = 2 * 3_600_000
 /** What asks, the command, its folder and the reason. */
 const MOST_LINES = 4
 
@@ -142,12 +146,23 @@ const isTry = (items: Transcript['items'], wokenAt: number | null) => {
   return last.content.by === undefined || last.content.by === 'limit'
 }
 
+/**
+ * Whether the end of a turn is only a step, as what still runs may wake Claude again: it began this one itself, wants
+ * nothing from the user, and the user had no part in it.
+ */
+const isStep = ({ background, provider, state }: Thread, items: Transcript['items'], wokenAt: number | null) => {
+  if (provider !== 'claude' || state._tag !== 'Idle' || background.length === 0 || wokenAt === null) return false
+  const last = lastIn(items)
+  if (last?._tag !== 'AgentMessage' || last.text.includes('?')) return false
+  return !items.some(({ at, content }) => ['UserMessage', 'Answers'].includes(content._tag) && (at ?? 0) >= wokenAt)
+}
+
 export const notification = (
   thread: Thread,
   project: string | null,
   { approvals, items }: Pick<Transcript, 'approvals' | 'items'>,
   sound: boolean,
-): ToMain => {
+): Extract<ToMain, { _tag: 'Notify' }> => {
   const about = { _tag: 'Notify', threadId: thread.id, title: fullTitle(project, thread.title), sound } as const
   const { state } = thread
   if (state._tag === 'AwaitingApproval') {
@@ -211,6 +226,8 @@ export const layer = (main: MainPort) =>
       const limits = new Map<AccountId, { readonly key: string; readonly tried: Set<ThreadId> }>()
       /** What is told unless it changes before. */
       const late = yield* FiberMap.make<ThreadId>()
+      /** When the first step of a thread ended that the user wasn't told of since they last heard of it. */
+      const held = new Map<ThreadId, number>()
       let busy = ''
       let all: Chats = { projects: [], threads: [] }
       let isUnderway = false
@@ -228,7 +245,7 @@ export const layer = (main: MainPort) =>
       })
 
       /** Unless something keeps quiet about it. Whatever isn't sure to be known already is told. */
-      const tell = Effect.fnUntraced(function* (thread: Thread) {
+      const tell = Effect.fnUntraced(function* (thread: Thread, goesOn = false) {
         const { finished, needsYou, sound } = (yield* preferences.current).notifications
         if (threads.isLookedAt(thread.id)) return
         if (askedAtWork(thread.state) !== null || needsModel(thread)) {
@@ -252,15 +269,47 @@ export const layer = (main: MainPort) =>
           const wokenAt = (yield* threads.peek(thread.id))?.wokenAt ?? null
           if (!known.tried.has(thread.id) || !isTry(snapshot.items, wokenAt)) return
         }
-        main.postMessage(notification(thread, projectOf(all, thread), snapshot, sound))
+        const message = notification(thread, projectOf(all, thread), snapshot, sound)
+        const body =
+          goesOn && thread.background.length > 0 ? `${message.body} · ${runsText(thread.background)}` : message.body
+        main.postMessage({ ...message, body })
+        held.delete(thread.id)
         if (limit) limits.set(thread.account, { key: limit.key, tried: new Set() })
+      })
+
+      const tellNow = (id: ThreadId, goesOn = false) =>
+        Effect.suspend(() => {
+          const now = all.threads.find((thread) => thread.id === id)
+          return now ? tell(now, goesOn) : Effect.void
+        })
+
+      /** Not before Claude can't go on by itself, as two looks in a row have it: it takes a moment to wake. */
+      const tellOnceDone = Effect.fnUntraced(function* (id: ThreadId, since: number) {
+        for (let quiet = 0; quiet < 2; ) {
+          if ((yield* Clock.currentTimeMillis) - since >= PATIENCE) return yield* tellNow(id, true)
+          yield* Effect.sleep(LOOK)
+          quiet = (yield* threads.isAwaiting(id)) ? 0 : quiet + 1
+        }
+        yield* tellNow(id)
       })
 
       const announce = Effect.fnUntraced(function* (thread: Thread) {
         const news = newsIn(thread)
         const before = told.get(thread.id) ?? null
         if (news === before) return
+        // Claude went on by itself, and what the check says replaces it.
+        if (isChecking(thread.state) && before?.startsWith('finished')) return
         yield* FiberMap.remove(late, thread.id)
+        const known = thread.background.length > 0 ? yield* threads.peek(thread.id) : null
+        if (news !== null && known && isStep(thread, known.items, known.wokenAt)) {
+          // What was told before stays until there is more to tell, but not a question that is answered.
+          if (before?.startsWith('question')) main.postMessage({ _tag: 'Withdraw', threadId: thread.id })
+          told.set(thread.id, news)
+          const since = held.get(thread.id) ?? (yield* Clock.currentTimeMillis)
+          held.set(thread.id, since)
+          return yield* FiberMap.run(late, thread.id, tellOnceDone(thread.id, since))
+        }
+        held.delete(thread.id)
         // It is no longer true, whether or not something replaces it.
         if (before !== null) main.postMessage({ _tag: 'Withdraw', threadId: thread.id })
         if (news === null) return void told.delete(thread.id)
@@ -270,11 +319,7 @@ export const layer = (main: MainPort) =>
           aside.set(thread.id, news)
         }
         if (!needsModel(thread)) return yield* tell(thread)
-        const later = Effect.suspend(() => {
-          const now = all.threads.find(({ id }) => id === thread.id)
-          return now ? tell(now) : Effect.void
-        })
-        yield* FiberMap.run(late, thread.id, Effect.delay(later, MODEL_IS_GONE))
+        yield* FiberMap.run(late, thread.id, Effect.delay(tellNow(thread.id), MODEL_IS_GONE))
       })
 
       const onWorkspace = Effect.fnUntraced(function* (workspace: Workspace, index: number) {
@@ -300,6 +345,7 @@ export const layer = (main: MainPort) =>
         for (const threadId of told.keys())
           if (!present.has(threadId)) {
             told.delete(threadId)
+            held.delete(threadId)
             main.postMessage({ _tag: 'Withdraw', threadId })
           }
         yield* Effect.forEach(chats, announce, { discard: true })

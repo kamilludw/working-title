@@ -1,4 +1,5 @@
 import {
+  type BackgroundTask,
   type Obstacle,
   PROVIDER_NAMES,
   type Provider,
@@ -24,6 +25,10 @@ export const momentOf = (at: number) => {
 
 /** For what an agent set itself. */
 export const wakesText = ({ at }: Timer) => (at === null ? 'Wakes itself later' : `Wakes itself at ${momentOf(at)}`)
+
+/** For what an agent left running. */
+export const runsText = (tasks: ReadonlyArray<BackgroundTask>) =>
+  `Still running: ${tasks.map(({ name }) => name.split('\n', 1)[0]).join(', ')}`
 
 /** What an agent that has a turn is up to. */
 export const progressOf = (provider: Provider, state: ThreadState) => {
