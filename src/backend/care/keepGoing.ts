@@ -79,7 +79,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
   })
 
   /** Does what is next in a chat whose agent does nothing. Whether it only waits, so that this is no end yet. */
-  const go = Effect.fnUntraced(function* (thread: Thread, going: Going, now: number) {
+  const go = Effect.fnUntraced(function* (thread: Thread, going: Going, now: number, failed = false) {
     const { id } = thread
     const items = yield* itemsOf(id)
     const round = items.findLast(({ content }) => content._tag === 'UserMessage')
@@ -88,7 +88,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
       going.next._tag === 'AfterTurn' &&
       wasShort(items, going.since) &&
       !(yield* hasChanged({ threadId: id, since: round.id }).pipe(Effect.orElseSucceed(() => false)))
-    const step = nextRound(going, thread, items, isEmpty, now)
+    const step = nextRound(going, thread, items, isEmpty, now, failed)
     if (step._tag === 'Stay') return true
     return yield* Effect.gen(function* () {
       // Finding out took a while.
@@ -118,14 +118,18 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
   })
 
   /** At the end of a turn, and of what followed it. */
-  const afterTurn = Effect.fnUntraced(function* (id: ThreadId, next: Going['next'] = { _tag: 'AfterTurn' }) {
+  const afterTurn = Effect.fnUntraced(function* (
+    id: ThreadId,
+    next: Going['next'] = { _tag: 'AfterTurn' },
+    failed = false,
+  ) {
     const before = goingOf(id)
     const thread = yield* threads.findThread(id)
     if (!before || thread.archived || isActive(thread.state)) return false
     const going: Going = { ...before, next: thread.planning ? { _tag: 'AfterTurn' } : next }
     yield* store.save(id, { going })
     if (thread.planning) return false
-    const waits = yield* go(thread, going, yield* Clock.currentTimeMillis)
+    const waits = yield* go(thread, going, yield* Clock.currentTimeMillis, failed)
     if (waits && thread.state._tag === 'Idle') yield* threads.unsettle(id, 'resting')
     return waits
   })
@@ -189,8 +193,8 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     decides: ({ id, planning }: Pick<Thread, 'id' | 'planning'>) => goingOf(id) !== null && !planning,
     /** Whether the user has heard of the trouble that a chat is in. */
     triesAgain: ({ id }: Pick<Thread, 'id'>) => (goingOf(id)?.tries ?? 0) > 0,
-    afterTurn: (id: ThreadId) =>
-      afterTurn(id).pipe(
+    afterTurn: (id: ThreadId, failed = false) =>
+      afterTurn(id, undefined, failed).pipe(
         Effect.catchCause((cause) => Effect.as(Effect.logWarning('a chat was not kept going', cause), false)),
       ),
     /** `until` is null when the user gave no time. Null ends it. */

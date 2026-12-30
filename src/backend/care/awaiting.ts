@@ -18,7 +18,7 @@ export const makeAwaiting = Effect.fnUntraced(function* (store: CareStore) {
   const commits = new Map<ThreadId, string>()
 
   yield* threads.finished.pipe(
-    Stream.filter(({ isDone, threadId }) => isDone && store.of(threadId).pullRequest?.since != null),
+    Stream.filter(({ ended, threadId }) => ended === 'done' && store.of(threadId).pullRequest?.since != null),
     Stream.runForEach(({ threadId }) => FiberMap.run(pushed, threadId, threads.underway(Effect.sleep(AFTER_TURN)))),
     Effect.forkScoped,
   )

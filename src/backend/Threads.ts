@@ -369,8 +369,11 @@ export interface Work {
 }
 /** A thread that has nothing more to do. */
 export interface Finished extends Work {
-  /** Nothing cut it short, nor does only the user say that it goes on. */
-  readonly isDone: boolean
+  /**
+   * `cut`: something cut it short, or only the user says that it goes on. The thread's state may not say that it failed,
+   * as an open question goes first.
+   */
+  readonly ended: 'done' | 'cut' | 'failed'
 }
 
 /** A thread's row without what only the backend needs. The window gets all threads at every change of one. */
@@ -1097,10 +1100,10 @@ export class Threads extends Context.Service<
         return Effect.andThen(Effect.forkIn(Scope.close(session.scope, Exit.void), scope), loseLeft(thread, how))
       }
 
-      const tellFinished = ({ row }: Live, since: ItemId | null, isDone: boolean) =>
+      const tellFinished = ({ row }: Live, since: ItemId | null, ended: Finished['ended']) =>
         since === null || (row.archived && !undoable.has(row.id))
           ? Effect.void
-          : Effect.asVoid(PubSub.publish(finished, { threadId: row.id, since, isDone }))
+          : Effect.asVoid(PubSub.publish(finished, { threadId: row.id, since, ended }))
 
       /** Ends the turn of a thread that can't be saved, or it would seem to work for ever. */
       const giveUp = Effect.fnUntraced(function* (thread: Live, cause: Cause.Cause<unknown>) {
@@ -1135,7 +1138,7 @@ export class Threads extends Context.Service<
         yield* setHalted(id, true)
         yield* patchThread(id, { queue, handed: [], unread, state: endedAs({ reason, ...obstacle }, thread.row) })
         yield* Effect.ignoreCause(noteWorking)
-        yield* tellFinished(thread, since, false)
+        yield* tellFinished(thread, since, 'failed')
         return reason
       })
       const orGiveUp = <A, E>(thread: Live, effect: Effect.Effect<A, E>) =>
@@ -1231,7 +1234,7 @@ export class Threads extends Context.Service<
               }
         if (thread.restoring) thread.restoring = patch.state
         yield* patchThread(id, thread.restoring ? { ...patch, state: RESTORING } : patch)
-        yield* tellFinished(thread, workingSince, isDone)
+        yield* tellFinished(thread, workingSince, failure !== null ? 'failed' : isDone ? 'done' : 'cut')
         if (failure?.obstacle?._tag === 'Limit' && !stopped && !wasHalted) yield* PubSub.publish(limited, id)
       })
 

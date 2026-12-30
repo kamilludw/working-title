@@ -325,6 +325,18 @@ describe('a chat that is kept going', () => {
       yield* app.quit
     }))
 
+  for (const question of ['say Shall I open the PR?\n<replies>Yes | No</replies>', 'ask aside one'])
+    test(`ends with an error also after an open question: ${question.split('\n', 1)[0]}`, ({ launch }) =>
+      Effect.gen(function* () {
+        const app = yield* launch
+        const id = yield* begin(app, `todo ${question}, crash, write b.txt`)
+        yield* app.until(app.story(id), (all) => (all.at(-1) ?? '').startsWith('Kept going'))
+        assert.include((yield* app.story(id)).at(-1), '0 rounds. An error ended it.')
+        assert.strictEqual(yield* rounds(app, id), 1)
+        assert.isNotNull(askedAt((yield* app.threads.findThread(id)).state))
+        yield* app.quit
+      }))
+
   test('starts at once after an old failure, unless its limit is still ahead', ({ launch }) =>
     Effect.gen(function* () {
       const app = yield* launch

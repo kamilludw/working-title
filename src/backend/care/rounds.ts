@@ -82,8 +82,8 @@ export const roundsIn = (items: ReadonlyArray<Item>, since: number) =>
       .some((item) => item.content._tag === 'Notice' && item.status === 'failed')
   }).length
 
-const afterFailure = (going: Going, state: Extract<Thread['state'], { _tag: 'Failed' }>, now: number): Step => {
-  const { obstacle } = state
+const afterFailure = (going: Going, state: Thread['state'], now: number): Step => {
+  const obstacle = state._tag === 'Failed' ? state.obstacle : undefined
   const later = (at: number): Step => ({
     _tag: 'Wait',
     going: { ...going, tries: going.tries + 1, next: { _tag: 'At', at } },
@@ -108,15 +108,20 @@ export const firstNext = (state: Thread['state'], now: number): Going['next'] =>
   return resetsAt !== null && continuesAt(resetsAt) > now ? { _tag: 'AfterTurn' } : { _tag: 'At', at: now }
 }
 
-/** What to do about a chat that is kept going, while its agent does nothing. `isEmpty`: the last turn was a round that got nowhere. */
+/**
+ * What to do about a chat that is kept going, while its agent does nothing. `isEmpty`: the last turn was a round that got
+ * nowhere. `failed`: it failed, also when the state only tells of an open question.
+ */
 export const nextRound = (
   going: Going,
   { background, state, timer }: Pick<Thread, 'background' | 'state' | 'timer'>,
   items: ReadonlyArray<Item>,
   isEmpty: boolean,
   now: number,
+  failed = false,
 ): Step => {
   const { next } = going
+  const hasFailed = failed || state._tag === 'Failed'
   const send: Step = { _tag: 'Send', going: { ...going, next: { _tag: 'AfterTurn' } } }
   const isRunning = background.length > 0 || isAhead(timer, now)
   const isOver = now >= going.until
@@ -126,9 +131,9 @@ export const nextRound = (
       return { _tag: 'Wait', going: { ...going, next: { _tag: 'At', at: now + TO_WAKE } } }
     return next.at <= now ? send : { _tag: 'Stay' }
   }
-  if (state._tag !== 'Failed' && saysDone(items, going.since)) return { _tag: 'End', why: 'done' }
+  if (!hasFailed && saysDone(items, going.since)) return { _tag: 'End', why: 'done' }
   if (isOver) return { _tag: 'End', why: 'time' }
-  if (state._tag === 'Failed') return afterFailure(going, state, now)
+  if (hasFailed) return afterFailure(going, state, now)
   const isIdle = isEmpty && !isRunning
   if (isIdle && going.empty === 1) return { _tag: 'End', why: 'empty' }
   const after: Going = { ...going, tries: 0, empty: isIdle ? 1 : 0 }

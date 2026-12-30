@@ -350,9 +350,12 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   // One by one, so that the next turn of a thread finds what the one before it owes.
   yield* threads.finished.pipe(
     Stream.map((finished) =>
-      finished.isDone
+      finished.ended === 'done'
         ? Effect.asVoid(start(finished))
-        : Effect.andThen(oweLater(finished), Effect.asVoid(keepGoing.afterTurn(finished.threadId))),
+        : Effect.andThen(
+            oweLater(finished),
+            Effect.asVoid(keepGoing.afterTurn(finished.threadId, finished.ended === 'failed')),
+          ),
     ),
     // Those that are kept going wait a moment after a start.
     Stream.merge(Stream.fromIterable(threads.unfinished.map(oweLater))),

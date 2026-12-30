@@ -6514,8 +6514,8 @@ describe('Messages', () => {
       const since = (yield* snapshot(first.threads, id)).items[0]?.id
       const heard = yield* Fiber.join(finished).pipe(soon)
       assert.deepStrictEqual(heard, [
-        { threadId: id, since, isDone: true },
-        { threadId: id, since, isDone: true },
+        { threadId: id, since, ended: 'done' },
+        { threadId: id, since, ended: 'done' },
       ])
       yield* stateIs(first.threads, id, 'Running')
       yield* first.quit
@@ -6556,7 +6556,7 @@ describe('Messages', () => {
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
       const finished = yield* threads.finished.pipe(
-        Stream.filter(({ isDone }) => isDone),
+        Stream.filter(({ ended }) => ended === 'done'),
         Stream.take(1),
         Stream.runCollect,
         Effect.forkChild({ startImmediately: true }),
@@ -6576,7 +6576,9 @@ describe('Messages', () => {
       yield* emit(ended)
       yield* stateIs(threads, id, 'Idle')
       const since = (yield* snapshot(threads, id)).items.find(({ content }) => JSON.stringify(content).includes('two'))
-      assert.deepStrictEqual(yield* Fiber.join(finished).pipe(soon), [{ threadId: id, since: since?.id, isDone: true }])
+      assert.deepStrictEqual(yield* Fiber.join(finished).pipe(soon), [
+        { threadId: id, since: since?.id, ended: 'done' },
+      ])
     }),
   )
 
