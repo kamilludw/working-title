@@ -338,7 +338,7 @@ describe('Lookouts', () => {
     }).pipe(Effect.scoped),
   )
 
-  it.effect('stay there in the same project too', () =>
+  it.effect('stay there in the same project too, and say so when that folder is gone', () =>
     Effect.gen(function* () {
       const { dir, layer, script } = yield* setUp()
       const two = yield* folder
@@ -369,6 +369,9 @@ describe('Lookouts', () => {
         assert.deepStrictEqual((yield* now)?.stays, { projectId, worktree: two })
         yield* lookouts.lookNow(id)
         assert.strictEqual(script.cwd, two)
+        rmSync(two, { recursive: true })
+        yield* lookouts.lookNow(id)
+        assert.strictEqual((yield* now)?.trouble, `its folder is gone: ${two}`)
       }).pipe(Effect.provide(layer), Effect.scoped)
     }).pipe(Effect.scoped),
   )

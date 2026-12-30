@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import {
   Clock,
   Context,
@@ -117,9 +118,9 @@ export class Lookouts extends Context.Service<
         const why = yield* refused(of)
         if (why !== null) return trouble(why)
         const { projectId } = stays ?? (yield* threads.findThread(threadId))
-        const folder = stays?.worktree
-          ? Effect.succeed(stays.worktree)
-          : threads.folderOf({ projectId, threadId: stays ? null : threadId })
+        const left = stays?.worktree
+        if (left && !existsSync(left)) return trouble(`its folder is gone: ${left}`)
+        const folder = left ? Effect.succeed(left) : threads.folderOf({ projectId, threadId: stays ? null : threadId })
         return yield* folder.pipe(
           Effect.flatMap((cwd) => threads.workIn(cwd, run(cwd, script, projectId))),
           Effect.catch(({ message }) => Effect.succeed(trouble(message))),
