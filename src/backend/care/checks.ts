@@ -8,7 +8,7 @@ import { WAITING, WAITING_FOR_CHAT } from '../../shared/transcript.ts'
 import { works } from '../Announcements.ts'
 import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
-import { findRoot, isStill, type SeenFiles, seeFiles } from '../git/checkpoints.ts'
+import { findRoot, goneSince, isStill, type SeenFiles, seeFiles } from '../git/checkpoints.ts'
 import { unhurried } from '../git/handlers.ts'
 import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { Threads, type Work } from '../Threads.ts'
@@ -16,7 +16,7 @@ import { Watch } from '../Watch.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { isStrange, seemsStrange } from '../worktrees/repo.ts'
 import type { CareStore } from './CareStore.ts'
-import { afterFailure, isForPullRequest, wasFixing } from './fixing.ts'
+import { afterFailure, askAboutGone, fixedIn, goneLine, isForPullRequest, isNamed, lastFixing } from './fixing.ts'
 import { makeKeepGoing } from './keepGoing.ts'
 import { askLeftOut } from './leftOut.ts'
 
@@ -99,9 +99,15 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
 
   const giveUp = (id: ThreadId, why: string) => threads.tell(id, `Stopped fixing: ${why}.`)
 
+  const send = (id: ThreadId, items: ReadonlyArray<Item>, text: string, by: 'check' | 'gone', since: number) => {
+    // Or the pull request would never get what mends it.
+    const isPushed = store.of(id).pullRequest?.since != null && isForPullRequest(items)
+    return threads.sendTurn(id, isPushed ? `${text}\n\n${PUSH_IT}` : text, [], by, undefined, since)
+  }
+
   /** Hands a check that failed to the agent, or says why it gives up. False when it did neither. */
   const fix = Effect.fnUntraced(function* (id: ThreadId) {
-    const { fixingSince, pullRequest } = store.of(id)
+    const { fixingSince } = store.of(id)
     // Queued messages wait for the user, and would go with it.
     if (fixingSince === null || (yield* threads.findThread(id)).queue.length > 0) return false
     const items = yield* itemsOf(id)
@@ -109,13 +115,32 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     if (next === null) return false
     if (next._tag === 'GiveUp') yield* giveUp(id, next.why)
     else {
-      const fixIt = `${failureAsText(`The check \`${next.command}\``, next.output)}\nFix what it found.`
-      // Or the pull request would never get what mends it.
-      const isPushed = pullRequest?.since != null && isForPullRequest(items)
-      yield* threads.sendTurn(id, isPushed ? `${fixIt}\n\n${PUSH_IT}` : fixIt, [], 'check', undefined, fixingSince)
+      const failure = failureAsText(`The check \`${next.command}\``, next.output)
+      const fixIt = `${failure}\nFix what it found.\nDon’t delete a file just to make it pass.`
+      yield* send(id, items, fixIt, 'check', fixingSince)
     }
     return true
   }, Effect.uninterruptible)
+
+  /** A check can pass because what it failed on is gone. Asks the agent about that once, then only says so. */
+  const lookForGone = Effect.fnUntraced(function* (id: ThreadId, cwd: string) {
+    const { fixingSince } = store.of(id)
+    if (fixingSince === null || (yield* threads.isHalted(id))) return
+    const items = yield* itemsOf(id)
+    const fixed = fixedIn(items, fixingSince)
+    if (fixed === null) return
+    const all = yield* goneSince(cwd, id, fixed.first).pipe(Effect.provideService(Exec, exec))
+    const gone = all.filter((path) => isNamed(path, fixed.printed))
+    if (gone.length === 0) return
+    const say = threads.tell(id, goneLine(gone))
+    // Queued messages wait for the user, and would go with it.
+    const mayAsk = Effect.map(threads.findThread(id), ({ queue }) => !fixed.isAsked && queue.length === 0)
+    yield* Effect.uninterruptible(
+      Effect.flatMap(mayAsk, (may) =>
+        may ? Effect.catch(send(id, items, askAboutGone(gone), 'gone', fixingSince), () => say) : say,
+      ),
+    )
+  })
 
   /** Once per chat. */
   const tellStrange = Effect.fnUntraced(function* (id: ThreadId) {
@@ -276,6 +301,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
             check(threadId, projectId, cwd, command, env).pipe(Effect.provideService(Scope.Scope, turn)),
           )
           yield* owe(threadId, null)
+          if (outcome === 'completed') yield* lookForGone(threadId, cwd)
           return outcome
         }
         yield* owe(threadId, null)
@@ -283,8 +309,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         return null
       }
       yield* owe(threadId, null)
-      if (store.of(threadId).fixingSince !== null && wasFixing(yield* itemsOf(threadId)))
-        yield* giveUp(threadId, 'the agent changed nothing')
+      const fixing = store.of(threadId).fixingSince === null ? null : lastFixing(yield* itemsOf(threadId))
+      if (fixing === 'check') yield* giveUp(threadId, 'the agent changed nothing')
+      // It only said why.
+      if (fixing === 'gone') yield* lookForGone(threadId, cwd)
       return null
     }).pipe(Effect.raceFirst(goesOn(threadId)))
     // Whoever archives it is done with it. Otherwise it stays due, also when its deletion may be undone.

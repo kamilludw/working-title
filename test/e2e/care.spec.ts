@@ -78,6 +78,24 @@ test('a check after a turn fails, goes to the agent, and passes', async ({ heart
   await expect(passed).toBeHidden()
 })
 
+test('a check that passes as a file is gone says so, in the chat and the overview', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('login.test.ts', 'bad')
+  hearthside.write('on-fix.sh', 'rm login.test.ts')
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  const command = page.getByLabel('Check command')
+  await command.fill('[ ! -e login.test.ts ] || { echo "FAIL login.test.ts"; exit 1; }')
+  await command.press('Enter')
+  await hearthside.newThread()
+  await page.getByRole('switch', { name: 'Fix until it passes' }).click()
+  await hearthside.send('write a.txt')
+  const chat = hearthside.transcript()
+  await expect(chat.getByText('Asked the agent about what is gone')).toBeVisible()
+  await expect(chat.getByText('The check passed, but login.test.ts is gone.')).toBeVisible()
+  await page.keyboard.press('Meta+Shift+d')
+  await expect(page.getByRole('main').getByText('The check passed, but login.test.ts is gone.')).toBeVisible()
+})
+
 test('a check that hangs can be stopped', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()

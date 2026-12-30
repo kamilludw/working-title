@@ -85,7 +85,7 @@ export const unsentIn = (items: ReadonlyArray<Item>): (Message & { readonly by?:
   if (last?.status !== 'failed' || last.content._tag !== 'UserMessage') return null
   const { by, images = [], ran, text, upTo } = last.content
   // What a check or a pull request had to say may no longer be so, and a round has the time in it.
-  if (by === 'check' || by === 'pullRequest' || by === 'keepGoing') return null
+  if (by === 'check' || by === 'gone' || by === 'pullRequest' || by === 'keepGoing') return null
   return { text, images, ...(upTo !== undefined && { upTo }), ...(by && { by }), ...(ran && { ran }) }
 }
 

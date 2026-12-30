@@ -1,11 +1,11 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
-import { afterFailure, isForPullRequest, wasFixing } from '../src/backend/care/fixing.ts'
+import { afterFailure, fixedIn, isForPullRequest, isNamed, lastFixing } from '../src/backend/care/fixing.ts'
 import { MESSAGES, messageAbout, nextStep, sentTo, toldByUser } from '../src/backend/care/looking.ts'
 import { type RawPullRequest, toPullRequest } from '../src/backend/github/queries.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
@@ -36,6 +36,7 @@ const item = (content: ItemContent, status: ItemStatus = 'completed', at = 100):
 const said = (by?: Errand, at?: number) => item({ _tag: 'UserMessage', text: 'x', ...(by && { by }) }, 'completed', at)
 const clickedGoOn = () => item({ _tag: 'UserMessage', text: GO_ON.text })
 const failed = (output: string, at?: number) => item({ _tag: 'Check', command: 'pnpm test', output }, 'failed', at)
+const passes = () => item({ _tag: 'Check', command: 'pnpm test', output: '' })
 
 describe('a check that failed', () => {
   it('goes to the agent three times in a row, counted from the last message of anybody else', () => {
@@ -104,9 +105,39 @@ describe('a check that failed', () => {
     ]
     assert.strictEqual(afterFailure(after(said('limit')), 0)?._tag, 'GiveUp')
     assert.strictEqual(afterFailure(after(clickedGoOn()), 0)?._tag, 'Fix')
-    assert.isTrue(wasFixing([said('check'), said('limit')]))
-    assert.isFalse(wasFixing([said('check'), said()]))
-    assert.isFalse(wasFixing([said(), said('limit')]))
+    assert.strictEqual(lastFixing([said('check'), said('limit')]), 'check')
+    assert.strictEqual(lastFixing([said('check'), said('gone')]), 'gone')
+    assert.isNull(lastFixing([said('check'), said()]))
+    assert.isNull(lastFixing([said(), said('limit')]))
+  })
+  it('counts the question about what is gone as a try, and may then say the same as before it', () => {
+    const rounds = [said(), failed('a'), said('check'), passes(), said('gone')]
+    assert.strictEqual(afterFailure([...rounds, failed('a')], 0)?._tag, 'Fix')
+    assert.deepStrictEqual(afterFailure([...rounds, failed('a'), said('check'), failed('a')], 0), {
+      _tag: 'GiveUp',
+      why: 'the check says the same as before',
+    })
+    assert.deepStrictEqual(afterFailure([...rounds, failed('b'), said('check'), failed('c')], 0), {
+      _tag: 'GiveUp',
+      why: 'the check still fails after 3 tries',
+    })
+    assert.isTrue(isForPullRequest([said('pullRequest'), ...rounds.slice(1), failed('a')]))
+  })
+  it('tells what it was about once it passes, and whether the agent was asked about what is gone', () => {
+    const first = said('check')
+    const rounds = [said(), failed('a'), first, failed('b'), said('check'), passes()]
+    assert.deepStrictEqual(fixedIn(rounds, 0), { first: first.id, printed: 'a\nb', isAsked: false })
+    assert.isTrue(fixedIn([...rounds, said('gone'), said('limit')], 0)?.isAsked)
+    assert.isNull(fixedIn([...rounds, failed('c')], 0))
+    assert.isNull(fixedIn([...rounds, said(), passes()], 0))
+    assert.isNull(fixedIn([said(), failed('a'), passes()], 0))
+  })
+  it('names a file only by its whole name', () => {
+    const isIn = (printed: string) => isNamed('src/a.test.ts', printed)
+    for (const printed of ['a.test.ts', 'x src/a.test.ts:12:3', '(a.test.ts)', 'See a.test.ts.\n', '“a.test.ts”'])
+      assert.isTrue(isIn(printed), printed)
+    for (const printed of ['aa.test.ts', 'b.a.test.ts', 'a-test.ts', 'a.test.tsx', 'a.test.ts.snap', 'ä' + 'a.test.ts'])
+      assert.isFalse(isIn(printed), printed)
   })
 })
 
@@ -737,6 +768,144 @@ describe('checks after a turn', () => {
         yield* threads.sendTurn(id, 'write d.txt')
         yield* lastly(id, 'the agent changed nothing')
         yield* quit
+      }),
+    120_000,
+  )
+
+  /** A project with a check that `login.test.ts` fails until it says “good” or is gone. */
+  const withLogin = Effect.gen(function* () {
+    const built = yield* setup
+    const write = (path: string, text: string) => writeFileSync(join(built.folder, path), text)
+    mkdirSync(join(built.folder, 'src'))
+    write('src/login.test.ts', 'bad\nbad\nbad\n')
+    write('src/other.ts', 'other\n')
+    const app = yield* built.launch
+    const { care, newThread, projectId } = app
+    const file = 'src/login.test.ts'
+    const command = `cat n; [ ! -e ${file} ] || grep -q good ${file} || { echo "FAIL ${file}:3"; exit 1; }`
+    yield* care.SetCheckCommand({ projectId, command })
+    const id = yield* newThread
+    yield* care.SetFixing({ threadId: id, on: true })
+    return { ...app, id, write }
+  })
+  const GONE = 'The check passed, but login.test.ts is gone.'
+
+  it.live(
+    'that pass as a file is gone end with a line that says so, once the agent was asked',
+    () =>
+      Effect.gen(function* () {
+        const { id, itemsOf, lastly, quit, settled, threads, told, write } = yield* withLogin
+        write('on-fix.sh', 'rm src/login.test.ts')
+        yield* threads.sendTurn(id, 'write a.txt')
+        const story = ['user', 'check failed', 'check', 'check completed', 'gone', GONE]
+        assert.deepStrictEqual(yield* lastly(id, 'is gone'), story)
+        yield* settled
+        assert.deepStrictEqual(told(), [GONE])
+        const asked = (yield* itemsOf(id)).flatMap(({ content }) =>
+          content._tag === 'UserMessage' && content.by ? [content.text] : [],
+        )
+        assert.include(asked[0], 'Fix what it found.\nDon’t delete a file just to make it pass.')
+        assert.strictEqual(
+          asked[1],
+          'The check passes now, but what it failed on is gone:\n- src/login.test.ts\n' +
+            'Put back what should still be checked, and fix it there. If it had to go, leave it and say why.',
+        )
+        // It is no news after the next message.
+        yield* threads.sendTurn(id, 'write b.txt')
+        assert.deepStrictEqual(yield* lastly(id, 'check completed'), [...story, 'user', 'check completed'])
+        yield* settled
+        assert.lengthOf(told(), 2)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'fail as at first once the agent puts the file back, and go to it again',
+    () =>
+      Effect.gen(function* () {
+        const { id, quit, settled, story, threads, told, until, write } = yield* withLogin
+        write('on-fix.sh', 'if [ -e asked ]; then echo good > src/login.test.ts; else rm src/login.test.ts; fi')
+        write('on-gone.sh', 'touch asked; echo bad > src/login.test.ts')
+        yield* threads.sendTurn(id, 'write a.txt')
+        const passed = 'check completed'
+        const all = ['user', 'check failed', 'check', passed, 'gone', 'check failed', 'check', passed]
+        yield* until(story(id), ({ length }) => length >= all.length)
+        yield* settled
+        assert.deepStrictEqual(yield* story(id), all)
+        assert.lengthOf(told(), 1)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'ask about what is gone also after the third try, and only once',
+    () =>
+      Effect.gen(function* () {
+        const { id, lastly, quit, threads, write } = yield* withLogin
+        write('n', '')
+        write('on-fix.sh', 'echo x >> n; [ $(wc -l < n) -lt 3 ] || rm src/login.test.ts')
+        write('on-gone.sh', 'echo y >> n')
+        yield* threads.sendTurn(id, 'write a.txt')
+        const told = yield* lastly(id, 'is gone')
+        assert.deepStrictEqual(told.slice(-6), [
+          'check failed',
+          'check',
+          'check completed',
+          'gone',
+          'check completed',
+          GONE,
+        ])
+        assert.strictEqual(told.filter((it) => it === 'check').length, 3)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'say nothing of a file that was moved, or that no check named',
+    () =>
+      Effect.gen(function* () {
+        const { id, lastly, quit, settled, story, threads, write } = yield* withLogin
+        write('on-fix.sh', 'mv src/login.test.ts src/auth.test.ts; rm src/other.ts')
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* lastly(id, 'check completed')
+        yield* settled
+        assert.deepStrictEqual(yield* story(id), ['user', 'check failed', 'check', 'check completed'])
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'only say what is gone while a message waits',
+    () =>
+      Effect.gen(function* () {
+        const { folder, launch } = yield* setup
+        const { care, idle, newThread, projectId, quit, story, threads, until } = yield* launch
+        const [go, file] = [join(folder, '..', 'go'), join(folder, 'login.test.ts')]
+        writeFileSync(file, 'bad')
+        const command = `[ -e login.test.ts ] && { echo login.test.ts; exit 1; }; ${waitFor(go)}`
+        yield* care.SetCheckCommand({ projectId, command })
+        const id = yield* newThread
+        yield* care.SetFixing({ threadId: id, on: true })
+        writeFileSync(join(folder, 'on-fix.sh'), 'rm login.test.ts')
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* until(story(id), (all) => all.includes('check') && all.at(-1) === 'check running')
+        yield* idle(id)
+        // Nothing but a quit gets between: a message that is sent now would go.
+        yield* quit
+        const db = new DatabaseSync(join(folder, '..', 'data.db'))
+        db.prepare('UPDATE threads SET queue = ?').run(JSON.stringify([{ id: 'q', text: 'later', images: [] }]))
+        db.close()
+        writeFileSync(go, '')
+        const again = yield* launch
+        assert.deepStrictEqual(
+          (yield* again.lastly(id, 'is gone')).filter((it) => it !== 'check interrupted'),
+          ['user', 'check failed', 'check', 'check completed', GONE],
+        )
+        yield* again.quit
       }),
     120_000,
   )

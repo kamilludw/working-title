@@ -1,4 +1,5 @@
-import { PUSH_IT, placesOf } from '../../shared/asks.ts'
+import { basename } from 'node:path'
+import { oneLine, PUSH_IT, placesOf } from '../../shared/asks.ts'
 import type { Item, ItemContent } from '../../shared/domain.ts'
 import { isGoingOn } from '../../shared/limits.ts'
 import { checkIn } from '../../shared/transcript.ts'
@@ -9,15 +10,20 @@ export const TRIES = 3
 type Said = Extract<ItemContent, { _tag: 'UserMessage' }>
 const messageIn = ({ content }: Item): Said | null => (content._tag === 'UserMessage' ? content : null)
 
-/** What came after the last message that wasn't about a failed check, nor sent by itself after a limit. */
+/** What the agent was sent about its check: that it failed, or that what it failed on is gone. */
+const fixingBy = (item: Item) => {
+  const by = messageIn(item)?.by
+  return by === 'check' || by === 'gone' ? by : null
+}
+
+/** What came after the last message that wasn't about a check, nor sent by itself after a limit. */
 const roundsOf = (items: ReadonlyArray<Item>, since: number) => {
   const start = items.findLastIndex((item) => {
     const message = messageIn(item)
-    return message !== null && message.by !== 'check' && message.by !== 'limit'
+    return message !== null && fixingBy(item) === null && message.by !== 'limit'
   })
   return items.slice(start + 1).filter(({ at = 0 }) => at >= since)
 }
-const isSent = (item: Item) => messageIn(item)?.by === 'check'
 
 /** What it says apart from how long it took, and when, which is never the same. */
 const gist = (output: string) =>
@@ -36,30 +42,58 @@ export const afterFailure = (items: ReadonlyArray<Item>, since: number): AfterFa
   if (last?.status !== 'failed') return null
   const { command, output } = last.content
   const rounds = roundsOf(items, since)
-  const isRepeated = rounds.some(
+  // With a file back that was gone, it may well fail as at first.
+  const sinceAsked = rounds.slice(rounds.findLastIndex((item) => fixingBy(item) === 'gone') + 1)
+  const isRepeated = sinceAsked.some(
     ({ content, id, status }) =>
       id !== last.id && content._tag === 'Check' && status === 'failed' && gist(content.output) === gist(output),
   )
   if (isRepeated) return { _tag: 'GiveUp', why: 'the check says the same as before' }
-  if (rounds.filter(isSent).length >= TRIES)
+  if (rounds.filter((item) => fixingBy(item) !== null).length >= TRIES)
     return { _tag: 'GiveUp', why: `the check still fails after ${TRIES} tries` }
   return { _tag: 'Fix', command, output }
 }
 
-/** Whether the agent was working on a check that failed, also when a limit came in between. */
-export const wasFixing = (items: ReadonlyArray<Item>) => {
+/** What there is to know once a check passes that had failed. Null when it doesn't, or the agent was never sent after it. */
+export const fixedIn = (items: ReadonlyArray<Item>, since: number) => {
+  const rounds = roundsOf(items, since)
+  const first = rounds.find((item) => fixingBy(item) === 'check')
+  if (!first || rounds.findLast(({ content }) => content._tag === 'Check')?.status !== 'completed') return null
+  const printed = rounds
+    .flatMap(({ content, status }) => (content._tag === 'Check' && status === 'failed' ? [content.output] : []))
+    .join('\n')
+  return { first: first.id, printed, isAsked: rounds.some((item) => fixingBy(item) === 'gone') }
+}
+/** Whether a check printed the name of a file, with or without its folder. */
+export const isNamed = (path: string, printed: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}_.-])${RegExp.escape(basename(path))}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_])`, 'u').test(
+    printed,
+  )
+
+export const askAboutGone = (gone: ReadonlyArray<string>) =>
+  [
+    'The check passes now, but what it failed on is gone:',
+    ...gone.map((path) => `- ${oneLine(path)}`),
+    'Put back what should still be checked, and fix it there. If it had to go, leave it and say why.',
+  ].join('\n')
+export const goneLine = ([first = '', ...others]: ReadonlyArray<string>) =>
+  `The check passed, but ${basename(first)}${others.length > 0 ? ` and ${others.length} more are` : ' is'} gone.`
+
+/** What about its check the agent was working on, also when a limit came in between. Null for anything else. */
+export const lastFixing = (items: ReadonlyArray<Item>) => {
   const last = items.findLast((item) => {
     const message = messageIn(item)
     return message !== null && message.by !== 'limit'
   })
-  return last !== undefined && isSent(last)
+  return last ? fixingBy(last) : null
 }
 
 /** Whether it all began with news of a pull request, sent by the app or by the user with Fix or Address. Going on is about what was asked before, also by a click, and so is how a command of the user's ended. */
 export const isForPullRequest = (items: ReadonlyArray<Item>) => {
   const request = items
+    .filter((item) => fixingBy(item) === null)
     .map(messageIn)
-    .findLast((message) => message && message.by !== 'check' && !message.ran && !isGoingOn(message))
+    .findLast((message) => message && !message.ran && !isGoingOn(message))
   if (!request) return false
   return request.by === 'pullRequest' || (request.by === undefined && placesOf(request.text, PUSH_IT).length > 0)
 }

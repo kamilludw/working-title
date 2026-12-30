@@ -1,5 +1,5 @@
 import { access, constants, realpath, rm, rmdir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { Effect, Schema, Semaphore } from 'effect'
 import type { ItemId, PathChange, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -424,6 +424,22 @@ export const previewRestore = Effect.fn('previewRestore')(function* (cwd: string
   const { commit, leftOut } = yield* snapshotFor(then)
   const wasThere = wasThereIn(then)
   return { changes: yield* planRestore(then, commit), stays: leftOut.filter((path) => !wasThere(path)) }
+})
+
+/** The files from before a message that are gone: not moved, and no other has the name. None when nothing was kept. */
+export const goneSince = Effect.fn('goneSince')(function* (cwd: string, thread: ThreadId, message: ItemId) {
+  const then = yield* findCheckpoint(cwd, thread, message)
+  if (then === null) return []
+  const { commit, root } = then
+  const { commit: now } = yield* snapshotFor(then)
+  const args = ['diff', '-M', '--diff-filter=D', '--name-only', '--no-ext-diff', '--ignore-submodules=all', '-z']
+  const deleted = paths(yield* git([...args, commit, now], { cwd: root }))
+  if (deleted.length === 0) return []
+  const left = paths(yield* git(['ls-tree', '-rz', '--name-only', '--full-tree', now], { cwd: root }))
+  const names = new Set(left.map((path) => basename(path)))
+  // Git may ignore one by now, or may not have been able to read it.
+  const there = yield* Effect.promise(() => Promise.all(deleted.map((path) => look(join(root, path)))))
+  return deleted.filter((path, index) => there[index] === null && !names.has(basename(path)))
 })
 
 /** Refuses to put back other files than the user saw. */

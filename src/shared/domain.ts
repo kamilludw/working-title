@@ -413,12 +413,16 @@ export const WorkflowPhase = Schema.Struct({
 })
 
 /** What the app itself sends an agent a message about, when the user switched that on or agreed to it. */
-export const Errand = Schema.Literals(['check', 'pullRequest', 'followUp', 'limit', 'keepGoing'])
+export const Errand = Schema.Literals(['check', 'gone', 'pullRequest', 'followUp', 'limit', 'keepGoing'])
 export type Errand = typeof Errand.Type
 const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> = {
   check: {
     sent: 'Sent the failed check to the agent',
     lost: 'The failed check did not reach the agent',
+  },
+  gone: {
+    sent: 'Asked the agent about what is gone',
+    lost: 'The question about what is gone did not reach the agent',
   },
   pullRequest: {
     sent: 'Sent what is new on the pull request to the agent',

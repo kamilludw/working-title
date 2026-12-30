@@ -24,6 +24,7 @@ import {
   copyCheckpoints,
   findCheckpoint,
   forgetCheckpoints,
+  goneSince,
   indexSince,
   isStill,
   previewRestore,
@@ -92,6 +93,28 @@ const repo = Effect.gen(function* () {
 })
 
 describe('checkpoints', () => {
+  it.effect('know which files are gone: neither moved, nor ignored by now, nor there with another folder', () =>
+    Effect.gen(function* () {
+      const { dir, git, write } = yield* repo
+      write('src/moved.ts', 'one\ntwo\nthree\n')
+      write('src/new.ts', 'new\n')
+      write('src/ignored.ts', 'ignored\n')
+      assert.deepStrictEqual(yield* goneSince(dir, thread, first), [])
+      yield* saveCheckpoint(dir, thread, first)
+      assert.deepStrictEqual(yield* goneSince(dir, thread, first), [])
+      git('mv', 'gone.txt', 'src/gone.txt')
+      write('src/gone.txt', 'something else\n')
+      rmSync(join(dir, 'src/moved.ts'))
+      write('src/elsewhere.ts', 'one\ntwo\nthree\n')
+      write('.gitignore', 'secret\nignored.ts\n')
+      rmSync(join(dir, 'src/new.ts'))
+      rmSync(join(dir, 'src/deep/a.txt'))
+      git('add', '.')
+      git('commit', '-qm', 'Agent')
+      assert.deepStrictEqual(yield* goneSince(join(dir, 'src'), thread, first), ['src/deep/a.txt', 'src/new.ts'])
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
   it.effect('put back files from before a message, and forward again, leaving branch, index and ignored files', () =>
     Effect.gen(function* () {
       const { dir, git, read, write } = yield* repo
