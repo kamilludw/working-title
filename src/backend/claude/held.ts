@@ -17,7 +17,7 @@ const isGrave = (name: string) => partsOf(name.replace(BUILDS_RELEASE, '')).some
 const IS_TEST =
   /[._-](test|spec)\.\w+$|(^|\/)test_(?!and_)\w+(\.py)?$|(^|\/)(check|lint|verify|validate)[:_-][a-z]+(\.\w+)?$/
 /** Of what holds no commands. */
-const IS_DATA = /\.(json|ya?ml|toml|lock|md|txt|tgz|zip)$/
+const IS_DATA = /\.(json|ya?ml|toml|lock|md|txt|tgz|zip|Dockerfile)$/
 /** Of a file only its own name counts. */
 const isGraveProgram = (name: string) => !IS_TEST.test(name) && isGrave(basename(name))
 
@@ -90,7 +90,7 @@ const CODE_REACHES =
   /\b(git|npm|pnpm|yarn|cargo|docker|gh|terraform|kubectl)\b(\W+[\w.=/-]+){0,4}?\W+(push|publish|merge|deploy|apply|release|delete|destroy)\b/
 /** They start what follows, be it a program or a script. */
 const STARTS =
-  /^(npm|pnpm|yarn|bun|npx|bunx|pnpx|uvx|uv|poetry|bundle|deno|node|tsx|ts-node|python3?|ruby|perl|php|(ba|z|da|k)?sh)$/
+  /^(npm|pnpm|yarn|bun|npx|bunx|pnpx|uvx|uv|pipx|poetry|bundle|deno|node|tsx|ts-node|python3?|ruby|perl|php|(ba|z|da|k)?sh)$/
 const STEPS_TO_IT = /^(run|run-script|exec|x|dlx|task)$/
 /** They run what they are given as text. */
 const RUNS_TEXT = /^(eval|watch|parallel|su|script|osascript|trap|tmux|screen)$/
@@ -447,6 +447,8 @@ export const heldIn = async (told: string, at: string | null, folder: string): P
   /** All that it may be in. */
   let here: ReadonlyArray<string | null> = [at]
   for (const words of startedIn(line).flatMap(withStarted)) {
+    // What sets up a shell, such as `eval "$(fnm env)"`. The command itself is one of these too.
+    if (words.join(' ') === 'eval $') continue
     const [program = '', ...args] = words
     const [to = ''] = args
     const places = here.flatMap((from) => losesFrom(words, from))
