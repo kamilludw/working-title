@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { Context, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import * as Announcements from '../src/backend/Announcements.ts'
+import { Continuations } from '../src/backend/Continuations.ts'
 import { careHandlers } from '../src/backend/care/handlers.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
@@ -45,6 +46,7 @@ export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending)
       Layer.fresh(
         Announcements.layer(main).pipe(
           Layer.provide(FollowUps.layer),
+          Layer.provide(Continuations),
           Layer.provideMerge(Schedules.layer),
           Layer.provideMerge(Threads.layer),
           // Without the copy only what the agent says tells what changed, and the pretend one doesn't say what it writes.

@@ -1,4 +1,4 @@
-import { Effect, Stream } from 'effect'
+import { Clock, Effect, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 import {
   askedAt,
@@ -10,10 +10,12 @@ import {
   type Thread,
   type ThreadId,
 } from '../../shared/domain.ts'
+import { mayGoOnAlone } from '../../shared/limits.ts'
 import type { Rejected } from '../../shared/rejected.ts'
 import { HELD_BACK } from '../Driver.ts'
 import { compareRequest, verdictIn } from '../draft/prompt.ts'
 import { makeWriter } from '../draft/write.ts'
+import { Preferences } from '../Preferences.ts'
 import { type Planned, type Said, Schedules } from '../Schedules.ts'
 import { type Finished, Threads } from '../Threads.ts'
 
@@ -73,6 +75,7 @@ export const makeNews = Effect.fnUntraced(function* ({
   const sql = yield* SqlClient.SqlClient
   const threads = yield* Threads
   const schedules = yield* Schedules
+  const preferences = yield* Preferences
   const write = yield* makeWriter
 
   const comparing = (id: ThreadId): Run | null => {
@@ -90,7 +93,12 @@ export const makeNews = Effect.fnUntraced(function* ({
       return true
     // It goes with its chat.
     const followUps = yield* Effect.orDie(sql`SELECT 1 FROM follow_ups WHERE threadId = ${id}`)
-    return followUps.length > 0 || (yield* threads.isNeeded(id)) || hasTheirWords(yield* itemsOf(id))
+    if (followUps.length > 0 || (yield* threads.isNeeded(id))) return true
+    const items = yield* itemsOf(id)
+    // The message for that is queued at the same moment as this looks.
+    const goesOnLater =
+      (yield* preferences.current).limits.goOn && mayGoOnAlone(thread, items, yield* Clock.currentTimeMillis)
+    return goesOnLater || hasTheirWords(items)
   })
 
   const tellNews = Effect.fnUntraced(function* (id: ThreadId, said: Said | null) {

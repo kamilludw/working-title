@@ -363,6 +363,24 @@ describe('a schedule that only tells what is new', () => {
     }),
   )
   run(
+    'leaves one that goes on by itself once a limit is over, though the last one met that limit too',
+    Effect.gen(function* () {
+      const { agent, app, inArchive, until, wanted } = yield* play
+      yield* app().preferences.set({ limits: { goOn: true } })
+      yield* app().schedules.save({ ...wanted, when: { _tag: 'Weekly', days: [0, 1, 2, 3, 4, 5, 6], time: '08:00' } })
+      agent.next = { fails: 'Limit', resetsAt: at('2026-12-23T08:30') }
+      yield* until('2026-12-23T08:10')
+      agent.next = { says: FINE }
+      yield* until('2026-12-23T09:00')
+      agent.next = { fails: 'Limit', resetsAt: at('2026-12-24T08:30') }
+      yield* until('2026-12-24T08:10')
+      assert.strictEqual(yield* inArchive, 0)
+      agent.next = { says: FINE }
+      yield* until('2026-12-24T09:00')
+      assert.strictEqual(agent.turns, 4)
+    }),
+  )
+  run(
     'tells when it could not be compared',
     Effect.gen(function* () {
       const { agent, app, until, wanted } = yield* play
