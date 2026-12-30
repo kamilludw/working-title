@@ -15,6 +15,10 @@ export const Care = Schema.Struct({
       fixing: Schema.Boolean,
       /** The number of the pull request that is looked after. */
       pullRequest: Schema.NullOr(Schema.Int),
+      /** Whether its agent is kept going, until when if the user said so, and when it goes on at the latest while it rests. */
+      going: Schema.NullOr(
+        Schema.Struct({ until: Schema.NullOr(Schema.Number), goesOnBy: Schema.NullOr(Schema.Number) }),
+      ),
     }),
   ),
 })
@@ -26,6 +30,11 @@ export const CareRpc = RpcGroup.make(
   Rpc.make('SetCheckCommand', { payload: { projectId: ProjectId, command: Schema.String }, error: Rejected }),
   /** A check that has just failed goes to the agent at once. */
   Rpc.make('SetFixing', { payload: { threadId: ThreadId, on: Schema.Boolean }, error: Rejected }),
+  /** Sends the agent on after each turn until nothing is left, or that moment. Null ends that. */
+  Rpc.make('KeepGoing', {
+    payload: { threadId: ThreadId, going: Schema.NullOr(Schema.Struct({ until: Schema.NullOr(Schema.Number) })) },
+    error: Rejected,
+  }),
   Rpc.make('StopCheck', { payload: { threadId: ThreadId } }),
   /** The command that passed on exactly the files that are in the place's folder now. Null unless that is certain. */
   Rpc.make('WatchPassed', {

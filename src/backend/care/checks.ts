@@ -11,12 +11,13 @@ import { Exec } from '../Exec.ts'
 import { findRoot, isStill, type SeenFiles, seeFiles } from '../git/checkpoints.ts'
 import { unhurried } from '../git/handlers.ts'
 import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
-import { type Finished, Threads, type Work } from '../Threads.ts'
+import { Threads, type Work } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { isStrange, seemsStrange } from '../worktrees/repo.ts'
 import type { CareStore } from './CareStore.ts'
 import { afterFailure, isForPullRequest, wasFixing } from './fixing.ts'
+import { makeKeepGoing } from './keepGoing.ts'
 
 const MINUTES = 15
 /** The longest that a check waits for another chat, whose agent may hang. */
@@ -295,6 +296,12 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     if (!isDealtWith) yield* threads.markUnread(threadId)
   }, Effect.scoped)
 
+  const isRunning = (id: ThreadId) => FiberMap.hasUnsafe(running, id)
+  const keepGoing = yield* makeKeepGoing(store, { hasChanged, isChecking: isRunning, itemsOf })
+  /** Once all that followed a turn is over. */
+  const goOnOrSettle = (id: ThreadId) =>
+    Effect.flatMap(keepGoing.afterTurn(id), (waits) => (waits ? Effect.void : threads.settle(id)))
+
   const start = (finished: Work) =>
     FiberMap.run(
       running,
@@ -306,7 +313,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         ),
         // Whatever came of it. Not when it gives way to the next one, nor at a quit.
         Effect.exit,
-        Effect.andThen(threads.settle(finished.threadId)),
+        Effect.andThen(goOnOrSettle(finished.threadId)),
         threads.underway,
       ),
     )
@@ -328,13 +335,22 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const due = store.owing()
   // One by one, so that the next turn of a thread finds what the one before it owes.
   yield* threads.finished.pipe(
-    Stream.merge(Stream.fromIterable(threads.unfinished.map((work): Finished => ({ ...work, isDone: false })))),
-    Stream.runForEach((finished) => (finished.isDone ? Effect.asVoid(start(finished)) : oweLater(finished))),
+    Stream.map((finished) =>
+      finished.isDone
+        ? Effect.asVoid(start(finished))
+        : Effect.andThen(oweLater(finished), Effect.asVoid(keepGoing.afterTurn(finished.threadId))),
+    ),
+    // Those that are kept going wait a moment after a start.
+    Stream.merge(Stream.fromIterable(threads.unfinished.map(oweLater))),
+    Stream.runForEach((follow) => follow),
     Effect.forkScoped({ startImmediately: true }),
   )
   // Once somebody listens. While its agent gets what fails, only the check can tell that a thread is done.
   yield* threads.decideBy(
-    ({ id, projectId }) => store.of(id).fixingSince !== null && store.commandOf(projectId) !== null,
+    (thread) =>
+      keepGoing.decides(thread) ||
+      (store.of(thread.id).fixingSince !== null && store.commandOf(thread.projectId) !== null),
+    keepGoing.triesAgain,
   )
 
   /** What was still due when the app quit. Not in the middle of a turn that has yet to go on: then it runs after that. */
@@ -346,7 +362,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     if (Option.isNone(yield* Effect.option(threads.folderOf({ projectId, threadId })))) return
     const begun = (yield* itemsOf(threadId)).findLast(({ content }) => /^(UserMessage|Check)$/.test(content._tag))
     if ((yield* Clock.currentTimeMillis) - (begun?.at ?? 0) <= LATE) {
-      if (store.of(threadId).fixingSince !== null) yield* threads.unsettle(threadId)
+      if (store.of(threadId).fixingSince !== null) yield* threads.unsettle(threadId, true)
       return yield* start({ threadId, since })
     }
     yield* owe(threadId, null)
@@ -357,9 +373,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
 
   return {
     itemsOf,
-    isChecking: (id: ThreadId) => FiberMap.hasUnsafe(running, id),
+    isChecking: isRunning,
+    keepGoing: keepGoing.set,
     stop: (id: ThreadId) =>
-      Effect.andThen(FiberMap.remove(running, id), owe(id, null)).pipe(Effect.ensuring(threads.settle(id))),
+      Effect.andThen(FiberMap.remove(running, id), owe(id, null)).pipe(Effect.ensuring(goOnOrSettle(id))),
     fix,
     /** The command that passed in a folder, for as long as the files are exactly those that it saw. Otherwise null. */
     watchPassed: (folder: string) =>

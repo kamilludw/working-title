@@ -169,7 +169,7 @@ const realOf = (path: string) => Effect.promise(() => realpath(path).catch(() =>
  */
 const ELSEWHERE = { providerThreadId: null, context: null, upTo: null, away: {} }
 /** For the window, while a check decides. */
-const UNSETTLED = { unread: null, state: { _tag: 'Idle', checking: true } } as const
+const unsettled = (checking: true | 'resting') => ({ unread: null, state: { _tag: 'Idle', checking } }) as const
 /** For the window, and so that nothing else begins, while files are put back. */
 const RESTORING = { _tag: 'Starting', restoring: true } as const
 /** For the window, once an agent is gone. */
@@ -330,6 +330,8 @@ interface Live {
 /** Why a message goes that the user isn't sending now. `later`: the user wrote it, only earlier. */
 type Unattended = Errand | 'later'
 
+type Decide = (thread: Pick<Thread, 'id' | 'projectId' | 'planning'>) => boolean
+
 /** What a thread did since it was last idle. */
 export interface Work {
   readonly threadId: ThreadId
@@ -484,6 +486,8 @@ export class Threads extends Context.Service<
     readonly finished: Stream.Stream<Finished>
     /** Every thread that a plan's limit stops, unless the user had stopped it, or something before that. */
     readonly limited: Stream.Stream<ThreadId>
+    /** Every thread that the user stops, before its turn has ended. */
+    readonly interrupted: Stream.Stream<ThreadId>
     /** What the last quit or a crash cut off. */
     readonly unfinished: ReadonlyArray<Work>
     /** The threads that were working when the app crashed before this launch, or waited for what ended with it. */
@@ -509,10 +513,11 @@ export class Threads extends Context.Service<
     /**
      * Which threads a check decides about: the end of a good turn of those is no news before `settle`. Whoever sets this
      * settles each thread that `finished` tells of. Saved is that it is unread, in case the app doesn't get that far.
+     * `isKnown`: of these the user has heard that they fail for now.
      */
-    readonly decideBy: (isDecided: (thread: Pick<Thread, 'id' | 'projectId'>) => boolean) => Effect.Effect<void>
-    /** For a check that goes on after a restart. */
-    readonly unsettle: (id: ThreadId) => Effect.Effect<void, Rejected>
+    readonly decideBy: (isDecided: Decide, isKnown: Decide) => Effect.Effect<void>
+    /** For a check that goes on after a restart, or a chat that rests until the app sends it on. */
+    readonly unsettle: (id: ThreadId, how: true | 'resting') => Effect.Effect<void, Rejected>
     /** Now it is news, unless the thread goes on. */
     readonly settle: (id: ThreadId) => Effect.Effect<void>
     /** Says something in an idle thread that the user should hear about wherever they are. */
@@ -572,7 +577,9 @@ export class Threads extends Context.Service<
       const finished = yield* PubSub.unbounded<Finished>()
       const limited = yield* PubSub.unbounded<ThreadId>()
       const refilled = yield* PubSub.unbounded<ThreadId>()
-      let isDecided: (thread: Pick<Thread, 'id' | 'projectId'>) => boolean = () => false
+      const interrupted = yield* PubSub.unbounded<ThreadId>()
+      let isDecided: Decide = () => false
+      let isKnown: Decide = () => false
       let lookedAt: ReadonlyArray<ThreadId> = []
       let seesQuestions = false
       /** What `setUnread` gave threads as `unread`, since the user last went to another one. */
@@ -1115,7 +1122,8 @@ export class Threads extends Context.Service<
         if (stopped || failure !== null) yield* setHalted(id, true)
         thread.endedAt = yield* Clock.currentTimeMillis
         // Whoever stops a message right after sending it knows.
-        const isNews = !(stopped && Date.now() - startedAt < 5_000) && isMissed(thread)
+        const isNews =
+          !(stopped && Date.now() - startedAt < 5_000) && !(failure !== null && isKnown(thread.row)) && isMissed(thread)
         // What was cut off is no reply yet: that comes with the turn that goes on.
         if (isNews && failure === null && !stopped && thread.row.unreadFrom === null) {
           const asked = thread.transcript.items.findLast(Transcript.beginsTurn)
@@ -1136,7 +1144,7 @@ export class Threads extends Context.Service<
         const isDone = failure === null && !stopped && !(wokenAt !== null && halted.has(id))
         const patch =
           isDone && workingSince !== null && !thread.row.archived && isDecided(thread.row)
-            ? UNSETTLED
+            ? unsettled(true)
             : {
                 unread,
                 state: endedAs(failure, thread.row),
@@ -2532,6 +2540,7 @@ export class Threads extends Context.Service<
         touched: Stream.fromPubSub(touched),
         finished: Stream.fromPubSub(finished),
         limited: Stream.fromPubSub(limited),
+        interrupted: Stream.fromPubSub(interrupted),
         cutOff: crashed.map(({ id }) => id),
         unfinished: working.flatMap((it) => (typeof it === 'string' ? [] : [{ threadId: it[0], since: it[1] }])),
         isLeaving: (id) => Effect.sync(() => undoable.has(id)),
@@ -2546,13 +2555,14 @@ export class Threads extends Context.Service<
         appendText: (id, itemId, text) =>
           Effect.flatMap(open(id), (thread) => emit(thread, { _tag: 'ItemDelta', itemId, text })),
         markUnread,
-        decideBy: (is) =>
+        decideBy: (decided, known) =>
           Effect.sync(() => {
-            isDecided = is
+            isDecided = decided
+            isKnown = known
           }),
-        unsettle: Effect.fn('Threads.unsettle')(function* (id) {
+        unsettle: Effect.fn('Threads.unsettle')(function* (id, how) {
           yield* open(id)
-          yield* patchThread(id, UNSETTLED)
+          yield* patchThread(id, unsettled(how))
         }),
         settle,
         tell: Effect.fn('Threads.tell')(function* (id, text, newsOf) {
@@ -2682,6 +2692,7 @@ export class Threads extends Context.Service<
           const thread = yield* open(id)
           thread.stopped = true
           thread.steering.clear()
+          yield* PubSub.publish(interrupted, id)
           yield* stopTurn(thread)
         }),
 

@@ -1,0 +1,266 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Option, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+import type { ThreadId } from '../src/shared/domain.ts'
+import { setup } from './careSetup.ts'
+
+/** Long enough for what must not come. */
+const moment = Effect.promise(() => setTimeout(400))
+const START = new Date(2026, 11, 28, 23, 10).getTime()
+const HOUR = 3_600_000
+
+type App = Effect.Success<Effect.Success<typeof setup>['launch']>
+const rounds = (app: App, id: ThreadId) =>
+  Effect.map(app.story(id), (all) => all.filter((it) => it === 'keepGoing').length)
+const untilRounds = (app: App, id: ThreadId, count: number) => app.until(rounds(app, id), (all) => all === count)
+const isAwake = (app: App) => Effect.map(Stream.runHead(app.threads.isUnderway), Option.getOrThrow)
+const isOn = (app: App, id: ThreadId) => Effect.map(app.state, ({ threads }) => threads[id]?.going != null)
+/** Sends a message that the switch goes with. */
+const begin = Effect.fnUntraced(function* (app: App, text: string, until: number | null = START + 11 * HOUR) {
+  const id = yield* app.newThread
+  yield* app.threads.sendTurn(id, text)
+  yield* app.care.KeepGoing({ threadId: id, going: { until } })
+  return id
+})
+const test = (name: string, run: (built: Effect.Success<typeof setup>) => Effect.Effect<void, unknown, never>) =>
+  it.effect(name, () => Effect.andThen(TestClock.setTime(START), Effect.flatMap(setup, run)), 120_000)
+
+describe('a chat that is kept going', () => {
+  test('does one thing after the other, and tells once', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo slow, write b.txt, write c.txt')
+      yield* app.until(Effect.andThen(TestClock.adjust('100 millis'), rounds(app, id)), (count) => count > 0)
+      const story = yield* app.lastly(id, 'Kept going')
+      assert.deepStrictEqual(story, [
+        'user',
+        'keepGoing',
+        'keepGoing',
+        'keepGoing',
+        'Kept going until 23:10, 3 rounds.',
+      ])
+      yield* app.until(Effect.sync(app.told), (all) => all.length > 0)
+      yield* moment
+      assert.deepStrictEqual(app.told(), ['Kept going until 23:10, 3 rounds.'])
+      assert.isFalse(yield* isOn(app, id))
+      const [text = ''] = (yield* app.itemsOf(id)).flatMap(({ content }) =>
+        content._tag === 'UserMessage' && content.by ? [content.text] : [],
+      )
+      assert.match(text, /keep going until .*10:10; it is 23:10 now/)
+      yield* app.quit
+    }))
+
+  test('gets a failed check and its fixes first', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const { care, projectId } = app
+      yield* care.SetCheckCommand({ projectId, command: 'test -f fixes.txt' })
+      const id = yield* app.newThread
+      yield* care.SetFixing({ threadId: id, on: true })
+      yield* app.threads.sendTurn(id, 'todo write a.txt')
+      yield* care.KeepGoing({ threadId: id, going: { until: null } })
+      const story = yield* app.lastly(id, 'Kept going')
+      assert.deepStrictEqual(story.slice(0, 5), ['user', 'check failed', 'check', 'check completed', 'keepGoing'])
+      yield* app.quit
+    }))
+
+  test('waits for a dev server only once', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo serve, write b.txt')
+      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Idle' && state.checking === 'resting')
+      yield* app.until(isAwake(app), (is) => is)
+      yield* TestClock.adjust('14 minutes')
+      yield* moment
+      assert.strictEqual(yield* rounds(app, id), 0)
+      assert.deepStrictEqual(app.told(), [])
+      yield* TestClock.adjust('1 minute')
+      yield* app.lastly(id, 'Kept going until 23:25, 2 rounds.')
+      yield* app.until(isAwake(app), (is) => !is)
+      yield* app.quit
+    }))
+
+  test('goes on soon after what it waited for has ended', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo serve, write b.txt')
+      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Idle' && state.checking === 'resting')
+      yield* app.threads.stopTask(id, 'server')
+      yield* TestClock.adjust('5 seconds')
+      yield* moment
+      assert.strictEqual(yield* rounds(app, id), 0)
+      yield* TestClock.adjust('10 seconds')
+      yield* app.lastly(id, 'Kept going')
+      yield* app.quit
+    }))
+
+  test('ends after two rounds that change nothing, but not while something runs', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo hello, hello, hello, hello')
+      yield* app.lastly(id, 'Kept going until 23:10, 2 rounds. The last two changed nothing.')
+      const serving = yield* begin(app, 'todo serve, hello, hello, hello')
+      for (const count of [0, 1, 2]) {
+        yield* untilRounds(app, serving, count)
+        yield* app.until(
+          app.threads.findThread(serving),
+          ({ state }) => state._tag === 'Idle' && state.checking === 'resting',
+        )
+        yield* TestClock.adjust('15 minutes')
+      }
+      yield* untilRounds(app, serving, 3)
+      yield* app.quit
+    }))
+
+  test('starts nothing after its time', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo wait, write b.txt', START + HOUR)
+      yield* TestClock.adjust('2 hours')
+      yield* moment
+      assert.isTrue(yield* isOn(app, id))
+      yield* app.threads.queueMessage(id, { text: 'hello', images: [] }, 'now')
+      yield* app.lastly(id, 'Kept going until 01:10, 0 rounds.')
+      // Also when it is over during a wait.
+      const waiting = yield* begin(app, 'todo busy, write b.txt', START + 2 * HOUR + 60_000)
+      yield* app.until(app.state, ({ threads }) => threads[waiting]?.going?.goesOnBy != null)
+      yield* TestClock.adjust('2 minutes')
+      yield* app.lastly(waiting, 'Kept going until')
+      assert.strictEqual(yield* rounds(app, waiting), 0)
+      yield* app.quit
+    }))
+
+  test('ends for good with Stop, also when the app is quit at once', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo write a.txt, wait, write c.txt')
+      yield* untilRounds(app, id, 1)
+      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Running')
+      yield* app.threads.interrupt(id)
+      yield* app.until(isOn(app, id), (is) => !is)
+      yield* app.quit
+      const next = yield* launch
+      yield* TestClock.adjust('5 minutes')
+      yield* moment
+      assert.strictEqual(yield* rounds(next, id), 1)
+      yield* next.quit
+    }))
+
+  test('goes on a minute after a restart that cut it off', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo wait, write b.txt')
+      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Running')
+      yield* app.quit
+      const next = yield* launch
+      yield* TestClock.adjust('50 seconds')
+      yield* moment
+      assert.strictEqual(yield* rounds(next, id), 0)
+      yield* TestClock.adjust('15 seconds')
+      yield* next.lastly(id, 'Kept going until 23:11, 2 rounds.')
+      yield* next.quit
+    }))
+
+  test('tries again after trouble with the service, which it tells once', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo busy, offline, busy, write b.txt')
+      for (const [at, minutes] of [5, 10, 20].entries()) {
+        yield* untilRounds(app, id, at)
+        yield* app.until(app.state, ({ threads }) => threads[id]?.going?.goesOnBy != null)
+        yield* TestClock.adjust(`${minutes - 1} minutes`)
+        yield* moment
+        assert.strictEqual(yield* rounds(app, id), at)
+        assert.deepStrictEqual(app.told(), ['API Error: 529 Overloaded.'])
+        yield* TestClock.adjust('1 minute')
+      }
+      yield* app.lastly(id, 'Kept going until 23:45, 2 rounds.')
+      yield* app.until(Effect.sync(app.told), (all) => all.length === 2)
+      yield* app.quit
+    }))
+
+  test('goes on when a limit is over, without the setting for that', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const resetsAt = '2026-12-29T01:10'
+      const id = yield* begin(app, `todo limit ${resetsAt}, write b.txt`)
+      yield* app.until(app.state, ({ threads }) => threads[id]?.going?.goesOnBy === START + 2 * HOUR + 60_000)
+      yield* TestClock.adjust('2 hours')
+      yield* moment
+      assert.strictEqual(yield* rounds(app, id), 0)
+      yield* TestClock.adjust('2 minutes')
+      yield* app.lastly(id, 'Kept going until')
+      const late = yield* begin(app, 'todo limit 2026-12-30T01:10')
+      yield* app.lastly(late, '0 rounds. The plan limit lasts too long.')
+      yield* app.quit
+    }))
+
+  test('ends with any other error, and tells that once', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo expired, write b.txt')
+      yield* app.lastly(id, '0 rounds. An error ended it.')
+      yield* moment
+      assert.lengthOf(app.told(), 1)
+      assert.isFalse(yield* isOn(app, id))
+      yield* app.quit
+    }))
+
+  test('lets a plan wait for the user', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* app.newThread
+      yield* app.threads.setPlanning(id, true)
+      yield* app.threads.sendTurn(id, 'hello')
+      yield* app.care.KeepGoing({ threadId: id, going: { until: null } })
+      yield* app.idle(id)
+      yield* TestClock.adjust('1 minute')
+      yield* moment
+      assert.strictEqual(yield* rounds(app, id), 0)
+      assert.lengthOf(app.told(), 1)
+      yield* app.threads.setPlanning(id, false)
+      yield* app.threads.sendTurn(id, 'Go ahead')
+      yield* untilRounds(app, id, 1)
+      yield* app.quit
+    }))
+
+  test('is no longer once it is switched off or put away', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const off = yield* begin(app, 'todo serve, write b.txt')
+      const away = yield* begin(app, 'serve')
+      for (const id of [off, away])
+        yield* app.until(
+          app.threads.findThread(id),
+          ({ state }) => state._tag === 'Idle' && state.checking === 'resting',
+        )
+      yield* app.care.KeepGoing({ threadId: off, going: null })
+      yield* app.until(Effect.sync(app.told), (all) => all.length > 0)
+      yield* app.threads.archive(away, true)
+      yield* app.until(isOn(app, away), (is) => !is)
+      yield* app.until(isAwake(app), (is) => !is)
+      yield* TestClock.adjust('20 minutes')
+      yield* moment
+      for (const id of [off, away]) assert.strictEqual(yield* rounds(app, id), 0)
+      yield* app.quit
+    }))
+
+  test('takes a later time, and starts at once where the agent is idle', ({ folder, launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const id = yield* begin(app, 'todo wait, write b.txt', START + HOUR)
+      yield* app.care.KeepGoing({ threadId: id, going: { until: START + 3 * HOUR } })
+      yield* app.care.KeepGoing({ threadId: id, going: { until: null } })
+      assert.strictEqual((yield* app.state).threads[id]?.going?.until, START + 3 * HOUR)
+      const idle = yield* app.newThread
+      yield* app.threads.sendTurn(idle, 'hello')
+      yield* app.idle(idle)
+      writeFileSync(join(folder, 'other.txt'), 'x')
+      yield* app.care.KeepGoing({ threadId: idle, going: { until: null } })
+      yield* untilRounds(app, idle, 1)
+      yield* app.quit
+    }))
+})

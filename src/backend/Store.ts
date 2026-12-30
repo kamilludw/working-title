@@ -385,6 +385,10 @@ const MIGRATIONS = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN asks INTEGER`
   }),
+  '0041_keep_going': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE care ADD COLUMN going TEXT`
+  }),
 }
 
 /**

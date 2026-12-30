@@ -1560,7 +1560,10 @@ describe('Threads', () => {
       const { dir, emit, launch, ready } = yield* setup
       yield* Deferred.succeed(ready, undefined)
       const { quit, threads } = yield* launch
-      yield* threads.decideBy(() => true)
+      yield* threads.decideBy(
+        () => true,
+        () => false,
+      )
       const checked = Effect.gen(function* () {
         const id = yield* newThread(threads, dir)
         yield* threads.configureThread(id, CLAUDE, UNSET)

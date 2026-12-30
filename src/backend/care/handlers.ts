@@ -23,6 +23,7 @@ export const careHandlers = Effect.gen(function* () {
       yield* store.save(threadId, { fixingSince: on ? Date.now() : null })
       if (on && !archived && !isActive(state) && !checks.isChecking(threadId)) yield* checks.fix(threadId)
     }),
+    KeepGoing: ({ going, threadId }) => checks.keepGoing(threadId, going),
     StopCheck: ({ threadId }) => checks.stop(threadId),
     WatchPassed: ({ place }) => Stream.unwrap(Effect.map(threads.folderOf(place), checks.watchPassed)),
     LookAfter: ({ pullRequest, threadId }) => pullRequests.lookAfter(threadId, pullRequest),

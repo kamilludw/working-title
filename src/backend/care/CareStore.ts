@@ -2,6 +2,7 @@ import { Effect, Schema, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { ItemId, ProjectId, ThreadId } from '../../shared/domain.ts'
 import type { Care } from '../../shared/rpc/care.ts'
+import { Going } from './rounds.ts'
 
 const LookedAfter = Schema.Struct({
   number: Schema.Int,
@@ -19,6 +20,7 @@ const Row = Schema.Struct({
   pullRequest: Schema.NullOr(Schema.fromJsonString(LookedAfter)),
   /** Since which message its changes are unchecked: a check gives way to the next turn, and to a quit. */
   owedSince: Schema.NullOr(ItemId),
+  going: Schema.NullOr(Schema.fromJsonString(Going)),
 })
 type Row = typeof Row.Type
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row))
@@ -47,6 +49,7 @@ export const makeCareStore = Effect.gen(function* () {
       fixingSince: null,
       pullRequest: null,
       owedSince: null,
+      going: null,
     }
 
   return {
@@ -55,9 +58,16 @@ export const makeCareStore = Effect.gen(function* () {
         ({ commands, rows }): Care => ({
           commands: Object.fromEntries(commands),
           threads: Object.fromEntries(
-            [...rows].map(([id, { fixingSince, pullRequest }]) => [
+            [...rows].map(([id, { fixingSince, going, pullRequest }]) => [
               id,
-              { fixing: fixingSince !== null, pullRequest: pullRequest?.since == null ? null : pullRequest.number },
+              {
+                fixing: fixingSince !== null,
+                pullRequest: pullRequest?.since == null ? null : pullRequest.number,
+                going: going && {
+                  until: going.isGiven ? going.until : null,
+                  goesOnBy: going.next._tag === 'AfterTurn' ? null : going.next.at,
+                },
+              },
             ]),
           ),
         }),
@@ -66,6 +76,10 @@ export const makeCareStore = Effect.gen(function* () {
     of,
     lookedAfter: () =>
       [...SubscriptionRef.getUnsafe(all).rows.values()].filter((row) => row.pullRequest?.since != null),
+    kept: () =>
+      [...SubscriptionRef.getUnsafe(all).rows.values()].flatMap(({ going, threadId }) =>
+        going === null ? [] : [{ going, threadId }],
+      ),
     owing: () =>
       [...SubscriptionRef.getUnsafe(all).rows.values()].flatMap(({ owedSince, threadId }) =>
         owedSince === null ? [] : [{ since: owedSince, threadId }],
