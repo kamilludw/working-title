@@ -9,6 +9,7 @@ import {
   WRONG,
 } from './domain.ts'
 import { printed } from './printed.ts'
+import { numbered } from './transcript.ts'
 
 /** Of a command or a tool, when the rest is left out. */
 const LONGEST = 160
@@ -91,6 +92,8 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
           .map(({ answer, question }) => `**${question}**\n\n${quote(answer ?? '*Skipped*')}`)
           .join('\n\n'),
       )
+    case 'LeftOut':
+      return agent(`**Not in the reply**\n\n${numbered(content.lines)}`)
     case 'Notice':
       return agent(content.text.trim() && quote(content.text))
     case 'Command':

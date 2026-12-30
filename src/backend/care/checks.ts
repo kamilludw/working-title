@@ -18,6 +18,7 @@ import { isStrange, seemsStrange } from '../worktrees/repo.ts'
 import type { CareStore } from './CareStore.ts'
 import { afterFailure, isForPullRequest, wasFixing } from './fixing.ts'
 import { makeKeepGoing } from './keepGoing.ts'
+import { askLeftOut } from './leftOut.ts'
 
 const MINUTES = 15
 /** The longest that a check waits for another chat, whose agent may hang. */
@@ -300,7 +301,19 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const keepGoing = yield* makeKeepGoing(store, { hasChanged, isChecking: isRunning, itemsOf })
   /** Once all that followed a turn is over. */
   const goOnOrSettle = (id: ThreadId, stopped = false) =>
-    Effect.flatMap(keepGoing.afterTurn(id), (waits) => (waits ? Effect.void : threads.settle(id, stopped)))
+    Effect.tap(keepGoing.afterTurn(id), (waits) => (waits ? Effect.void : threads.settle(id, stopped)))
+  /** Apart from `running`, as the chat is done: whoever starts something in it needn't wait. */
+  const asking = yield* FiberMap.make<ThreadId>()
+  const askWhatIsLeftOut = (id: ThreadId) =>
+    FiberMap.run(
+      asking,
+      id,
+      askLeftOut(threads, id, { hasChanged, itemsOf }).pipe(
+        Effect.raceFirst(goesOn(id)),
+        Effect.catchCause((cause) => Effect.logWarning('not asked what a reply left out', cause)),
+        threads.underway,
+      ),
+    )
 
   const start = (finished: Work) =>
     FiberMap.run(
@@ -314,6 +327,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         // Whatever came of it. Not when it gives way to the next one, nor at a quit.
         Effect.exit,
         Effect.andThen(goOnOrSettle(finished.threadId)),
+        Effect.tap((waits) => (waits ? Effect.void : askWhatIsLeftOut(finished.threadId))),
         threads.underway,
       ),
     )

@@ -1,5 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { GO_ON } from '../../src/shared/limits.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest } from '../fakeGh.ts'
 import { expect, test } from './harness.ts'
 
@@ -240,4 +242,23 @@ test('what Claude asks before a long run skips itself, unless you touch it', asy
   await expect(hearthside.transcript().getByText('Went on with what is left')).toHaveCount(1)
   await expect(card).toBeVisible()
   await expect(clock).toBeHidden()
+})
+
+test('what the reply to a long run left out stands below it', async ({ hearthside }) => {
+  hearthside.write(
+    'left-out.txt',
+    '1. Rows without a date get today’s, in `readRow`.\n2. The nightly export is still off.',
+  )
+  await hearthside.send('write made.txt')
+  await expect(hearthside.transcript().getByText('Wrote it.')).toBeVisible()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  db.exec("UPDATE items SET json = json_set(json, '$.at', 1000 * unixepoch() - 7200000)")
+  db.close()
+  await hearthside.restart()
+  await hearthside.sidebar().getByRole('button', { name: 'Claude write made.txt' }).click()
+  // Still about what was asked two hours ago.
+  await hearthside.send(GO_ON.text)
+  const row = hearthside.transcript().getByText('Not in the reply')
+  await expect(row).toBeVisible()
+  await hearthside.page.screenshot({ path: test.info().outputPath('left-out.png') })
 })

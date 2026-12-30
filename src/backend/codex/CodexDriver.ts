@@ -68,6 +68,9 @@ import {
 } from './translate.ts'
 import { readUsage } from './usage.ts'
 
+/** Without text it wanted to use a tool. */
+const Sampled = Schema.Struct({ text: Schema.optionalKey(Schema.NullOr(Schema.String)) })
+
 const ThreadStarted = Schema.Struct({
   thread: Schema.Struct({ id: Schema.String }),
   model: Schema.String,
@@ -75,8 +78,6 @@ const ThreadStarted = Schema.Struct({
 })
 const Turn = Schema.Struct({ turn: Schema.Struct({ id: Schema.String }) })
 const isTurn = Schema.is(Turn)
-/** Null when Codex wanted a tool instead, which it can't have there. */
-const Sampled = Schema.Struct({ text: Schema.optionalKey(Schema.NullOr(Schema.String)) })
 const isInterrupted = Schema.is(Schema.Struct({ turn: Schema.Struct({ status: Schema.Literal('interrupted') }) }))
 
 const Configured = Schema.Struct({

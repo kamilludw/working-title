@@ -43,6 +43,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Plan':
     case 'Answers':
     case 'Subagent':
+    case 'LeftOut':
       return content
   }
 }
@@ -174,6 +175,8 @@ export const toHandOver = (items: ReadonlyArray<Item>) => {
 export const restoredText = ({ changes, to }: Extract<ItemContent, { _tag: 'FilesRestored' }>) =>
   `The user put the files back as they were before ${to === null ? 'they last did that' : `the message “${to}”`}. Changed by that: ${changes.map(({ path }) => path).join(', ')}`
 
+export const numbered = (lines: ReadonlyArray<string>) => lines.map((line, at) => `${at + 1}. ${line}`).join('\n')
+
 const imagesIn = ({ content }: Item) => (content._tag === 'UserMessage' && content.images) || []
 
 /** `attached` are the images that go along, in that order, with the new message's own. */
@@ -230,6 +233,8 @@ const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArr
       return content.answers
         .map(({ answer, question }) => `${agent} asked: ${question}\nUser: ${answer ?? '(skipped)'}`)
         .join('\n')
+    case 'LeftOut':
+      return `${agent} had left out of its reply:\n${numbered(content.lines)}`
     case 'Reasoning':
     case 'Notice':
       return null

@@ -1,12 +1,15 @@
 import type { Item } from '../shared/domain.ts'
-import { isCleared, itemsAfter, joinedIn, restoredText } from '../shared/transcript.ts'
+import { isCleared, itemsAfter, joinedIn, numbered, restoredText } from '../shared/transcript.ts'
 import type { ThreadRow } from './Store.ts'
 
-/** Not what came once the last message that it got was done with: other messages, and files that the user put back. */
+/**
+ * Not what came once the last message that it got was done with: other messages, files that the user put back, and what
+ * it was asked beside its conversation.
+ */
 export const lastKnown = (items: ReadonlyArray<Item>) => {
   const got = items.findLastIndex(({ content, status }) => content._tag === 'UserMessage' && status === 'completed')
   const next = items.findIndex(
-    ({ content }, at) => at > got && (content._tag === 'UserMessage' || content._tag === 'FilesRestored'),
+    ({ content }, at) => at > got && /^(UserMessage|FilesRestored|LeftOut)$/.test(content._tag),
   )
   return items[next - 1]?.id ?? null
 }
@@ -42,6 +45,7 @@ const NOT_OF_A_TURN: ReadonlyArray<Item['content']['_tag']> = [
   'FilesRestored',
   'Answers',
   'Subagent',
+  'LeftOut',
 ]
 
 /**
@@ -96,13 +100,13 @@ const withinLimit = (lines: ReadonlyArray<string>) => {
 
 /** Whether the next message has something to tell with it. One that is still on its way tells what was before itself. */
 export const hasMissed = (items: ReadonlyArray<Item>) => {
-  const last = items.findLast(({ content }) => content._tag === 'UserMessage' || content._tag === 'FilesRestored')
-  return last?.content._tag === 'FilesRestored' || last?.status === 'failed' || last?.status === 'interrupted'
+  const last = items.findLast(({ content }) => /^(UserMessage|FilesRestored|LeftOut)$/.test(content._tag))
+  return (last && last.content._tag !== 'UserMessage') || last?.status === 'failed' || last?.status === 'interrupted'
 }
 
 /**
- * What an agent has yet to hear before a message: what was sent since the last one it got, and what the user undid. A
- * new conversation got none, whatever an earlier one did.
+ * What an agent has yet to hear before a message: what was sent since the last one it got, what the user undid, and
+ * what it said itself beside its conversation. A new conversation got none, whatever an earlier one did.
  */
 export const missedBefore = (items: ReadonlyArray<Item>, message: Item, isNew: boolean) => {
   const earlier = items.slice(
@@ -115,6 +119,7 @@ export const missedBefore = (items: ReadonlyArray<Item>, message: Item, isNew: b
   const since = earlier.slice(got + 1).map(({ content }) => content)
   const sent = since.flatMap((content) => (content._tag === 'UserMessage' ? [content] : []))
   const restored = since.flatMap((content) => (content._tag === 'FilesRestored' ? [restoredText(content)] : []))
+  const leftOut = since.flatMap((content) => (content._tag === 'LeftOut' ? content.lines : []))
   const now = message.content._tag === 'UserMessage' ? message.content.text : ''
   // The user may have sent it again.
   const lines = withinLimit(
@@ -128,6 +133,11 @@ export const missedBefore = (items: ReadonlyArray<Item>, message: Item, isNew: b
       ...(lines.length > 0
         ? [
             `<not_received>\nSent before this message, but it never reached you:\n\n${lines.join('\n\n')}\n</not_received>`,
+          ]
+        : []),
+      ...(leftOut.length > 0
+        ? [
+            `<left_out>\nAsked by the app, you said that your last reply left this out. The user sees it below that:\n\n${numbered(leftOut)}\n</left_out>`,
           ]
         : []),
       ...(restored.length > 0 ? [`<files_restored>\n${restored.join('\n')}\n</files_restored>`] : []),

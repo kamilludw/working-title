@@ -45,7 +45,10 @@ const isReply = (item: Item) =>
 export const replyAtEnd = (items: ReadonlyArray<Item>, from: ItemId | null = null) => {
   const start = items.findIndex(({ id }) => id === from)
   const matters = ({ content, status }: Item) =>
-    status === 'failed' || (content._tag !== 'Check' && !(start >= 0 && content._tag === 'Notice' && content.news))
+    status === 'failed' ||
+    (content._tag !== 'Check' &&
+      content._tag !== 'LeftOut' &&
+      !(start >= 0 && content._tag === 'Notice' && content.news))
   const last = items.findLast((item) => !isSilent(item) && matters(item))
   if (!last || !isReply(last)) return null
   if (start < 0) return last

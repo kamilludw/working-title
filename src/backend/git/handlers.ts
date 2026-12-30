@@ -75,6 +75,8 @@ const asking = (turns: Asked, item: Item): Asked => {
   if (last && isGoingOn(message)) return [[...last, item.id], ...older]
   return message.by === undefined || message.by === 'followUp' ? [[item.id], ...turns] : turns
 }
+/** The message with what a chat's agent was asked for last. */
+export const requestIn = (items: ReadonlyArray<Item>) => items.reduce(asking, [])[0]?.[0] ?? null
 /** The messages that asked a chat's agent for something new, newest first, and again with every next one. */
 export const askedIn = (threads: Pick<Threads['Service'], 'watch'>, id: ThreadId) =>
   threads.watch(id).pipe(

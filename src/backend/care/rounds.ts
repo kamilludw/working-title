@@ -49,7 +49,7 @@ export type Step =
 const lastMessage = (items: ReadonlyArray<Item>) => items.findLastIndex(({ content }) => content._tag === 'UserMessage')
 
 /** Whether the agent's last reply since then begins with what it was asked to say at the end. */
-const saysDone = (items: ReadonlyArray<Item>, since: number) => {
+export const saysDone = (items: ReadonlyArray<Item>, since: number) => {
   const at = lastMessage(items)
   if ((items[at]?.at ?? 0) < since) return false
   const reply = items.slice(at + 1).findLast(({ content }) => content._tag === 'AgentMessage')?.content

@@ -12,7 +12,7 @@ import {
   WRONG,
 } from '../shared/domain.ts'
 import { newestLine, printed } from '../shared/printed.ts'
-import { isWaiting } from '../shared/transcript.ts'
+import { isWaiting, numbered } from '../shared/transcript.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
@@ -365,6 +365,15 @@ const ItemView = ({
             </div>
           ))}
         </dl>
+      )
+    case 'LeftOut':
+      return (
+        <div className="space-y-1">
+          <p data-repeated className="text-muted">
+            Not in the reply
+          </p>
+          <Prose text={numbered(content.lines)} />
+        </div>
       )
     case 'Notice':
       return (

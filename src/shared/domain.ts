@@ -501,6 +501,8 @@ export const ItemContent = Schema.Union([
     /** Whoever does something from here on. Older notices only say so. */
     joined: Schema.optionalKey(Joined),
   }),
+  /** What the agent, asked by the app after a long run, says that its reply left out. Its conversation doesn't have it. */
+  Schema.TaggedStruct('LeftOut', { lines: Schema.Array(Schema.String) }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {
     to: Schema.NullOr(Schema.String),

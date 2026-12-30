@@ -24,6 +24,8 @@ const textOf = ({ content }: Item): string => {
       return [content.name, content.prompt, printed(content.steps.join('\n')), drawnText(content.result)].join('\n')
     case 'Answers':
       return content.answers.map(({ answer, question }) => `${question}\n${answer ?? ''}`).join('\n')
+    case 'LeftOut':
+      return content.lines.map(drawnText).join('\n')
     case 'FilesRestored':
       return content.to ?? ''
     case 'UserMessage':

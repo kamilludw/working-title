@@ -12,7 +12,7 @@ import {
 import { withoutDirectives } from '../src/backend/codex/directives.ts'
 import { turnSettings } from '../src/backend/codex/models.ts'
 import { translateNotification } from '../src/backend/codex/translate.ts'
-import { cutAt, missedBefore } from '../src/backend/handOver.ts'
+import { cutAt, hasMissed, lastKnown, missedBefore } from '../src/backend/handOver.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { legible } from '../src/backend/legible.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
@@ -83,6 +83,9 @@ it('opens an unread chat at its last reply, unless something came after it', () 
   for (const last of [asked, check('failed'), item('told', { _tag: 'Notice', text: 'x' })])
     expect(replyAtEnd([asked, said, last])).toBeNull()
   expect(replyAtEnd([])).toBeNull()
+  const leftOut = item('leftOut', { _tag: 'LeftOut', lines: ['x'] })
+  expect(replyAtEnd([asked, said, leftOut])?.id).toBe('said')
+  expect(replyAtEnd([asked, said, leftOut], asked.id)?.id).toBe('said')
 
   // Of the first message whose reply was missed. One sent into its turn is no turn of its own.
   const during = item('during', { _tag: 'UserMessage', text: 'x', during: true })
@@ -179,6 +182,22 @@ describe('what a copy of a chat can go on from', () => {
     expect(replyIn(answers, subagent, reply)).toBe('turn/m')
     expect(replyIn(answers, subagent)).toBeNull()
   })
+})
+
+it('what an agent said beside its conversation is not in that', () => {
+  const itemOf = (id: string, content: ItemContent): Item => ({ id: ItemId.make(id), status: 'completed', content })
+  const items = [
+    itemOf('1', { _tag: 'UserMessage', text: 'a' }),
+    itemOf('2', { _tag: 'AgentMessage', text: 'done' }),
+    itemOf('3', { _tag: 'LeftOut', lines: ['One.', 'Two.'] }),
+  ]
+  expect(lastKnown(items)).toBe('2')
+  expect(hasMissed(items)).toBe(true)
+  expect(hasMissed(items.slice(0, 2))).toBe(false)
+  const next = itemOf('4', { _tag: 'UserMessage', text: 'b' })
+  expect(missedBefore([...items, next], next, false).texts.join()).toContain('1. One.\n2. Two.\n<')
+  const after = itemOf('5', { _tag: 'UserMessage', text: 'c' })
+  expect(missedBefore([...items, next, after], after, false).texts).toEqual([])
 })
 
 describe('messages that never reached the agent', () => {
