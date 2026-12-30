@@ -64,6 +64,13 @@ export const isFromFork = (folder: string) =>
       () => false,
     )
 
+/** Which snapshot a fork's worktree began with, kept in the same place. */
+const START_MARK = 'hearthside-start'
+export const markStart = async (folder: string, commit: string) =>
+  writeFile(join(await gitDirOf(folder), START_MARK), commit)
+export const beganWith = async (folder: string, commit: string) =>
+  (await readFile(join(await gitDirOf(folder), START_MARK), 'utf8').catch(notThere)) === commit
+
 /**
  * Another text once `folder` may have another branch, or git's configuration may say something else of it. Reads files,
  * as it is asked for all the time.

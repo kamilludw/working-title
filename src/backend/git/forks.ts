@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 import { ItemId, type PathChange, type ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
+import { beganWith, markStart } from '../worktrees/head.ts'
 import {
   changedUnseen,
   changesBetween,
@@ -43,6 +44,7 @@ type Start = NonNullable<Effect.Success<ReturnType<typeof findStart>>>
 /** Gives a new worktree these files, as changes that aren't committed. */
 export const layStart = Effect.fnUntraced(function* (root: string, { commit, head }: Start) {
   yield* writeFiles(root, commit, yield* changesBetween(root, head, commit))
+  yield* Effect.promise(() => markStart(root, commit))
 })
 
 /** The files after a three-way merge. Fails when both sides changed the same lines. */
@@ -74,6 +76,11 @@ export const mergeFork = Effect.fn('mergeFork')(function* <E, R>(
   ])
   if (start === null || from === null || to === null)
     return yield* new Rejected({ message: 'The files that this fork began with were not kept.' })
+  // Elsewhere, what the main chat hasn't committed would look as if the fork had taken it out.
+  if (!(yield* Effect.promise(() => beganWith(from.root, start.commit))))
+    return yield* new Rejected({
+      message: 'This fork no longer works in the folder that it began in. Nothing was merged.',
+    })
   const { root } = to
   return yield* Effect.gen(function* () {
     const theirs = yield* snapshot(from, start.commit)

@@ -405,6 +405,29 @@ describe('forks', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('are not merged from a folder that they did not begin in', () =>
+    Effect.gen(function* () {
+      const app = yield* setup
+      const { git, shop, start, worktrees } = app
+      const one = yield* begin(app)
+      const fork = yield* start.Compare({ threadId: one, others: [SOL], message: null, alone: true })
+      const first = yield* app.until(fork, ({ worktree }) => worktree !== null)
+      yield* worktrees.CreateWorktree({ threadId: fork, branch: 'mine' })
+      yield* app.until(fork, ({ worktree }) => worktree?.path !== first.worktree?.path)
+      const status = git(shop, 'status', '--porcelain')
+      const merging = start.MergeFork({ threadId: fork, model: 'Sol' })
+      assert.strictEqual(
+        (yield* Effect.flip(merging)).message,
+        'This fork no longer works in the folder that it began in. Nothing was merged.',
+      )
+      assert.strictEqual(git(shop, 'status', '--porcelain'), status)
+      assert.strictEqual(readFileSync(join(shop, 'price.txt'), 'utf8'), 'two\n')
+      yield* worktrees.MoveThread({ threadId: fork, path: first.worktree?.path ?? null })
+      yield* merging
+      assert.strictEqual(git(shop, 'status', '--porcelain'), status)
+    }).pipe(Effect.scoped),
+  )
+
   it.live('share a folder that is no repo, where only the talk is merged', () =>
     Effect.gen(function* () {
       const app = yield* setup
