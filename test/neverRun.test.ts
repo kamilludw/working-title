@@ -21,8 +21,28 @@ describe('a rule for a command that never runs', () => {
       ['pkill', 'pkill -f vite'],
       ['rm -rf', 'rm -rf build'],
       ['npm run', 'npm run build'],
+      ['pkill node', 'pkill -f node'],
+      ['rm .env', 'rm -f .env'],
+      ['git rm .env', 'git rm -f .env'],
     ] as const)
       expect(refuses(command, line), `${command}: ${line}`).toBe(true)
+  })
+  it('takes its own words', () => {
+    for (const command of [
+      'pkill -f vite',
+      'rm -f .env',
+      'git push -f origin main',
+      'git switch -c main',
+      'git -C web push',
+      'git --git-dir x push',
+      'pnpm --filter web run format',
+      'pnpm -F web format',
+      'docker compose -f x.yml down',
+      'docker rm -f web',
+      'make -f x.mk clean',
+      'tar -C build -xf a.tar',
+    ])
+      expect(refuses(command, command), command).toBe(true)
   })
   it('leaves other commands alone', () => {
     for (const [command, line] of [
@@ -32,6 +52,7 @@ describe('a rule for a command that never runs', () => {
       ['git push', 'git stash push'],
       ['git push', 'git -C push status'],
       ['git push', 'git log --grep push'],
+      ['pnpm format', 'pnpm -F format test'],
       ['git push', 'git'],
       ['git push', 'git $task'],
       ['git push --force', 'git push --force-with-lease'],

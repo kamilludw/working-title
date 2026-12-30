@@ -26,8 +26,10 @@ const BEFORE = new Set('if then elif else while until do ! {'.split(' '))
 const SYNTAX = new Set('for case select function done fi esac in } [ [[ ]] :'.split(' '))
 const SHELL = /^(ba|z|da|k)?sh$/
 const ASSIGNMENT = /^\w+\+?=/
-/** In front of the task of `git`, `pnpm` and `docker compose`, these have a value. Others that do may hide a task. */
-const TAKES_VALUE = /^(-[CFcf]|--(filter|dir|prefix|cwd|git-dir|work-tree|project-directory))$/
+/** With the tools above, these have a value that may be named like a task: a folder or a package. */
+const NAMES_PLACE = /^(-[CF]|--(filter|dir|prefix|cwd|git-dir|work-tree|project-directory))$/
+/** Those and `git -c`, `make -f` and `docker compose -f`: what follows isn't the task. */
+const takesValue = (option: string) => NAMES_PLACE.test(option) || /^-[cf]$/.test(option)
 /** Those that run the same script with `run` before it. */
 const SCRIPTS = /^(npm|pnpm|yarn|bun|turbo|composer)$/
 
@@ -170,7 +172,7 @@ const does = ([program = '', ...args]: ReadonlyArray<string>, [wanted = '', ...r
     for (; at < own.length; at++) {
       const word = own[at] ?? ''
       const before = own[at - 1] ?? ''
-      if (TAKES_VALUE.test(before)) continue
+      if (TWO_WORDS.has(name) && NAMES_PLACE.test(before) && !rest.includes(before)) continue
       if (word === task) {
         at++
         return true
@@ -209,7 +211,7 @@ export const commandsIn = (line: string): ReadonlyArray<string> => {
   const names = read(line).flatMap(([program = '', ...args]) => {
     const name = nameOf(program)
     if (!PLAIN.test(name) || SYNTAX.has(name)) return []
-    const task = args.find((word, at) => !isOption(word) && !TAKES_VALUE.test(args[at - 1] ?? '') && !isRun(name, word))
+    const task = args.find((word, at) => !isOption(word) && !takesValue(args[at - 1] ?? '') && !isRun(name, word))
     return [TWO_WORDS.has(name) && task !== undefined && PLAIN.test(task) ? `${name} ${task}` : name]
   })
   return [...new Set(names)].slice(0, MOST)
