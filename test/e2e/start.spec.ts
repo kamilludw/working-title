@@ -27,6 +27,7 @@ test('keep prompts as templates, and fill in their blanks', async ({ hearthside 
   await page.getByRole('button', { name: 'Back' }).click()
 
   await openProject(hearthside)
+  await hearthside.openRow('Templates')
   await page.getByRole('button', { name: 'Add template' }).click()
   await page.keyboard.type('Only here')
   await page.getByLabel('Template message').fill('Tidy up')
@@ -80,6 +81,7 @@ test('keep prompts as templates, and fill in their blanks', async ({ hearthside 
 test('Enter stops at a blank of a template that is left', async ({ hearthside }) => {
   const { page } = hearthside
   await openProject(hearthside)
+  await hearthside.openRow('Templates')
   await page.getByRole('button', { name: 'Add template' }).click()
   await page.keyboard.type('Check')
   await page
@@ -158,8 +160,10 @@ test('start from tickets, each in a worktree of its own', async ({ hearthside })
 
   // Only filling the box, from ⌘K, with a pattern and a template of the project.
   await openProject(hearthside)
+  await hearthside.openRow('Branches')
   await page.getByLabel('Ticket branches').fill('feature.{{ticket}}.{{slug}}')
   await page.keyboard.press('Enter')
+  await hearthside.openRow('Templates')
   await page.getByRole('button', { name: 'Add template' }).click()
   await page.keyboard.type('Plan')
   await page.getByLabel('Template message').fill('Plan {{ticket}} on {{branch}}. Mind {{what}}.')
@@ -565,6 +569,7 @@ test('compare says why an agent can’t start, and ends when one is deleted', as
   const { page } = hearthside
   await openProject(hearthside)
   // Git can't have this branch next to `main`.
+  await hearthside.openRow('Branches')
   await page.getByLabel('Ticket branches').fill('main/{{slug}}')
   await page.keyboard.press('Enter')
   await hearthside.sidebar().getByText('New chat', { exact: true }).click()
@@ -757,6 +762,7 @@ test('comparing takes no room from the message box', async ({ hearthside }) => {
 test('compare whether the check passed too', async ({ hearthside }) => {
   const { page } = hearthside
   await openProject(hearthside)
+  await hearthside.openRow('Check')
   await page.getByLabel('Check command').fill('git branch --show-current | grep claude')
   await page.keyboard.press('Enter')
   await hearthside.newThread()

@@ -7,8 +7,9 @@ import type { NeverRule } from '../shared/rpc/neverRun.ts'
 import { Backend } from './backend.ts'
 import { useCall } from './call.ts'
 import { submitOnKey } from './finishKey.ts'
-import { useEditing, useFormDraft } from './formDraft.ts'
+import { useEditing, useFormDraft, useIsAdding } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
+import { holds } from './projectRows.ts'
 import { openedProjectAtom } from './ui.ts'
 
 const FIELD = 'rounded border border-line bg-panel px-2 py-1'
@@ -120,11 +121,18 @@ export const NeverRunHere = ({
   )
 }
 
+const listOf = (projectId: ProjectId) => `neverRun/${projectId}`
+const isFor = (projectId: ProjectId) => (rule: NeverRule) => rule.projectId === null || rule.projectId === projectId
+/** Also a new one that is being written. */
+export const useHasNeverRules = (projectId: ProjectId) => {
+  const found = holds(useAtomValue(watchedRules), (rules) => rules.some(isFor(projectId)))
+  return useIsAdding(listOf(projectId)) || found
+}
 /** What agents never run in a project, also because of a rule for all of them. */
 export const NeverRules = ({ projectId }: { readonly projectId: ProjectId }) => {
-  const rules = useAtomValue(rulesAtom).filter((rule) => rule.projectId === null || rule.projectId === projectId)
+  const rules = useAtomValue(rulesAtom).filter(isFor(projectId))
   const call = useCall()
-  const list = `neverRun/${projectId}`
+  const list = listOf(projectId)
   const [editing, setEditing] = useEditing(
     list,
     rules.map(({ id }) => id),

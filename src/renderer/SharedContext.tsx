@@ -10,6 +10,7 @@ import { messageOf, useCall } from './call.ts'
 import { DocEditor, editedAtom } from './DocEditor.tsx'
 import { useEditing, useFormDraft } from './formDraft.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { holds } from './projectRows.ts'
 
 const INSTRUCTIONS: SharedDoc = { _tag: 'Instructions' }
 const FIELD = 'min-w-0 rounded border border-line bg-panel px-2 py-1'
@@ -82,6 +83,17 @@ const ClaudeNotes = ({ onBrought, projectId }: { readonly onBrought: () => void;
   )
 }
 
+const memoryDoc = (projectId: ProjectId, file: string) => same({ _tag: 'Memory', projectId, file })
+/** Also text that isn't saved yet, and notes of Claude's to copy. */
+export const useHasMemory = (projectId: ProjectId) => {
+  const typed = useAtomValue(editedAtom(memoryDoc(projectId, 'MEMORY.md')))
+  const own = holds(useAtomValue(memoryAtom(projectId)), ({ hasIndex, notes }) => hasIndex || notes.length > 0)
+  const claudes = useAtomValue(claudeNotesAtom(projectId))
+  // Nothing says why those can't be read.
+  const toCopy = !AsyncResult.isFailure(claudes) && holds(claudes, (count) => count > 0)
+  if (typed || own || toCopy) return true
+  return own === null || toCopy === null ? null : false
+}
 /** What the agents remember about a project. */
 export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) => {
   const atom = memoryAtom(projectId)
@@ -89,7 +101,7 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
   const refresh = useAtomRefresh(atom)
   const registry = useContext(RegistryContext)
   const call = useCall()
-  const docOf = (file: string) => same({ _tag: 'Memory', projectId, file })
+  const docOf = (file: string) => memoryDoc(projectId, file)
   const typed = useAtomValue(editedAtom(docOf('MEMORY.md')))
   if (AsyncResult.isFailure(result)) return <p className="text-bad">{messageOf(result.cause)}</p>
   if (!AsyncResult.isSuccess(result)) return 'Loading…'

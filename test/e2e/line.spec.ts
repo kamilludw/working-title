@@ -113,6 +113,7 @@ test('a click on a command in a reply only puts it in the message box, and the d
 test('a command doesn’t run while the worktree of its chat is being made', async ({ hearthside }) => {
   const { page } = hearthside
   await page.getByRole('navigation').getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Setup')
   await page.getByLabel('Setup command').fill('while :; do sleep 0.1; done')
   await page.keyboard.press('Enter')
   await page.getByRole('navigation').getByText('New chat', { exact: true }).click()

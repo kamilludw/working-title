@@ -8,6 +8,7 @@ import { expect, test } from './harness.ts'
 test('a check after a turn fails, goes to the agent, and passes', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Check')
   const command = page.getByLabel('Check command')
   await command.fill('echo "1 test failed"; test -f fixes.txt')
   await command.press('Enter')
@@ -80,6 +81,7 @@ test('a check after a turn fails, goes to the agent, and passes', async ({ heart
 test('a check that hangs can be stopped', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Check')
   await page.getByLabel('Check command').fill('sleep 60')
   await page.getByLabel('Check command').press('Enter')
   await hearthside.newThread()

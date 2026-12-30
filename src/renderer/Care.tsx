@@ -13,6 +13,7 @@ import { useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
 import { folderAtom } from './files/state.ts'
 import { once } from './once.ts'
+import { holds } from './projectRows.ts'
 import { Switch } from './Switch.tsx'
 import { draftAtom } from './ui.ts'
 import { whileVisible } from './visible.ts'
@@ -24,6 +25,8 @@ const watchedAtom = Backend.runtime
 const NONE: Care = { commands: {}, threads: {} }
 const careAtom = Atom.make((get) => AsyncResult.getOrElse(get(watchedAtom), () => NONE))
 
+export const useHasCheck = (projectId: ProjectId) =>
+  holds(useAtomValue(watchedAtom), ({ commands }) => commands[projectId] !== undefined)
 /** The command that checks an agent's work in a project. Only the user sets it, never the repo. */
 export const CheckCommand = ({ projectId }: { readonly projectId: ProjectId }) => {
   const { commands } = useAtomValue(careAtom)

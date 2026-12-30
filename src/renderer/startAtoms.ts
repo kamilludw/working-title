@@ -7,7 +7,7 @@ import { Backend, catalogsAtom, workspaceAtom } from './backend.ts'
 import { saved } from './saved.ts'
 import { resolve } from './settings.ts'
 
-const watchedTemplates = Backend.runtime
+export const watchedTemplates = Backend.runtime
   .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchTemplates', undefined)))))
   .pipe(Atom.keepAlive)
 const NO_TEMPLATES: ReadonlyArray<Template> = []

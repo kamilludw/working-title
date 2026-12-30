@@ -8,6 +8,7 @@ test('keep what is typed in a form while the user looks elsewhere', async ({ hea
   const { page } = hearthside
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await openProject(hearthside)
+  await hearthside.openRow('Schedules')
   await button('Add schedule').click()
   await page.getByRole('textbox', { name: 'Name' }).fill('Morning checks')
   await page.getByLabel('First message').fill('Look at the logs')
@@ -36,6 +37,7 @@ test('keep what is typed in a form while the user looks elsewhere', async ({ hea
   await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('')
   await button('Cancel').click()
 
+  await hearthside.openRow('Templates')
   await button('Add template').click()
   await page.getByLabel('Template message').fill('Tidy up')
   await openChat(hearthside)

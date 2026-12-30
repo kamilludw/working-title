@@ -331,7 +331,7 @@ test('every control has a name for screen readers', async ({ hearthside }) => {
     await page.keyboard.press('Escape')
   }
   await page.getByRole('navigation').getByRole('button', { name: 'shop', exact: true }).click()
-  await expect(page.getByLabel('Setup command')).toBeVisible()
+  await expect(page.getByText('Nothing yet')).toBeVisible()
   await check('project')
   await page.keyboard.press('Meta+Shift+d')
   await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()

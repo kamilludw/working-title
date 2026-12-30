@@ -106,7 +106,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Edit the shared context | Settings → Shared context: instructions, MCP servers and skills. A project's page has its memory notes; the bin moves one to the Trash, with its line in the index | Teach and correct agents without hunting for files | Saving and deleting never undo what an agent wrote meanwhile, and Enter pressed again after a bin deletes no second note. MCP servers take a command or address and names of secrets, never secrets; sign-in only with a token |
 | Claude's earlier memory | A button on a project's page copies the notes Claude took about it outside the app | Start with what Claude already knows, in Codex too | A copy, and only on your click: Claude's own notes stay, notes already here are never replaced, and those you deleted here aren't offered again |
 | Memory permission | A switch in Settings → Permissions lets agents write memory without asking | Fewer interruptions | Only for the memory's own folder. When off they ask, except with Full access, and Codex also with Edit files |
-| Explained settings | Every setting says below it what it does, in Settings and on a project's page | Know what to switch on without trying it | A name alone doesn't say what a switch costs |
+| Explained settings | Every setting says below it what it does, in Settings and on a project's page. There, what is empty is only a name in the last line; a click opens it | Know what to switch on without trying it | A name alone doesn't say what a switch costs |
 
 ## Accounts
 

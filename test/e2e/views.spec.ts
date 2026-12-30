@@ -554,6 +554,7 @@ test('the header fits next to the sidebar, with a long project name and a ticket
   }
   await rename('ADPLAT-7 A title that is much longer than there is room for')
   await page.getByRole('button', { name: 'Open the project shop' }).click()
+  await hearthside.openRow('Tickets')
   const address = page.getByLabel('Ticket address')
   await address.fill('https://example.atlassian.net/browse/{{TICKET}}')
   await address.press('Enter')

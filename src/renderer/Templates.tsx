@@ -5,9 +5,10 @@ import { KNOWN } from '../shared/placeholders.ts'
 import type { Template } from '../shared/rpc/start.ts'
 import { useCall } from './call.ts'
 import { submitOnKey } from './finishKey.ts'
-import { useEditing, useFormDraft } from './formDraft.ts'
+import { useEditing, useFormDraft, useIsAdding } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
-import { templatesAtom } from './startAtoms.ts'
+import { holds } from './projectRows.ts'
+import { templatesAtom, watchedTemplates } from './startAtoms.ts'
 
 const FIELD = 'rounded border border-line bg-panel px-2 py-1'
 type Draft = Omit<Template, 'id'> & { readonly id: Template['id'] | null }
@@ -81,11 +82,17 @@ export const TemplateForm = (props: {
   )
 }
 
+const listOf = (projectId: ProjectId | null) => `template/${projectId}`
+/** Also a new one that is being written. */
+export const useHasTemplates = (projectId: ProjectId) => {
+  const found = holds(useAtomValue(watchedTemplates), (all) => all.some((it) => it.projectId === projectId))
+  return useIsAdding(listOf(projectId)) || found
+}
 /** The templates of a project, or those that every project has. */
 export const Templates = ({ projectId }: { readonly projectId: ProjectId | null }) => {
   const templates = useAtomValue(templatesAtom).filter((template) => template.projectId === projectId)
   const call = useCall()
-  const list = `template/${projectId}`
+  const list = listOf(projectId)
   const [editing, setEditing] = useEditing(
     list,
     templates.map(({ id }) => id),

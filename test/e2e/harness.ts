@@ -58,6 +58,11 @@ export class Hearthside {
       }
     }, response)
   }
+  /** Shows a row of the project's page that holds nothing yet. */
+  async openRow(name: string) {
+    const empty = this.page.getByRole('definition').filter({ hasText: 'Click one to see what it is for.' })
+    await empty.getByRole('button', { name, exact: true }).click()
+  }
   /** Until one of them was there. */
   async asked() {
     await expect.poll(() => this.app.evaluate(() => (globalThis as { asked?: boolean }).asked)).toBe(true)

@@ -8,6 +8,7 @@ import { Backend, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
 import { folderAtom } from './files/state.ts'
+import { holds } from './projectRows.ts'
 import { openedThreadAtom, placeAtom, placeOf, saved } from './ui.ts'
 import { SavedInput } from './WorktreeList.tsx'
 import { headAtom } from './worktrees.ts'
@@ -91,6 +92,11 @@ export const TicketCommands = () => {
   return null
 }
 
+/** Also an address to take. */
+export const useHasTickets = (projectId: ProjectId) => {
+  const suggested = useAtomValue(suggestedAtom(projectId))
+  return holds(useAtomValue(watchedAtom), (addresses) => addresses[projectId] !== undefined || suggested !== null)
+}
 /** Where the tickets of a project are. */
 export const TicketAddress = ({ projectId }: { readonly projectId: ProjectId }) => {
   const address = useAtomValue(ticketAddressesAtom)[projectId]

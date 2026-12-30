@@ -123,7 +123,9 @@ test('a message that goes by itself does not give the focus to the next one', as
 test('the focus stays in a list whose form closes or whose row goes', async ({ hearthside }) => {
   const { page } = hearthside
   await openProject(hearthside)
-  await button(hearthside, 'Add template').press('Enter')
+  await hearthside.openRow('Templates')
+  await expect(button(hearthside, 'Add template')).toBeFocused()
+  await page.keyboard.press('Enter')
   await page.keyboard.type('Tidy')
   await page.getByLabel('Template message').fill('Tidy up')
   // In a box with several lines, Enter is for the next one.
@@ -155,6 +157,7 @@ test('the focus stays in a list whose form closes or whose row goes', async ({ h
   await expect(button(hearthside, 'Delete Ship')).toBeHidden()
   await expect(button(hearthside, 'Add template')).toBeFocused()
 
+  await hearthside.openRow('Schedules')
   await button(hearthside, 'Add schedule').press('Enter')
   await page.keyboard.type('Checks')
   await page.getByLabel('First message').fill('Look at the logs')
@@ -214,14 +217,16 @@ test('what you type on a project’s page is saved however you leave it', async 
     if (await page.getByRole('navigation', { name: 'Settings' }).isVisible()) await page.keyboard.press('Meta+[')
     else await openProject(hearthside)
   }
-  for (const [name, keys, text] of [
-    ['Setup command', 'Meta+1', 'pnpm install'],
-    ['Check command', 'Meta+Shift+d', 'pnpm test'],
-    ['Ticket branches', 'Meta+,', 'x/{{ticket}}'],
-    ['Ticket address', 'Meta+[', 'https://example.com/{{TICKET}}'],
+  for (const [row, name, keys, text] of [
+    ['Setup', 'Setup command', 'Meta+1', 'pnpm install'],
+    ['Check', 'Check command', 'Meta+Shift+d', 'pnpm test'],
+    ['Branches', 'Ticket branches', 'Meta+,', 'x/{{ticket}}'],
+    ['Tickets', 'Ticket address', 'Meta+[', 'https://example.com/{{TICKET}}'],
   ] as const) {
     await openProject(hearthside)
-    await field(name).fill(text)
+    await hearthside.openRow(row)
+    await expect(field(name)).toBeFocused()
+    await page.keyboard.type(text)
     await page.keyboard.press(keys)
     await expect(field(name)).toBeHidden()
     await back()
@@ -248,6 +253,8 @@ test('what you type on a project’s page is saved however you leave it', async 
 test('Enter saves a field and stays in it', async ({ hearthside }) => {
   const { page } = hearthside
   await openProject(hearthside)
+  await hearthside.openRow('Tickets')
+  await hearthside.openRow('Check')
   const check = page.getByLabel('Check command')
   await hearthside.beforeAnswers(async () => {
     await check.fill('pnpm')

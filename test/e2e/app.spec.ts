@@ -401,7 +401,7 @@ test('see the details of a project', async () => {
   await expect(details).toContainText('InstructionsAGENTS.md')
   await expect(details).toContainText('Skillstidy')
   await expect(details).toContainText('MCP serversdocs, lamp (the project’s)')
-  await expect(details).toContainText('MemoryNone')
+  await expect(details).toContainText(/Nothing yet.*Memory/)
 
   // Agents also read what is above the folder, up to the root of the repo.
   mkdirSync(join(dir, '.git'))

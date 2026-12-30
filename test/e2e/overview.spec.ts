@@ -611,6 +611,7 @@ test('a stopped chat keeps its title beside all that its row can have', async ({
   await hearthside.send('limit 3600')
   await expect(window.getByRole('region', { name: 'Plan limit' })).toBeVisible()
   await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Tickets')
   const address = window.getByLabel('Ticket address')
   await address.fill('https://example.atlassian.net/browse/{{TICKET}}')
   await address.press('Enter')

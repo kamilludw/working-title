@@ -4,6 +4,7 @@ test('schedule a chat, run it now, switch it off and delete it', async ({ hearth
   const { page } = hearthside
   const project = hearthside.sidebar().getByRole('button', { name: 'shop', exact: true })
   await project.click()
+  await hearthside.openRow('Schedules')
   await page.getByRole('button', { name: 'Add schedule' }).click()
   await page.getByRole('textbox', { name: 'Name' }).fill('Morning checks')
   await page.getByLabel('First message').fill('settings please')

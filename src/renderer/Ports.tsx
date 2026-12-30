@@ -6,6 +6,7 @@ import { PORTS } from '../shared/ports.ts'
 import type { WorktreePorts } from '../shared/rpc/worktrees.ts'
 import { Backend } from './backend.ts'
 import { useCall } from './call.ts'
+import { holds } from './projectRows.ts'
 import { Switch } from './Switch.tsx'
 
 const watchedAtom = Backend.runtime
@@ -21,6 +22,8 @@ export const usePorts = (projectId: ProjectId) => {
   return projects.includes(projectId) ? ports : NO_PORTS
 }
 
+export const useHasPorts = (projectId: ProjectId) =>
+  holds(useAtomValue(watchedAtom), ({ projects }) => projects.includes(projectId))
 export const PortsSwitch = ({ projectId }: { readonly projectId: ProjectId }) => {
   const { projects } = useAtomValue(portsAtom)
   const call = useCall()

@@ -9,9 +9,10 @@ import { dayMomentOf, localTime } from './amounts.ts'
 import { catalogsAtom, schedulesAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { submitOnKey } from './finishKey.ts'
-import { useEditing, useFormDraft } from './formDraft.ts'
+import { useEditing, useFormDraft, useIsAdding } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
 import { usable } from './modelLists.ts'
+import { holds } from './projectRows.ts'
 import { Switch } from './Switch.tsx'
 import { openedAtom } from './ui.ts'
 
@@ -171,6 +172,12 @@ const ScheduleForm = (props: {
   )
 }
 
+const listOf = (projectId: ProjectId) => `schedule/${projectId}`
+/** Also a new one that is being written. */
+export const useHasSchedules = (projectId: ProjectId) => {
+  const found = holds(useAtomValue(schedulesAtom), (all) => all.some((it) => it.projectId === projectId))
+  return useIsAdding(listOf(projectId)) || found
+}
 /** Chats that start by themselves in a project. */
 export const Schedules = (props: { readonly projectId: ProjectId; readonly accounts: ReadonlyArray<Account> }) => {
   const { accounts, projectId } = props
@@ -179,7 +186,7 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
   const open = useAtomSet(openedAtom)
   const schedules = AsyncResult.getOrElse(result, () => []).filter((schedule) => schedule.projectId === projectId)
   const [editing, setEditing] = useEditing(
-    `schedule/${projectId}`,
+    listOf(projectId),
     schedules.map(({ id }) => id),
   )
   const save = ({ id, ...schedule }: Draft) => call((client) => client('SaveSchedule', { id, ...schedule }))

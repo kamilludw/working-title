@@ -64,6 +64,7 @@ test('a new branch has a name to begin with, from the message or the chat', asyn
   const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: hearthside.project })
   git('branch', 'kim/round-the-prices')
   await openProject(hearthside)
+  await hearthside.openRow('Branches')
   await page.getByLabel('Ticket branches').fill('kim/{{slug}}')
   await page.keyboard.press('Enter')
   await page.getByRole('navigation').getByText('New chat', { exact: true }).click()
@@ -135,12 +136,14 @@ test('make a worktree for a chat, and send the message when it is ready', async 
   commit(hearthside.project, 'more')
   await openProject(hearthside)
   // An example or the default: what it does is said once, below it.
-  for (const [box, words] of [
-    ['Check command', 'Such as pnpm test'],
-    ['Setup command', 'Such as pnpm install or uv sync'],
-    ['Ticket branches', '{{TICKET}}-{{slug}}'],
-  ] as const)
+  for (const [row, box, words] of [
+    ['Check', 'Check command', 'Such as pnpm test'],
+    ['Setup', 'Setup command', 'Such as pnpm install or uv sync'],
+    ['Branches', 'Ticket branches', '{{TICKET}}-{{slug}}'],
+  ] as const) {
+    await hearthside.openRow(row)
     await expect(page.getByLabel(box)).toHaveAttribute('placeholder', words)
+  }
   const go = join(hearthside.home, 'go')
   const setUp = `until [ -e '${go}' ]; do sleep 0.1; done; touch ready; echo broken; exit 3`
   await page.getByLabel('Setup command').fill(setUp)
@@ -565,6 +568,7 @@ test('keep a worktree that is still being made', async ({ hearthside }) => {
   hearthside.git('worktree', 'add', '-q', '-b', 'two-lamps', '../lamps')
   await openProject(hearthside)
   const ready = join(hearthside.home, 'ready')
+  await hearthside.openRow('Setup')
   await page.getByLabel('Setup command').fill(`while [ ! -e '${ready}' ]; do sleep 0.1; done`)
   await page.keyboard.press('Enter')
   await page.getByRole('navigation').getByText('New chat', { exact: true }).click()
@@ -590,6 +594,7 @@ test('keep a worktree that is still being made', async ({ hearthside }) => {
 test('stop a setup that never ends, and send the message anyway', async ({ hearthside }) => {
   const { page } = hearthside
   await openProject(hearthside)
+  await hearthside.openRow('Setup')
   await page.getByLabel('Setup command').fill('while :; do sleep 0.1; done')
   await page.keyboard.press('Enter')
   await page.getByRole('navigation').getByText('New chat', { exact: true }).click()
@@ -747,4 +752,38 @@ test('a long branch gives way before the choices below the message box take a se
     'title',
     /^adplat-1852-keep-the-search-when-going-back\n/,
   )
+})
+
+test('the project page shows worktrees at once, and names what is empty', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
+  for (const name of ['one', 'two', 'three', 'four', 'five'])
+    hearthside.git('worktree', 'add', '-q', '-b', name, `../${name}`)
+  await openProject(hearthside)
+  const rows = page.getByRole('main').getByRole('term')
+  await expect(rows).toHaveText(['Directory', 'Agents', 'Worktrees', 'Elsewhere', 'Nothing yet'])
+  const five = page.getByRole('main').getByRole('listitem').filter({ hasText: 'five' })
+  expect(((await five.boundingBox())?.y ?? 900) + 24).toBeLessThan(900)
+  const empty = page.getByRole('definition').filter({ hasText: 'Click one' }).getByRole('button')
+  const names = ['Branches', 'Setup', 'Ports', 'Templates', 'Schedules', 'Check', 'Tickets']
+  await expect(empty).toHaveText([...names, 'Instructions', 'Skills', 'MCP servers', 'Memory', 'Commands', 'Never run'])
+
+  // One without a field or button gets the focus itself.
+  await hearthside.openRow('Skills')
+  await expect(page.locator('[data-name=Skills]')).toBeFocused()
+  await hearthside.openRow('Setup')
+  await expect(page.getByLabel('Setup command')).toBeFocused()
+  await page.keyboard.type('true')
+  await page.keyboard.press('Enter')
+  await hearthside.newThread()
+  await openProject(hearthside)
+  await expect(rows).toHaveText(['Directory', 'Agents', 'Worktrees', 'Setup', 'Elsewhere', 'Nothing yet'])
+  // Emptied, it stays until the page is left.
+  await page.getByLabel('Setup command').fill('')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(500)
+  await expect(page.getByLabel('Setup command')).toBeFocused()
+  await hearthside.newThread()
+  await openProject(hearthside)
+  await expect(rows).toHaveText(['Directory', 'Agents', 'Worktrees', 'Elsewhere', 'Nothing yet'])
 })

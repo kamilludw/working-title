@@ -45,6 +45,9 @@ export const useFormDraft = (key: string | null) => {
 /** Whether something is kept for a form, so that it opens again. */
 export const useHasDraft = (key: string) => useAtomValue(fieldsAtom(key)) !== null
 
+/** Whether the form for a new item of a list is open. */
+export const useIsAdding = (list: string) => useAtomValue(editingAtom(list)) === 'new'
+
 /** Which item of a list is open in a form: its id, or `new`. It may be gone by the time the user is back. */
 export const useEditing = (list: string, ids: ReadonlyArray<string>) => {
   const [editing, setEditing] = useAtom(editingAtom(list))

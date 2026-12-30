@@ -14,6 +14,7 @@ import { unsavedIn } from './files/state.ts'
 import { sizeOf } from './healthReport.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { usePorts } from './Ports.tsx'
+import { holds } from './projectRows.ts'
 import { inspectWorktree, removeWorktrees } from './removeWorktrees.ts'
 import { branchPatternAtom } from './startAtoms.ts'
 import { openedAtom } from './ui.ts'
@@ -341,6 +342,7 @@ export const SavedInput = (props: {
   )
 }
 
+export const useHasSetup = (projectId: ProjectId) => holds(useAtomValue(setupAtom(projectId)), Boolean)
 /** The command that prepares every new worktree of a project. Only the user sets it, never the repo. */
 export const SetupCommand = ({ projectId }: { readonly projectId: ProjectId }) => {
   const saved = useAtomValue(setupAtom(projectId))
@@ -359,6 +361,7 @@ export const SetupCommand = ({ projectId }: { readonly projectId: ProjectId }) =
   )
 }
 
+export const useHasBranchPattern = (projectId: ProjectId) => holds(useAtomValue(branchPatternAtom(projectId)), Boolean)
 /** How the branches for a project's tickets are named. */
 export const BranchPattern = ({ projectId }: { readonly projectId: ProjectId }) => {
   const saved = useAtomValue(branchPatternAtom(projectId))

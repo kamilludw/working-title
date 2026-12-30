@@ -50,6 +50,7 @@ test('keys of tickets are links once the project knows where they are', async ({
   await expect(hearthside.transcript().getByRole('link', { name: 'ADPLAT-8' })).toBeHidden()
 
   await openProject(hearthside)
+  // It is there already, as it offers the address that was used.
   const field = hearthside.page.getByLabel('Ticket address')
   await field.fill('http://example.com/{{TICKET}}')
   await field.press('Enter')
@@ -89,8 +90,10 @@ test('keys of tickets are links once the project knows where they are', async ({
 test('a port for each worktree, for its terminals, setup and agent', async ({ hearthside }) => {
   const { page } = hearthside
   await openProject(hearthside)
+  await hearthside.openRow('Setup')
   await page.getByLabel('Setup command').fill('echo "$PORT $HEARTHSIDE_PORT" > port.txt')
   await page.keyboard.press('Enter')
+  await hearthside.openRow('Ports')
   await page.getByRole('switch', { name: '10 for each worktree, between 41000 and 48999' }).click()
   await expect(page.getByRole('switch', { name: '10 for each worktree' })).toBeChecked()
   for (const name of ['IT-1', 'IT-2']) {
@@ -124,6 +127,7 @@ test('a port for each worktree, for its terminals, setup and agent', async ({ he
   await hearthside.send('port')
   await expect(hearthside.transcript()).toContainText('On port of its choice')
   await openProject(hearthside)
+  await hearthside.openRow('Ports')
   await page.getByRole('switch', { name: '10 for each worktree' }).click()
   await expect(rows).toHaveCount(2)
   await hearthside.sidebar().getByText('New chat', { exact: true }).click()
@@ -168,6 +172,7 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   await expect(hearthside.transcript()).toContainText('Echo: Fix the till')
 
   await openProject(hearthside)
+  await hearthside.openRow('Tickets')
   await page.getByLabel('Ticket address').fill(`${ADDRESS}IT-3`)
   await page.keyboard.press('Enter')
   await expect(page.getByLabel('Ticket address')).toHaveValue(`${ADDRESS}{{TICKET}}`)
@@ -318,6 +323,7 @@ test('a copied answer is Markdown for editors, and formatted for other apps', as
   const log = hearthside.transcript()
   const address = page.getByLabel('Ticket address')
   await openProject(hearthside)
+  await hearthside.openRow('Tickets')
   await address.fill(`${ADDRESS}{{TICKET}}`)
   await address.press('Enter')
   await hearthside.newThread()

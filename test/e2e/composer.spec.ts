@@ -478,6 +478,7 @@ test('Enter leaves a template alone while a skill may have that name', async ({ 
   }
   const { page } = hearthside
   await openProject()
+  await hearthside.openRow('Templates')
   await page.getByRole('button', { name: 'Add template' }).click()
   await page.getByLabel('Name', { exact: true }).fill('Find skills fast')
   await page.getByLabel('Template message').fill('Tidy up')
@@ -1127,6 +1128,7 @@ test('open a chat whose queue has run at the first reply that you missed', async
 test('open an unread chat at what is new, not where you were reading', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Check')
   await page.getByLabel('Check command').fill('until test -f go; do sleep 0.1; done; exit 1')
   await page.getByLabel('Check command').press('Enter')
   await hearthside.newThread()
