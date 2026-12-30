@@ -135,6 +135,38 @@ test('your place in finished work is there again, in its open line', async ({ he
   await expect.poll(placeOf).toBeCloseTo(before ?? 0, 0)
 })
 
+test('a line that you opened is still open when you come back, also as the top row', async ({ hearthside }) => {
+  await store(hearthside, [
+    asked('Long one'),
+    ...Array.from({ length: 60 }, (_, n) => failed(`make ${n}`)),
+    said('That was it.'),
+    asked('Next'),
+    said('x\n\n'.repeat(60)),
+  ])
+  const { page } = hearthside
+  const come = () =>
+    hearthside
+      .sidebar()
+      .getByRole('button', { name: /^Claude hello/ })
+      .first()
+      .click()
+  const opened = openLine(hearthside, 'Ran 60 commands')
+  await line(hearthside, 'Ran 60 commands').click()
+  await opened.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+  await page.waitForTimeout(500)
+  const before = (await opened.boundingBox())?.y
+  await hearthside.newThread()
+  await come()
+  await expect(opened).toBeInViewport()
+  await expect.poll(async () => (await opened.boundingBox())?.y).toBeCloseTo(before ?? 0, 0)
+
+  // Folded again, it stays so.
+  await opened.click()
+  await hearthside.newThread()
+  await come()
+  await expect(line(hearthside, 'Ran 60 commands')).toBeInViewport()
+})
+
 test('an open line of a thousand rows only draws those near what is in sight', async ({ hearthside }) => {
   await store(hearthside, [
     asked('Long one'),

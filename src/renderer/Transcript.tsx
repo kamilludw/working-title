@@ -43,6 +43,8 @@ interface Reading {
 }
 /** Where the user was in chats that they left. Not there for those that they left at the end. */
 const readings = new Map<ThreadId, Reading>()
+/** An item of each line of finished work that is open. */
+const openWork = new Map<ThreadId, ReadonlyArray<ItemId>>()
 
 const readingIn = (scroller: Element, log: Element): Reading | null => {
   const { top } = scroller.getBoundingClientRect()
@@ -187,9 +189,22 @@ export const Transcript = ({
   const [finished, setFinished] = useState<ReadonlySet<string>>(() => new Set(pieces.slice(0, -1).map(keyOf)))
   /** An item of each finished work that is open. */
   const [opened, setOpened] = useState<ReadonlySet<string>>(
-    () => new Set([...items.map(({ id }) => id).filter(wasOpened), ...(reading ? [reading.key] : [])]),
+    () =>
+      new Set([
+        ...(openWork.get(threadId) ?? []),
+        ...items.map(({ id }) => id).filter(wasOpened),
+        ...(reading ? [reading.key] : []),
+      ]),
   )
   const rows = useMemo(() => foldWork(items, pieces, finished, opened), [items, pieces, finished, opened])
+  useLayoutEffect(() => {
+    // While the chat loads, nothing is known of its lines.
+    if (rows.length === 0) return
+    openWork.set(
+      threadId,
+      rows.filter((row) => isWork(row) && row.isOpen).map(({ items: [{ id }] }) => id),
+    )
+  }, [rows])
   const to = settled ? (worked?.to ?? null) : null
   const end = useMemo(() => (to === null ? -1 : endOfTurn(rows, to)), [rows, to])
   const written = useMemo(() => writtenBy(items, threadId), [items, threadId])
@@ -239,7 +254,7 @@ export const Transcript = ({
     const open = log.current?.querySelectorAll<HTMLElement>(':scope > [data-key]:has(details[open])') ?? []
     setOpened(
       new Set([
-        ...rows.filter((row) => isWork(row) && row.isOpen).map(({ items: [{ id }] }) => id),
+        ...(openWork.get(threadId) ?? []),
         // Several in one row are only open there, and what isn't near isn't there.
         ...[...open].flatMap(({ dataset }) => dataset.key ?? []),
         ...items.map(({ id }) => id).filter(wasOpened),
