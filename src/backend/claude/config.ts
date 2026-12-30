@@ -134,6 +134,8 @@ export const queryOptions = (input: {
     // Whether to plan first is the user's choice.
     disallowedTools: ['EnterPlanMode'],
     includePartialMessages: true,
+    // What the user may write next: one small request after a turn, unless their own settings say otherwise.
+    promptSuggestions: true,
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',

@@ -2675,6 +2675,51 @@ describe('Threads', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('keeps a guess of the next message until the next turn has ended, however that ends', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      const guessIs = (guess: string | null) =>
+        first.threads.workspace.pipe(
+          Stream.filter(({ threads }) => threads.some((thread) => thread.id === id && thread.guess === guess)),
+          Stream.runHead,
+        )
+      const start = Effect.fnUntraced(function* (text: string) {
+        yield* first.threads.sendTurn(id, text)
+        yield* stateIs(first.threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+      })
+      const end = (reason?: string) => emit({ _tag: 'TurnEnded', failure: reason === undefined ? null : { reason } })
+      const guessed = { _tag: 'Guessed', text: 'commit this' } as const
+      yield* start('a')
+      yield* end()
+      yield* emit(guessed)
+      yield* guessIs('commit this')
+      yield* TestClock.adjust('31 minutes')
+      assert.include(calls, 'closed')
+      yield* guessIs('commit this')
+
+      yield* start('b')
+      yield* end('It broke.')
+      yield* guessIs(null)
+      yield* start('c')
+      // It was about the turn before.
+      yield* emit(guessed)
+      yield* end()
+      yield* stateIs(first.threads, id, 'Idle')
+      yield* guessIs(null)
+
+      yield* emit(guessed)
+      yield* guessIs('commit this')
+      yield* first.quit
+      const { quit, threads } = yield* launch
+      assert.isNull((yield* threads.findThread(id)).guess)
+      yield* quit
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('keeps an agent that got a message while it was asked whether it is done', () =>
     Effect.gen(function* () {
       const { calls, dir, emit, launch, leftRunning, ready } = yield* setup

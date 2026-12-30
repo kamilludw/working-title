@@ -379,6 +379,8 @@ export const Thread = Schema.Struct({
   background: Schema.Array(BackgroundTask),
   /** It ends with the agent too. */
   timer: Schema.NullOr(Timer),
+  /** What the user may well write next, until the next turn has ended. Never sent or saved by itself. */
+  guess: Schema.NullOr(Schema.String),
 })
 export type Thread = typeof Thread.Type
 

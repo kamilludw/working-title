@@ -113,6 +113,8 @@ export type ProviderEvent =
   | { readonly _tag: 'TaskPrinted'; readonly printed: Printed }
   /** What makes the agent go on by itself later. Null for nothing. */
   | { readonly _tag: 'TimerChanged'; readonly timer: Timer | null }
+  /** What the user may well write next. Comes after the turn has ended, if at all. */
+  | { readonly _tag: 'Guessed'; readonly text: string }
   | {
       readonly _tag: 'TokensUsed'
       /** The agent's name for what `total` is the running total of: a conversation, or a subagent's. */

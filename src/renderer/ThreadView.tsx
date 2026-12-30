@@ -36,7 +36,7 @@ import {
   repliesIn,
   seenIn,
 } from '../shared/openQuestions.ts'
-import { itemsAfter, type Transcript as Said, toHandOver } from '../shared/transcript.ts'
+import { checkIn, itemsAfter, type Transcript as Said, toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
 import { type Call, transcriptAtom } from './backend.ts'
@@ -503,6 +503,16 @@ export const ThreadView = ({
   const proposal = last?._tag === 'Proposal' ? last.text : null
   const rests = !active && !isChecking(thread.state) && !obstacle && !unsent
   const replies = rests && !aside && proposal === null ? repliesIn(items, thread) : []
+  // The agent's own replies are the better guess.
+  const mayGuess =
+    rests &&
+    checkIn(items)?.status !== 'running' &&
+    !aside &&
+    proposal === null &&
+    replies.length === 0 &&
+    approvals?.length === 0 &&
+    thread.queue.length === 0 &&
+    !thread.planning
   const build = async () => {
     const moveOn = passFocus()
     void plan(false)
@@ -716,6 +726,7 @@ export const ThreadView = ({
         thread={thread}
         active={active}
         printed={transcript?.printed ?? []}
+        guess={mayGuess ? thread.guess : null}
         latest={items.findLast(({ content }) => content._tag === 'UserMessage' && content.by === undefined)}
         call={call}
         onSend={sendFromBox}

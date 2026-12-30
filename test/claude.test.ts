@@ -146,6 +146,13 @@ describe('Claude turns', () => {
     receive(toolResult('a', 'Started', {}, { status: 'async_launched' }))
     expect(tags(receive(refused))).toEqual(['Notice'])
   })
+  it('are followed by what the user may write next, if that is short', () => {
+    const guess = (suggestion: string) => feed(message({ type: 'prompt_suggestion', suggestion }))
+    expect(guess(' commit this ')).toEqual([{ _tag: 'Guessed', text: 'commit this' }])
+    expect(guess('run the tests')).toHaveLength(1)
+    for (const other of ['', 'commit this and push', '! rm all', 'commit\nthis', 'commit\u200bthis'])
+      expect(guess(other)).toEqual([])
+  })
   it('pass on what Claude warns of, once each, but not what it only mentions', () => {
     const says = (level: string, content: string) =>
       message({ type: 'system', subtype: 'informational', level, content })
@@ -1318,6 +1325,7 @@ describe('Claude set-up', () => {
     expect(options).toMatchObject({
       permissionMode: 'default',
       settingsDelivery: 'initialize',
+      promptSuggestions: true,
       additionalDirectories: ['/b'],
       systemPrompt: {
         preset: 'claude_code',

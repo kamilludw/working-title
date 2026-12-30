@@ -81,6 +81,10 @@ const TWICE = 1_000
 /** Whether something above the box, such as a plan, waits for the user and has a button to go to. A limit may have none. */
 const isAsked = () => document.querySelector('[data-asks] button:enabled') !== null
 
+/** Whether a key takes over the words that stand in grey. Held down, it was pressed elsewhere. */
+const isTaking = ({ altKey, ctrlKey, key, metaKey, repeat, shiftKey }: KeyboardEvent) =>
+  (key === 'Tab' || key === 'ArrowRight') && !(altKey || ctrlKey || metaKey || repeat || shiftKey)
+
 /** Selects a blank and brings it in sight, which a browser only does for what is typed. */
 const showBlank = (box: HTMLTextAreaElement, { from, to }: Range) => {
   box.focus()
@@ -113,6 +117,8 @@ export const Composer = (props: {
   readonly thread: Thread
   readonly active: boolean
   readonly printed: ReadonlyArray<Printed>
+  /** What the user may well write next. Null while that has no place. */
+  readonly guess: string | null
   /** The user's newest message. */
   readonly latest: Item | undefined
   readonly call: (request: Call) => Promise<boolean>
@@ -155,6 +161,7 @@ export const Composer = (props: {
   const escaped = useRef(Number.NEGATIVE_INFINITY)
   const isEmpty = text.trim() === '' && images.length === 0
   const blocked = adding > 0 || isEmpty || line === ''
+  const guess = text === '' && images.length === 0 && adding === 0 ? props.guess : null
   const isAnswer = !isEmpty && line === null && props.isAnswer({ text, images })
 
   const menu = useId()
@@ -384,6 +391,9 @@ export const Composer = (props: {
     if (blank) {
       event.preventDefault()
       showBlank(event.currentTarget, blank)
+    } else if (guess !== null && isTaking(event)) {
+      event.preventDefault()
+      put(guess)
     } else if (key === 'Escape' && mayStop && !event.repeat) {
       if (event.timeStamp - escaped.current < TWICE) props.onStop()
       escaped.current = event.timeStamp
@@ -521,7 +531,8 @@ export const Composer = (props: {
               aria-autocomplete="list"
               aria-controls={completions.length > 0 ? menu : undefined}
               aria-activedescendant={choice && `${menu}-${marked}`}
-              placeholder={`Ask ${PROVIDER_NAMES[provider]} to do something`}
+              placeholder={guess ?? `Ask ${PROVIDER_NAMES[provider]} to do something`}
+              aria-description={guess === null ? undefined : 'Tab takes the suggestion'}
               className={`field-sizing-content max-h-[min(15rem,32vh)] min-h-10.5 resize-none rounded-lg bg-transparent px-3 py-2.5 ${line === null ? '' : 'font-mono'}`}
               // The whole box shows it.
               style={{ outline: 'none' }}

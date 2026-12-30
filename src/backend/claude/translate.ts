@@ -191,6 +191,11 @@ const contentOf = (name: string, raw: unknown): ItemContent => {
 
 /** Of what a command in the background printed. */
 const LONGEST_LINE = 300
+/**
+ * A guess of one to three words: longer ones are mostly wrong. Not one that would run as a command of the user's, or has
+ * characters that nobody sees.
+ */
+const SHORT = /^(?!!)[^\p{C}\s]+(?: [^\p{C}\s]+){0,2}$/u
 
 export const CUT = 'Claude cut this output off here.'
 /**
@@ -882,6 +887,10 @@ export const makeConversation = (
           ...contextUsed(),
           { _tag: 'TokensUsed', conversation: sessionId, total, first: isOld ? null : total },
         ]
+      }
+      case 'prompt_suggestion': {
+        const guess = message.suggestion.trim()
+        return SHORT.test(guess) ? [{ _tag: 'Guessed', text: guess }] : []
       }
       default:
         return []

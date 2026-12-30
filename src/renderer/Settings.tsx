@@ -397,6 +397,17 @@ const Accounts = (props: {
         {accounts.length < 2 && 'A second login, say for work, with its own usage and settings. '}
         You choose between two accounts where you choose the model of a chat.
       </About>
+      {provider === 'claude' && (
+        <div className="pt-4">
+          <h2>Your next message</h2>
+          <About>
+            After a turn Claude may guess what you write next, such as “commit this”. It stands in grey in the empty
+            message box, and Tab takes it. Each guess is a small request that counts towards your plan, also when none
+            is shown. To turn that off, put <code>"promptSuggestionEnabled": false</code> in Claude’s own settings,{' '}
+            <code>~/.claude/settings.json</code>; an added account has a file of its own.
+          </About>
+        </div>
+      )}
     </div>
   )
 }

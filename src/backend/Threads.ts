@@ -884,7 +884,14 @@ export class Threads extends Context.Service<
         threads: [...rows.values()].map((row) => {
           // Of all that can go wrong only this has yet to go on, perhaps the next day.
           const state = stateAtStart(row, (stopped.get(row.id) ?? []).map(failIfUnsent))
-          return { ...forWindow(row), moveLine: row.moves?.line ?? null, state, ...NOTHING_LEFT, handed: [] }
+          return {
+            ...forWindow(row),
+            moveLine: row.moves?.line ?? null,
+            state,
+            ...NOTHING_LEFT,
+            handed: [],
+            guess: null,
+          }
         }),
       })
 
@@ -1260,6 +1267,7 @@ export class Threads extends Context.Service<
         yield* patchThread(id, {
           queue,
           handed: [],
+          guess: null,
           unread,
           worked,
           state: endedAs({ reason, ...obstacle }, thread.row),
@@ -1325,6 +1333,7 @@ export class Threads extends Context.Service<
         // What it didn't read, it never gets.
         thread.handed.clear()
         yield* tellHanded(thread)
+        yield* patchThread(id, { guess: null })
         const wasHalted = halted.has(id)
         if (stopped || failure !== null) yield* setHalted(id, true)
         thread.endedAt = yield* Clock.currentTimeMillis
@@ -1763,6 +1772,9 @@ export class Threads extends Context.Service<
             return yield* emit(thread, event)
           case 'TimerChanged':
             return yield* patchThread(thread.row.id, { timer: event.timer })
+          case 'Guessed':
+            // Too late once the next turn has begun.
+            return thread.turn === null ? yield* patchThread(thread.row.id, { guess: event.text }) : undefined
           case 'TokensUsed': {
             const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
             if (!message) return
@@ -2644,7 +2656,14 @@ export class Threads extends Context.Service<
             isReview: aside === 'review',
           })
           if (aside) yield* store.setAside(row.id)
-          const thread: Thread = { ...row, moveLine: null, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
+          const thread: Thread = {
+            ...row,
+            moveLine: null,
+            state: { _tag: 'Idle' },
+            ...NOTHING_LEFT,
+            handed: [],
+            guess: null,
+          }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -2804,6 +2823,7 @@ export class Threads extends Context.Service<
             state: idleOf(fork),
             ...NOTHING_LEFT,
             handed: [],
+            guess: null,
           }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
@@ -2945,6 +2965,7 @@ export class Threads extends Context.Service<
             state: idleOf({ ...row, asks }),
             ...NOTHING_LEFT,
             handed: [],
+            guess: null,
           }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
