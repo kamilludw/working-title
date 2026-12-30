@@ -100,6 +100,13 @@ test('a click on a command in a reply only puts it in the message box, and the d
   await page.keyboard.press('Enter')
   await expect(box(hearthside)).toHaveValue('my draft')
   await expect(hearthside.transcript().locator('summary', { hasText: 'You ran' })).toHaveCount(1)
+
+  // What the user typed is kept as well, also when it is a command.
+  await box(hearthside).fill('! echo mine')
+  await link.click()
+  await expect(box(hearthside)).toHaveValue('! touch ran-it')
+  await box(hearthside).fill('')
+  await expect(box(hearthside)).toHaveValue('! echo mine')
 })
 
 test('a command doesn’t run while the worktree of its chat is being made', async ({ hearthside }) => {

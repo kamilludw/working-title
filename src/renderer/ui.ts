@@ -80,25 +80,24 @@ export const draftsAtom = Atom.writable(
   },
 )
 
-/** What was in the message box before a command took its place. It comes back once the box is empty. */
-export const setAsideAtom = Atom.family((threadId: ThreadId) =>
-  saved<Pick<Message, 'images' | 'text'> | null>(`set-aside-${threadId}`, null),
-)
-/** Puts a command in the message box of a chat. */
+type Unsent = Pick<Message, 'images' | 'text'>
+const NOTHING: ReadonlyArray<Unsent> = []
+/** What was in the message box before something took its place. The last comes back once the box is empty. */
+export const setAsideAtom = Atom.family((threadId: ThreadId) => saved(`set-aside-${threadId}`, NOTHING))
+/** The command that a click put in the box. As long as it is unchanged, nobody misses it. */
+const offeredAtom = Atom.family((_: ThreadId) => Atom.make('').pipe(Atom.keepAlive))
+/** Puts a command in the message box of a chat. `isOffered`: by an agent, and not what the user typed. */
 export const commandInBoxAtom = Atom.writable(
   () => null,
-  (ctx, { id, line }: { readonly id: ThreadId; readonly line: string }) => {
-    const [text, images] = [ctx.get(draftAtom(id)), ctx.get(draftImagesAtom(id))]
-    // Another command only takes the place of the one before.
-    if (!text.startsWith('!') && (text !== '' || images.length > 0)) {
-      const before = ctx.get(setAsideAtom(id)) ?? { text: '', images: NO_IMAGES }
-      ctx.set(setAsideAtom(id), {
-        text: [before.text, text].filter(Boolean).join('\n\n'),
-        images: [...before.images, ...images],
-      })
-    }
-    ctx.set(draftAtom(id), `! ${line}`)
+  (ctx, command: { readonly id: ThreadId; readonly line: string; readonly isOffered: boolean }) => {
+    const { id, isOffered, line } = command
+    const before = { text: ctx.get(draftAtom(id)), images: ctx.get(draftImagesAtom(id)) }
+    if (before.images.length > 0 || (before.text !== '' && before.text !== ctx.get(offeredAtom(id))))
+      ctx.set(setAsideAtom(id), [...ctx.get(setAsideAtom(id)), before])
+    const text = `! ${line}`
+    ctx.set(draftAtom(id), text)
     ctx.set(draftImagesAtom(id), NO_IMAGES)
+    ctx.set(offeredAtom(id), isOffered ? text : '')
   },
 )
 

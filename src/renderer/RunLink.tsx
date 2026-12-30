@@ -18,7 +18,7 @@ const Offered = (props: { readonly line: string; readonly threadId: ThreadId }) 
       title="Put it in the message box. Enter runs it"
       className="cursor-pointer text-left text-accent hover:underline"
       onClick={() => {
-        put({ id: props.threadId, line })
+        put({ id: props.threadId, line, isOffered: true })
         document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus()
       }}
     >

@@ -163,11 +163,12 @@ export const Composer = (props: {
   }, [text, input])
 
   useEffect(() => {
-    if (setAside === null || text !== '' || images.length > 0) return
-    putAside(null)
-    change(setAside.text)
-    setImages(setAside.images)
-    nextSelection.current = { from: setAside.text.length, to: setAside.text.length }
+    const last = setAside.at(-1)
+    if (last === undefined || text !== '' || images.length > 0) return
+    putAside(setAside.slice(0, -1))
+    change(last.text)
+    setImages(last.images)
+    nextSelection.current = { from: last.text.length, to: last.text.length }
   }, [setAside, text, images])
 
   const own = templates.filter((template) => template.projectId === null || template.projectId === projectId)
@@ -264,7 +265,7 @@ export const Composer = (props: {
     setImages([])
     if (await deliver({ text: text.trimEnd(), images })) return forgetSelection()
     // What is in the box by now would be part of the command.
-    if (line !== null) registry.set(commandInBoxAtom, { id: threadId, line })
+    if (line !== null) registry.set(commandInBoxAtom, { id: threadId, line, isOffered: false })
     else setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
     setImages((added) => [...images, ...added])
   }
