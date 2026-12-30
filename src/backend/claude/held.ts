@@ -25,7 +25,7 @@ const PUBLISHES = /^(np|now|vercel|surge|gh-pages|semantic-release|ngrok|localtu
 /** Their first words say what they do. Of any other program those can be files or texts, so only its own name counts. */
 const SAYS_IT = new Set([
   ...TWO_WORDS,
-  ...'aws gcloud az kubectl helm argocd terraform tofu pulumi cdk serverless sls fly flyctl netlify heroku wrangler firebase supabase eas railway mise fastlane cap kamal twine gem glab gt hub pod vsce ovsx lerna changeset prisma drizzle-kit'.split(
+  ...'aws gcloud az kubectl helm argocd terraform tofu pulumi cdk serverless sls fly flyctl netlify heroku wrangler firebase supabase eas railway gradlew mvnw mise fastlane cap kamal twine gem glab gt hub pod vsce ovsx lerna changeset prisma drizzle-kit'.split(
     ' ',
   ),
 ])
