@@ -202,11 +202,11 @@ export type Retry = typeof Retry.Type
 
 export const ThreadState = Schema.Union([
   /**
-   * `checking`: a check decides whether the agent goes on, so it isn't known yet whether this is the end. `resting`: the
-   * app sends it on before long. `asks` as for one that runs: the question is still open.
+   * `checking`: a check decides whether the agent goes on, so it isn't known yet whether this is the end. `queue`: what
+   * is queued, also by then, goes once that has passed. `resting`: the app sends it on before long. `asks` as for one that runs: the question is still open.
    */
   Schema.TaggedStruct('Idle', {
-    checking: Schema.optionalKey(Schema.Literals([true, 'resting'])),
+    checking: Schema.optionalKey(Schema.Literals([true, 'queue', 'resting'])),
     asks: Schema.optionalKey(Schema.Number),
   }),
   /** `restoring`: no agent starts, the files are put back. */
@@ -235,6 +235,8 @@ export const needsModel = ({ provider, state }: Pick<Thread, 'provider' | 'state
   provider === 'local' && state._tag === 'Running' && state.retry?._tag === 'Offline'
 export const isRestoring = (state: ThreadState) => state._tag === 'Starting' && state.restoring === true
 export const isResting = (state: ThreadState) => state._tag === 'Idle' && state.checking === 'resting'
+/** Whether what is queued goes by itself once a check has passed. */
+export const queuesForCheck = (state: ThreadState) => state._tag === 'Idle' && state.checking === 'queue'
 /** Whether it isn't known yet that the agent is done, as it also is while it rests. */
 export const isChecking = (state: ThreadState) => state._tag === 'Idle' && state.checking !== undefined
 /** Whether the app may send it on before long, though its agent does nothing now. */

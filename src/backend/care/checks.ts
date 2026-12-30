@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { Cause, Clock, Effect, FiberMap, Option, Queue, Scope, Semaphore, Stream, SubscriptionRef } from 'effect'
+import { Cause, Clock, Effect, Exit, FiberMap, Option, Queue, Scope, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { PUSH_IT } from '../../shared/asks.ts'
-import { type Item, ItemId, isActive, type ProjectId, type ThreadId } from '../../shared/domain.ts'
+import { type Item, ItemId, isActive, type ProjectId, queuesForCheck, type ThreadId } from '../../shared/domain.ts'
 import { failureAsText } from '../../shared/failure.ts'
 import { LATE } from '../../shared/limits.ts'
 import { WAITING, WAITING_FOR_CHAT } from '../../shared/transcript.ts'
@@ -114,11 +114,14 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     return threads.sendTurn(id, isPushed ? `${text}\n\n${PUSH_IT}` : text, [], by, undefined, since)
   }
 
+  /** Whether queued messages wait for the user, and would go with whatever is sent. */
+  const waitsForUser = (id: ThreadId) =>
+    Effect.map(threads.findThread(id), ({ queue, state }) => queue.length > 0 && !queuesForCheck(state))
+
   /** Hands a check that failed to the agent, or says why it gives up. False when it did neither. */
   const fix = Effect.fnUntraced(function* (id: ThreadId) {
     const { fixingSince } = store.of(id)
-    // Queued messages wait for the user, and would go with it.
-    if (fixingSince === null || (yield* threads.findThread(id)).queue.length > 0) return false
+    if (fixingSince === null || (yield* waitsForUser(id))) return false
     const items = yield* itemsOf(id)
     const next = afterFailure(items, fixingSince)
     if (next === null) return false
@@ -142,8 +145,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     const gone = all.filter((path) => isNamed(path, fixed.printed))
     if (gone.length === 0) return
     const say = threads.tell(id, goneLine(gone))
-    // Queued messages wait for the user, and would go with it.
-    const mayAsk = Effect.map(threads.findThread(id), ({ queue }) => !fixed.isAsked && queue.length === 0)
+    const mayAsk = Effect.map(waitsForUser(id), (waits) => !fixed.isAsked && !waits)
     yield* Effect.uninterruptible(
       Effect.flatMap(mayAsk, (may) =>
         may ? Effect.catch(send(id, items, askAboutGone(gone), 'gone', fixingSince), () => say) : say,
@@ -162,7 +164,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     })
   })
 
-  /** Has the folder to itself for as long as the scope is open. */
+  /** Has the folder to itself for as long as the scope is open. `none`: there is nothing to run after all. */
   const check = Effect.fnUntraced(function* (
     threadId: ThreadId,
     projectId: ProjectId,
@@ -182,7 +184,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     const run = Effect.gen(function* () {
       // The user can have changed or removed it during the wait.
       const wanted = store.commandOf(projectId)
-      if (wanted === null) return 'interrupted' as const
+      if (wanted === null) return 'none' as const
       command = wanted
       yield* put('running')
       yield* SubscriptionRef.update(passed, (all) => new Map([...all].filter(([folder]) => folder !== cwd)))
@@ -257,10 +259,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       Effect.onInterrupt(() => Effect.ignore(put('interrupted'))),
     )
     if (Option.isSome(result)) {
-      if (result.value === 'strange') {
+      if (result.value === 'strange' || result.value === 'none') {
         yield* put('interrupted')
-        yield* tellStrange(threadId)
-        return 'interrupted'
+        if (result.value === 'strange') yield* tellStrange(threadId)
+        return 'none'
       }
       yield* put(result.value)
       return result.value
@@ -286,12 +288,13 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       Effect.map(Option.getOrNull),
     )
 
+  /** Whether what is queued may go on. */
   const afterTurn = Effect.fnUntraced(function* (finished: Work) {
     const { threadId } = finished
     const { projectId } = yield* threads.findThread(threadId)
     const command = store.commandOf(projectId)
-    if (command === null) return yield* owe(threadId, null)
-    if (yield* isChecked(finished)) return
+    if (command === null) return yield* Effect.as(owe(threadId, null), true)
+    if (yield* isChecked(finished)) return true
     const cwd = yield* threads.folderOf({ projectId, threadId })
     const turn = yield* Effect.scope
     const outcome = yield* Effect.gen(function* () {
@@ -315,18 +318,21 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         }
         yield* owe(threadId, null)
         yield* tellStrange(threadId)
-        return null
+        return 'none'
       }
       yield* owe(threadId, null)
       const fixing = store.of(threadId).fixingSince === null ? null : lastFixing(yield* itemsOf(threadId))
-      if (fixing === 'check') yield* giveUp(threadId, 'the agent changed nothing')
+      if (fixing === 'check') {
+        yield* giveUp(threadId, 'the agent changed nothing')
+        return 'interrupted'
+      }
       // It only said why.
       if (fixing === 'gone') yield* lookForGone(threadId, cwd)
-      return null
+      return 'none'
     }).pipe(Effect.raceFirst(goesOn(threadId)))
     // Whoever archives it is done with it. Otherwise it stays due, also when its deletion may be undone.
-    if (outcome === 'archived') return yield* owe(threadId, null)
-    if (outcome !== 'failed') return
+    if (outcome === 'archived') yield* owe(threadId, null)
+    if (outcome !== 'failed') return outcome === 'completed' || outcome === 'none'
     const isDealtWith =
       !(yield* threads.isHalted(threadId)) &&
       (yield* fix(threadId).pipe(
@@ -334,6 +340,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         Effect.catch((error) => Effect.as(Effect.logWarning('check not handed over', error), false)),
       ))
     if (!isDealtWith) yield* threads.markUnread(threadId)
+    return false
   }, Effect.scoped)
 
   const isRunning = (id: ThreadId) => FiberMap.hasUnsafe(running, id)
@@ -354,6 +361,13 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       ),
     )
 
+  const sayWhyQueued = (id: ThreadId) =>
+    threads.findThread(id).pipe(
+      Effect.flatMap(({ queue }) =>
+        queue.length > 0 ? threads.tell(id, 'The check could not run, so what is queued waits.') : Effect.void,
+      ),
+      Effect.ignore,
+    )
   const start = (finished: Work) =>
     FiberMap.run(
       running,
@@ -361,12 +375,21 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       afterTurn(finished).pipe(
         Effect.catchCause((cause) =>
           // Its folder goes, and with it what there was to check. A quit doesn't get here.
-          Cause.hasInterruptsOnly(cause) ? owe(finished.threadId, null) : Effect.logWarning('no check', cause),
+          (Cause.hasInterruptsOnly(cause)
+            ? owe(finished.threadId, null)
+            : Effect.andThen(Effect.logWarning('no check', cause), sayWhyQueued(finished.threadId))
+          ).pipe(Effect.as(false)),
         ),
+        Effect.flatMap((mayGo) => threads.afterCheck(finished.threadId, mayGo)),
         // Whatever came of it. Not when it gives way to the next one, nor at a quit.
         Effect.exit,
-        Effect.andThen(goOnOrSettle(finished.threadId)),
-        Effect.tap((waits) => (waits ? Effect.void : askWhatIsLeftOut(finished.threadId))),
+        Effect.flatMap((exit) =>
+          Exit.isSuccess(exit) && exit.value
+            ? Effect.void
+            : Effect.tap(goOnOrSettle(finished.threadId), (waits) =>
+                waits ? Effect.void : askWhatIsLeftOut(finished.threadId),
+              ),
+        ),
         threads.underway,
       ),
     )
@@ -402,12 +425,9 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     Effect.forkScoped({ startImmediately: true }),
   )
   // Once somebody listens. While its agent gets what fails, only the check can tell that a thread is done.
-  yield* threads.decideBy(
-    (thread) =>
-      keepGoing.decides(thread) ||
-      (store.of(thread.id).fixingSince !== null && store.commandOf(thread.projectId) !== null),
-    keepGoing.triesAgain,
-  )
+  const isFixing: Parameters<typeof threads.decideBy>[2] = ({ id, projectId }) =>
+    store.of(id).fixingSince !== null && store.commandOf(projectId) !== null
+  yield* threads.decideBy((thread) => keepGoing.decides(thread) || isFixing(thread), keepGoing.triesAgain, isFixing)
 
   /** What was still due when the app quit. Not in the middle of a turn that has yet to go on: then it runs after that. */
   const goOn = Effect.fnUntraced(function* ({ since, threadId }: Work) {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Clock, Effect, Option, Schedule, Semaphore, Stream } from 'effect'
-import { type Item, ItemId, isActive, type Thread, type ThreadId } from '../../shared/domain.ts'
+import { type Item, ItemId, isActive, queuesForCheck, type Thread, type ThreadId } from '../../shared/domain.ts'
 import { NIGHT } from '../../shared/keepGoing.ts'
 import { momentOf } from '../../shared/obstacleText.ts'
 import type { Rejected } from '../../shared/rejected.ts'
@@ -69,13 +69,18 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
   })
 
   const send = Effect.fnUntraced(function* (id: ThreadId, going: Going) {
-    const [first] = (yield* threads.findThread(id)).queue
+    const { projectId, queue } = yield* threads.findThread(id)
+    const [first] = queue
     // It goes by itself, and the turn after it leads here again.
     if (first?.at !== undefined) return
     yield* store.save(id, { going })
     yield* threads.letGoOn(id)
     const now = yield* Clock.currentTimeMillis
-    yield* first
+    const isChecked = store.of(id).fixingSince !== null && store.commandOf(projectId) !== null
+    const check = (yield* itemsOf(id)).findLast(({ content }) => content._tag === 'Check')
+    // What is queued may build on what the check has found.
+    const mayGo = !isChecked || !check || check.status === 'completed'
+    yield* first && mayGo
       ? threads.sendQueued(id)
       : threads.sendTurn(id, roundText(going, now), [], 'keepGoing', undefined, going.since)
   })
@@ -132,8 +137,11 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     yield* store.save(id, { going })
     if (thread.planning) return false
     const waits = yield* go(thread, going, yield* Clock.currentTimeMillis, failed)
-    if (waits && thread.state._tag === 'Idle') yield* threads.unsettle(id, 'resting')
-    return waits
+    if (!waits || thread.state._tag !== 'Idle') return waits
+    // Switched off meanwhile, nothing would end its rest.
+    return yield* Effect.suspend(() =>
+      goingOf(id) === null ? Effect.succeed(false) : Effect.as(threads.unsettle(id, 'resting'), true),
+    ).pipe(acting.withPermit)
   })
 
   /** A plan is for the user to answer, so nothing is due any more. */
@@ -142,7 +150,11 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
       goingOf(id) === going ? store.save(id, { going: { ...going, next: { _tag: 'AfterTurn' } } }) : Effect.void,
     ).pipe(acting.withPermit, Effect.as(false))
 
-  const end = (id: ThreadId) => switchOff(id).pipe(acting.withPermit, Effect.andThen(threads.settle(id)))
+  const end = Effect.fnUntraced(function* (id: ThreadId) {
+    yield* switchOff(id).pipe(acting.withPermit)
+    // Its check still decides.
+    if (!queuesForCheck((yield* threads.findThread(id)).state)) yield* threads.settle(id)
+  })
   /** It may have been deleted since. */
   const endQuietly = (id: ThreadId) =>
     Effect.suspend(() => (goingOf(id) === null ? Effect.void : end(id))).pipe(

@@ -745,6 +745,191 @@ describe('checks after a turn', () => {
     120_000,
   )
 
+  /** A chat with “Fix until it passes” whose first turn has changed a file, and ends once the test says so. */
+  const queueing = Effect.fnUntraced(function* (command: (go: string) => string | null, fixing = true) {
+    const built = yield* setup
+    const go = join(built.folder, '..', 'go')
+    const app = yield* built.launch
+    const { care, newThread, projectId, threads, until } = app
+    yield* care.SetCheckCommand({ projectId, command: command(go) ?? '' })
+    const id = yield* newThread
+    yield* care.SetFixing({ threadId: id, on: fixing })
+    const queue = (text: string) => threads.queueMessage(id, { text, images: [] }, 'afterTurn')
+    yield* threads.sendTurn(id, 'approve this')
+    const { state } = yield* until(threads.findThread(id), ({ state }) => state._tag === 'AwaitingApproval')
+    assert(state._tag === 'AwaitingApproval')
+    const write = (path: string) => writeFileSync(join(built.folder, path), 'new')
+    const end = threads.respond(id, state.approvalId, 'accept')
+    const waiting = Effect.map(threads.findThread(id), (thread) => thread.queue.map(({ text }) => text))
+    const holds = until(threads.findThread(id), ({ state }) => state._tag === 'Idle' && state.checking === undefined)
+    return { ...app, ...built, go, id, queue, write, end, waiting, holds }
+  })
+
+  it.live(
+    'go before what is queued, with what is fixed, and once more after it',
+    () =>
+      Effect.gen(function* () {
+        const app = yield* queueing(() => 'touch fixes.txt; test $(wc -l < fixes.txt) -ge 1')
+        yield* app.queue('write b.txt')
+        yield* app.queue('hello')
+        app.write('a.txt')
+        yield* app.end
+        yield* app.until(app.story(app.id), (all) => all.filter((it) => it === 'user').length === 3)
+        yield* app.settled
+        const [failed, passed] = ['check failed', 'check completed']
+        assert.deepStrictEqual(yield* app.story(app.id), ['user', failed, 'check', passed, 'user', passed, 'user'])
+        assert.deepStrictEqual(app.told().slice(1), ['Echo: hello'])
+        yield* app.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'that are given up or stopped leave what is queued to the user, who can send it',
+    () =>
+      Effect.gen(function* () {
+        const gaveUp = yield* queueing(() => 'echo no; exit 1')
+        yield* gaveUp.queue('b')
+        gaveUp.write('a.txt')
+        yield* gaveUp.end
+        yield* gaveUp.lastly(gaveUp.id, 'Stopped fixing')
+        yield* gaveUp.holds
+        yield* gaveUp.settled
+        assert.deepStrictEqual(yield* gaveUp.waiting, ['b'])
+        yield* gaveUp.threads.sendQueued(gaveUp.id)
+        yield* gaveUp.until(gaveUp.itemsOf(gaveUp.id), (all) => JSON.stringify(all).includes('Echo: b'))
+        assert.deepStrictEqual(yield* gaveUp.waiting, [])
+        yield* gaveUp.quit
+
+        const stopped = yield* queueing(waitFor)
+        yield* stopped.queue('b')
+        stopped.write('a.txt')
+        yield* stopped.end
+        yield* stopped.lastly(stopped.id, 'check running')
+        yield* stopped.care.StopCheck({ threadId: stopped.id })
+        yield* stopped.holds
+        yield* stopped.settled
+        assert.deepStrictEqual(yield* stopped.waiting, ['b'])
+        assert.lengthOf(stopped.told(), 2)
+        yield* stopped.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'queue what is sent meanwhile, but for what is to go at once',
+    () =>
+      Effect.gen(function* () {
+        const app = yield* queueing(waitFor)
+        app.write('a.txt')
+        yield* app.end
+        yield* app.lastly(app.id, 'check running')
+        yield* app.queue('later')
+        assert.deepStrictEqual(yield* app.waiting, ['later'])
+        yield* app.settled.pipe(Effect.timeoutOption('1 second'))
+        yield* app.lastly(app.id, 'check running')
+        yield* app.threads.queueMessage(app.id, { text: 'first', images: [] }, 'now')
+        yield* app.until(app.itemsOf(app.id), (all) => JSON.stringify(all).includes('Echo: first'))
+        yield* app.lastly(app.id, 'check running')
+        assert.deepStrictEqual(yield* app.waiting, ['later'])
+        writeFileSync(app.go, '')
+        yield* app.until(app.itemsOf(app.id), (all) => JSON.stringify(all).includes('Echo: later'))
+        assert.deepStrictEqual(yield* app.waiting, [])
+        yield* app.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'don’t hold up what is queued when none is to run, or without the switch',
+    () =>
+      Effect.gen(function* () {
+        const follows = Effect.fnUntraced(function* (app: Effect.Success<ReturnType<typeof queueing>>) {
+          yield* app.queue('b')
+          yield* app.end
+          yield* app.until(app.itemsOf(app.id), (all) => JSON.stringify(all).includes('cho: b'))
+          yield* app.settled
+          const story = yield* app.story(app.id)
+          yield* app.quit
+          return story
+        })
+        assert.deepStrictEqual(yield* follows(yield* queueing(() => 'exit 1')), ['user', 'user'])
+        const none = yield* queueing(() => null)
+        none.write('a.txt')
+        assert.deepStrictEqual(yield* follows(none), ['user', 'user'])
+        const off = yield* queueing(() => 'exit 1', false)
+        off.write('a.txt')
+        assert.deepStrictEqual(yield* follows(off), ['user', 'user', 'check failed'])
+        const strange = yield* queueing(() => 'exit 1')
+        strange.write('a.txt')
+        strange.git('config', 'branch.basket.hearthside-fork', 'true')
+        const story = yield* follows(strange)
+        assert.strictEqual(story.at(-1), 'user')
+        assert.notInclude(story, 'check failed')
+      }),
+    120_000,
+  )
+
+  it.live(
+    'leave what is queued to the user after a restart, and when the chat is put away',
+    () =>
+      Effect.gen(function* () {
+        const app = yield* queueing(waitFor)
+        yield* app.queue('b')
+        app.write('a.txt')
+        yield* app.end
+        yield* app.lastly(app.id, 'check running')
+        yield* app.quit
+        const next = yield* app.launch
+        yield* next.lastly(app.id, 'check running')
+        yield* next.threads.archive(app.id, true)
+        yield* next.settled
+        yield* next.threads.archive(app.id, false)
+        const { queue, state } = yield* next.threads.findThread(app.id)
+        assert.deepStrictEqual([queue.length, state], [1, { _tag: 'Idle' }])
+        yield* next.threads.sendQueued(app.id)
+        yield* next.until(next.itemsOf(app.id), (all) => JSON.stringify(all).includes('cho: b'))
+        yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'that fail keep what is queued back also while the app keeps the chat going',
+    () =>
+      Effect.gen(function* () {
+        const app = yield* queueing(() => 'echo no; exit 1')
+        yield* app.queue('open the PR')
+        yield* app.care.KeepGoing({ threadId: app.id, going: { until: null } })
+        app.write('a.txt')
+        yield* app.end
+        yield* app.until(app.story(app.id), (all) => all.some((it) => it.startsWith('Kept going')))
+        yield* app.settled
+        assert.deepStrictEqual(yield* app.waiting, ['open the PR'])
+        assert.strictEqual((yield* app.story(app.id)).filter((it) => it === 'user').length, 1)
+        yield* app.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'go on with what is queued when keeping the chat going is switched off meanwhile',
+    () =>
+      Effect.gen(function* () {
+        const app = yield* queueing(waitFor)
+        yield* app.care.KeepGoing({ threadId: app.id, going: { until: null } })
+        yield* app.queue('b')
+        app.write('a.txt')
+        yield* app.end
+        yield* app.lastly(app.id, 'check running')
+        yield* app.care.KeepGoing({ threadId: app.id, going: null })
+        writeFileSync(app.go, '')
+        yield* app.until(app.itemsOf(app.id), (all) => JSON.stringify(all).includes('Echo: b'))
+        yield* app.quit
+      }),
+    120_000,
+  )
+
   it.live(
     'are given up after three tries',
     () =>

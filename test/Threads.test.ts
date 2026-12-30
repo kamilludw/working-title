@@ -1733,6 +1733,7 @@ describe('Threads', () => {
       yield* threads.decideBy(
         () => true,
         () => false,
+        () => false,
       )
       const checked = Effect.gen(function* () {
         const id = yield* newThread(threads, dir)
@@ -1778,6 +1779,7 @@ describe('Threads', () => {
       assert.isNotNull(unread)
       yield* threads.decideBy(
         () => true,
+        () => false,
         () => false,
       )
       yield* emit({ _tag: 'TurnStarted' })

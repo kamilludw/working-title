@@ -19,6 +19,7 @@ import {
   PROVIDER_NAMES,
   type Printed,
   type QueuedMessage,
+  queuesForCheck,
   type Thread,
 } from '../shared/domain.ts'
 import { lineCommand } from '../shared/lineCommand.ts'
@@ -133,6 +134,7 @@ export const Composer = (props: {
   const { active, call, input, others, printed, thread } = props
   // Files that are being put back can't be left halfway.
   const mayStop = active && !isRestoring(thread.state)
+  const forCheck = queuesForCheck(thread.state)
   const { background, handed, id: threadId, projectId, provider, queue } = thread
   const preparing = useAtomValue(makingAtom(threadId))
   const making = preparing !== null
@@ -446,6 +448,7 @@ export const Composer = (props: {
               queue={queue}
               handed={handed}
               waiting={!active && !making}
+              forCheck={forCheck}
               onEdit={takeBack}
               onDelete={({ id }) => void call((client) => client('UnqueueMessage', { threadId, id }))}
               onSend={() => void call((client) => client('SendQueued', { threadId }))}
@@ -564,8 +567,8 @@ export const Composer = (props: {
               title={
                 isAnswer
                   ? 'Answers the questions, with what you chose there'
-                  : active && line === null
-                    ? 'Send when the agent is done (⌘⏎ sends now)'
+                  : (active || forCheck) && line === null
+                    ? `Send when ${forCheck ? 'the check has passed' : 'the agent is done'} (⌘⏎ sends now)`
                     : undefined
               }
               onClick={() => {
@@ -574,7 +577,7 @@ export const Composer = (props: {
                 void send((message) => props.onSend(message, false))
               }}
             >
-              {line !== null ? 'Run' : isAnswer ? 'Answer' : active || making ? 'Queue' : 'Send'}
+              {line !== null ? 'Run' : isAnswer ? 'Answer' : active || making || forCheck ? 'Queue' : 'Send'}
             </button>
           )}
         </div>

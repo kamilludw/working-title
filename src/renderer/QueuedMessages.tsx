@@ -28,6 +28,7 @@ export const QueuedMessages = (props: {
   readonly queue: ReadonlyArray<QueuedMessage>
   readonly handed: ReadonlyArray<QueuedId>
   readonly waiting: boolean
+  readonly forCheck: boolean
   readonly onEdit: (message: QueuedMessage) => void
   readonly onDelete: (message: QueuedMessage) => void
   readonly onSend: () => void
@@ -51,6 +52,11 @@ export const QueuedMessages = (props: {
           <span className="flex items-center gap-1 text-muted">
             <Icon name="image" />
             {message.images.length}
+          </span>
+        )}
+        {props.forCheck && at === 0 && (
+          <span className="shrink-0 text-muted" title="Goes by itself once the check has passed">
+            After the check
           </span>
         )}
         {props.waiting && at === 0 && (

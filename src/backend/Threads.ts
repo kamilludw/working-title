@@ -59,6 +59,7 @@ import {
   ProjectId,
   QueuedId,
   type QueuedMessage,
+  queuesForCheck,
   type Refusal,
   SCRATCH,
   type Settings,
@@ -183,7 +184,7 @@ const realOf = (path: string) => Effect.promise(() => realpath(path).catch(() =>
  */
 const ELSEWHERE = { providerThreadId: null, context: null, upTo: null, away: {} }
 /** For the window, while a check decides. A question stays open meanwhile. */
-const unsettled = (checking: true | 'resting', thread: Pick<Live, 'handed' | 'row' | 'transcript'>) => {
+const unsettled = (checking: true | 'queue' | 'resting', thread: Pick<Live, 'handed' | 'row' | 'transcript'>) => {
   // It goes on without a reply.
   const asks = askedLast(thread.transcript.items, waitingOf(thread), false)
   return { ...idleOf({ ...thread.row, asks }), checking } as const
@@ -573,9 +574,15 @@ export class Threads extends Context.Service<
     /**
      * Which threads a check decides about: the end of a good turn of those is no news before `settle`. Whoever sets this
      * settles each thread that `finished` tells of. Saved is that it is unread, in case the app doesn't get that far.
-     * `isKnown`: of these the user has heard that they fail for now.
+     * `isKnown`: of these the user has heard that they fail for now. `isChecked`: what is queued in these waits for the
+     * check, until `afterCheck`.
      */
-    readonly decideBy: (isDecided: Decide, isKnown: Decide) => Effect.Effect<void>
+    readonly decideBy: (isDecided: Decide, isKnown: Decide, isChecked: Decide) => Effect.Effect<void>
+    /**
+     * Sends what is queued if `mayGo`: the check has passed, or there is none. Whether something goes; if it can't, the
+     * chat says why. From here on nothing waits for that check.
+     */
+    readonly afterCheck: (id: ThreadId, mayGo: boolean) => Effect.Effect<boolean>
     /** For a check that goes on after a restart, or a chat that rests until the app sends it on. */
     readonly unsettle: (id: ThreadId, how: true | 'resting') => Effect.Effect<void, Rejected>
     /** Now it is news, unless the thread goes on. `stopped`: by the user, who knows if they had it in front of them. */
@@ -664,6 +671,7 @@ export class Threads extends Context.Service<
       const userLeft = yield* PubSub.unbounded<number>()
       let isDecided: Decide = () => false
       let isKnown: Decide = () => false
+      let isChecked: Decide = () => false
       let lookedAt: ReadonlyArray<ThreadId> = []
       let seesQuestions = false
       /** When something last ended in front of the user. */
@@ -1270,9 +1278,13 @@ export class Threads extends Context.Service<
         }
         // One with a time waits for that, also when the agent woke before it.
         const next = thread.row.queue.find(({ at }) => at === undefined)
-        if (next && !thread.restoring && (steering.size > 0 || (failure === null && !stopped && !thread.held))) {
+        const isGood = failure === null && !stopped
+        const isDone = isGood && !(wokenAt !== null && halted.has(id))
+        const isOpen = workingSince !== null && !thread.row.archived && isDecided(thread.row)
+        const forCheck = isDone && isOpen && !thread.held && steering.size === 0 && isChecked(thread.row)
+        if (next && !thread.restoring && !forCheck && (steering.size > 0 || (isGood && !thread.held))) {
           // How a command of theirs ended answers no question, so that stays open.
-          if (offered && next.ran && failure === null && !stopped) yield* offerReplies(thread, offered)
+          if (offered && next.ran && isGood) yield* offerReplies(thread, offered)
           // Never idle in between: nothing else may start a turn, and nobody has to be told that this one is done.
           yield* setState(id, { _tag: 'Starting' })
           return yield* beginQueued(thread, next)
@@ -1282,15 +1294,13 @@ export class Threads extends Context.Service<
         const unread = isNews ? Date.now() : thread.row.unread
         const worked = workedUntil(thread, thread.endedAt)
         yield* saveRow(thread, { unread, worked })
-        if (offered && failure === null && !stopped) yield* offerReplies(thread, offered)
+        if (offered && isGood && !(forCheck && next && !next.ran)) yield* offerReplies(thread, offered)
         yield* noteAsks(thread, true)
-        const isDone = failure === null && !stopped && !(wokenAt !== null && halted.has(id))
-        const isOpen = workingSince !== null && !thread.row.archived && isDecided(thread.row)
         const ended = endedAs(failure, thread.row)
         const patch =
           isDone && isOpen
             ? // What was unread before stays so until it is read.
-              { worked, state: unsettled(true, thread) }
+              { worked, state: unsettled(forCheck ? 'queue' : true, thread) }
             : {
                 unread,
                 worked,
@@ -2000,13 +2010,15 @@ export class Threads extends Context.Service<
         by?: Unattended,
         isAttended = by === undefined,
         since?: number,
+        /** What is queued goes on after it, also when the user isn't sending it. */
+        isBefore = false,
       ) {
         const { images, ran, text, upTo } = message
         const asksFirst = message.leaves === true && thread.row.provider === 'claude'
         const asksUntil = asksFirst ? (yield* Clock.currentTimeMillis) + ALONE : null
         const turn: Turn = { at: 'starting', calledOff: yield* Deferred.make<void>(), asksUntil }
         thread.turn = turn
-        thread.held = !isAttended && thread.row.queue.length > 0
+        thread.held = !isAttended && !isBefore && thread.row.queue.length > 0
         thread.stopRequested = thread.stopped = false
         thread.wokenAt = null
         thread.lostTimer = false
@@ -2218,11 +2230,11 @@ export class Threads extends Context.Service<
       ) {
         if (isEmpty(message)) return yield* nothingToSend
         const thread = yield* open(id)
-        const hasFailed = stateOf(id)._tag === 'Failed'
+        const before = stateOf(id)
         yield* claimTurn(thread)
         // The state is about to say otherwise.
-        if (by !== undefined && hasFailed) yield* setHalted(id, true)
-        yield* orGiveUp(thread, beginTurn(thread, message, by, undefined, since))
+        if (by !== undefined && before._tag === 'Failed') yield* setHalted(id, true)
+        yield* orGiveUp(thread, beginTurn(thread, message, by, undefined, since, queuesForCheck(before)))
       })
 
       const queueMessage = Effect.fn('Threads.queueMessage')(function* (
@@ -2233,7 +2245,8 @@ export class Threads extends Context.Service<
       ) {
         const thread = yield* open(id)
         const making = preparing.has(id)
-        if (when !== 'waits' && !isActive(stateOf(id)) && !making) return yield* sendMessage(id, message)
+        const isForCheck = when === 'afterTurn' && queuesForCheck(stateOf(id))
+        if (when !== 'waits' && !isActive(stateOf(id)) && !making && !isForCheck) return yield* sendMessage(id, message)
         if (isEmpty(message)) return yield* nothingToSend
         const { queue } = thread.row
         thread.held = when === 'waits' && (thread.held || queue.length === 0)
@@ -3024,14 +3037,39 @@ export class Threads extends Context.Service<
         appendText: (id, itemId, text) =>
           Effect.flatMap(open(id), (thread) => emit(thread, { _tag: 'ItemDelta', itemId, text })),
         markUnread,
-        decideBy: (decided, known) =>
+        decideBy: (decided, known, checked) =>
           Effect.sync(() => {
             isDecided = decided
             isKnown = known
+            isChecked = checked
           }),
         unsettle: Effect.fn('Threads.unsettle')(function* (id, how) {
-          yield* patchThread(id, { unread: null, state: unsettled(how, yield* open(id)) })
+          const thread = yield* open(id)
+          // What was queued before a restart waits for the user.
+          const checking = how === true && thread.row.queue.length === 0 && isChecked(thread.row) ? 'queue' : how
+          yield* patchThread(id, { unread: null, state: unsettled(checking, thread) })
         }),
+        afterCheck: Effect.fn('Threads.afterCheck')(function* (id, mayGo) {
+          const thread = live.get(id)
+          if (!thread || thread.row.archived || !queuesForCheck(stateOf(id))) return false
+          if (!mayGo || thread.row.queue.length === 0) {
+            // At once, as nothing would send what is queued from here on.
+            yield* setState(id, unsettled(true, thread))
+            return false
+          }
+          return yield* sendFirst(thread).pipe(
+            Effect.as(true),
+            Effect.catch(({ message }) =>
+              // The user was faster.
+              isActive(stateOf(id))
+                ? Effect.succeed(true)
+                : Effect.as(
+                    addItem(thread, { _tag: 'Notice', text: `What is queued waits. ${message}`, news: true }),
+                    false,
+                  ),
+            ),
+          )
+        }, Effect.uninterruptible),
         settle,
         tell: Effect.fn('Threads.tell')(function* (id, text, newsOf) {
           yield* addItem(yield* open(id), { _tag: 'Notice', text, news: true, ...(newsOf !== undefined && { newsOf }) })

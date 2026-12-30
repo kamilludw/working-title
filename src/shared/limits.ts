@@ -8,6 +8,7 @@ import {
   type Message,
   type Obstacle,
   type PlanUse,
+  queuesForCheck,
   type Thread,
   type ThreadState,
   type Timer,
@@ -59,7 +60,7 @@ export const isAhead = (timer: Timer | null, now: number) => timer !== null && (
 
 /** What waits in the queue until the user sends it. */
 export const waitingIn = ({ archived, queue, state }: Pick<Thread, 'archived' | 'queue' | 'state'>) =>
-  archived || isActive(state) || queue[0]?.at !== undefined ? [] : queue
+  archived || isActive(state) || queuesForCheck(state) || queue[0]?.at !== undefined ? [] : queue
 
 /** What says why the last turn failed. Null once there is a newer message. */
 const failedItemIn = (items: ReadonlyArray<Item>) => {

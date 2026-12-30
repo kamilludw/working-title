@@ -12,7 +12,7 @@ import {
   SubscriptionRef,
 } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { ItemId, isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
+import { ItemId, isActive, type QueuedId, queuesForCheck, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp, SET_BY_AGENT } from '../shared/followUp.ts'
 import { LATE } from '../shared/limits.ts'
 import { seenIn } from '../shared/openQuestions.ts'
@@ -130,7 +130,8 @@ export class FollowUps extends Context.Service<
           // Its deletion can still be undone, and takes this along otherwise.
           if (thread.archived && (yield* threads.isLeaving(threadId))) continue
           const isLate = now - at > LATE && waited.get(threadId) !== at
-          const isBusy = isActive(thread.state) || (yield* threads.isPreparing(threadId))
+          const isBusy =
+            isActive(thread.state) || queuesForCheck(thread.state) || (yield* threads.isPreparing(threadId))
           if (isBusy || goesOnFirst(thread, now)) {
             // Its line says that it goes when the chat is done.
             if (isBusy || !isLate) waited.set(threadId, at)
