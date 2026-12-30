@@ -40,7 +40,41 @@ describe('the words that keep an agent going', () => {
     assert.strictEqual(until('Keep going until noon'), at(29, 12))
     assert.strictEqual(until('Keep going until midnight'), at(29, 0))
   })
+  it('take a time with more words after it', () => {
+    for (const text of [
+      'keep going until 10 tomorrow morning',
+      'keep going until 10am please',
+      'keep going until 10 please',
+      'keep going until 10 am UK time',
+      'keep going until 10 UK time',
+      'keep going until 10:00 or so',
+      'keep going until 10 a.m. in case I am late',
+      'keep going until 10 if you can',
+      'keep going until 10 o’clock my time',
+    ])
+      assert.strictEqual(until(text), at(29, 10), text)
+    assert.strictEqual(until('keep going until noon please'), at(29, 12))
+    assert.strictEqual(until('keep going until 8 tomorrow evening'), at(29, 20))
+    assert.strictEqual(until('keep going until 8 this evening', at(28, 9)), at(28, 20))
+    for (const text of [
+      'keep going until 10 apples are left',
+      'keep going until 10 am on Friday',
+      'don’t stop until 10.50 is the price',
+      'keep going until 100',
+    ])
+      assert.deepStrictEqual(keepGoingIn(text, evening), { until: null }, text)
+  })
+  it('take tonight as the night that comes', () => {
+    const late = at(28, 22)
+    assert.strictEqual(until('work until 12 tonight', late), at(29, 0))
+    assert.strictEqual(until('work until 12:30 tonight', late), at(29, 0, 30))
+    assert.strictEqual(until('work until 2 tonight', late), at(29, 2))
+    assert.strictEqual(until('work until 11 tonight', late), at(28, 23))
+  })
   it('take a length of time', () => {
+    assert.strictEqual(until('Work for two hours'), evening + 2 * HOUR)
+    assert.strictEqual(until('keep going for twelve hours'), evening + 12 * HOUR)
+    assert.strictEqual(until('keep going for half an hour'), evening + 30 * MINUTE)
     assert.strictEqual(until('Work for 5 hours'), evening + 5 * HOUR)
     assert.strictEqual(until('Keep going for the next 1.5 hours'), evening + 1.5 * HOUR)
     assert.strictEqual(until('continue for an hour'), evening + HOUR)

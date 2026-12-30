@@ -13,29 +13,49 @@ const REQUEST = new RegExp(
 )
 /** From here on a sentence is about something that works, runs or waits itself. */
 const ABOUT_ELSE = /\b(?:that|which|who|where|when|if|because|since|unless|runs?|waits?|lasts?)\b.*$/i
-const LENGTH = /\bfor (?:(?:about|another|the next) )?(\d+(?:[.,]\d+)?|an?|one) ?(hours?|hrs?|h|minutes?|mins?|m)\b/i
+const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+const LENGTH = new RegExp(
+  String.raw`\bfor (?:(?:about|another|the next) )?(\d+(?:[.,]\d+)?|half an|an?|${NUMBERS.join('|')}) ?(hours?|hrs?|h|minutes?|mins?|m)\b`,
+  'i',
+)
 const TIME =
-  /\b(?:until|till?) (?:about |around )?(tomorrow (?:morning )?(?:at )?)?(?:(\d{1,2})(?:[:.](\d\d))? ?([ap])?(?:\.?m\b\.?)?(?: o['’]clock)?|(noon|midnight))( in the (?:afternoon|evening)| tonight| in the morning| tomorrow)?(?= *(?:$|[.,;:!?)\n–—-](?!\d)|\b(?:and|then|but|or|while)\b))/i
+  /\b(?:until|till?) (?:about |around )?(tomorrow (?:morning )?(?:at )?)?(?:(\d{1,2})(?!\d)(?:([:.])(\d\d)(?!\d))?(?: ?([ap])\.?m\b\.?)?( o['’]clock)?|(noon|midnight))( (?:in the|this|tomorrow) (?:morning|afternoon|evening)| tonight| tomorrow)?/i
+/** What can come after a bare number that is a time. In “until 10 tests pass” it is none. */
+const AFTER_TIME = /^ *(?:$|[.,;:!?)\n–—-](?!\d)|(?:and|then|but|or|while|please|in case|(?:\w+ )?time)\b)/i
+/** Only the next day is understood. */
+const OTHER_DAY = /^ (?:on |next )?(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/i
+
+const countOf = (word: string) => {
+  if (/^\d/.test(word)) return Number(word.replace(',', '.'))
+  if (word === 'half an') return 0.5
+  return Math.max(NUMBERS.indexOf(word) + 1, 1)
+}
 
 const timeIn = (text: string, now: number): number | null => {
   const length = LENGTH.exec(text)
   if (length) {
     const [, count = '', unit = ''] = length
-    const many = /^\d/.test(count) ? Number(count.replace(',', '.')) : 1
+    const many = countOf(count.toLowerCase())
     return many === 0 ? null : now + many * (unit.toLowerCase().startsWith('h') ? 3_600_000 : 60_000)
   }
   const time = TIME.exec(text)
   if (!time) return null
-  const [, before, digits, minutes = '0', half, name, after = ''] = time
+  const [all, before, digits, mark, minutes = '0', half, oClock, name, after = ''] = time
+  const rest = text.slice(time.index + all.length)
+  const isClear = mark === ':' || half !== undefined || oClock !== undefined || name !== undefined || after !== ''
+  if (OTHER_DAY.test(rest) || !(isClear || AFTER_TIME.test(rest))) return null
   const hour = name ? (name.toLowerCase() === 'noon' ? 12 : 0) : Number(digits)
   if (hour > 23 || Number(minutes) > 59 || (half && (hour === 0 || hour > 12))) return null
-  const isLate = half ? half.toLowerCase() === 'p' : / (?:afternoon|evening|tonight)$/i.test(after)
-  const hours = isLate && hour < 12 ? hour + 12 : half?.toLowerCase() === 'a' && hour === 12 ? 0 : hour
+  // Tonight, 12 to 4 are already the next day.
+  const isNight = !half && / tonight$/i.test(after) && (hour === 12 || hour < 5)
+  const isLate = half ? half.toLowerCase() === 'p' : !isNight && / (?:afternoon|evening|tonight)$/i.test(after)
+  const isMidnight = hour === 12 && !name && (isNight || half?.toLowerCase() === 'a')
+  const hours = isMidnight ? 0 : isLate && hour < 12 ? hour + 12 : hour
   const start = new Date(now)
   // Through the calendar rather than by adding 24 hours, which is wrong when the clocks change.
   const on = (day: number) =>
     new Date(start.getFullYear(), start.getMonth(), start.getDate() + day, hours, Number(minutes)).getTime()
-  const isTomorrow = before !== undefined || / tomorrow$/i.test(after)
+  const isTomorrow = before !== undefined || / tomorrow\b/i.test(after)
   return isTomorrow || on(0) <= now ? on(1) : on(0)
 }
 
