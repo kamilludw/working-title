@@ -54,6 +54,7 @@ import { IconButton } from './Icon.tsx'
 import { AskedContext } from './ItemView.tsx'
 import { LookoutLine } from './Lookout.tsx'
 import { MoreBelow } from './MoreBelow.tsx'
+import { MoveLineView } from './MoveLine.tsx'
 import { ObstacleCard } from './ObstacleCard.tsx'
 import { once } from './once.ts'
 import { PlanView } from './PlanView.tsx'
@@ -697,6 +698,7 @@ export const ThreadView = ({
                 <span className="text-xs text-muted">or say something else</span>
               </section>
             )}
+            <MoveLineView active={active} thread={thread} />
             <LookoutLine active={active} thread={thread} />
             <FollowUpLine active={active} threadId={threadId} />
             <SideQuestion

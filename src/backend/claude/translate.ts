@@ -412,6 +412,8 @@ export const makeConversation = (
   let size: number | null = null
   /** It goes back to the worktree that the conversation was in, whatever folder it is started in. */
   let isWhereUnknown = isResumed
+  /** Where commands began that didn't in Claude's folder. */
+  const startedIn = new Map<string, string>()
   let isPlanning = false
   /** The other model that Claude planned with, as the user was told. */
   let planner: string | null = null
@@ -446,6 +448,7 @@ export const makeConversation = (
     quiet.clear()
     reporting.clear()
     workflows.clear()
+    startedIn.clear()
     declined.clear()
     refused.clear()
     held.clear()
@@ -636,7 +639,9 @@ export const makeConversation = (
       const ended = isOver
         ? judged(result, failure === 'other' ? 'errors' : failure)
         : { status: part.is_error ? ('failed' as const) : ('completed' as const), content: result }
-      const event = updated(part.tool_use_id, ended.status, ended.content)
+      const cwd = startedIn.get(part.tool_use_id)
+      const content = cwd !== undefined && ended.content._tag === 'Command' ? { ...ended.content, cwd } : ended.content
+      const event = updated(part.tool_use_id, ended.status, content)
       const seen = imagesIn(part.content)
       const path = part.is_error ? undefined : movedTo(tool, message.tool_use_result)
       const changes = isOver && tool._tag === 'Command' ? changedBy(tool.command, message.tool_use_result) : []
@@ -921,6 +926,7 @@ export const makeConversation = (
       // One that a rule refused doesn't wait for anybody.
       if (!refused.has(id)) held.set(id, what)
     },
+    startedIn: (id: string, cwd: string) => void startedIn.set(id, cwd),
   }
 }
 

@@ -13,7 +13,7 @@ import {
   SubscriptionRef,
 } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { isActive, isChecking, type ThreadId } from '../shared/domain.ts'
+import { isActive, isChecking, type ProjectId, type ThreadId } from '../shared/domain.ts'
 import { Lookout } from '../shared/lookout.ts'
 import { refusal, refusedBy } from '../shared/neverRun.ts'
 import { Rejected } from '../shared/rejected.ts'
@@ -28,6 +28,7 @@ import { Ports } from './worktrees/Ports.ts'
 import { isStrange, seemsStrange } from './worktrees/repo.ts'
 
 const MINUTES = 5
+type Script = Pick<Lookout, 'threadId' | 'script' | 'stays'>
 const trouble = (why: string): Seen => ({ _tag: 'Trouble', why })
 const STRANGE = trouble('a fork’s branch is checked out')
 
@@ -39,9 +40,9 @@ export class Lookouts extends Context.Service<
   {
     readonly all: Stream.Stream<ReadonlyArray<Lookout>>
     /** What the script finds now. Only for one that the user agreed to. Fails when the user said never to run it. */
-    readonly look: (of: Pick<Lookout, 'threadId' | 'script'>) => Effect.Effect<Seen, Rejected>
+    readonly look: (of: Script) => Effect.Effect<Seen, Rejected>
     /** Why the user's rules forbid a script, if they do. */
-    readonly refused: (of: Pick<Lookout, 'threadId' | 'script'>) => Effect.Effect<string | null, Rejected>
+    readonly refused: (of: Script) => Effect.Effect<string | null, Rejected>
     /** `replaces`: the script that the user was told goes. Another one is left alone. */
     readonly save: (lookout: Lookout, replaces: string | null) => Effect.Effect<void, Rejected>
     readonly lookNow: (id: ThreadId) => Effect.Effect<void, Rejected>
@@ -70,8 +71,23 @@ export class Lookouts extends Context.Service<
       /** Those that the user waits for. */
       const asked = new Set<ThreadId>()
 
-      const refused = Effect.fnUntraced(function* ({ script, threadId }: Pick<Lookout, 'threadId' | 'script'>) {
-        const { projectId } = yield* threads.findThread(threadId)
+      const save = (lookout: Lookout) =>
+        sql`UPDATE lookouts SET json = ${JSON.stringify(lookout)} WHERE threadId = ${lookout.threadId}`.pipe(
+          Effect.orDie,
+          Effect.andThen(reload),
+        )
+      yield* threads.beforeLeaving((id) =>
+        Effect.gen(function* () {
+          const lookout = find(id)
+          if (!lookout || lookout.stays) return
+          const { projectId, worktree } = yield* Effect.orDie(threads.findThread(id))
+          yield* save({ ...lookout, stays: { projectId, worktree: worktree?.path ?? null } })
+        }).pipe(saving.withPermit),
+      )
+
+      const refused = Effect.fnUntraced(function* ({ script, stays, threadId }: Script) {
+        const thread = yield* threads.findThread(threadId)
+        const { projectId } = stays ?? thread
         const rules = (yield* store.neverRules).filter(
           (rule) => rule.projectId === null || rule.projectId === projectId,
         )
@@ -80,10 +96,9 @@ export class Lookouts extends Context.Service<
       })
 
       const run = Effect.fnUntraced(
-        function* (cwd: string, script: string, threadId: ThreadId) {
+        function* (cwd: string, script: string, projectId: ProjectId) {
           // A stranger's code must not run by itself, and what the script calls may be in this folder.
           if (yield* isStrange(cwd)) return STRANGE
-          const { projectId } = yield* threads.findThread(threadId)
           const env = { ...(yield* folderEnv(cwd)), ...(yield* ports.envOf(projectId, cwd)) }
           if (yield* seemsStrange(cwd)) return STRANGE
           // Not the user's shell: only so does a failure anywhere, as in `x=$(…)`, not pass for an empty list.
@@ -97,12 +112,16 @@ export class Lookouts extends Context.Service<
         Effect.provideService(Exec, exec),
       )
 
-      const look = Effect.fn('Lookouts.look')(function* (of: Pick<Lookout, 'threadId' | 'script'>) {
+      const look = Effect.fn('Lookouts.look')(function* (of: Script) {
+        const { script, stays, threadId } = of
         const why = yield* refused(of)
         if (why !== null) return trouble(why)
-        const { projectId } = yield* threads.findThread(of.threadId)
-        return yield* threads.folderOf({ projectId, threadId: of.threadId }).pipe(
-          Effect.flatMap((cwd) => threads.workIn(cwd, run(cwd, of.script, of.threadId))),
+        const { projectId } = stays ?? (yield* threads.findThread(threadId))
+        const folder = stays?.worktree
+          ? Effect.succeed(stays.worktree)
+          : threads.folderOf({ projectId, threadId: stays ? null : threadId })
+        return yield* folder.pipe(
+          Effect.flatMap((cwd) => threads.workIn(cwd, run(cwd, script, projectId))),
           Effect.catch(({ message }) => Effect.succeed(trouble(message))),
         )
       })
@@ -124,8 +143,7 @@ export class Lookouts extends Context.Service<
           // Another one took its place.
           if (current?.script !== lookout.script) return
           const { lookout: next, news } = afterLook(current, seen, yield* Clock.currentTimeMillis, asked.has(id))
-          yield* sql`UPDATE lookouts SET json = ${JSON.stringify(next)} WHERE threadId = ${id}`.pipe(Effect.orDie)
-          yield* reload
+          yield* save(next)
           if (news !== null) yield* threads.tell(id, news)
         }).pipe(saving.withPermit, Effect.uninterruptible)
       })

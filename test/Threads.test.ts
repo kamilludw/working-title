@@ -270,6 +270,7 @@ const setup = Effect.gen(function* () {
                   }
                   return { dir: memory.dir, seen: { a: memory.changed, ...project }, news }
                 }),
+              leave: (_, seen) => Effect.succeed(seen),
               move: (...paths) =>
                 Effect.suspend(() => {
                   if (memory.stuck) return new Rejected({ message: 'disk full' })
@@ -448,8 +449,9 @@ const withoutWork = (db: DatabaseSync) =>
   db.exec(`DROP TABLE ports; DROP INDEX items_by_time;
     ALTER TABLE projects DROP COLUMN ports; ALTER TABLE projects DROP COLUMN ticketAddress`)
 
-/** The same for migration 44. */
-const withoutRules = (db: DatabaseSync) => db.exec('DROP TABLE never_rules')
+/** The same for migration 44, and 75 and 76. */
+const withoutRules = (db: DatabaseSync) =>
+  db.exec('DROP TABLE never_rules; DROP TABLE lookouts; ALTER TABLE threads DROP COLUMN moves')
 
 describe('Threads', () => {
   it.live('rejects bad input with a message', () =>

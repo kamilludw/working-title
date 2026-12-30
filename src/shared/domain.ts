@@ -254,6 +254,20 @@ export const Worktree = Schema.Struct({
 })
 export type Worktree = typeof Worktree.Type
 
+/** What a chat asks or tells once its work went on in another repo. `waits`: the user agreed during a turn. */
+export const MoveLine = Schema.Union([
+  /** `folder` is where the work is. `repo` is the project of that, which the app may not have. */
+  Schema.TaggedStruct('Asks', { folder: Schema.String, repo: Schema.String, waits: Schema.Boolean }),
+  Schema.TaggedStruct('Moved', {
+    from: Schema.Struct({ projectId: ProjectId, worktree: Schema.NullOr(Worktree) }),
+    waits: Schema.Boolean,
+  }),
+])
+export type MoveLine = typeof MoveLine.Type
+/** `dismiss` also says no to the question. */
+export const MoveAnswer = Schema.Literals(['go', 'back', 'dismiss'])
+export type MoveAnswer = typeof MoveAnswer.Type
+
 /** Where files, git and terminals work: the folder of a thread, or that of the project. */
 export const Place = Schema.Struct({ projectId: ProjectId, threadId: Schema.NullOr(ThreadId) })
 export type Place = typeof Place.Type
@@ -345,6 +359,7 @@ export const Thread = Schema.Struct({
   context: Schema.NullOr(ContextUse),
   /** Null when it works in the project's folder. */
   worktree: Schema.NullOr(Worktree),
+  moveLine: Schema.NullOr(MoveLine),
   /** In the order they are sent. While the thread is idle they wait for the user. */
   queue: Schema.Array(QueuedMessage),
   /** Those in the queue that the agent has but didn't read yet, so they can't be changed. */
@@ -517,6 +532,8 @@ export const ItemContent = Schema.Union([
     /** What the agent says it is for. Codex and older steps have none. */
     says: Schema.optionalKey(Schema.String),
     output: Schema.String,
+    /** Where it began, when that wasn't the folder that the agent works in. */
+    cwd: Schema.optionalKey(Schema.String),
     /** Set on one that failed by what it printed, though its shell said that it went well. */
     wrong: Schema.optionalKey(Wrong),
   }),

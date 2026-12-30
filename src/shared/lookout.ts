@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { ThreadId } from './domain.ts'
+import { ProjectId, ThreadId } from './domain.ts'
 
 /** When the script runs. `Once` needs no more than the `next` of the lookout. */
 export const Pace = Schema.Union([
@@ -14,6 +14,8 @@ export type Pace = typeof Pace.Type
 /** A script that an agent wrote and the user agreed to. The app runs it by itself, and tells which names come and go. */
 export const Lookout = Schema.Struct({
   threadId: ThreadId,
+  /** The folder of its project or the worktree there, once the chat has gone to another project. The yes was for that. */
+  stays: Schema.NullOr(Schema.Struct({ projectId: ProjectId, worktree: Schema.NullOr(Schema.String) })),
   title: Schema.String,
   script: Schema.String,
   pace: Pace,

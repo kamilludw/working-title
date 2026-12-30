@@ -23,6 +23,16 @@ interface Where {
   readonly elsewhere: Hashes
 }
 type Hashes = Readonly<Record<string, string>>
+/** Which project the chat has left since its last message, as JSON. */
+const LEFT = 'project left'
+interface Left {
+  readonly folder: string
+  readonly memory: string
+}
+const leftIn = (seen: Seen | null): Left | null => {
+  const left = seen?.[LEFT]
+  return typeof left === 'string' ? JSON.parse(left) : null
+}
 /** Null in a chat from before this. */
 const whereIn = (seen: Seen | null): Where | null => {
   const where = seen?.[WHERE]
@@ -52,6 +62,15 @@ export const afterStartingOver = (seen: Seen | null, readsFiles: boolean): Seen 
 export const asFilesAtFirst = (seen: Seen, now: Seen): Seen => ({
   ...seen,
   ...(now[PROJECT] !== undefined && { [PROJECT_AT_FIRST]: now[PROJECT] }),
+})
+
+/** For a chat that goes on in another project: what it knew of the one before counts no longer, which it is told next. */
+export const afterLeaving = (seen: Seen, left: Left): Seen => ({
+  ...(seen[INSTRUCTIONS] !== undefined && { [INSTRUCTIONS]: seen[INSTRUCTIONS] }),
+  [PROJECT]: '{}',
+  [PROJECT_AT_FIRST]: '{}',
+  // It may have gone on without a message in between, and then nobody told it of the last one.
+  [LEFT]: seen[LEFT] ?? JSON.stringify(left),
 })
 
 const linesOf = (text: string) => text.split('\n').filter((line) => line.trim() !== '')
@@ -103,6 +122,13 @@ const instructionsNews = (before: string | number | undefined, text: string | nu
   return `<instructions_changed>\n${told}\n</instructions_changed>`
 }
 
+const leftNews = (cwd: string, dir: string, { folder, memory }: Left) =>
+  `<project_changed>
+This chat moved with its work. It belongs to the project in ${cwd} now, no longer to the one in ${folder}.
+What you were given from instruction files in ${folder} no longer counts, unless you work there again.
+The shared memory is in ${dir} now. Save notes there, no longer in ${memory}, whatever you were told before.
+</project_changed>`
+
 const hasMoved = (where: Where | null, cwd: string) => where !== null && where.folder !== cwd
 
 /** Only which files: both agents can read them, and what a project says must not arrive in the user's name. */
@@ -136,11 +162,16 @@ export const newsOf = (cwd: string, dir: string, seen: Seen | null, now: Seen) =
     [PROJECT]: project,
     [PROJECT_AT_FIRST]: _,
     [WHERE]: __,
+    [LEFT]: ___,
     ...memory
   }: Seen) => ({ instructions, project, memory })
   const [old, current] = [seen && split(seen), split(now)]
-  const knowsMemory = old !== null && (old.instructions !== FIRST_ONES || Object.keys(old.memory).length > 0)
+  const left = leftIn(seen)
+  const knowsMemory =
+    left === null && old !== null && (old.instructions !== FIRST_ONES || Object.keys(old.memory).length > 0)
   const news = [
+    // Not when it is back where it was.
+    left && left.folder !== cwd ? leftNews(cwd, dir, left) : null,
     instructionsNews(old?.instructions, current.instructions),
     projectNews(cwd, old?.project, whereIn(seen), current.project),
     memoryNews(dir, knowsMemory ? old.memory : null, current.memory),
@@ -201,6 +232,8 @@ export class Memory extends Context.Service<
       began: number | null,
       isStrange: boolean,
     ) => Effect.Effect<{ readonly dir: string; readonly seen: Seen; readonly news: string | null }, ProviderError>
+    /** `seen` for a chat that goes on in another project than that of `cwd`. */
+    readonly leave: (cwd: string, seen: Seen) => Effect.Effect<Seen, ProviderError>
     /** Brings the memory along when a project's folder is somewhere else now, or has another name. */
     readonly move: (from: string, to: string) => Effect.Effect<void, Rejected>
   }
@@ -209,6 +242,7 @@ export class Memory extends Context.Service<
     Memory,
     Memory.of({
       move: moveMemory,
+      leave: (cwd, seen) => Effect.map(findMemory(cwd), (memory) => afterLeaving(seen, { folder: cwd, memory })),
       check: Effect.fn('Memory.check')(function* (cwd, seen, began, isStrange) {
         const dir = yield* findMemory(cwd)
         return yield* Effect.tryPromise({

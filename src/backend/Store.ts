@@ -9,6 +9,7 @@ import {
   Grant,
   Item,
   ItemId,
+  MoveLine,
   Permission,
   Project,
   ProjectId,
@@ -42,6 +43,22 @@ const Away = Schema.Struct({
 /** Where a copied thread can go on from: a conversation of the thread it was copied from. */
 const CopyOf = Schema.Struct({ ...Cut.fields, account: AccountId, cwd: Schema.String })
 
+/** What a chat remembers of going to other projects after its work. */
+export const Moves = Schema.Struct({
+  line: Schema.NullOr(MoveLine),
+  /** Whether it went once by itself, so that it asks from now on. */
+  hasGone: Schema.Boolean,
+  /** Where the user doesn't want it: repos, or worktrees of its own. */
+  never: Schema.Array(Schema.String),
+  /** The last item before it went anywhere. What was done until then says nothing about the next place. */
+  since: Schema.NullOr(ItemId),
+  /** The folders of projects that it was in, which have its snapshots. */
+  left: Schema.Array(Schema.String),
+  /** Whether the agent's conversation is still under the folder it left. */
+  isConversationLeft: Schema.Boolean,
+})
+export type Moves = typeof Moves.Type
+
 const ThreadRow = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -53,6 +70,8 @@ const ThreadRow = Schema.Struct({
   context: Schema.NullOr(Schema.fromJsonString(ContextFill)),
   account: AccountId,
   worktree: Schema.NullOr(Schema.fromJsonString(Worktree)),
+  /** Null until its work goes on in another repo. */
+  moves: Schema.NullOr(Schema.fromJsonString(Moves)),
   queue: Schema.fromJsonString(Schema.Array(QueuedMessage)),
   pinned: Schema.BooleanFromBit,
   archived: Schema.BooleanFromBit,
@@ -467,6 +486,10 @@ const MIGRATIONS = {
     yield* sql`CREATE TABLE lookouts (
       threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, json TEXT NOT NULL
     )`
+  }),
+  '0076_moves': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN moves TEXT`
   }),
 }
 

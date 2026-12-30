@@ -63,7 +63,7 @@ export const terminalEnv = (login: Env, folder: EnvChange = {}): Env => ({
 
 interface Open {
   readonly id: TerminalId
-  readonly place: Place
+  place: Place
   readonly command: Command | null
   readonly process: pty.IPty
   readonly log: ReturnType<typeof makeOutputLog>
@@ -145,7 +145,7 @@ export const terminalHandlers = Effect.gen(function* () {
     lookup: (root: string) => Effect.provideService(listFiles(root), Exec, exec),
   })
 
-  const patch = (id: TerminalId, change: Partial<Pick<Terminal, 'name' | 'state'>>) =>
+  const patch = (id: TerminalId, change: Partial<Pick<Terminal, 'name' | 'place' | 'state'>>) =>
     SubscriptionRef.update(list, (all) => all.map((one) => (one.id === id ? { ...one, ...change } : one)))
 
   const close = Effect.fnUntraced(
@@ -169,10 +169,18 @@ export const terminalHandlers = Effect.gen(function* () {
       Effect.forEach(
         open.values(),
         // Not from what the stream tells: that may be older than the chat of a new terminal.
-        ({ id, place }) => {
-          const owner: Effect.Effect<unknown, Rejected> =
-            place.threadId === null ? threads.findProject(place.projectId) : threads.findThread(place.threadId)
-          return Effect.catch(owner, () => close(id))
+        (terminal) => {
+          const { id, place } = terminal
+          if (place.threadId === null) return Effect.catch(threads.findProject(place.projectId), () => close(id))
+          return threads.findThread(place.threadId).pipe(
+            Effect.flatMap(({ projectId }) => {
+              if (projectId === place.projectId) return Effect.void
+              // It goes along with a chat that moved, and runs on where it is.
+              terminal.place = { ...place, projectId }
+              return patch(id, { place: terminal.place })
+            }),
+            Effect.catch(() => close(id)),
+          )
         },
         { concurrency: 'unbounded', discard: true },
       ),

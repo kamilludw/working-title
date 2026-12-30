@@ -46,6 +46,8 @@ import {
   isRestoring,
   isWords,
   type Message,
+  type MoveAnswer,
+  type MoveLine,
   NEW_REVIEW,
   NEW_THREAD,
   type Obstacle,
@@ -133,8 +135,9 @@ import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
 import { answeredItem, lineFor, refusedItem } from './questions.ts'
 import { quoted } from './quoted.ts'
 import { holdBack, takeReplies, withoutReplies } from './replies.ts'
-import { Store, type ThreadRow, whyFailed } from './Store.ts'
+import { type Moves, Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
+import { findWork, mayBeElsewhere, type WorkPlace } from './workElsewhere.ts'
 import { mayHideRepo } from './worktrees/head.ts'
 import { Ports } from './worktrees/Ports.ts'
 import { baseOf, isStrange, listWorktrees, seemsStrange } from './worktrees/repo.ts'
@@ -219,6 +222,8 @@ const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) 
 
 const withoutWorktree = (what: 'stopped' | 'was quit') =>
   `The app ${what} before the worktree was ready. This chat works where it did unless you choose another folder.`
+
+const NO_MOVES: Moves = { line: null, hasGone: false, never: [], since: null, left: [], isConversationLeft: false }
 
 const notMoved = 'This chat could not go to its new worktree. It works where it did unless you choose another folder.'
 
@@ -327,6 +332,7 @@ interface Live {
     readonly port: number | null
     readonly isStrange: boolean
     readonly memoryDir: string
+    readonly projectId: ProjectId
     /** Whether the agent is in a turn. It may have begun that one itself, while a message was on its way. */
     inTurn: boolean
   } | null
@@ -401,9 +407,11 @@ const forWindow = <Row extends Partial<ThreadRow>>({
   copyOf: ____,
   asks: _____,
   isReview: ______,
+  moves,
   ...row
 }: Row) => ({
   ...row,
+  ...(moves !== undefined && { moveLine: moves?.line ?? null }),
   ...(row.context && { context: { used: row.context.used, size: row.context.size } }),
   ...(row.away && {
     away: Object.fromEntries(Object.entries(row.away).map(([account, { upTo }]) => [account, { upTo }])),
@@ -447,6 +455,13 @@ export class Threads extends Context.Service<
      * without one can go, or one that has lost its folder: that one starts a new conversation with a hand-over.
      */
     readonly moveThread: (id: ThreadId, worktree: Worktree | null) => Effect.Effect<void, Rejected>
+    /**
+     * What the user says to a chat's `moveLine`. During a turn, `go` and `back` wait for its end. `go` adds the project
+     * when the app doesn't have it, so ask first whether the user trusts that.
+     */
+    readonly answerMove: (id: ThreadId, answer: MoveAnswer) => Effect.Effect<void, Rejected>
+    /** Runs before a chat goes to another project, for what the user set for it in the old one. */
+    readonly beforeLeaving: (tidy: (id: ThreadId) => Effect.Effect<void>) => Effect.Effect<void>
     /**
      * Moves a thread without a conversation to a worktree that has yet to be made. Messages are queued until then.
      * `make` calls `at` once there is a folder, which nobody can remove from then on. `stopped`: the user cut something
@@ -797,7 +812,7 @@ export class Threads extends Context.Service<
       const halted = new Set<ThreadId>(settingOf(HALTED))
       /** Those that were last archived by a deletion. */
       const undoable = new Set<ThreadId>(settingOf(LEAVING))
-      const forgotten = new Map<ThreadId, string>(settingOf(FORGOTTEN))
+      let forgotten: ReadonlyArray<readonly [ThreadId, string]> = settingOf(FORGOTTEN)
       const saveForgotten = Effect.suspend(() =>
         Effect.ignoreCause(store.saveSetting(FORGOTTEN, JSON.stringify([...forgotten])), { log: 'Error' }),
       )
@@ -855,7 +870,7 @@ export class Threads extends Context.Service<
         threads: [...rows.values()].map((row) => {
           // Of all that can go wrong only this has yet to go on, perhaps the next day.
           const state = stateAtStart(row, (stopped.get(row.id) ?? []).map(failIfUnsent))
-          return { ...forWindow(row), state, ...NOTHING_LEFT, handed: [] }
+          return { ...forWindow(row), moveLine: row.moves?.line ?? null, state, ...NOTHING_LEFT, handed: [] }
         }),
       })
 
@@ -953,7 +968,7 @@ export class Threads extends Context.Service<
         return null
       })
 
-      const patchThread = (id: ThreadId, patch: Partial<Omit<Thread, 'id' | 'projectId'>>) =>
+      const patchThread = (id: ThreadId, patch: Partial<Omit<Thread, 'id'>>) =>
         SubscriptionRef.update(workspace, (w) => ({
           ...w,
           threads: w.threads.map((thread) => (thread.id === id ? { ...thread, ...patch } : thread)),
@@ -1100,7 +1115,9 @@ export class Threads extends Context.Service<
             ? Effect.void
             : update(thread, known)
         // What the old conversation used says nothing about this one.
-        return update(thread, { providerThreadId, providerThreadOf: account, context: null, ...known })
+        const { moves } = thread.row
+        const isHere = moves?.isConversationLeft && { moves: { ...moves, isConversationLeft: false } }
+        return update(thread, { providerThreadId, providerThreadOf: account, context: null, ...known, ...isHere })
       }
 
       /**
@@ -1306,9 +1323,16 @@ export class Threads extends Context.Service<
           const asked = thread.transcript.items.findLast(Transcript.beginsTurn)
           yield* update(thread, { unreadFrom: asked?.id ?? null })
         }
+        const isGood = failure === null && !stopped
+        const { moves } = thread.row
+        const mayGo = moves?.line?.waits || (isGood && mayBeElsewhere(items, moves?.since ?? null))
+        if (mayGo && !thread.restoring)
+          yield* goWithWork(thread).pipe(
+            Effect.timeout(undoPatience),
+            Effect.catchCause((cause) => Effect.logWarning('not seen where the work went on', cause)),
+          )
         // One with a time waits for that, also when the agent woke before it.
         const next = thread.row.queue.find(({ at }) => at === undefined)
-        const isGood = failure === null && !stopped
         const isDone = isGood && !(wokenAt !== null && halted.has(id))
         const isOpen = workingSince !== null && !thread.row.archived && isDecided(thread.row)
         const forCheck = isDone && isOpen && !thread.held && steering.size === 0 && isChecked(thread.row)
@@ -1416,6 +1440,8 @@ export class Threads extends Context.Service<
           const folder = yield* folderOf({ projectId, threadId })
           const rules = missingRules(command.line, allowed, folder, command.cwd)
           if (rules === null) return approval
+          // It still runs where it did before the chat moved, for which these rules aren't.
+          if (thread.session && thread.session.projectId !== projectId) return approval
           // What the user allowed was their own project's code, not a stranger's under the same name.
           if (yield* Effect.provideService(isStrange(folder), Exec, exec)) return approval
           for (const at of foldersOf(command.line, command.cwd ?? folder))
@@ -1429,6 +1455,103 @@ export class Threads extends Context.Service<
         },
         // Asking is always right.
         (effect, _, { approval }) => Effect.orElseSucceed(effect, () => approval),
+      )
+
+      const addProject = Effect.fn('Threads.addProject')(function* (input: string, own?: Pick<Project, 'id' | 'name'>) {
+        const path = yield* folderAt(input)
+        const { projects } = SubscriptionRef.getUnsafe(workspace)
+        const known = projects.find(({ id }) => id === own?.id) ?? (yield* projectAt(path))
+        if (known) return known
+        const project: Project = { id: ProjectId.make(randomUUID()), name: basename(path), ...own, path, allowed: [] }
+        yield* store.addProject(project)
+        yield* SubscriptionRef.update(workspace, (w) => ({ ...w, projects: [...w.projects, project] }))
+        return project
+      }, projects.withPermit)
+
+      /** Undefined when git knows of none there. */
+      const worktreeAt = (project: string, path: string) =>
+        Effect.gen(function* () {
+          const found = (yield* listWorktrees(project, [])).find((other) => other.path === path)
+          return found && { path, base: yield* baseOf(project, found.branch) }
+        }).pipe(
+          Effect.provideService(Exec, exec),
+          Effect.orElseSucceed(() => undefined),
+        )
+
+      const leavers: Array<(id: ThreadId) => Effect.Effect<void>> = []
+      /** The agent goes along with its conversation, once nothing that it left running would end with it. */
+      const goTo = Effect.fnUntraced(function* (
+        thread: Live,
+        { projectId, worktree }: Pick<Thread, 'projectId' | 'worktree'>,
+        patch: Partial<Moves>,
+      ) {
+        const { id, moves, projectId: before, sharedSeen } = thread.row
+        const isOther = projectId !== before
+        const { path } = yield* findProject(before)
+        const cwd = yield* Effect.orElseSucceed(folderOf({ projectId: before, threadId: id }), () => path)
+        const seen =
+          isOther && sharedSeen
+            ? yield* memory.leave(cwd, sharedSeen).pipe(Effect.mapError(({ message }) => new Rejected({ message })))
+            : sharedSeen
+        if (isOther) for (const tidy of leavers) yield* tidy(id)
+        const left = isOther ? [...new Set([...(moves?.left ?? []), path])] : (moves?.left ?? [])
+        const since = thread.transcript.items.at(-1)?.id ?? null
+        yield* update(thread, {
+          projectId,
+          worktree,
+          away: {},
+          sharedSeen: seen,
+          moves: { ...NO_MOVES, ...moves, ...patch, left, since, isConversationLeft: true },
+        })
+      }, Effect.uninterruptible)
+      const goAlong = Effect.fnUntraced(function* (thread: Live, { folder, repo }: WorkPlace, byItself = false) {
+        const { projectId, worktree } = thread.row
+        const { id, path } = yield* addProject(repo)
+        const there = folder === path ? null : yield* worktreeAt(path, folder)
+        if (there === undefined) return yield* new Rejected({ message: `There is no worktree in ${folder} any more.` })
+        const line = { _tag: 'Moved', from: { projectId, worktree }, waits: false } as const
+        yield* goTo(thread, { projectId: id, worktree: there }, { line, ...(byItself && { hasGone: true }) })
+      })
+      const goBack = Effect.fnUntraced(function* (thread: Live, { from }: Extract<MoveLine, { _tag: 'Moved' }>) {
+        const { moves, projectId, worktree } = thread.row
+        if (from.worktree && !(yield* isFolder(from.worktree.path)))
+          return yield* new Rejected({ message: `This chat’s folder is gone: ${from.worktree.path}` })
+        yield* findProject(from.projectId)
+        const { path } = yield* findProject(projectId)
+        const places = [worktree?.path ?? path, ...(projectId === from.projectId ? [] : [path])]
+        yield* goTo(thread, from, { line: null, never: [...(moves?.never ?? []), ...places] })
+      })
+      const patchMoves = (thread: Live, patch: Partial<Moves>) =>
+        update(thread, { moves: { ...NO_MOVES, ...thread.row.moves, ...patch } })
+
+      /** At the end of a turn, before anything else begins. */
+      const goWithWork = Effect.fnUntraced(
+        function* (thread: Live) {
+          const { id, moves, permission, projectId } = thread.row
+          const line = moves?.line ?? null
+          if (line?.waits) {
+            return yield* (line._tag === 'Asks' ? goAlong(thread, line) : goBack(thread, line)).pipe(
+              Effect.catch(({ message }) =>
+                Effect.andThen(
+                  patchMoves(thread, { line: { ...line, waits: false } }),
+                  addItem(thread, { _tag: 'Notice', text: message }, 'failed'),
+                ),
+              ),
+            )
+          }
+          const cwd = yield* folderOf({ projectId, threadId: id })
+          const { path } = yield* findProject(projectId)
+          const work = yield* findWork(thread.transcript.items, moves?.since ?? null, cwd)
+          if (!work || (line?._tag === 'Asks' && line.folder === work.folder)) return
+          const never = moves?.never ?? []
+          if (never.includes(work.folder) || (work.repo !== path && never.includes(work.repo))) return
+          const mayGo = permission === 'full' && !moves?.hasGone && (yield* projectAt(work.repo)) !== null
+          // A stranger's code must not send a chat anywhere, nor get one.
+          if (mayGo && !(yield* seemsStrange(cwd)) && !(yield* seemsStrange(work.folder)))
+            return yield* goAlong(thread, work, true)
+          yield* patchMoves(thread, { line: { _tag: 'Asks', ...work, waits: false } })
+        },
+        Effect.provideService(Exec, exec),
       )
 
       /**
@@ -1446,13 +1569,7 @@ export class Threads extends Context.Service<
           return yield* say(BACK_IN_PROJECT)
         }
         if (path === before?.path) return
-        const worktree = yield* Effect.gen(function* () {
-          const found = (yield* listWorktrees(project.path, [])).find((other) => other.path === path)
-          return found && { path, base: yield* baseOf(project.path, found.branch) }
-        }).pipe(
-          Effect.provideService(Exec, exec),
-          Effect.orElseSucceed(() => undefined),
-        )
+        const worktree = yield* worktreeAt(project.path, path)
         if (!worktree)
           return yield* say(
             `The agent now works in ${path}, which is no worktree of this project. This chat’s files, changes and undo stay where they were.`,
@@ -1709,14 +1826,17 @@ export class Threads extends Context.Service<
         const orCalledOff = <A, E>(wait: Effect.Effect<A, E>) =>
           Effect.raceFirst(wait, Effect.as(Deferred.await(turn.calledOff), null))
         const { grants } = SubscriptionRef.getUnsafe(workspace)
-        const { projectId, permission, providerThreadId, providerThreadOf } = thread.row
+        const { moves, projectId, permission, providerThreadId, providerThreadOf } = thread.row
         const cwd = yield* folderOf({ projectId, threadId: thread.row.id })
         const port = yield* ports.portOf(projectId, cwd)
         const { session: open } = thread
         // The port can wait: the agent may have gone to another folder itself, and left something running there.
         // The memory can't: once its folder is a link, after a move of the project, Codex runs nothing.
-        const fits = open?.grants === grants && open.isStrange === wasStrange && open.memoryDir === memoryDir
-        const isKept = fits && (open.port === port || (yield* open.api.isNeeded))
+        // One of another project has another memory, which it is told of.
+        const isOwn = open?.projectId === projectId
+        const fits =
+          open?.grants === grants && open.isStrange === wasStrange && (!isOwn || open.memoryDir === memoryDir)
+        const isKept = fits && ((isOwn && open.port === port) || (yield* open.api.isNeeded))
         if (fits && thread.session === open) {
           if (isKept) {
             turn.at = 'connected'
@@ -1754,12 +1874,14 @@ export class Threads extends Context.Service<
             permission,
             grants,
             neverRules: Effect.map(store.neverRules, (all) =>
-              all.filter((rule) => rule.projectId === null || rule.projectId === projectId),
+              // Of where the chat is by then: its agent may go on while it moves.
+              all.filter((rule) => rule.projectId === null || rule.projectId === thread.row.projectId),
             ),
             aroundCommand: (command) => (mayThrowAway(command) ? watchLoss(thread, command) : Effect.succeed(null)),
             reminder: Effect.sync(() => reminderOf(thread.transcript.items)),
             env: { ...(yield* ports.envOf(projectId, cwd)), HEARTHSIDE_CHAT: thread.row.id },
             resume: account.id === providerThreadOf ? providerThreadId : null,
+            isFromElsewhere: moves?.isConversationLeft === true,
             title: thread.row.title,
             tools: yield* tools
               .admit(thread.row.id, account.provider, !isStrange && !thread.row.isReview && projectId !== SCRATCH)
@@ -1777,7 +1899,7 @@ export class Threads extends Context.Service<
           yield* Effect.forkIn(end, scope)
           return null
         }
-        thread.session = { api, scope: sessionScope, grants, port, isStrange, memoryDir, inTurn: false }
+        thread.session = { api, scope: sessionScope, grants, port, isStrange, memoryDir, projectId, inTurn: false }
         turn.at = 'connected'
         /** Not after the user picked another agent. */
         const isCurrent = () => thread.session?.api === api
@@ -2224,26 +2346,31 @@ export class Threads extends Context.Service<
       /** Goes before the deletion, or a quit in between would leave the checkpoints for good. */
       const forget = (folder: string, ids: ReadonlyArray<ThreadId>) =>
         Effect.suspend(() => {
-          for (const id of ids) forgotten.set(id, folder)
+          forgotten = [...forgotten, ...ids.map((id) => [id, folder] as const)]
           return saveForgotten
         })
       /** Lets git clean up after deleted threads. Those of a folder that is away wait for the next start. */
       const sweep = Effect.fnUntraced(
         function* (folder: string) {
-          const listed = [...forgotten].flatMap(([id, path]) => (path === folder ? [id] : []))
+          const listed = forgotten.flatMap(([id, path]) => (path === folder ? [id] : []))
           // The deletion may not have come to pass.
           const ids = yield* Effect.filter(listed, (id) => Effect.map(store.thread(id), (row) => row === undefined))
           if (ids.length === 0) return
           yield* forgetCheckpoints(folder, ids)
-          for (const id of ids) forgotten.delete(id)
+          forgotten = forgotten.filter(([id, path]) => path !== folder || !ids.includes(id))
           yield* saveForgotten
         },
         sweeping.withPermit,
         Effect.provideService(Exec, exec),
         Effect.catchCause((cause) => Effect.logWarning('checkpoints stay', cause)),
       )
+      /** The folders of other projects that a thread was in, which have its checkpoints too. */
+      const leftBy = (id: ThreadId) => Effect.map(store.thread(id), (row) => row?.moves?.left ?? [])
       // Not while the app starts.
-      yield* Effect.forkIn(Effect.delay(Effect.forEach(new Set(forgotten.values()), sweep), '2 seconds'), scope)
+      yield* Effect.forkIn(
+        Effect.delay(Effect.forEach(new Set(forgotten.map(([, folder]) => folder)), sweep), '2 seconds'),
+        scope,
+      )
 
       const waitUntilFree = Effect.fnUntraced(function* (account: AccountId) {
         for (let over = held.get(account); over; over = held.get(account)) yield* Deferred.await(over)
@@ -2305,6 +2432,11 @@ export class Threads extends Context.Service<
       ) {
         yield* sendMessage(id, { text, images, ...(upTo !== undefined && { upTo }) }, by, since, nobody)
       })
+      /** Whoever writes on has seen that the chat moved, and stays. */
+      const noteWritten = (thread: Live) => {
+        const line = thread.row.moves?.line
+        return line?._tag === 'Moved' && !line.waits ? patchMoves(thread, { line: null }) : Effect.void
+      }
       const sendMessage = Effect.fnUntraced(function* (
         id: ThreadId,
         message: Message,
@@ -2316,6 +2448,7 @@ export class Threads extends Context.Service<
         const thread = yield* open(id)
         const before = stateOf(id)
         yield* claimTurn(thread)
+        if (by === undefined) yield* noteWritten(thread)
         // The state is about to say otherwise.
         if (by !== undefined && before._tag === 'Failed') yield* setHalted(id, true)
         yield* orGiveUp(thread, beginTurn(thread, message, by, undefined, since, queuesForCheck(before), nobody))
@@ -2332,6 +2465,7 @@ export class Threads extends Context.Service<
         const isForCheck = when === 'afterTurn' && queuesForCheck(stateOf(id))
         if (when !== 'waits' && !isActive(stateOf(id)) && !making && !isForCheck) return yield* sendMessage(id, message)
         if (isEmpty(message)) return yield* nothingToSend
+        yield* noteWritten(thread)
         const { queue } = thread.row
         thread.held = when === 'waits' && (thread.held || queue.length === 0)
         const at = when === 'now' ? queue.findLastIndex(({ id }) => thread.urgent.has(id)) + 1 : queue.length
@@ -2439,16 +2573,7 @@ export class Threads extends Context.Service<
           ...rest,
         })),
 
-        addProject: Effect.fn('Threads.addProject')(function* (input, own) {
-          const path = yield* folderAt(input)
-          const { projects } = SubscriptionRef.getUnsafe(workspace)
-          const known = projects.find(({ id }) => id === own?.id) ?? (yield* projectAt(path))
-          if (known) return known
-          const project: Project = { id: ProjectId.make(randomUUID()), name: basename(path), ...own, path, allowed: [] }
-          yield* store.addProject(project)
-          yield* SubscriptionRef.update(workspace, (w) => ({ ...w, projects: [...w.projects, project] }))
-          return project
-        }, projects.withPermit),
+        addProject,
 
         createThread: Effect.fn('Threads.createThread')(function* (projectId, { aside, like, worktree = null } = {}) {
           yield* findProject(projectId)
@@ -2493,10 +2618,11 @@ export class Threads extends Context.Service<
             upTo: null,
             copyOf: null,
             asks: null,
+            moves: null,
             isReview: aside === 'review',
           })
           if (aside) yield* store.setAside(row.id)
-          const thread: Thread = { ...row, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
+          const thread: Thread = { ...row, moveLine: null, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -2609,6 +2735,7 @@ export class Threads extends Context.Service<
             copyOf: cwd === null ? null : cutAt(row, transcript.items, index, cwd),
             context: null,
             sharedSeen: null,
+            moves: null,
             upTo: null,
             away: {},
             queue: [],
@@ -2647,7 +2774,13 @@ export class Threads extends Context.Service<
             // What a local model was told is not for others to look up, and only this tells.
             ...(message === null || (from === 'local' && items.length > 0) ? [line] : []),
           ])
-          const thread: Thread = { ...forWindow(fork), state: idleOf(fork), ...NOTHING_LEFT, handed: [] }
+          const thread: Thread = {
+            ...forWindow(fork),
+            moveLine: null,
+            state: idleOf(fork),
+            ...NOTHING_LEFT,
+            handed: [],
+          }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -2770,10 +2903,25 @@ export class Threads extends Context.Service<
           } as const
           const asks = askedLast(items, { queue: [], handed: [] }, true)
           yield* store.addThread(
-            { ...row, providerThreadId, sharedSeen: null, upTo: null, copyOf: null, asks, isReview: false },
+            {
+              ...row,
+              providerThreadId,
+              sharedSeen: null,
+              upTo: null,
+              copyOf: null,
+              asks,
+              moves: null,
+              isReview: false,
+            },
             items.map(interruptIfRunning),
           )
-          const thread: Thread = { ...row, state: idleOf({ ...row, asks }), ...NOTHING_LEFT, handed: [] }
+          const thread: Thread = {
+            ...row,
+            moveLine: null,
+            state: idleOf({ ...row, asks }),
+            ...NOTHING_LEFT,
+            handed: [],
+          }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -2805,10 +2953,8 @@ export class Threads extends Context.Service<
               return yield* new Rejected({ message: 'A chat is still working in this project.' })
             yield* memory.move(from, path)
             yield* store.moveProject(id, path)
-            yield* forget(
-              path,
-              [...forgotten].flatMap(([id, folder]) => (folder === from ? [id] : [])),
-            )
+            forgotten = forgotten.map(([id, folder]) => [id, folder === from ? path : folder] as const)
+            yield* saveForgotten
             yield* Effect.forkIn(sweep(path), scope)
             for (const thread of live.values()) {
               if (stays(thread.row)) continue
@@ -2839,17 +2985,18 @@ export class Threads extends Context.Service<
         deleteThread: Effect.fn('Threads.deleteThread')(function* (id) {
           const thread = yield* open(id)
           const { path } = yield* findProject(thread.row.projectId)
+          const folders = [path, ...(thread.row.moves?.left ?? [])]
           yield* Effect.gen(function* () {
             // First, so that nothing can start or show the thread any more.
             live.delete(id)
             yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: w.threads.filter((t) => t.id !== id) }))
             yield* setUndoable(id, false)
             yield* Scope.close(thread.scope, Exit.void)
-            yield* forget(path, [id])
+            for (const folder of folders) yield* forget(folder, [id])
             yield* store.deleteThread(id)
             yield* setHalted(id, false)
             yield* setAlone(id, false)
-            yield* Effect.forkIn(sweep(path), scope)
+            for (const folder of folders) yield* Effect.forkIn(sweep(folder), scope)
             yield* images.deleteAll(id)
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
         }),
@@ -2954,8 +3101,14 @@ export class Threads extends Context.Service<
               threads: w.threads.filter((thread) => thread.projectId !== id),
             }))
             yield* forget(path, ids)
+            const left = new Set([path])
+            for (const thread of ids)
+              for (const folder of yield* leftBy(thread)) {
+                left.add(folder)
+                yield* forget(folder, [thread])
+              }
             yield* store.deleteProject(id)
-            yield* Effect.forkIn(sweep(path), scope)
+            for (const folder of left) yield* Effect.forkIn(sweep(folder), scope)
             for (const thread of ids) yield* images.deleteAll(thread)
             // Agents may take seconds to stop. Nobody has to wait for that.
             for (const thread of deleted) yield* Effect.forkIn(Scope.close(thread.scope, Exit.void), scope)
@@ -2993,6 +3146,22 @@ export class Threads extends Context.Service<
             })
           yield* change(thread, { worktree, ...ELSEWHERE })
         }),
+
+        answerMove: Effect.fn('Threads.answerMove')(function* (id, answer) {
+          const thread = yield* open(id)
+          const line = thread.row.moves?.line
+          if (!line) return
+          if (answer === 'dismiss')
+            return yield* patchMoves(thread, {
+              line: null,
+              ...(line._tag === 'Asks' && { never: [...(thread.row.moves?.never ?? []), line.folder, line.repo] }),
+            })
+          // From an older window.
+          if ((answer === 'go') !== (line._tag === 'Asks')) return
+          if (isActive(stateOf(id))) return yield* patchMoves(thread, { line: { ...line, waits: true } })
+          yield* line._tag === 'Asks' ? goAlong(thread, line) : goBack(thread, line)
+        }),
+        beforeLeaving: (tidy) => Effect.sync(() => void leavers.push(tidy)),
 
         prepareWorktree: Effect.fn('Threads.prepareWorktree')(function* (id, make) {
           const thread = yield* open(id)

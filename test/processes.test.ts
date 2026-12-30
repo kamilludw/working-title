@@ -468,6 +468,38 @@ describe('Memory', () => {
     return join(dir, 'app')
   }
 
+  it.live('of a chat that went to another project is told once, instead of news about the old one', () =>
+    Effect.gen(function* () {
+      const memory = yield* Memory
+      const app = folder()
+      const shop = join(dir, 'shop')
+      mkdirSync(join(shop, '.git'), { recursive: true })
+      const [old, now] = [(yield* load(app)).memoryDir, (yield* load(shop)).memoryDir]
+      assert.notStrictEqual(old, now)
+      writeFileSync(join(old, 'colour.md'), 'blue')
+      writeFileSync(join(now, 'MEMORY.md'), 'Taxes go by country')
+      for (const [at, text] of [
+        [app, 'Use tabs.'],
+        [shop, 'Use spaces.'],
+      ] as const)
+        writeFileSync(join(at, 'AGENTS.md'), text)
+
+      const { seen } = yield* memory.check(app, null, null, false)
+      const left = yield* memory.leave(app, seen)
+      const first = yield* memory.check(shop, left, null, false)
+      assert.include(first.news, `no longer to the one in ${app}.`)
+      assert.include(first.news, `no longer in ${old}, whatever`)
+      assert.include(first.news, `shared memory in ${now} as it is now`)
+      assert.include(first.news, 'Taxes go by country')
+      assert.include(first.news, join(shop, 'AGENTS.md'))
+      assert.notInclude(first.news, 'Deleted')
+      assert.isNull((yield* memory.check(shop, first.seen, null, false)).news)
+
+      const back = yield* memory.check(app, yield* memory.leave(app, seen), null, false)
+      assert.notInclude(back.news, 'project_changed')
+    }).pipe(Effect.provide(Memory.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+  )
+
   it.live('tells what changed since the last time, for every worktree and file', () =>
     Effect.gen(function* () {
       const memory = yield* Memory

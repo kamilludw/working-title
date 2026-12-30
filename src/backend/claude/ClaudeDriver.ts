@@ -141,9 +141,12 @@ export const openSession = Effect.fnUntraced(function* (
   neverRules: NeverRules = NO_RULES,
   aroundCommand?: AroundCommand,
   isStrange = false,
+  isFromElsewhere = false,
 ) {
   const scope = yield* Effect.scope
-  const sessionId = resume ?? randomUUID()
+  // As a copy: Claude looks for a conversation in its folder, and would go back to the worktree that it was in.
+  const copies = resume !== null && isFromElsewhere
+  const sessionId = resume === null || copies ? randomUUID() : resume
   const plansDir = join(options.env?.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'plans')
   const conversation = makeConversation(sessionId, Object.keys(options.mcpServers ?? {}), plansDir, resume !== null)
   const failed = (error: unknown) => {
@@ -216,7 +219,7 @@ export const openSession = Effect.fnUntraced(function* (
         BASH_DEFAULT_BACKGROUND_TIMEOUT_MS: `${DAY}`,
         BASH_MAX_TIMEOUT_MS: `${DAY}`,
       },
-      ...(resume === null ? { sessionId } : { resume }),
+      ...(resume === null ? { sessionId } : copies ? { resume, sessionId, forkSession: true } : { resume }),
       spawnClaudeCodeProcess: launcher.spawn,
       hooks: {
         ...options.hooks,
@@ -234,6 +237,7 @@ export const openSession = Effect.fnUntraced(function* (
                   return { hookSpecificOutput: { hookEventName, permissionDecision: 'deny', permissionDecisionReason } }
                 }
                 folders.set(told.tool_use_id, told.cwd)
+                if (told.cwd !== options.cwd) conversation.startedIn(told.tool_use_id, told.cwd)
                 const command = String(Object(told.tool_input).command)
                 const rule = refusedBy(await Effect.runPromise(neverRules), command)
                 if (rule !== null) {
@@ -624,6 +628,7 @@ export const make = (folder: string) =>
       env: extra,
       grants,
       home,
+      isFromElsewhere,
       isStrange,
       neverRules,
       permission,
@@ -676,6 +681,7 @@ export const make = (folder: string) =>
         neverRules,
         aroundCommand,
         isStrange,
+        isFromElsewhere,
       ).pipe(
         Effect.mapError((error) =>
           resume !== null && error.message.startsWith('No conversation found')

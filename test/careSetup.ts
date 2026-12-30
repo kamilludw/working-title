@@ -75,6 +75,7 @@ export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending)
       scope,
     )
     const threads = Context.get(context, Threads)
+    const store = Context.get(context, Store)
     const ports = Context.get(context, Ports)
     const preferences = Context.get(context, Preferences)
     const schedules = Context.get(context, Schedules)
@@ -135,6 +136,7 @@ export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending)
         ports,
         preferences,
         schedules,
+        store,
         projectId,
         itemsOf,
         story,

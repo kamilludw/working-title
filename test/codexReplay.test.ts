@@ -1742,6 +1742,22 @@ describe('Codex edge cases', () => {
     }
   })
 
+  it('says where a command ran, if not in its folder', () => {
+    const cwds = ['/r/docs', '/r/shop'].map((cwd) => {
+      const item = {
+        type: 'commandExecution',
+        id: 'c',
+        command: 'make',
+        cwd,
+        status: 'completed',
+        aggregatedOutput: '',
+      }
+      const told = translateNotification('item/completed', { turnId: '1', item }, [], '/r/shop')
+      return told?._tag === 'ItemUpdated' && told.item.content._tag === 'Command' ? told.item.content.cwd : null
+    })
+    assert.deepStrictEqual(cwds, ['/r/docs', undefined])
+  })
+
   it('shows that Codex waits, and how long', () => {
     const shown = (method: string, item: object) =>
       translateNotification(method, { turnId: '1', item: { type: 'sleep', id: 's', ...item } })

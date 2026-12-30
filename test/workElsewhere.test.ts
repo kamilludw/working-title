@@ -1,0 +1,262 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Layer } from 'effect'
+import { Exec } from '../src/backend/Exec.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { findWork, mostlyIn, stepsIn } from '../src/backend/workElsewhere.ts'
+import { type Item, type ItemContent, ItemId, type ThreadId } from '../src/shared/domain.ts'
+import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
+import { setup } from './careSetup.ts'
+
+let count = 0
+const item = (content: ItemContent, at = 1_000): Item => ({
+  id: ItemId.make(`step-${count++}`),
+  status: 'completed',
+  content,
+  at,
+})
+const command = (line: string, cwd?: string) =>
+  item({ _tag: 'Command', command: line, output: '', ...(cwd !== undefined && { cwd }) })
+const change = (path: string) => item({ _tag: 'FileChange', changes: [{ path, kind: 'add', diff: '' }] })
+
+describe('the work of a chat', () => {
+  it('is where its steps say, from where the shell is', () => {
+    const folders = [
+      change('/r/shop/src/a.ts'),
+      command('cd ../shop && make'),
+      command('git -C /r/shop log'),
+      command('echo x; cd "../my shop"'),
+      command('make', '/r/shop'),
+      command('cd src', '/r/shop'),
+      command('cd ~/notes'),
+      // These name none.
+      command('make'),
+      command('echo cd /r/shop'),
+      command('cd $HERE'),
+    ].map((step) => stepsIn([step], '/r/app')[0]?.folders[0])
+    assert.deepStrictEqual(folders, [
+      ...['/r/shop/src', '/r/shop', '/r/shop', '/r/my shop', '/r/shop', '/r/shop/src', join(homedir(), 'notes')],
+      ...[undefined, undefined, undefined],
+    ])
+  })
+
+  it('went on elsewhere when 8 of the last 10 steps did, and none at home', () => {
+    const steps = (...repos: ReadonlyArray<string>) => repos.map((repo, at) => ({ at: 100 - at, repos: [repo] }))
+    const [eight, seven] = [8, 7].map((many) => Array.from({ length: many }, () => '/shop'))
+    if (!eight || !seven) return assert.fail()
+    assert.deepStrictEqual(mostlyIn(steps(...eight, '/docs', '/docs'), '/app'), { repo: '/shop', since: 93 })
+    assert.isNull(mostlyIn(steps(...seven, '/docs', '/docs', '/docs'), '/app'))
+    assert.isNull(mostlyIn(steps(...eight, '/shop', '/app'), '/app'))
+    // Longer ago.
+    assert.isNotNull(mostlyIn(steps(...eight, '/shop', '/shop', '/app'), '/app'))
+    assert.isNotNull(mostlyIn(steps(...eight.slice(0, 5)), '/app'))
+    assert.isNull(mostlyIn(steps(...eight.slice(0, 4)), '/app'))
+  })
+
+  const layer = Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))
+  it.live('counts only once something was written there, and not in a submodule or for a while', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'work-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      const repo = (name: string) => {
+        mkdirSync(join(dir, name), { recursive: true })
+        execFileSync('git', ['init', '-q'], { cwd: join(dir, name) })
+        return join(dir, name)
+      }
+      const [app, shop, part] = [repo('app'), repo('shop'), repo('app/vendor/part')]
+      const now = Date.now()
+      const reads = (folder: string) =>
+        [1, 2, 3, 4, 5].map((n) =>
+          item({ _tag: 'Command', command: `cd ${folder} && cat ${n}`, output: '' }, now - 1_000),
+        )
+      assert.isNull(yield* findWork(reads(shop), null, app))
+      writeFileSync(join(shop, 'new.ts'), '')
+      writeFileSync(join(part, 'new.ts'), '')
+      assert.deepStrictEqual(yield* findWork(reads(shop), null, app), { folder: shop, repo: shop })
+      assert.isNull(yield* findWork(reads(part), null, app))
+      // This one is in a temporary folder, unlike a chat of the user's.
+      assert.isNull(yield* findWork(reads(shop), null, homedir()))
+      const steps = reads(shop)
+      assert.isNull(yield* findWork(steps, steps[0]?.id ?? null, app))
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+})
+
+describe('a chat whose work went on in another repo', () => {
+  const start = Effect.fnUntraced(function* () {
+    const { folder, git, launch } = yield* setup
+    const till = join(folder, '../till')
+    mkdirSync(till)
+    execFileSync('git', ['init', '-qb', 'main'], { cwd: till })
+    const commit = [
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@example.com',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'first',
+    ]
+    execFileSync('git', commit, { cwd: till })
+    const app = yield* launch
+    return { app, folder, git, launch, till }
+  })
+  type App = Effect.Success<ReturnType<typeof start>>['app']
+  const thread = (app: App, id: ThreadId) => app.threads.findThread(id)
+  const isAt = (app: App, id: ThreadId, tag: 'Asks' | 'Moved') =>
+    app.until(thread(app, id), ({ moveLine, state }) => state._tag === 'Idle' && moveLine?._tag === tag)
+
+  it.live('goes there by itself with full access, before what is queued, and back', () =>
+    Effect.gen(function* () {
+      const { app, folder, till } = yield* start()
+      const { care, idle, itemsOf, newThread, projectId, story, threads } = app
+      const { id: other } = yield* threads.addProject(till)
+      const id = yield* newThread
+      yield* threads.setPermission(id, 'full')
+      yield* care.SetCheckCommand({ projectId: other, command: 'test -e first && test ! -e shop' })
+      yield* care.SetFixing({ threadId: id, on: true })
+      yield* threads.sendTurn(id, `elsewhere ${till} first`)
+      yield* threads.queueMessage(id, { text: 'write second', images: [] }, 'afterTurn')
+      yield* app.until(thread(app, id), ({ queue, state }) => queue.length === 0 && state._tag === 'Idle')
+      yield* app.settled
+
+      const moved = yield* thread(app, id)
+      assert.deepStrictEqual([moved.projectId, moved.worktree], [other, null])
+      assert.deepStrictEqual(moved.moveLine, { _tag: 'Moved', from: { projectId, worktree: null }, waits: false })
+      assert.isTrue(existsSync(join(till, 'second')))
+      assert.isFalse(existsSync(join(folder, 'second')))
+      assert.include(yield* story(id), 'check completed')
+      // The user had that on for the check of the other project.
+      assert.isUndefined((yield* app.state).threads[id]?.fixing || undefined)
+
+      const second = (yield* itemsOf(id)).findLast(({ content }) => content._tag === 'UserMessage')
+      if (!second) return assert.fail()
+      const { changes } = yield* threads.previewRestore(id, second.id)
+      assert.deepStrictEqual(
+        changes.map(({ path }) => path),
+        ['second'],
+      )
+
+      yield* threads.answerMove(id, 'back')
+      const back = yield* thread(app, id)
+      assert.deepStrictEqual([back.projectId, back.moveLine], [projectId, null])
+      yield* threads.sendTurn(id, `elsewhere ${till} third`)
+      yield* idle(id)
+      assert.deepStrictEqual([(yield* thread(app, id)).projectId, (yield* thread(app, id)).moveLine], [projectId, null])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('asks otherwise, also after a restart, and waits for the end of a turn', () =>
+    Effect.gen(function* () {
+      const { app, folder, launch, till } = yield* start()
+      const id = yield* app.newThread
+      yield* app.threads.sendTurn(id, `elsewhere ${till} first`)
+      yield* isAt(app, id, 'Asks')
+      const asks = { _tag: 'Asks', folder: till, repo: till, waits: false } as const
+      assert.deepStrictEqual((yield* thread(app, id)).moveLine, asks)
+      yield* app.quit
+
+      const next = yield* launch
+      assert.deepStrictEqual((yield* thread(next, id)).moveLine, asks)
+      yield* next.threads.sendTurn(id, 'wait')
+      yield* next.until(thread(next, id), ({ state }) => state._tag === 'Running')
+      yield* next.threads.answerMove(id, 'go')
+      const waiting = yield* thread(next, id)
+      assert.deepStrictEqual([waiting.projectId, waiting.moveLine?.waits], [next.projectId, true])
+      yield* next.threads.interrupt(id)
+      yield* isAt(next, id, 'Moved')
+      const { projectId } = yield* thread(next, id)
+      assert.strictEqual((yield* next.threads.findProject(projectId)).path, till)
+
+      // Whoever writes on stays.
+      yield* next.threads.sendTurn(id, 'write here')
+      yield* next.idle(id)
+      assert.isTrue(existsSync(join(till, 'here')))
+      assert.isNull((yield* thread(next, id)).moveLine)
+
+      const other = yield* next.newThread
+      yield* next.threads.sendTurn(other, `elsewhere ${till} a`)
+      yield* isAt(next, other, 'Asks')
+      yield* next.threads.answerMove(other, 'dismiss')
+      yield* next.threads.sendTurn(other, `elsewhere ${till} b`)
+      yield* next.idle(other)
+      assert.isNull((yield* thread(next, other)).moveLine)
+      assert.isTrue(existsSync(folder))
+      yield* next.quit
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('leaves what its agent runs alone, goes to a worktree too, and never by itself twice', () =>
+    Effect.gen(function* () {
+      const { app, folder, git, till } = yield* start()
+      const { idle, newThread, projectId, threads } = app
+      const { id: other } = yield* threads.addProject(till)
+      const id = yield* newThread
+      yield* threads.setPermission(id, 'full')
+      yield* threads.sendTurn(id, `elsewhere ${till} a serving`)
+      yield* isAt(app, id, 'Moved')
+      assert.lengthOf((yield* thread(app, id)).background, 1)
+      yield* threads.sendTurn(id, 'say hello')
+      yield* idle(id)
+      assert.lengthOf((yield* thread(app, id)).background, 1)
+      assert.isTrue(yield* threads.isNeeded(id))
+
+      git('worktree', 'add', '-q', '../shop-two')
+      const two = join(folder, '../shop-two')
+      yield* threads.sendTurn(id, `elsewhere ${two} b`)
+      yield* isAt(app, id, 'Asks')
+      yield* threads.answerMove(id, 'go')
+      const moved = yield* thread(app, id)
+      assert.deepStrictEqual([moved.projectId, moved.worktree?.path], [projectId, two])
+      assert.deepStrictEqual(moved.moveLine?._tag === 'Moved' && moved.moveLine.from, {
+        projectId: other,
+        worktree: null,
+      })
+
+      // Both repos have snapshots of it, which go with it.
+      const refs = (cwd: string) =>
+        execFileSync('git', ['for-each-ref', '--format=%(refname)'], { cwd, encoding: 'utf8' })
+      yield* app
+        .until(
+          Effect.sync(() => refs(till)),
+          (all) => all.includes(id),
+        )
+        .pipe(Effect.timeoutOption('1 second'))
+      yield* threads.deleteThread(id)
+      yield* app.until(
+        Effect.sync(() => refs(till) + refs(folder)),
+        (all) => !all.includes(id),
+      )
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('follows the rules of its new project, and tells a fork nothing of it', () =>
+    Effect.gen(function* () {
+      const { app, till } = yield* start()
+      const { idle, itemsOf, projectId, store, threads } = app
+      const { id: other } = yield* threads.addProject(till)
+      const rule = (line: string, of: typeof other) =>
+        store.saveNeverRule({ id: NeverRuleId.make(line), projectId: of, command: line, instead: '' })
+      yield* rule('make old', projectId)
+      yield* rule('make new', other)
+      const id = yield* app.newThread
+      yield* threads.setPermission(id, 'full')
+      // With the process that still has the server.
+      yield* threads.sendTurn(id, `elsewhere ${till} a serving`)
+      yield* isAt(app, id, 'Moved')
+      const fork = yield* threads.forkThread(id, null)
+      assert.deepStrictEqual([fork.projectId, fork.moveLine], [other, null])
+      yield* threads.sendTurn(id, 'approve run make new')
+      yield* idle(id)
+      const last = (yield* itemsOf(id)).findLast(({ content }) => content._tag === 'Command')
+      assert.strictEqual(last?.status, 'declined')
+    }).pipe(Effect.scoped),
+  )
+})

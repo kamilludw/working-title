@@ -417,7 +417,7 @@ export const openSession = Effect.fnUntraced(function* (
     // Codex can tell of a subagent only after the turn that Stop ended.
     if (begun !== null && stopWanted && turnId === null) yield* Effect.forkIn(running.endSubagent(begun), scope)
     const isSignedOut = message.method === MCP_STATUS && JSON.stringify(message.params).includes(SIGNED_OUT)
-    const told = translateNotification(message.method, message.params, isSignedOut ? yield* ourServers : [])
+    const told = translateNotification(message.method, message.params, isSignedOut ? yield* ourServers : [], params.cwd)
     const event = yield* readable(told, !message.subagent)
     if (message.method === 'item/started' && event?._tag === 'ItemUpdated' && event.item.content._tag === 'Command') {
       // The hook gave no answer, or Codex went on without it.

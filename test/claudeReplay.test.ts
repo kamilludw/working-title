@@ -1659,6 +1659,56 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('says where a command began, if not in its folder', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const events = yield* listen(yield* openSession(OPTIONS, launcher, null, []))
+      const [, callback_id] =
+        /"PreToolUse":\[\{"matcher":"Bash\|Monitor[^"]*","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ??
+        []
+      say(running)
+      for (const [id, cwd] of [
+        ['a', '/r/docs'],
+        ['b', '/'],
+      ]) {
+        const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: id, cwd }
+        say({ type: 'control_request', request_id: id, request: { subtype: 'hook_callback', callback_id, input } })
+        yield* settle
+        const use = { type: 'tool_use', id, name: 'Bash', input: { command: 'make' } }
+        say({ type: 'assistant', message: { id: `m${id}`, content: [use] }, parent_tool_use_id: null })
+        const result = { type: 'tool_result', tool_use_id: id, content: 'made' }
+        say({ type: 'user', message: { role: 'user', content: [result] }, parent_tool_use_id: null })
+        yield* settle
+      }
+      assert.deepStrictEqual(
+        events.flatMap((event) =>
+          event._tag === 'ItemUpdated' && event.item.status === 'completed' && event.item.content._tag === 'Command'
+            ? [event.item.content.cwd]
+            : [],
+        ),
+        ['/r/docs', undefined],
+      )
+    }),
+  )
+
+  it.effect('goes on in another project with a copy, as Claude would go back to the worktree of the other', () =>
+    Effect.gen(function* () {
+      const { launcher } = scripted()
+      let args: ReadonlyArray<string> = []
+      const spying: typeof launcher = {
+        ...launcher,
+        spawn: (...given: ReadonlyArray<unknown>) => {
+          args = Object(given[0]).args
+          return launcher.spawn()
+        },
+      }
+      const session = yield* openSession(OPTIONS, spying, 'old', [], undefined, undefined, false, true)
+      assert.include(args, '--fork-session')
+      assert.include(args.join(' ').replaceAll('=', ' '), '--resume old')
+      assert.notStrictEqual(session.providerThreadId, 'old')
+    }),
+  )
+
   it.effect('says which subagent asks', () =>
     Effect.gen(function* () {
       const { launcher, say } = scripted()

@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { ItemId, ThreadId } from '../domain.ts'
+import { ItemId, MoveAnswer, ThreadId } from '../domain.ts'
 import { PreferenceChanges, Preferences } from '../preferences.ts'
 import { Rejected } from '../rejected.ts'
 
@@ -50,6 +50,8 @@ export const AttentionRpc = RpcGroup.make(
     payload: { threadId: ThreadId, on: Schema.Union([Schema.Boolean, Schema.Literal('leaving')]) },
     error: Rejected,
   }),
+  /** What the user says once a chat's work went on in another repo. `go` adds that project, which they trust. */
+  Rpc.make('AnswerMove', { payload: { threadId: ThreadId, answer: MoveAnswer }, error: Rejected }),
   Rpc.make('SearchChats', { payload: { query: Schema.String }, success: Hits }),
   Rpc.make('WatchPreferences', { success: Preferences, stream: true }),
   Rpc.make('SetPreferences', { payload: { changes: PreferenceChanges } }),

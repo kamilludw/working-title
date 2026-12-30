@@ -179,6 +179,7 @@ const play = Effect.fnUntraced(
             Layer.provide(
               Layer.succeed(Memory, {
                 check: () => Effect.succeed({ dir: '/memory', seen: {}, news: null }),
+                leave: (_, seen) => Effect.succeed(seen),
                 move: () => Effect.void,
               }),
             ),

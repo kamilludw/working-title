@@ -11,6 +11,7 @@ export const pretending = (dir: string, drivers = fakeDriver.layer) =>
     Accounts.layer(join(dir, 'accounts')),
     Layer.succeed(Memory, {
       check: () => Effect.succeed({ dir: '/memory', seen: {}, news: null }),
+      leave: (_, seen) => Effect.succeed(seen),
       move: () => Effect.void,
     }),
     Images.layer(join(dir, 'images')),

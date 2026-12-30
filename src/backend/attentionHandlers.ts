@@ -14,6 +14,7 @@ export const attentionHandlers = Effect.gen(function* () {
     MarkUnread: ({ threadId }) => threads.setUnread(threadId),
     PinThread: ({ threadId, on }) => threads.pin(threadId, on),
     ArchiveThread: ({ threadId, on }) => threads.archive(threadId, on),
+    AnswerMove: ({ answer, threadId }) => threads.answerMove(threadId, answer),
     SearchChats: ({ query }) => {
       const words = wordsIn(query)
       return Effect.map(store.search(words), ({ found, ...rest }) => ({

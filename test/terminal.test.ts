@@ -255,7 +255,7 @@ const setup = Effect.fnUntraced(function* (
   const folder = { now: root }
   const workspace = yield* SubscriptionRef.make({
     projects: [{ id: projectId, name: 'shop', path: root }],
-    threads: [{ id: PLACE.threadId }],
+    threads: [{ id: PLACE.threadId, projectId }],
   } as unknown as Workspace)
   /** What the agent heard of how commands ended. */
   const told: Array<{ readonly id: ThreadId; readonly message: Message; readonly haltsBefore: number }> = []
@@ -463,6 +463,22 @@ describe('terminals', () => {
       assert.isNull(yield* api.CloseTerminal({ terminalId: id, ask: true }))
       yield* Fiber.join(again.fiber)
       yield* until(() => list().length === 0)
+    }),
+  )
+
+  live('go on where they are when their chat goes to another project', () =>
+    Effect.gen(function* () {
+      const { list, open, root, type, watch, workspace } = yield* setup()
+      const id = yield* open()
+      const { seen } = yield* watch(id)
+      const till = ProjectId.make('till')
+      yield* SubscriptionRef.update(
+        workspace,
+        (all) => ({ ...all, threads: [{ id: PLACE.threadId, projectId: till }] }) as unknown as Workspace,
+      )
+      yield* until(() => list()[0]?.place.projectId === till)
+      yield* type(id, 'pwd\r')
+      yield* until(() => seen.text.includes(`${root}\r\n`))
     }),
   )
 

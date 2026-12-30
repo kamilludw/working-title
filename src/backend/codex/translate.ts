@@ -34,7 +34,14 @@ const CodexItem = Schema.Union([
   }),
   Struct({ type: Literal('plan'), id: Str, text: Str }),
   Struct({ type: Literal('reasoning'), id: Str, summary: Schema.Array(Str) }),
-  Struct({ type: Literal('commandExecution'), id: Str, command: Str, status: Str, aggregatedOutput: nullable(Str) }),
+  Struct({
+    type: Literal('commandExecution'),
+    id: Str,
+    command: Str,
+    cwd: nullable(Str),
+    status: Str,
+    aggregatedOutput: nullable(Str),
+  }),
   Struct({
     type: Literal('fileChange'),
     id: Str,
@@ -370,11 +377,12 @@ export const MCP_STATUS = 'mcpServer/startupStatus/updated'
 /** Part of its error when an MCP server needs a sign-in. */
 export const SIGNED_OUT = 'not logged in'
 
-/** Null for anything this app has no use for. */
+/** Null for anything this app has no use for. `folder`: where Codex works. */
 export const translateNotification = (
   method: string,
   params: unknown,
   ourServers: ReadonlyArray<string> = [],
+  folder: string | null = null,
 ): ProviderEvent | Unreadable | null => {
   const when = <A>(schema: Schema.Decoder<A>, use: (value: A) => ProviderEvent | null) =>
     read(schema, params, use, () => unreadable(method, params))
@@ -406,7 +414,8 @@ export const translateNotification = (
         // It says that it is done, and the user may still stop it.
         if (isStarted && item.type === 'contextCompaction') return { _tag: 'Retrying', retry: { _tag: 'Shortening' } }
         const seen = imagesOf(item)
-        const content = contentOf(item)
+        const cwd = item.type === 'commandExecution' && folder !== null && item.cwd !== folder ? item.cwd : null
+        const content = { ...contentOf(item), ...(cwd && { cwd }) }
         const status = isStarted ? 'running' : endOf(item)
         return {
           _tag: 'ItemUpdated',

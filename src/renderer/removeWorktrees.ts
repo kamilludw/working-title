@@ -45,7 +45,9 @@ export const removeWorktrees = Effect.fnUntraced(function* (
         unsaved: unsavedOnlyIn(registry, [path], []).length,
         chats: chats.length,
         followUps: waiting.filter(({ threadId }) => chats.includes(threadId)).length,
-        lookouts: lookouts.filter(({ next, threadId }) => next !== null && chats.includes(threadId)).length,
+        lookouts: lookouts.filter(
+          ({ next, stays, threadId }) => next !== null && (stays ? stays.worktree === path : chats.includes(threadId)),
+        ).length,
         timers: waking.filter(({ id }) => chats.includes(id)).length,
         terminals: open.filter(({ root }) => root === path).length,
       })),

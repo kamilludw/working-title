@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option, Stream } from 'effect'
+import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { afterLook, nextLook, readSeen, type Seen } from '../src/backend/afterLook.ts'
-import { Exec, type Output } from '../src/backend/Exec.ts'
+import { Exec } from '../src/backend/Exec.ts'
 import { Lookouts } from '../src/backend/Lookouts.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -26,6 +27,7 @@ describe('a look', () => {
     script: 'servers',
     pace: { _tag: 'Every', minutes: 120, from: start },
     next: start,
+    stays: null,
     rows: [],
     seenAt: start,
     gone: [],
@@ -167,11 +169,12 @@ describe('Lookouts', () => {
   const setUp = Effect.fnUntraced(function* () {
     const dir = yield* folder
     yield* TestClock.setTime(start)
-    const script = { runs: 0, prints: 'a\nb\n', code: 0, hangs: false }
-    const run = (command: string): Effect.Effect<Output> => {
+    const script = { runs: 0, cwd: '', prints: 'a\nb\n', code: 0, hangs: false }
+    const run: Exec['Service']['run'] = (command, _, { cwd }) => {
       // Not in a git repo. The real one takes real time.
       if (command === 'git') return Effect.succeed({ code: 128, stdout: '', stderr: '' })
       script.runs++
+      script.cwd = cwd
       return script.hangs
         ? Effect.never
         : Effect.succeed({ code: script.code, stdout: script.code === 0 ? script.prints : '', stderr: 'no access' })
@@ -190,7 +193,16 @@ describe('Lookouts', () => {
     const { id: projectId } = yield* threads.addProject(dir)
     const { id } = yield* threads.createThread(projectId)
     const lookout: Lookout = {
-      ...{ threadId: id, title: 'Left', script: 'look', gone: [], emptySince: null, trouble: null, seenAt: start },
+      ...{
+        threadId: id,
+        title: 'Left',
+        script: 'look',
+        stays: null,
+        gone: [],
+        emptySince: null,
+        trouble: null,
+        seenAt: start,
+      },
       pace: { _tag: 'Every', minutes: 120, from: start + 2 * HOUR },
       next: start + 2 * HOUR,
       rows: ['a', 'b'].map((name) => ({ name, details: '' })),
@@ -291,6 +303,37 @@ describe('Lookouts', () => {
         yield* pass('1 minute')
         assert.deepStrictEqual(yield* all, [])
         assert.match((yield* Effect.flip(lookouts.look(lookout))).message, /no longer exists/)
+      }).pipe(Effect.provide(layer), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('stay in the folder that the user agreed to, and under its rules, when the chat goes elsewhere', () =>
+    Effect.gen(function* () {
+      const { dir, layer, script } = yield* setUp()
+      const till = yield* folder
+      const { id, projectId } = yield* Effect.gen(function* () {
+        const made = yield* chat(dir)
+        const line = { _tag: 'Asks', folder: till, repo: till, waits: false }
+        const moves = { line, hasGone: false, never: [], since: null, left: [], isConversationLeft: false }
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE threads SET moves = ${JSON.stringify(moves)} WHERE id = ${made.id}`
+        return made
+      }).pipe(Effect.provide(layer), Effect.scoped)
+      yield* Effect.gen(function* () {
+        const [lookouts, store, threads] = [yield* Lookouts, yield* Store, yield* Threads]
+        yield* threads.answerMove(id, 'go')
+        const moved = yield* threads.findThread(id)
+        assert.notStrictEqual(moved.projectId, projectId)
+        assert.deepStrictEqual((yield* now)?.stays, { projectId, worktree: null })
+        yield* lookouts.lookNow(id)
+        assert.strictEqual(script.cwd, dir)
+        const rule = { command: 'look', instead: '' }
+        yield* store.saveNeverRule({ ...rule, id: NeverRuleId.make('a'), projectId: moved.projectId })
+        yield* lookouts.lookNow(id)
+        assert.isNull((yield* now)?.trouble)
+        yield* store.saveNeverRule({ ...rule, id: NeverRuleId.make('b'), projectId })
+        yield* lookouts.lookNow(id)
+        assert.include((yield* now)?.trouble, 'never run “look”')
       }).pipe(Effect.provide(layer), Effect.scoped)
     }).pipe(Effect.scoped),
   )

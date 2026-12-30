@@ -192,6 +192,8 @@ export interface SessionConfig {
   readonly isStrange: boolean
   readonly home: Home
   readonly resume: string | null
+  /** Whether that conversation was held in the folder of another project. */
+  readonly isFromElsewhere?: boolean
   /** For an agent that would otherwise pay for a name of its own. */
   readonly title: string
   readonly permission: Permission

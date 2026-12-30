@@ -60,7 +60,7 @@ export const makeKeepChecking = Effect.gen(function* () {
     if (title === '' || script === '') return 'Error: title and script are needed.'
     const when = paceOf(input, yield* Clock.currentTimeMillis)
     if (typeof when === 'string') return when
-    const refused = yield* lookouts.refused({ threadId, script })
+    const refused = yield* lookouts.refused({ threadId, script, stays: null })
     if (refused !== null) return `Error: ${refused}`
     const { next: wanted, pace } = when
     const all = Option.getOrThrow(yield* Stream.runHead(lookouts.all))
@@ -79,7 +79,7 @@ export const makeKeepChecking = Effect.gen(function* () {
       return 'Error: the user was not asked, as they aren’t there or this chat’s turn had ended, so nothing was set. Say in your report that this is still wanted.'
     if (isRefusal(answer)) return `The user declined this and said: ${answer.because}`
     if (answer !== 'accept') return 'The user said no. Don’t ask again unless they want it.'
-    const seen = yield* lookouts.look({ threadId, script })
+    const seen = yield* lookouts.look({ threadId, script, stays: null })
     if (seen._tag === 'Trouble') return `Error: nothing was set, as it couldn’t look: ${seen.why}`
     const { rows } = seen
     const now = yield* Clock.currentTimeMillis
@@ -87,7 +87,7 @@ export const makeKeepChecking = Effect.gen(function* () {
     const next = wanted > now ? wanted : nextLook(pace, now)
     if (next === null) return `Error: nothing was set, as that time has passed. It is ${localTime(now)} now.`
     const lookout: Lookout = {
-      ...{ threadId, title, script, pace, next, rows, gone: [], trouble: null, seenAt: now },
+      ...{ threadId, title, script, pace, next, rows, stays: null, gone: [], trouble: null, seenAt: now },
       emptySince: rows.length === 0 ? now : null,
     }
     yield* lookouts.save(lookout, other?.script ?? null)

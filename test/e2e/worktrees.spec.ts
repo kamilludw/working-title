@@ -259,6 +259,38 @@ test('go along when the agent moves to a worktree of its own, and back', async (
   await expect(panel).not.toContainText('# Tried')
 })
 
+test('a chat whose work went on in another repo asks to go there, and back', async ({ hearthside }) => {
+  const { page } = hearthside
+  const till = sibling(hearthside, 'till')
+  mkdirSync(till)
+  execFileSync('git', ['init', '-qb', 'main'], { cwd: till })
+  commit(till, 'README.md')
+  await hearthside.send('say hello')
+  await hearthside.panel('Terminal')
+  const terminal = page.getByRole('region', { name: 'Terminal' })
+  await expect(terminal.getByRole('tab')).toHaveCount(1)
+
+  await hearthside.send(`elsewhere ${till} made`)
+  const line = page.getByRole('region', { name: 'Where the work is' })
+  await expect(line).toContainText('Works in till now.')
+  await answer(hearthside, 1, false)
+  await line.getByRole('button', { name: 'Move chat there' }).click()
+  await expect.poll(async () => (await asked(hearthside))?.detail).toContain(till)
+  await expect(line).toContainText('Works in till now.')
+  await answer(hearthside, 0, false)
+  await line.getByRole('button', { name: 'Move chat there' }).click()
+  await expect(line).toContainText('Moved to till, where the work is.')
+  const project = (name: string) => page.getByRole('navigation').getByRole('button', { name, exact: true })
+  await expect(project('till')).toBeVisible()
+  await expect(terminal.getByRole('tab')).toHaveCount(1)
+
+  await line.getByRole('button', { name: 'Back' }).click()
+  await expect(line).toBeHidden()
+  await expect(terminal.getByRole('tab')).toHaveCount(1)
+  await hearthside.send('write here.txt')
+  await expect.poll(() => existsSync(join(hearthside.project, 'here.txt'))).toBe(true)
+})
+
 test('what was done in one folder is not undone or amended in the next', async ({ hearthside }) => {
   const { page, project } = hearthside
   const before = readFileSync(join(project, 'README.md'), 'utf8')

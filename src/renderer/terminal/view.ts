@@ -137,7 +137,7 @@ export const likelySize = () =>
     rows: Math.max(5, Math.floor((innerHeight * 0.35) / 16)),
   }
 
-const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView => {
+const makeView = (terminalId: TerminalId, placeOf: () => Place, run: Run): TerminalView => {
   const openLink = (_: MouseEvent, url: string) => void window.open(url)
   const element = document.createElement('div')
   element.className = 'size-full'
@@ -238,7 +238,7 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
             matches.flatMap(({ at, length, line }, index): ReadonlyArray<ILink> => {
               const [path, start, end] = [files[index], cells[at], cells[at + length - 1]]
               if (path == null || !start || !end) return []
-              const activate = () => openFile(place, path, line)
+              const activate = () => openFile(placeOf(), path, line)
               return [{ range: { start, end }, text: text.slice(at, at + length), activate }]
             }),
           ),
@@ -341,8 +341,11 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
   }
 }
 
+const placesOf = new Map<TerminalId, Place>()
 export const viewOf = (terminalId: TerminalId, place: Place, run: Run) => {
-  const view = views.get(terminalId) ?? makeView(terminalId, place, run)
+  // Its chat may have moved to another project since.
+  placesOf.set(terminalId, place)
+  const view = views.get(terminalId) ?? makeView(terminalId, () => placesOf.get(terminalId) ?? place, run)
   views.set(terminalId, view)
   return view
 }
