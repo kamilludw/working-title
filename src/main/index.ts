@@ -63,6 +63,9 @@ const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javasc
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
 
+/** After this long without a touch nobody is at the Mac, in seconds. */
+const AWAY = 120
+
 const windowState = makeWindowState()
 let window: BrowserWindow | null = null
 /** Kept here, or it would disappear from the menu bar. */
@@ -423,7 +426,22 @@ const openWindow = () => {
   opened.on('enter-full-screen', tellFullScreen)
   opened.on('leave-full-screen', tellFullScreen)
   opened.webContents.on('did-finish-load', tellFullScreen)
+  let hasLeft = false
+  const lookForUser = () => {
+    const isAway = ['idle', 'locked'].includes(powerMonitor.getSystemIdleState(AWAY))
+    if (isAway === hasLeft) return
+    hasLeft = isAway
+    // Whole seconds: rather a little too early, or what ended just after the last touch would never be told.
+    const leftAt = isAway ? Date.now() - (powerMonitor.getSystemIdleTime() + 1) * 1000 : null
+    opened.webContents.send('left', leftAt)
+  }
+  const looking = setInterval(lookForUser, 5_000)
+  // A page that begins anew takes it that somebody is there.
+  opened.webContents.on('did-finish-load', () => {
+    hasLeft = false
+  })
   opened.on('closed', () => {
+    clearInterval(looking)
     window = null
   })
 }

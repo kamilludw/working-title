@@ -62,6 +62,8 @@ const bridge = {
   onOpenFolder: listenTo<[string]>('open-folder', 'all'),
   /** Whether the window fills the screen, where macOS hides its buttons. */
   onFullScreen: listenTo<[boolean]>('full-screen'),
+  /** When somebody last touched the Mac, once nobody is there. Null when somebody is back. */
+  onLeft: listenTo<[number | null]>('left'),
   trustFolder: (path: string): Promise<boolean> => ipcRenderer.invoke('trust-folder', path),
   /** Asks for a folder and for trust in it. Null when the user cancels either. */
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('pick-folder'),

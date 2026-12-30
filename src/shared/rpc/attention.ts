@@ -31,10 +31,16 @@ export const AttentionRpc = RpcGroup.make(
   /**
    * The chats in front of the user: two when they are compared, none when the window doesn't have the focus. `moved`:
    * they went to another chat or page, rather than to another app or back. `overview`: they have the top of the overview
-   * in front of them, where a question appears that is the only one.
+   * in front of them, where a question appears that is the only one. `leftAt`: when somebody last touched the Mac, in
+   * milliseconds, once nobody is there. Then nothing is in front of the user. Null while somebody is.
    */
   Rpc.make('Look', {
-    payload: { threadIds: Schema.Array(ThreadId), overview: Schema.Boolean, moved: Schema.Boolean },
+    payload: {
+      threadIds: Schema.Array(ThreadId),
+      overview: Schema.Boolean,
+      moved: Schema.Boolean,
+      leftAt: Schema.NullOr(Schema.Number),
+    },
     error: Rejected,
   }),
   Rpc.make('MarkUnread', { payload: { threadId: ThreadId }, error: Rejected }),

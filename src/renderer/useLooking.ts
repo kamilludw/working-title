@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
-import { useContext, useEffect, useRef } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import type { ThreadId } from '../shared/domain.ts'
 import { send } from './backend.ts'
 import { openDialogAtom } from './useModal.ts'
@@ -13,12 +13,15 @@ export const useLooking = (place: string, shown: ThreadId | null, beside: Thread
   const isCovered = useAtomValue(openDialogAtom) !== null
   const before = useRef(place)
   const registry = useContext(RegistryContext)
+  const [leftAt, setLeftAt] = useState<number | null>(null)
+  useEffect(() => window.bridge.onLeft(setLeftAt), [])
   useEffect(() => {
     const tell = (moved: boolean) => {
-      const threadIds = document.hasFocus() ? [shown, beside].filter((id) => id !== null) : []
-      const sees = overview && !isCovered && document.hasFocus()
+      const looks = leftAt === null && document.hasFocus()
+      const threadIds = looks ? [shown, beside].filter((id) => id !== null) : []
+      const sees = overview && !isCovered && looks
       // Not `useCall`: this must not touch the error that the user may be reading.
-      void send(registry, (client) => client('Look', { threadIds, overview: sees, moved }))
+      void send(registry, (client) => client('Look', { threadIds, overview: sees, moved, leftAt }))
     }
     tell(place !== before.current)
     before.current = place
@@ -29,5 +32,5 @@ export const useLooking = (place: string, shown: ThreadId | null, beside: Thread
       window.removeEventListener('focus', onFocusChange)
       window.removeEventListener('blur', onFocusChange)
     }
-  }, [place, shown, beside, overview, isCovered, registry])
+  }, [place, shown, beside, overview, isCovered, leftAt, registry])
 }

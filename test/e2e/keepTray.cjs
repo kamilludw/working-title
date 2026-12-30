@@ -1,5 +1,5 @@
 // Loaded before the app: nothing else gives a test the icon in the menu bar and the notifications.
-const { app, BrowserWindow, clipboard, globalShortcut, Notification, Tray } = require('electron')
+const { app, BrowserWindow, clipboard, globalShortcut, Notification, powerMonitor, Tray } = require('electron')
 
 const { on } = Tray.prototype
 Tray.prototype.on = function (...args) {
@@ -35,6 +35,9 @@ Notification.prototype.show = function () {
 Notification.prototype.close = function () {
   globalThis.notifications = globalThis.notifications.filter((other) => other !== this)
 }
+
+// Tests click without touching the computer, which may be left alone.
+powerMonitor.getSystemIdleState = () => 'active'
 
 // Nor do the windows, unless somebody wants to look at them.
 if (!process.env.HEARTHSIDE_SHOW_TESTS) {

@@ -10,7 +10,7 @@ export const attentionHandlers = Effect.gen(function* () {
   const store = yield* Store
   const threads = yield* Threads
   return AttentionRpc.of({
-    Look: ({ moved, overview, threadIds }) => threads.look(threadIds, moved, overview),
+    Look: ({ leftAt, moved, overview, threadIds }) => threads.look(threadIds, moved, overview, leftAt),
     MarkUnread: ({ threadId }) => threads.setUnread(threadId),
     PinThread: ({ threadId, on }) => threads.pin(threadId, on),
     ArchiveThread: ({ threadId, on }) => threads.archive(threadId, on),

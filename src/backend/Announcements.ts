@@ -228,6 +228,8 @@ export const layer = (main: MainPort) =>
       const late = yield* FiberMap.make<ThreadId>()
       /** When the first step of a thread ended that the user wasn't told of since they last heard of it. */
       const held = new Map<ThreadId, number>()
+      /** What the user had in front of them, so that they weren't told, and when. */
+      const seen = new Map<ThreadId, { readonly news: string | undefined; readonly at: number }>()
       let busy = ''
       let all: Chats = { projects: [], threads: [] }
       let isUnderway = false
@@ -247,12 +249,15 @@ export const layer = (main: MainPort) =>
       /** Unless something keeps quiet about it. Whatever isn't sure to be known already is told. */
       const tell = Effect.fnUntraced(function* (thread: Thread, goesOn = false) {
         const { finished, needsYou, sound } = (yield* preferences.current).notifications
-        if (threads.isLookedAt(thread.id)) return
+        const asSeen = Effect.map(Clock.currentTimeMillis, (at) => {
+          seen.set(thread.id, { news: told.get(thread.id), at })
+        })
+        if (threads.isLookedAt(thread.id)) return yield* asSeen
         if (askedAtWork(thread.state) !== null || needsModel(thread)) {
           if (!needsYou) return
           // Below others it may be out of sight.
           const isOnly = busyChats(all).filter(({ needsYou }) => needsYou).length === 1
-          if (isOnly && threads.seesQuestions()) return
+          if (isOnly && threads.seesQuestions()) return yield* asSeen
         } else {
           // An earlier turn, once it goes on after a question.
           if (!finished || isActive(thread.state)) return
@@ -352,6 +357,15 @@ export const layer = (main: MainPort) =>
       })
 
       yield* threads.workspace.pipe(Stream.mapEffect(onWorkspace), Stream.runDrain, Effect.forkScoped)
+      // They had left the Mac by then.
+      yield* threads.left.pipe(
+        Stream.runForEach((leftAt) => {
+          const missed = [...seen].filter(([id, { at, news }]) => at >= leftAt && told.get(id) === news)
+          seen.clear()
+          return Effect.forEach(missed, ([id]) => tellNow(id), { discard: true })
+        }),
+        Effect.forkScoped,
+      )
       yield* threads.isUnderway.pipe(
         Stream.runForEach((is) =>
           Effect.suspend(() => {

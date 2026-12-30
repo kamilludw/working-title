@@ -450,9 +450,17 @@ export class Threads extends Context.Service<
     readonly isLeaving: (id: ThreadId) => Effect.Effect<boolean>
     /**
      * Tells which threads the user has in front of them, and whether that is because they went to another one.
-     * `questions`: they see where every question appears.
+     * `questions`: they see where every question appears. `leftAt`: nobody has been at the Mac since, so they missed what
+     * ended after that.
      */
-    readonly look: (ids: ReadonlyArray<ThreadId>, moved: boolean, questions?: boolean) => Effect.Effect<void, Rejected>
+    readonly look: (
+      ids: ReadonlyArray<ThreadId>,
+      moved: boolean,
+      questions?: boolean,
+      leftAt?: number | null,
+    ) => Effect.Effect<void, Rejected>
+    /** Since when nobody has been at the Mac, each time that this is noticed. */
+    readonly left: Stream.Stream<number>
     readonly isLookedAt: (id: ThreadId) => boolean
     readonly seesQuestions: () => boolean
     /** For the user, to come back to it. One that is in front of them stays unread until they go elsewhere. */
@@ -580,10 +588,13 @@ export class Threads extends Context.Service<
       const limited = yield* PubSub.unbounded<ThreadId>()
       const refilled = yield* PubSub.unbounded<ThreadId>()
       const interrupted = yield* PubSub.unbounded<ThreadId>()
+      const userLeft = yield* PubSub.unbounded<number>()
       let isDecided: Decide = () => false
       let isKnown: Decide = () => false
       let lookedAt: ReadonlyArray<ThreadId> = []
       let seesQuestions = false
+      /** When something last ended in front of the user. */
+      const seen = new Map<ThreadId, number>()
       /** What `setUnread` gave threads as `unread`, since the user last went to another one. */
       const setByUser = new Map<ThreadId, number>()
       const saveSetByUser = Effect.suspend(() =>
@@ -987,7 +998,13 @@ export class Threads extends Context.Service<
       })
 
       /** Whether the user has to be told of what happens in a thread. */
-      const isMissed = ({ row }: Live) => !row.archived && !lookedAt.includes(row.id)
+      const isMissed = ({ row }: Live) => {
+        if (row.archived) return false
+        if (!lookedAt.includes(row.id)) return true
+        // They may have left the Mac by now, which shows later.
+        seen.set(row.id, Date.now())
+        return false
+      }
 
       /** The window hears of it once the check is done. */
       const noteMissed = (thread: Live) =>
@@ -1126,6 +1143,7 @@ export class Threads extends Context.Service<
         // Whoever stops a message right after sending it knows.
         const isNews =
           !(stopped && Date.now() - startedAt < 5_000) && !(failure !== null && isKnown(thread.row)) && isMissed(thread)
+        if (stopped) seen.delete(id)
         // What was cut off is no reply yet: that comes with the turn that goes on.
         if (isNews && failure === null && !stopped && thread.row.unreadFrom === null) {
           const asked = thread.transcript.items.findLast(Transcript.beginsTurn)
@@ -2367,22 +2385,34 @@ export class Threads extends Context.Service<
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
         }),
 
-        look: Effect.fn('Threads.look')(function* (ids, moved, questions = false) {
+        look: Effect.fn('Threads.look')(function* (ids, moved, questions = false, leftAt = null) {
           lookedAt = ids
           seesQuestions = questions
           if (moved && setByUser.size > 0) {
             setByUser.clear()
             yield* saveSetByUser
           }
-          const seen = { unread: null, unreadFrom: null }
+          const read = { unread: null, unreadFrom: null }
           for (const { id, unread, unreadFrom } of SubscriptionRef.getUnsafe(workspace).threads) {
             if ((unread ?? unreadFrom) === null || !ids.includes(id) || isSetUnread({ id, unread })) continue
             const thread = yield* open(id)
-            yield* patchThread(id, seen)
+            yield* patchThread(id, read)
             // It has been read, also when that can't be saved.
-            yield* Effect.ignoreCause(saveRow(thread, seen), { log: 'Error' })
+            yield* Effect.ignoreCause(saveRow(thread, read), { log: 'Error' })
+          }
+          if (leftAt === null) return
+          yield* PubSub.publish(userLeft, leftAt)
+          for (const [id, unread] of [...seen]) {
+            const thread = live.get(id)
+            // One that works again, or is checked, says so itself at its end.
+            if (unread < leftAt || !thread || thread.row.archived || isActive(stateOf(id)) || isChecking(stateOf(id)))
+              continue
+            seen.delete(id)
+            yield* patchThread(id, { unread })
+            yield* Effect.ignoreCause(saveRow(thread, { unread }), { log: 'Error' })
           }
         }),
+        left: Stream.fromPubSub(userLeft),
         isLookedAt: (id) => lookedAt.includes(id),
         seesQuestions: () => seesQuestions,
         setUnread: Effect.fn('Threads.setUnread')(function* (id) {

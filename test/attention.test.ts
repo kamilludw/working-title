@@ -259,6 +259,97 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live('is the open chat too, once nobody has been at the Mac since it ended', () =>
+    Effect.gen(function* () {
+      const { idle, news, newThread, threadOf, threads, until } = yield* (yield* setup).launch
+      const [id, stopped] = [yield* newThread, yield* newThread]
+      const bodies = () => news().flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
+      const leave = (leftAt: number) => threads.look([], false, false, leftAt)
+      yield* threads.look([id], true)
+      yield* threads.sendTurn(id, 'seen')
+      yield* idle(id)
+      yield* Effect.sleep('5 millis')
+      yield* leave(Date.now())
+      assert.isNull((yield* threadOf(id))?.unread)
+
+      yield* threads.look([id], false)
+      const touched = Date.now()
+      yield* threads.sendTurn(id, 'missed')
+      yield* idle(id)
+      assert.isNull((yield* threadOf(id))?.unread)
+      yield* leave(touched)
+      yield* until(() => bodies().length > 0)
+      // Later news comes at once.
+      yield* threads.sendTurn(id, 'more')
+      yield* until(() => bodies().length > 1)
+      assert.deepStrictEqual(bodies(), ['Echo: missed', 'Echo: more'])
+      assert.isNumber((yield* threadOf(id))?.unread)
+      yield* threads.look([id], false)
+      yield* until(() => news().at(-1)?._tag === 'Withdraw')
+      assert.isNull((yield* threadOf(id))?.unread)
+
+      yield* threads.look([stopped], true)
+      yield* threads.sendTurn(stopped, 'wait')
+      yield* threads.workspace.pipe(
+        Stream.takeUntil((all) => all.threads.some(({ state }) => state._tag === 'Running')),
+        Stream.runDrain,
+      )
+      yield* threads.interrupt(stopped)
+      yield* idle(stopped)
+      yield* leave(touched)
+      yield* Effect.sleep('100 millis')
+      assert.lengthOf(bodies(), 2)
+      assert.isNull((yield* threadOf(stopped))?.unread)
+    }),
+  )
+
+  it.live('is a question that nobody was there for, also on the overview, but each only once', () =>
+    Effect.gen(function* () {
+      const { news, newThread, threads, until } = yield* (yield* setup).launch
+      const asked = () => news().flatMap((it) => (it._tag === 'Notify' ? [it.threadId] : []))
+      const waiting = (count: number) =>
+        threads.workspace.pipe(
+          Stream.takeUntil(
+            (all) => all.threads.filter(({ state }) => state._tag === 'AwaitingApproval').length === count,
+          ),
+          Stream.runDrain,
+        )
+      const [early, open, other, third] = [yield* newThread, yield* newThread, yield* newThread, yield* newThread]
+      yield* threads.look([], true, true)
+      yield* threads.sendTurn(early, 'approve this')
+      yield* waiting(1)
+      yield* Effect.sleep('100 millis')
+      const touched = Date.now()
+      yield* threads.look([open], true)
+      yield* threads.sendTurn(open, 'approve that')
+      yield* waiting(2)
+      yield* threads.sendTurn(other, 'approve another')
+      yield* until(() => asked().length > 0)
+      assert.deepStrictEqual(asked(), [other])
+      yield* threads.look([], false, false, touched)
+      yield* until(() => asked().length > 1)
+      yield* threads.sendTurn(third, 'approve more')
+      yield* until(() => asked().length > 2)
+      yield* threads.look([open], false)
+      yield* Effect.sleep('100 millis')
+      assert.deepStrictEqual(asked(), [other, open, third])
+      // A question stays until it is answered.
+      assert.isFalse(news().some(({ _tag }) => _tag === 'Withdraw'))
+
+      for (const id of [open, other, third]) yield* threads.deleteThread(id)
+      yield* threads.look([], true, true)
+      yield* threads.deleteThread(early)
+      const alone = yield* newThread
+      const again = Date.now()
+      yield* threads.sendTurn(alone, 'approve this')
+      yield* waiting(1)
+      yield* Effect.sleep('100 millis')
+      assert.lengthOf(asked(), 3)
+      yield* threads.look([], false, false, again)
+      yield* until(() => asked().at(-1) === alone)
+    }),
+  )
+
   it.live('is a chat that a crash cut off, but not one that the user quit', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup

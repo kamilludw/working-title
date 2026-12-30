@@ -241,6 +241,27 @@ test('hear of a question when the page has crashed', async ({ hearthside }) => {
   await expect.poll(async () => (await notifications(hearthside)).length).toBe(1)
 })
 
+test('hear of the open chat too when nobody is at the Mac', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  /** As if the last touch was that long ago, in seconds. Null for somebody who is there. */
+  const leave = (ago: number | null) =>
+    app.evaluate(({ powerMonitor }, ago) => {
+      powerMonitor.getSystemIdleState = () => (ago === null ? 'active' : 'idle')
+      powerMonitor.getSystemIdleTime = () => ago ?? 0
+    }, ago)
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await expect(hearthside.sidebar()).not.toContainText('Working')
+  await expect(hearthside.sidebar()).not.toContainText('Unread')
+  await leave(120)
+  await expect.poll(async () => (await notifications(hearthside)).map(({ body }) => body)).toEqual(['Echo: hello'])
+  await expect(row(hearthside, 'hello')).toContainText('Unread')
+  await leave(null)
+  await expect(row(hearthside, 'hello')).not.toContainText('Unread')
+  await expect.poll(() => notifications(hearthside)).toEqual([])
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
+})
+
 test('choose what to hear about', async ({ hearthside }) => {
   const switches = () => hearthside.page.getByRole('switch')
   const open = async () => {

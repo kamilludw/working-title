@@ -22,7 +22,7 @@ flowchart LR
 
 | Process | Owns | Why |
 |---|---|---|
-| Main | windows (the app's, and Quick ask's with a page of its own), menus, the menu bar, native dialogs, notifications, keeping the Mac awake | thin; no native modules on startup path |
+| Main | windows (the app's, and Quick ask's with a page of its own), menus, the menu bar, native dialogs, notifications, whether somebody is at the Mac, keeping it awake | thin; no native modules on startup path |
 | Renderer | UI only, sandboxed, CSP | standard Electron security baseline |
 | Backend (`utilityProcess`) | threads, SQLite, git, files, PTYs, language servers, driver lifecycles | single writer; crash isolated from UI; no open port but that of the app's own tools, on 127.0.0.1 (ADR 84); `runAsNode` fuse stays off |
 | Agent processes | `codex app-server`, `claude` | one per thread in use, owned by an Effect `Scope` |
