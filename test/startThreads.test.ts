@@ -426,6 +426,22 @@ describe('forks', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('are not merged into a chat that is about to be deleted, unless that is undone', () =>
+    Effect.gen(function* () {
+      const app = yield* setup
+      const { start, threads } = app
+      const one = yield* begin(app)
+      const fork = yield* start.Compare({ threadId: one, others: [SOL], message: say('aside'), alone: true })
+      yield* app.answered(fork)
+      yield* threads.archive(one, 'leaving')
+      const merging = start.MergeFork({ threadId: fork, model: 'Sol' })
+      assert.strictEqual((yield* Effect.flip(merging)).message, 'The chat that this one came from is gone.')
+      assert.isFalse((yield* threads.findThread(fork)).archived)
+      yield* threads.archive(one, false)
+      assert.strictEqual(yield* merging, one)
+    }).pipe(Effect.scoped),
+  )
+
   it.live('are not merged from a folder that they did not begin in', () =>
     Effect.gen(function* () {
       const app = yield* setup

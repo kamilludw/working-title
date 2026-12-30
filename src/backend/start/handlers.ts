@@ -48,6 +48,7 @@ const endingsOf = (sides: ReadonlyArray<Pick<Thread, 'provider' | 'settings'>>) 
   )
 
 const notCompared = new Rejected({ message: 'This chat is no longer compared with another one.' })
+const mainIsGone = new Rejected({ message: 'The chat that this one came from is gone.' })
 
 type CreateWorktree = (request: {
   readonly threadId: ThreadId
@@ -345,8 +346,10 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
     MergeFork: ({ model, threadId }) =>
       Effect.gen(function* () {
         const fork = (yield* readForks).find((it) => it.threadId === threadId)
-        if (!fork) return yield* new Rejected({ message: 'The chat that this one came from is gone.' })
+        if (!fork) return yield* mainIsGone
         const { main, upTo } = fork
+        // What it gets now would be deleted with it in a moment.
+        if ((yield* threads.findThread(main)).archived && (yield* threads.isLeaving(main))) return yield* mainIsGone
         yield* threads.mergeFork({ id: threadId, upTo, model }, main, (save) =>
           save.pipe(
             Effect.andThen(sql`DELETE FROM forks WHERE threadId = ${threadId}`),
