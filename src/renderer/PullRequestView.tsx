@@ -17,7 +17,7 @@ import {
 } from '../shared/pullRequest.ts'
 import { askForFocus } from './areas.ts'
 import { useUndisturbed } from './branches.ts'
-import { LookAfter } from './Care.tsx'
+import { LookAfter, useLookedAfter } from './Care.tsx'
 import { useCall } from './call.ts'
 import { commentsAtom, scopeAtom, useChangesAtom } from './changes.ts'
 import { Diff } from './Diff.tsx'
@@ -576,10 +576,11 @@ export const PullRequestView = (props: {
       ),
     )
   }
+  const isLookedAfter = useLookedAfter(place.threadId) === number
   const address = (some: ReadonlyArray<ReviewThread>) =>
     askAgent &&
     (async () => {
-      askAgent(askToAddress(pullRequest, some))
+      askAgent(askToAddress(pullRequest, some, isLookedAfter))
       return true
     })
   const addressAll = address(threads)

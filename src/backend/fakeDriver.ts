@@ -240,7 +240,9 @@ const driver = (provider: Provider): ProviderDriver => ({
             turn++
             turns++
             // Whether a message that was stopped at once had arrived is a matter of milliseconds.
-            const heard = before.filter((news) => !/^<(not_received|before_you_start|nobody_there|scheduled)>/.test(news))
+            const heard = before.filter(
+              (news) => !/^<(not_received|before_you_start|nobody_there|scheduled)>/.test(news),
+            )
             const text = [...heard, message, ...(images.length > 0 ? [`[images: ${images.length}]`] : [])].join('\n\n')
             const word = text.split(' ', 1)[0]
             isWaiting = word === 'wait' || message === 'ask aside'

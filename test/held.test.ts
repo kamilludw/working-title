@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { heldIn } from '../src/backend/claude/held.ts'
 import { isHeldTool } from '../src/backend/connectors.ts'
+import { askToAddress } from '../src/shared/asks.ts'
+import type { PullRequest, ReviewThread } from '../src/shared/pullRequest.ts'
 
 let root: string
 let shop: string
@@ -18,6 +20,15 @@ afterAll(() => rmSync(root, { recursive: true, force: true }))
 const held = (line: string, at = shop) => heldIn(line, at, shop)
 
 describe('what waits for the user while nobody is there', () => {
+  it('has the command that resolves a discussion in it', () => {
+    const thread = { id: 'PRRT_1', path: 'a.ts', line: 1, startLine: null, code: '', leftOut: 0, canResolve: true }
+    const comments = [{ id: 'c', author: 'lint', body: 'Wrong.', at: 0, from: 'bot' }]
+    const threads = [{ ...thread, comments }] as unknown as ReadonlyArray<ReviewThread>
+    const pullRequest = { number: 1, url: 'https://github.com/a/b/pull/1', threads } as unknown as PullRequest
+    const [, command = ''] = /```sh\n([\s\S]*?)\n```/.exec(askToAddress(pullRequest, threads)) ?? []
+    expect(command).toContain('resolveReviewThread')
+    expect(held(command)).not.toBeNull()
+  })
   it.each([
     'git push',
     'git -C . push',

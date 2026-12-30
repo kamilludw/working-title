@@ -37,7 +37,13 @@ const check: Check = {
   url: 'https://github.com/x',
   action: null,
 }
-const pullRequest = { number: 12, state: 'open', mergeability: 'ready', checks: [check] } as unknown as PullRequest
+const pullRequest = {
+  number: 12,
+  state: 'open',
+  mergeability: 'ready',
+  checks: [check],
+  threads: [],
+} as unknown as PullRequest
 const found = (changes: Partial<PullRequest>): PullRequestAnswer => ({
   _tag: 'Found',
   pullRequest: { ...pullRequest, ...changes },

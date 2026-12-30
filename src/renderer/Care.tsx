@@ -142,7 +142,7 @@ export const useLookedAfter = (threadId: ThreadId | null) => {
 }
 
 const ABOUT_BOTS =
-  'Sends the agent what this bot says of the code, once it has been quiet for 2 minutes. The agent is told that a bot may be wrong. For all chats of this project, but never with the code of a fork'
+  'Sends the agent what this bot says of the code, once it has been quiet for 2 minutes. The agent is told that a bot may be wrong, and resolves what it has fixed and pushed. For all chats of this project, but never with the code of a fork'
 
 /** Lets the agent of a thread look after the pull request of its branch. `bots` began a discussion in its code. */
 export const LookAfter = (props: {

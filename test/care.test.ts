@@ -1,4 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout } from 'node:timers/promises'
@@ -24,7 +26,7 @@ import { GO_ON } from '../src/shared/limits.ts'
 import type { Check, PullRequest } from '../src/shared/pullRequest.ts'
 import { clearedBy, WAITING, WAITING_FOR_CHAT } from '../src/shared/transcript.ts'
 import { setup, waitFor } from './careSetup.ts'
-import { checkRun, checksOf, PASSED, pageOf, rawPullRequest, reviewThread } from './fakeGh.ts'
+import { checkRun, checksOf, FakeGh, PASSED, pageOf, rawPullRequest, reviewThread } from './fakeGh.ts'
 
 let items = 0
 const item = (content: ItemContent, status: ItemStatus = 'completed', at = 100): Item => ({
@@ -412,6 +414,85 @@ describe('looking after a pull request', () => {
       const good = withYes(pullRequestOf({ ...begun, commits: PASSED }), [], MESSAGES)
       assert.strictEqual(good._tag === 'Tell' && good.text, 'all checks passed. 1 comment is still open.')
       assert.strictEqual(withYes(pullRequestOf({ ...begun, ...FAILING }), [], MESSAGES)._tag, 'GiveUp')
+    })
+  })
+
+  describe('asked to deal with a discussion', () => {
+    const discussion = (id: string, all: ReadonlyArray<readonly [keyof typeof BY, string]>, changes = {}) =>
+      reviewThread({
+        id,
+        comments: {
+          nodes: all.map(([by, id]) => ({ id, ...BY[by], body: `${id}?`, createdAt: TIME, diffHunk: '' })),
+        },
+        ...changes,
+      })
+    const [bots, colleagues, answered, locked, long] = [
+      discussion('PRRT_bot', [
+        ['bot', 'c1'],
+        ['bot', 'c2'],
+      ]),
+      discussion('PRRT_team', [['team', 'c3']]),
+      discussion('PRRT_answered', [
+        ['bot', 'c4'],
+        ['stranger', 'c5'],
+        ['bot', 'c6'],
+      ]),
+      discussion('PRRT_locked', [['bot', 'c7']], { viewerCanResolve: false }),
+      discussion('PRRT_long', [
+        ['bot', 'first'],
+        ['stranger', 'left out'],
+        ...Array.from({ length: 30 }, (_, at) => ['bot', `more ${at}`] as const),
+      ]),
+    ]
+    const all = pullRequestOf({ reviewThreads: { nodes: [bots, colleagues, answered, locked, long] } })
+
+    it('gets the id of one only where nobody but bots wrote, to resolve it once its fix is pushed', () => {
+      const step = nextStep(all, { seen: [], sent: 0, now, since: now, bots: ['lint'] })
+      assert(step._tag === 'Ask')
+      for (const [text, when] of [
+        [askToAddress(all, all.threads), 'Don’t commit or push yet. After I have asked you to push and it is pushed'],
+        [messageAbout(all, step.news, new Map()), 'Once your fix is pushed'],
+      ] as const) {
+        assert.deepStrictEqual(text.match(/PRRT_\w+/g), ['PRRT_bot'])
+        assert.include(text, '`src/basket.ts:3` (discussion PRRT_bot)\n')
+        assert.include(text, `${when}, resolve the discussions`)
+        assert.include(text, '--hostname=github.com')
+      }
+      assert.match(messageAbout(all, step.news, new Map()), /post nothing else on GitHub\.$/)
+    })
+    it('hears nothing of ids where there is none', () => {
+      const none = pullRequestOf({ reviewThreads: { nodes: [colleagues, answered, locked] } })
+      assert.notMatch(askToAddress(none, none.threads), /PRRT|resolve/)
+      // A person may be among those that GitHub left out here, and what the agent had before isn't repeated.
+      const step = nextStep(all, { seen: ['c1', 'c3', 'c7', 'first'], sent: 0, now, since: now, bots: ['lint'] })
+      assert.notMatch(step._tag === 'Ask' ? messageAbout(all, step.news, new Map()) : '', /PRRT|resolve/)
+    })
+    it('is known to have had it all the same', () => {
+      const sent = item(
+        { _tag: 'UserMessage', text: `${askToAddress(all, all.threads, true)}\n\n${PUSH_IT}` },
+        'completed',
+        now,
+      )
+      assert.include(toldByUser(all, [sent]), 'c1')
+    })
+    it('resolves it with that command, unless a person has answered since', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'resolve-'))
+      const states = [bots, answered].map((thread) => {
+        const gitHub = new FakeGh(join(dir, `${thread.id}`), {
+          pullRequests: [rawPullRequest({ reviewThreads: { nodes: [thread] } })],
+        })
+        const command = /```sh\n([\s\S]*?)\n```/.exec(askToAddress(all, all.threads))?.[1] ?? ''
+        const { status } = spawnSync('/bin/sh', ['-c', command.replace('DISCUSSION', thread.id)], {
+          env: { ...process.env, PATH: gitHub.path },
+        })
+        const isResolved = JSON.stringify(gitHub.state.pullRequests).includes('"isResolved":true')
+        return [status === 0, isResolved, gitHub.changes().length]
+      })
+      rmSync(dir, { recursive: true, force: true })
+      assert.deepStrictEqual(states, [
+        [true, true, 1],
+        [false, false, 0],
+      ])
     })
   })
 

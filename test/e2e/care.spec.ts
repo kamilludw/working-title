@@ -226,6 +226,20 @@ test('the agent gets the comments of a bot only with your yes', async ({ hearths
   await expect(bot).toHaveCount(0)
   await lookAfter.click()
   await expect(bot).toBeChecked()
+
+  // What it settles is to be resolved, but pushed only when that was asked.
+  const box = page.getByLabel('Message', { exact: true })
+  const address = panel.getByRole('button', { name: 'Address all' })
+  await address.click()
+  await expect(box).toHaveValue(/\(discussion PRRT_c1\)[\s\S]*Once your fix is pushed, resolve[\s\S]*push this branch/)
+  expect(await box.inputValue()).not.toContain('PRRT_c2')
+  await box.fill('')
+  await lookAfter.click()
+  await expect(bot).toHaveCount(0)
+  await expect(address).toBeEnabled()
+  await address.click()
+  await expect(box).toHaveValue(/Don’t commit or push yet\./)
+  expect(await box.inputValue()).not.toContain('push this branch')
   expect(gitHub.changes()).toEqual([])
 })
 

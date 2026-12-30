@@ -154,7 +154,12 @@ export interface GitHubState {
 }
 
 /** Runs inside the fake `gh`: a small GitHub that remembers what was done to it. */
-const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) => {
+const main = (
+  dir: string,
+  fs: typeof import('node:fs'),
+  page: typeof pageOf,
+  run: typeof import('node:child_process').execFileSync,
+) => {
   const args = process.argv.slice(2)
   const file = `${dir}/state.json`
   const state = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -222,7 +227,13 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
         .reviewRequests.nodes.push({ requestedReviewer: { login } })
   } else if (command !== 'api graphql') return say(state.jobLog)
   else {
-    const { query, variables } = JSON.parse(input)
+    // From the app as one text, from an agent as fields.
+    const fields = Object.fromEntries(
+      args.flatMap((arg, at) =>
+        args[at - 1] === '-f' ? [[arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]] : [],
+      ),
+    )
+    const { query, variables } = reads ? JSON.parse(input) : { query: fields.query, variables: { thread: fields.id } }
     const repository = {
       defaultBranchRef: { name: 'main' },
       pullRequestTemplates: state.template ? [{ body: state.template }] : [],
@@ -325,8 +336,13 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
       return say({ data: { repository: Object.fromEntries(answers) } })
     }
     if (query.includes('on PullRequestReviewThread')) {
-      const { nodes } = thread.comments
-      return say({ data: { node: { comments: { nodes: nodes.slice(-30) } } } })
+      const answer = { data: { node: { comments: { nodes: thread.comments.nodes.slice(-30) } } } }
+      const filter = args[args.indexOf('--jq') + 1]
+      return say(
+        args.includes('--jq') && filter
+          ? run('jq', [filter], { input: JSON.stringify(answer), encoding: 'utf8' })
+          : answer,
+      )
     }
     if (query.includes('authoredDate')) {
       const one = state.pullRequests.find(({ number }: { number: number }) => number === variables.number)
@@ -362,7 +378,7 @@ export class FakeGh {
   constructor(dir: string, state: Partial<GitHubState> = {}) {
     this.dir = dir
     mkdirSync(dir, { recursive: true })
-    const script = `#!${process.execPath}\n(${main})(${JSON.stringify(dir)}, require('node:fs'), ${pageOf})\n`
+    const script = `#!${process.execPath}\n(${main})(${JSON.stringify(dir)}, require('node:fs'), ${pageOf}, require('node:child_process').execFileSync)\n`
     writeFileSync(join(dir, 'gh'), script)
     chmodSync(join(dir, 'gh'), 0o755)
     writeFileSync(join(dir, 'package.json'), '{"type":"commonjs"}')
@@ -393,7 +409,7 @@ export class FakeGh {
   changes() {
     return this.calls().filter(({ args, input }) =>
       args.includes('graphql')
-        ? input.includes('mutation')
+        ? [input, ...args].some((text) => text.includes('mutation'))
         : args.includes('--method=POST') ||
           (!['repo', 'api'].includes(args[0] ?? '') && !['view', 'diff'].includes(args[1] ?? '')),
     )
