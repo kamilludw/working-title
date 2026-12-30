@@ -766,9 +766,11 @@ const choose = <A extends string>(
   at: Point,
   choices: ReadonlyArray<A>,
   label: (choice: A) => string,
+  before: ReadonlyArray<MenuItemConstructorOptions> = [],
 ) =>
   new Promise<A | null>((resolve) => {
-    Menu.buildFromTemplate(choices.map((choice) => ({ label: label(choice), click: () => resolve(choice) }))).popup({
+    const items = choices.map((choice) => ({ label: label(choice), click: () => resolve(choice) }))
+    Menu.buildFromTemplate([...before, ...items]).popup({
       window: parent,
       ...inWindow(at, parent),
       // Not at once: where the menu closes before the click is reported, that would lose the choice.
@@ -780,9 +782,12 @@ ipcMain.handle('item-menu', (event, actions: ReadonlyArray<ItemAction>, at: Poin
   isOurs(event) && window ? choose(window, at, actions, (action) => ITEM_ACTIONS[action]) : null,
 )
 
-ipcMain.handle('never-run-menu', (event, commands: ReadonlyArray<string>, at: Point) =>
-  isOurs(event) && window ? choose(window, at, commands, (command) => `Never Run “${command}”…`) : null,
-)
+ipcMain.handle('never-run-menu', (event, commands: ReadonlyArray<string>, isSelected: boolean, at: Point) => {
+  if (!isOurs(event) || !window) return null
+  // This menu is there instead of that of text.
+  const copy = isSelected ? [{ label: 'Copy', click: () => event.sender.copy() }, { type: 'separator' } as const] : []
+  return choose(window, at, commands, (command) => `Never Run “${command}”…`, copy)
+})
 
 const FILE_MENU = {
   openBeside: 'Open Beside',

@@ -492,7 +492,9 @@ export const RowView = memo(
       const commands = item?.content._tag === 'Command' ? commandsIn(item.content.command) : []
       if (!item || commands.length === 0) return
       event.preventDefault()
-      const command = await window.bridge.neverRunMenu(commands)
+      const selection = getSelection()
+      const isSelected = selection?.toString().trim() !== '' && selection?.containsNode(summary, true) === true
+      const command = await window.bridge.neverRunMenu(commands, isSelected)
       if (command !== null) setNeverRun({ step: item.id, command })
     }
     const views = items.map((item) => (

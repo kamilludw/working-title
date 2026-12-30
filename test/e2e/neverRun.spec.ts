@@ -90,3 +90,21 @@ test('forbid a command that still runs, with the keyboard', async ({ hearthside 
   await form.getByRole('button', { name: 'Cancel' }).click()
   await expect(form).toBeHidden()
 })
+
+test('copy what is selected in a step', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await hearthside.send('approve run cat src/rates.ts')
+  await page.getByRole('region', { name: 'Run this command?' }).getByRole('button', { name: 'Decline' }).click()
+  // The real one takes the clipboard of whoever uses this computer.
+  await app.evaluate(({ BrowserWindow }) => {
+    for (const { webContents } of BrowserWindow.getAllWindows())
+      webContents.copy = () => void Object.assign(globalThis, { hasCopied: true })
+  })
+  const line = steps(hearthside.transcript()).last().getByText('cat src/rates.ts')
+  await line.selectText()
+  const menu = await chooseFrom(hearthside, 'Copy', () => line.click({ button: 'right', position: { x: 12, y: 8 } }))
+  expect(menu).toEqual(['Copy', '', 'Never Run “cat”…'])
+  expect(await app.evaluate(() => Object.hasOwn(globalThis, 'hasCopied'))).toBe(true)
+  expect(await page.evaluate(() => String(getSelection()))).toBe('cat src/rates.ts')
+  await expect(page.getByRole('form', { name: 'Never run' })).toBeHidden()
+})
