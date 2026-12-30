@@ -425,6 +425,11 @@ it.live(
         const threads = yield* Threads
         const { BringIn, ListConversations } = yield* bringInHandlers
         yield* threads.addProject(inner)
+        const old = join(shop, 'old')
+        mkdirSync(old)
+        yield* threads.addProject(old)
+        // Its project stays in the sidebar.
+        rmSync(old, { recursive: true })
         const { id: projectId } = yield* threads.addProject(shop)
         const of = { projectId, accountId: CLAUDE }
         const list = Effect.map(ListConversations(of), (all) => all.map(({ id }) => id))

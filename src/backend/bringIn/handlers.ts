@@ -54,7 +54,9 @@ export const bringInHandlers = Effect.gen(function* () {
         const names = yield* Effect.promise(() => namesOf(project.path))
         // The worktrees of one in here can be in here too.
         const isWithin = names.some((name) => own.some((folder) => isInside(folder, name)))
-        return isWithin ? [...names, ...(yield* worktreesOf(project.path))] : names
+        if (!isWithin) return names
+        // Its folder may be gone, which is no reason to find nothing here.
+        return [...names, ...(yield* Effect.orElseSucceed(worktreesOf(project.path), () => []))]
       }),
     )
     const worktrees = (yield* worktreesOf(path)).filter((worktree) => !own.includes(worktree))
