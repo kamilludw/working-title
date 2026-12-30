@@ -197,5 +197,12 @@ export const makeNews = Effect.fnUntraced(function* ({
     /** Once a turn of a chat is over, before it is settled. */
     afterTurn: (id: ThreadId, ended: Finished['ended']) =>
       endQuietly(id, (thread, items) => saidIn(thread, items, ended)),
+    /** The user ended what followed a good turn, so they have seen what it said. */
+    seen: (id: ThreadId) =>
+      schedules
+        .note(id, ({ last }) => ({
+          last: last?.how._tag === 'Going' ? { ...last, how: { _tag: 'Going', compares: false } } : last,
+        }))
+        .pipe(Effect.andThen(endQuietly(id, (thread, items) => saidIn(thread, items, 'done')))),
   }
 })

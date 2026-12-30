@@ -363,6 +363,29 @@ describe('a schedule that only tells what is new', () => {
     }),
   )
   run(
+    'compares the next one with a run that the user stopped the comparison of',
+    Effect.gen(function* () {
+      const { agent, app, chats, pause, until, wanted } = yield* play
+      yield* app().schedules.save(wanted)
+      yield* until('2026-12-23T08:59')
+      const known = (yield* chats).map(({ id }) => id)
+      agent.next = { says: BROKEN }
+      agent.answer = Effect.never
+      yield* TestClock.adjust('2 minutes')
+      while (agent.compared.length < 1) yield* pause
+      const { id: second } = (yield* chats).find(({ id }) => !known.includes(id)) ?? assert.fail()
+      yield* app().threads.look([second], true)
+      yield* app().care.StopCheck({ threadId: second })
+      yield* app().threads.look([], true)
+      agent.answer = null
+      yield* until('2026-12-23T10:01')
+      assert.strictEqual((yield* app().threads.findThread(second)).archived, false)
+      assert.include(agent.compared.at(-1), BROKEN)
+      assert.notInclude(agent.compared.at(-1), FINE)
+      assert.deepStrictEqual(app().told(), [FINE])
+    }),
+  )
+  run(
     'leaves one that goes on by itself once a limit is over, though the last one met that limit too',
     Effect.gen(function* () {
       const { agent, app, inArchive, until, wanted } = yield* play

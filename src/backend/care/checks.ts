@@ -467,7 +467,9 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     isChecking: isRunning,
     keepGoing: keepGoing.set,
     stop: (id: ThreadId) =>
-      Effect.andThen(FiberMap.remove(running, id), owe(id, null)).pipe(Effect.ensuring(goOnOrSettle(id, true))),
+      Effect.andThen(FiberMap.remove(running, id), owe(id, null)).pipe(
+        Effect.ensuring(Effect.andThen(news.seen(id), goOnOrSettle(id, true))),
+      ),
     fix,
     /** The command that passed in a folder, for as long as the files are exactly those that it saw. Otherwise null. */
     watchPassed: (folder: string) =>
