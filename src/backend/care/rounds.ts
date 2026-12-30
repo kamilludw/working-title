@@ -101,6 +101,13 @@ const afterFailure = (going: Going, state: Extract<Thread['state'], { _tag: 'Fai
   }
 }
 
+/** What is next when the user switches it on in a chat whose agent does nothing: an old failure may be over by now. */
+export const firstNext = (state: Thread['state'], now: number): Going['next'] => {
+  if (state._tag !== 'Failed') return { _tag: 'AfterTurn' }
+  const resetsAt = state.obstacle?._tag === 'Limit' ? state.obstacle.resetsAt : null
+  return resetsAt !== null && continuesAt(resetsAt) > now ? { _tag: 'AfterTurn' } : { _tag: 'At', at: now }
+}
+
 /** What to do about a chat that is kept going, while its agent does nothing. `isEmpty`: the last turn was a round that got nowhere. */
 export const nextRound = (
   going: Going,

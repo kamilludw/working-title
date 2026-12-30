@@ -7,7 +7,7 @@ import type { Rejected } from '../../shared/rejected.ts'
 import { makeSteady } from '../steady.ts'
 import { Threads, type Work } from '../Threads.ts'
 import type { CareStore } from './CareStore.ts'
-import { type Going, nextRound, roundsIn, type Why, wasShort } from './rounds.ts'
+import { firstNext, type Going, nextRound, roundsIn, type Why, wasShort } from './rounds.ts'
 
 /** How long the agent is left alone once the app is back. */
 const AFTER_START = 60_000
@@ -117,11 +117,11 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
   })
 
   /** At the end of a turn, and of what followed it. */
-  const afterTurn = Effect.fnUntraced(function* (id: ThreadId) {
+  const afterTurn = Effect.fnUntraced(function* (id: ThreadId, next: Going['next'] = { _tag: 'AfterTurn' }) {
     const before = goingOf(id)
     const thread = yield* threads.findThread(id)
     if (!before || thread.archived || isActive(thread.state)) return false
-    const going: Going = { ...before, next: { _tag: 'AfterTurn' } }
+    const going: Going = { ...before, next: thread.planning ? { _tag: 'AfterTurn' } : next }
     yield* store.save(id, { going })
     if (thread.planning) return false
     const waits = yield* go(thread, going, yield* Clock.currentTimeMillis)
@@ -214,7 +214,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
       }
       yield* store.save(id, { going }).pipe(acting.withPermit)
       if (before || archived || isActive(state) || isChecking(id)) return
-      if (!(yield* afterTurn(id))) yield* threads.settle(id)
+      if (!(yield* afterTurn(id, firstNext(state, now)))) yield* threads.settle(id)
     }),
   }
 })

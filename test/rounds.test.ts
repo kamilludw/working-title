@@ -21,8 +21,9 @@ const isOn = (app: App, id: ThreadId) => Effect.map(app.state, ({ threads }) => 
 /** Sends a message that the switch goes with. */
 const begin = Effect.fnUntraced(function* (app: App, text: string, until: number | null = START + 11 * HOUR) {
   const id = yield* app.newThread
-  yield* app.threads.sendTurn(id, text)
+  // First, as the pretend agent may fail before the switch is on, and that would be an old failure.
   yield* app.care.KeepGoing({ threadId: id, going: { until } })
+  yield* app.threads.sendTurn(id, text)
   return id
 })
 const test = (name: string, run: (built: Effect.Success<typeof setup>) => Effect.Effect<void, unknown, never>) =>
@@ -206,6 +207,25 @@ describe('a chat that is kept going', () => {
       yield* moment
       assert.lengthOf(app.told(), 1)
       assert.isFalse(yield* isOn(app, id))
+      yield* app.quit
+    }))
+
+  test('starts at once after an old failure, unless its limit is still ahead', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      for (const trouble of ['expired', 'busy', 'limit', 'limit 2026-12-28T22:10']) {
+        const id = yield* app.newThread
+        yield* app.threads.sendTurn(id, trouble)
+        yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Failed')
+        yield* app.care.KeepGoing({ threadId: id, going: { until: null } })
+        yield* app.lastly(id, 'Kept going until 23:10, 1 round.')
+      }
+      const limited = yield* app.newThread
+      yield* app.threads.sendTurn(limited, 'limit 2026-12-29T01:10')
+      yield* app.until(app.threads.findThread(limited), ({ state }) => state._tag === 'Failed')
+      yield* app.care.KeepGoing({ threadId: limited, going: { until: null } })
+      assert.strictEqual((yield* app.state).threads[limited]?.going?.goesOnBy, START + 2 * HOUR + 60_000)
+      assert.strictEqual(yield* rounds(app, limited), 0)
       yield* app.quit
     }))
 
