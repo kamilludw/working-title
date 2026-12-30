@@ -58,6 +58,10 @@ if (!process.env.HEARTHSIDE_SHOW_TESTS) {
     else full.delete(this)
     setTimeout(() => this.isDestroyed() || this.emit(on ? 'enter-full-screen' : 'leave-full-screen'), 50)
   }
+  // Quick ask is a panel, which gets the keys of whoever uses this computer even while another app is in front.
+  BrowserWindow.prototype.show = function () {
+    this.showInactive()
+  }
   app.on('browser-window-created', (_, window) => {
     window.setOpacity(0)
     window.setIgnoreMouseEvents(true)
