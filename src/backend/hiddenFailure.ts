@@ -18,9 +18,9 @@ const NEVER = /(?!)/
 const FAILED = /\d+ failed/
 /**
  * The lines of each test runner's summary, in their order, and when each is red. One that comes again, or before those
- * that were there, begins another summary. A group is what it is about, as Go has a line for each package.
+ * that were there, begins another summary, unless it `repeats` within one. A group is what it is about, as Go has a line for each package.
  */
-const RUNNERS: ReadonlyArray<ReadonlyArray<readonly [line: RegExp, red: RegExp]>> = [
+const RUNNERS: ReadonlyArray<ReadonlyArray<readonly [line: RegExp, red: RegExp, repeats?: true]>> = [
   // Vitest. A file that doesn't load is no failed test.
   [
     [/^ *Test Files {2}/, FAILED],
@@ -56,9 +56,9 @@ const RUNNERS: ReadonlyArray<ReadonlyArray<readonly [line: RegExp, red: RegExp]>
   [[/^(?:=+ )?(?:\d+ [a-z]+(?:, )?)+ in \d[\d.]*s\b/, /\d (?:failed|errors?)\b/]],
   // Go
   [[/^(?:ok {2}|FAIL)\t(\S+)\s/, /^FAIL/]],
-  // Cargo
+  // Cargo, with a result for each part of a run
   [
-    [/^test result: /, /FAILED/],
+    [/^test result: /, /FAILED/, true],
     [/^error: (?:(?:doc)?test failed|\d+ targets? failed)/, ANY],
   ],
   // Turborepo
@@ -84,12 +84,13 @@ const outcomesIn = (output: string) => {
       : [['', line] as const, [name, line.slice(name.length)] as const]) {
       hasErrors ||= ERROR.test(text)
       for (const [runner, lines] of RUNNERS.entries())
-        for (const [at, [summary, red]] of lines.entries()) {
+        for (const [at, [summary, red, repeats]] of lines.entries()) {
           const found = summary.exec(text)
           if (!found) continue
           const key = [runner, of, found[1]].join('\n')
           const last = runs.get(key)
-          runs.set(key, { at, isRed: red.test(text) || (last !== undefined && last.at < at && last.isRed) })
+          const isSame = last !== undefined && (repeats ? last.at <= at : last.at < at)
+          runs.set(key, { at, isRed: red.test(text) || (isSame && last.isRed) })
         }
     }
   }

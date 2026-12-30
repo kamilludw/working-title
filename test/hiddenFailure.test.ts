@@ -107,6 +107,12 @@ describe('a failure that a pipe hides', () => {
       expect(hiddenFailure('pnpm test | tail', `${of(web, red)}\n${of(web, green)}`)).toBeNull()
     }
   })
+  it('is seen when a green part of the same Cargo run follows', () => {
+    const [red, green] = ['test result: FAILED. 1 passed; 1 failed', 'test result: ok. 3 passed; 0 failed']
+    const line = 'cargo test --no-fail-fast 2>&1 | grep "test result"'
+    expect(hiddenFailure(line, `${green}\n${red}\n${green}\n${green}`, 'tests')).toBe('tests')
+    expect(hiddenFailure(line, `${green}\n${green}`)).toBeNull()
+  })
   it('is said of tests when both went wrong', () => {
     expect(hiddenFailure('make | cat', `error TS2322: x\n${RUNS.Jest?.[1]}`)).toBe('tests')
   })
