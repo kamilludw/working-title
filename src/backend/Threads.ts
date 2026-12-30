@@ -528,8 +528,8 @@ export class Threads extends Context.Service<
     readonly decideBy: (isDecided: Decide, isKnown: Decide) => Effect.Effect<void>
     /** For a check that goes on after a restart, or a chat that rests until the app sends it on. */
     readonly unsettle: (id: ThreadId, how: true | 'resting') => Effect.Effect<void, Rejected>
-    /** Now it is news, unless the thread goes on. */
-    readonly settle: (id: ThreadId) => Effect.Effect<void>
+    /** Now it is news, unless the thread goes on. `stopped`: by the user, who knows if they had it in front of them. */
+    readonly settle: (id: ThreadId, stopped?: boolean) => Effect.Effect<void>
     /** Says something in an idle thread that the user should hear about wherever they are. */
     readonly tell: (id: ThreadId, text: string, newsOf?: number) => Effect.Effect<void, Rejected>
     /** Only while the thread is idle. `by` when it isn't the user who sends it. */
@@ -1780,10 +1780,11 @@ export class Threads extends Context.Service<
         yield* noteMissed(yield* open(id))
       })
 
-      const settle = Effect.fn('Threads.settle')(function* (id: ThreadId) {
+      const settle = Effect.fn('Threads.settle')(function* (id: ThreadId, stopped = false) {
         const thread = live.get(id)
         if (!thread || !isChecking(stateOf(id))) return
         const unread = isMissed(thread) ? Date.now() : isSetUnread(thread.row) ? thread.row.unread : null
+        if (stopped) seen.delete(id)
         // What a change ended during the check may keep it from going on.
         yield* patchThread(id, { unread, state: stateAtStart(thread.row, thread.transcript.items) })
         yield* Effect.ignoreCause(saveRow(thread, { unread }), { log: 'Error' })

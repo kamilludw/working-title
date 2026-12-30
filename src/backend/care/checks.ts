@@ -299,8 +299,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const isRunning = (id: ThreadId) => FiberMap.hasUnsafe(running, id)
   const keepGoing = yield* makeKeepGoing(store, { hasChanged, isChecking: isRunning, itemsOf })
   /** Once all that followed a turn is over. */
-  const goOnOrSettle = (id: ThreadId) =>
-    Effect.flatMap(keepGoing.afterTurn(id), (waits) => (waits ? Effect.void : threads.settle(id)))
+  const goOnOrSettle = (id: ThreadId, stopped = false) =>
+    Effect.flatMap(keepGoing.afterTurn(id), (waits) => (waits ? Effect.void : threads.settle(id, stopped)))
 
   const start = (finished: Work) =>
     FiberMap.run(
@@ -376,7 +376,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     isChecking: isRunning,
     keepGoing: keepGoing.set,
     stop: (id: ThreadId) =>
-      Effect.andThen(FiberMap.remove(running, id), owe(id, null)).pipe(Effect.ensuring(goOnOrSettle(id))),
+      Effect.andThen(FiberMap.remove(running, id), owe(id, null)).pipe(Effect.ensuring(goOnOrSettle(id, true))),
     fix,
     /** The command that passed in a folder, for as long as the files are exactly those that it saw. Otherwise null. */
     watchPassed: (folder: string) =>

@@ -616,6 +616,28 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'are no news when the user stopped them, also once they left the Mac',
+    () =>
+      Effect.gen(function* () {
+        const { care, lastly, newThread, projectId, quit, settled, threads, told } = yield* (yield* setup).launch
+        const id = yield* newThread
+        yield* care.SetFixing({ threadId: id, on: true })
+        yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
+        yield* threads.look([id], true)
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* lastly(id, 'check running')
+        const touched = Date.now()
+        yield* care.StopCheck({ threadId: id })
+        yield* threads.look([], false, false, touched)
+        yield* settled
+        assert.isNull((yield* threads.findThread(id)).unread)
+        assert.deepStrictEqual(told(), [])
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'are news too when the agent can’t have them',
     () =>
       Effect.gen(function* () {
