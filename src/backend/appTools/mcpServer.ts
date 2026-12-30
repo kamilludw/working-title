@@ -138,6 +138,11 @@ export const startMcpServer = async () => {
         return send({ error: { code: -32601, message: `Unknown method ${method}` } })
     }
 
+    const name = String(params.name)
+    // Its model can still know of one from a session that had it.
+    if (!client.tools.some((tool) => tool.name === name))
+      return send({ result: { content: [{ type: 'text', text: `There is no ${name}.` }], isError: true } })
+
     // As events, so that the client gets the headers at once and signs of life while it waits.
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
     response.flushHeaders()
@@ -150,7 +155,7 @@ export const startMcpServer = async () => {
     const stop = new AbortController()
     client.running.set(id, stop)
     response.once('close', () => stop.abort())
-    const result = await client.call(String(params.name), params.arguments ?? {}, stop.signal)
+    const result = await client.call(name, params.arguments ?? {}, stop.signal)
     clearInterval(alive)
     client.running.delete(id)
     if (!response.destroyed) response.end(`event: message\ndata: ${reply({ result })}\n\n`)

@@ -28,16 +28,16 @@ export const layer = (start = startMcpServer) =>
           served = [tools, call]
         },
         admit: Effect.fnUntraced(
-          function* (thread, provider) {
+          function* (thread, provider, looksBack = false) {
             if (served === null) return null
             const { admit, hookUrl, url } = yield* server
             const [tools, call] = served
-            const client = { tools: tools(provider), call: call(thread) }
+            const client = { tools: tools(provider, looksBack), call: call(thread) }
             const { answerWith, token } = yield* Effect.acquireRelease(
               Effect.sync(() => admit(client)),
               ({ dismiss }) => Effect.sync(dismiss),
             )
-            return { url, token, hook: { url: hookUrl, answerWith } }
+            return { url, token, looksBack, hook: { url: hookUrl, answerWith } }
           },
           Effect.catch((error) => Effect.as(Effect.logWarning('agents get no tools of the app', error), null)),
         ),

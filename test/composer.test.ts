@@ -166,6 +166,9 @@ describe('transcript rows', () => {
     expect(summaryOf(items)).toBe('Ran 2 commands, read 1 file, searched once')
     expect(summaryOf([tool('a', 'jira · search'), tool('b', 'Skill pdf')])).toBe('Used 2 tools')
     expect(summaryOf([thinks('a'), thinks('b')])).toBe('Thought')
+    const looks = [tool('a', 'hearthside · earlier_chats'), tool('b', 'hearthside · earlier_chats')]
+    expect(summaryOf(looks)).toBe('Looked in earlier chats')
+    expect(summaryOf([...looks, tool('c', 'Read a.ts')])).toBe('Read 1 file, looked in earlier chats')
   })
   it('name a step that only has thoughts around it', () => {
     expect(onlyStep([thinks('a'), run('b'), thinks('c')])).toEqual({ id: 'b', content: run('b').content })

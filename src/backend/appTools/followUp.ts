@@ -3,6 +3,7 @@ import { isRefusal, type Provider, type ThreadId } from '../../shared/domain.ts'
 import { FollowUps } from '../FollowUps.ts'
 import { Threads } from '../Threads.ts'
 import { AppTools } from './access.ts'
+import { EARLIER_CHATS, makeEarlierChats } from './earlierChats.ts'
 import type { Tool, ToolResult } from './mcpServer.ts'
 import { makePlanLeft, PLAN_LEFT } from './planLeft.ts'
 import { afterCall, STEPS, type Steps } from './steps.ts'
@@ -44,8 +45,8 @@ export const timeOf = (input: Readonly<Record<string, unknown>>, now: number): n
 const said = (text: string, isError = false): ToolResult => ({ content: [{ type: 'text', text }], isError })
 
 /**
- * Lets an agent set the follow-up of its own chat and see what is left of the plan, and Claude tell its steps. The app
- * asks the user of the first itself, so that Full access doesn't skip it.
+ * Lets an agent set the follow-up of its own chat, see what is left of the plan and look in earlier chats, and Claude
+ * tell its steps. The app asks the user of the first itself, so that Full access doesn't skip it.
  */
 export const agentTools = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -53,6 +54,7 @@ export const agentTools = Layer.effectDiscard(
     const followUps = yield* FollowUps
     const threads = yield* Threads
     const planLeft = yield* makePlanLeft
+    const earlierChats = yield* makeEarlierChats
     const run = Effect.runForkWith(yield* Effect.context())
 
     const setFollowUp = Effect.fnUntraced(function* (threadId: ThreadId, input: Readonly<Record<string, unknown>>) {
@@ -83,8 +85,9 @@ export const agentTools = Layer.effectDiscard(
     })
 
     // Codex keeps a list of its own, which the app shows.
-    const offered = (provider: Provider) => [
+    const offered = (provider: Provider, looksBack: boolean) => [
       FOLLOW_UP,
+      ...(looksBack ? [EARLIER_CHATS] : []),
       // A model on this computer has no plan.
       ...(provider === 'local' ? [] : [PLAN_LEFT]),
       ...(provider === 'claude' ? [STEPS] : []),
@@ -95,6 +98,8 @@ export const agentTools = Layer.effectDiscard(
           return setFollowUp(threadId, Object(input))
         case PLAN_LEFT.name:
           return planLeft(threadId)
+        case EARLIER_CHATS.name:
+          return earlierChats(threadId, Object(input))
         default:
           return Effect.succeed(`Error: there is no ${name}.`)
       }

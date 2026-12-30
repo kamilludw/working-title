@@ -132,7 +132,7 @@ flowchart LR
 ## MCP
 - Shared list injected per launch: see [Shared context](#shared-context). Harness-native configs still load (not strict).
 - Settings → Shared context adds and removes servers. Variables are kept by name, never by value.
-- The app's own server (`src/backend/appTools`): `follow_up` (ADR 84), `plan_left` (ADR 383, not for local models), and for Claude `steps` (ADR 355). It starts with the first agent. A request needs the token of a running session, the exact `Host`, and no `Origin`, so neither web pages nor other programs can use it.
+- The app's own server (`src/backend/appTools`): `follow_up` (ADR 84), `plan_left` (ADR 383, not for local models), `earlier_chats` (ADR 384, not in every chat), and for Claude `steps` (ADR 355). It starts with the first agent. A request needs the token of a running session, the exact `Host`, and no `Origin`, so neither web pages nor other programs can use it.
 
 ## Shared context
 Requirement: Claude and Codex see the same instructions, skills, memory and MCP. Scope: inside the app only (ADR 20), via per-launch injection (design B). Research: [shared-context](research/shared-context.md).

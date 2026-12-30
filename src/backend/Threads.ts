@@ -383,6 +383,7 @@ const forWindow = <Row extends Partial<ThreadRow>>({
   upTo: ___,
   copyOf: ____,
   asks: _____,
+  isReview: ______,
   ...row
 }: Row) => ({
   ...row,
@@ -415,12 +416,12 @@ export class Threads extends Context.Service<
     /** With its threads. Never touches the files in the folder. */
     readonly deleteProject: (id: ProjectId) => Effect.Effect<void, Rejected>
     /** In the project's folder without a worktree. */
-    /** `aside`: what a new thread starts with doesn't follow it. `like`: what this one follows, instead of the newest. */
+    /** `aside`: why it was made, when what a new thread starts with doesn't follow it. `like`: what this one follows, instead of the newest. */
     readonly createThread: (
       projectId: ProjectId,
       options?: {
         readonly worktree?: Worktree | null | undefined
-        readonly aside?: boolean | undefined
+        readonly aside?: 'review' | 'schedule' | undefined
         readonly like?: ThreadId | undefined
       },
     ) => Effect.Effect<Thread, Rejected>
@@ -1684,7 +1685,9 @@ export class Threads extends Context.Service<
             env: { ...(yield* ports.envOf(projectId, cwd)), HEARTHSIDE_CHAT: thread.row.id },
             resume: account.id === providerThreadOf ? providerThreadId : null,
             title: thread.row.title,
-            tools: yield* tools.admit(thread.row.id, account.provider).pipe(Scope.provide(sessionScope)),
+            tools: yield* tools
+              .admit(thread.row.id, account.provider, !isStrange && !thread.row.isReview && projectId !== SCRATCH)
+              .pipe(Scope.provide(sessionScope)),
           })
           .pipe(
             Scope.provide(sessionScope),
@@ -2348,10 +2351,7 @@ export class Threads extends Context.Service<
           return project
         }, projects.withPermit),
 
-        createThread: Effect.fn('Threads.createThread')(function* (
-          projectId,
-          { aside = false, like, worktree = null } = {},
-        ) {
+        createThread: Effect.fn('Threads.createThread')(function* (projectId, { aside, like, worktree = null } = {}) {
           yield* findProject(projectId)
           const known = new Set((yield* accounts.all).map((account) => account.id))
           // An agent that was only asked something, or a schedule, says nothing about what the user works with.
@@ -2394,6 +2394,7 @@ export class Threads extends Context.Service<
             upTo: null,
             copyOf: null,
             asks: null,
+            isReview: aside === 'review',
           })
           if (aside) yield* store.setAside(row.id)
           const thread: Thread = { ...row, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
@@ -2655,7 +2656,7 @@ export class Threads extends Context.Service<
           } as const
           const asks = askedLast(items, { queue: [], handed: [] }, true)
           yield* store.addThread(
-            { ...row, providerThreadId, sharedSeen: null, upTo: null, copyOf: null, asks },
+            { ...row, providerThreadId, sharedSeen: null, upTo: null, copyOf: null, asks, isReview: false },
             items.map(interruptIfRunning),
           )
           const thread: Thread = { ...row, state: idleOf({ ...row, asks }), ...NOTHING_LEFT, handed: [] }

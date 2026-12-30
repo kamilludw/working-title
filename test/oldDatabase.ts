@@ -9,6 +9,7 @@ export const asBefore = (file: string, change: (db: DatabaseSync) => void) => {
     ALTER TABLE threads DROP COLUMN unreadFrom; ALTER TABLE threads DROP COLUMN asks;
     ALTER TABLE threads DROP COLUMN worked; ALTER TABLE care DROP COLUMN owedSince;
     ALTER TABLE schedules DROP COLUMN ranFor; ALTER TABLE care DROP COLUMN going;
+    ALTER TABLE threads DROP COLUMN isReview;
     DELETE FROM settings WHERE key = 'halted'; DELETE FROM effect_sql_migrations WHERE migration_id > 24`)
   change(db)
   db.close()

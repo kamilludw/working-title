@@ -77,7 +77,7 @@ export class Schedules extends Context.Service<
         begin: (id: ThreadId) => Effect.Effect<void, Rejected> = (id) =>
           threads.sendTurn(id, schedule.message, [], 'later'),
       ) {
-        const { account, id } = yield* threads.createThread(schedule.projectId, { aside: true })
+        const { account, id } = yield* threads.createThread(schedule.projectId, { aside: 'schedule' })
         yield* Effect.gen(function* () {
           yield* threads.renameThread(id, `${schedule.name} · ${day(yield* Clock.currentTimeMillis)}`)
           // Otherwise it has copied the model of the newest chat, as every new one does.

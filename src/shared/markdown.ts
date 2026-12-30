@@ -155,16 +155,19 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
   }
 }
 
-/** A chat for people to read. What the agent did is one line each, unless `full`. `shorten` is for paths. */
+/** A chat to read. What the agent did is one line each, but for those that are to be `full`. `shorten` is for paths. */
 export const toMarkdown = (
   { items, title }: { readonly title: string; readonly items: ReadonlyArray<Item> },
-  { full, shorten = (text) => text }: { readonly full: boolean; readonly shorten?: (text: string) => string },
+  {
+    full,
+    shorten = (text) => text,
+  }: { readonly full: boolean | ((item: Item) => boolean); readonly shorten?: (text: string) => string },
 ) => {
   let speaker: 'You' | 'Agent' | null = null
   let isInList = false
   let markdown = `# ${title.replace(/\s+/g, ' ').trim()}`
   for (const item of items) {
-    const part = partOf(item, full, shorten)
+    const part = partOf(item, typeof full === 'function' ? full(item) : full, shorten)
     if ('by' in part && part.text === '') continue
     const by = 'by' in part ? part.by : 'Agent'
     if (by !== speaker) {

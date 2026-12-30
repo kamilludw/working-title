@@ -1,4 +1,5 @@
 import { type Item, type ItemId, type ItemStatus, lineInstead } from '../shared/domain.ts'
+import { isLookBack } from '../shared/earlierChats.ts'
 import { beginsTurn } from '../shared/transcript.ts'
 
 /** What the transcript shows as one thing: an item, or several commands, tools and thoughts in a row. */
@@ -114,7 +115,7 @@ export const onlyStep = (items: ReadonlyArray<Item>) => {
  * step that isn't named here as a tool.
  */
 export const summaryOf = (items: ReadonlyArray<Item>) => {
-  let [commands, searches, subagents, others] = [0, 0, 0, 0]
+  let [commands, searches, subagents, looks, others] = [0, 0, 0, 0, 0]
   const read = new Set<string>()
   const changed = new Set<string>()
   for (const { content, status } of items)
@@ -130,6 +131,7 @@ export const summaryOf = (items: ReadonlyArray<Item>) => {
         break
       case 'Tool':
         if (content.name.startsWith('Read ')) read.add(content.name)
+        else if (isLookBack(content)) looks++
         else if (/^(Grep|Glob|WebSearch|Web search)\b/.test(content.name)) searches++
         else others++
         break
@@ -147,6 +149,7 @@ export const summaryOf = (items: ReadonlyArray<Item>) => {
     read.size > 0 && `read ${count(read.size, 'file', 'files')}`,
     changed.size > 0 && `changed ${count(changed.size, 'file', 'files')}`,
     searches > 0 && `searched ${searches === 1 ? 'once' : `${searches} times`}`,
+    looks > 0 && 'looked in earlier chats',
     others > 0 && `used ${count(others, 'tool', 'tools')}`,
     subagents > 0 && `started ${count(subagents, 'subagent', 'subagents')}`,
   ]

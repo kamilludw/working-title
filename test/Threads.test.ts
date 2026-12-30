@@ -22,6 +22,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Queue, Schedule, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
+import { AppTools } from '../src/backend/appTools/access.ts'
 import { Desktop } from '../src/backend/Desktop.ts'
 import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
@@ -93,6 +94,8 @@ const setup = Effect.gen(function* () {
   const granted: Array<ReadonlyArray<Grant>> = []
   /** Whether each agent was started for a stranger's code. */
   const strange: Array<boolean> = []
+  /** Whether it may look in earlier chats. */
+  const looksBack: Array<boolean | undefined> = []
   /** The same for what each message was checked against. */
   const checked: Array<boolean> = []
   /** When the only file of the shared memory last changed. */
@@ -279,6 +282,16 @@ const setup = Effect.gen(function* () {
             ),
           ),
           Layer.provideMerge(Images.layer(join(dir, 'images'))),
+          Layer.provide(
+            Layer.succeed(AppTools, {
+              admit: (_, __, is) =>
+                Effect.sync(() => {
+                  looksBack.push(is)
+                  return null
+                }),
+              serve: () => {},
+            }),
+          ),
           Layer.provide(Store.layer(join(dir, 'data.db'))),
         ),
       ),
@@ -299,6 +312,7 @@ const setup = Effect.gen(function* () {
     permissions,
     granted,
     strange,
+    looksBack,
     environments,
     checked,
     memory,
@@ -1053,7 +1067,7 @@ describe('Threads', () => {
 
   it.live('starts the agent anew when the project folder goes to a fork’s branch, or back', () =>
     Effect.gen(function* () {
-      const { calls, checked, conversation, dir, emit, launch, ready, strange } = yield* setup
+      const { calls, checked, conversation, dir, emit, launch, looksBack, ready, strange } = yield* setup
       yield* Deferred.succeed(ready, undefined)
       const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
       const { threads } = yield* launch
@@ -1092,6 +1106,28 @@ describe('Threads', () => {
       git('switch', '-q', 'theirs')
       yield* Fiber.join(sending)
       assert.deepStrictEqual(strange, [false, true, false, true])
+      assert.deepStrictEqual(looksBack, [true, false, true, false])
+    }),
+  )
+
+  it.live('lets no review look in earlier chats, nor a fork of one or a chat without a project', () =>
+    Effect.gen(function* () {
+      const { dir, launch, looksBack, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const { id: projectId } = yield* threads.addProject(dir)
+      const review = yield* threads.createThread(projectId, { aside: 'review' })
+      const schedule = yield* threads.createThread(projectId, { aside: 'schedule' })
+      const fork = yield* threads.forkThread(review.id, null)
+      const nowhere = join(dir, 'scratch')
+      mkdirSync(nowhere)
+      const { id: scratch } = yield* threads.addProject(nowhere, { id: SCRATCH, name: 'No project' })
+      const loose = yield* threads.createThread(scratch)
+      for (const { id } of [review, schedule, fork, loose]) {
+        yield* threads.sendTurn(id, 'look')
+        yield* stateIs(threads, id, 'Running')
+      }
+      assert.deepStrictEqual(looksBack, [false, true, false, false])
     }),
   )
 
@@ -1287,6 +1323,7 @@ describe('Threads', () => {
         'unreadFrom',
         'asks',
         'worked',
+        'isReview',
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules; ALTER TABLE projects DROP COLUMN setup')
@@ -3477,7 +3514,7 @@ describe('Threads', () => {
       withoutUsage(old)
       withoutCare(old)
       withoutStart(old)
-      for (const column of ['pinned', 'archived', 'unread', 'unreadFrom', 'asks', 'worked'])
+      for (const column of ['pinned', 'archived', 'unread', 'unreadFrom', 'asks', 'worked', 'isReview'])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       withoutSearch(old)
       old.exec('DELETE FROM effect_sql_migrations WHERE migration_id > 3')
@@ -5129,7 +5166,7 @@ describe('Accounts', () => {
       const project = yield* threads.addProject(dir)
       assert.strictEqual((yield* threads.createThread(project.id)).account, work)
       // Another agent that was only asked for a review is not what the user works with.
-      const review = yield* threads.createThread(project.id, { aside: true })
+      const review = yield* threads.createThread(project.id, { aside: 'review' })
       assert.strictEqual(review.permission, 'ask')
       yield* threads.configureThread(review.id, CODEX, UNSET)
       const { account, permission } = yield* threads.createThread(project.id)

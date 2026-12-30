@@ -1,5 +1,5 @@
 import type { ContextPart, Item, ItemContent } from '../shared/domain.ts'
-import { handOver, isCleared, itemsAfter, joinedIn, SUMMARISED } from '../shared/transcript.ts'
+import { handOver, isCleared, isSummarised, itemsAfter, joinedIn } from '../shared/transcript.ts'
 
 /** Roughly, for English and code. */
 const CHARACTERS_PER_TOKEN = 4
@@ -23,9 +23,6 @@ const partOf = (content: ItemContent): readonly [name: string, characters: numbe
       return null
   }
 }
-
-const isSummarised = ({ content }: Item) =>
-  content._tag === 'Notice' && Object.values<string>(SUMMARISED).includes(content.text)
 
 /** What probably fills the context of an agent that only tells how full it is, the largest first. */
 export const estimateParts = (items: ReadonlyArray<Item>, used: number): ReadonlyArray<ContextPart> => {

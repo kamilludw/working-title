@@ -61,6 +61,8 @@ const ThreadRow = Schema.Struct({
   /** When the agent asked what the user has yet to answer, while it went on. */
   asks: Schema.NullOr(Schema.Number),
   worked: Schema.NullOr(Schema.fromJsonString(Worked)),
+  /** Whether it began as a review of what another chat did, or is a fork of such a one. */
+  isReview: Schema.BooleanFromBit,
   /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
   providerThreadOf: Schema.NullOr(AccountId),
@@ -89,6 +91,11 @@ const Found = Schema.Struct({
   text: Schema.String,
   more: Schema.Number,
 })
+/** Where a search looks, when not everywhere. Of the chat `own` only from one of its items to another. */
+export interface Within {
+  readonly chats: ReadonlyArray<ThreadId>
+  readonly own: { readonly id: ThreadId; readonly from: ItemId; readonly to: ItemId } | null
+}
 /** How many chats a search lists. */
 const LISTED = 50
 /**
@@ -425,6 +432,12 @@ const MIGRATIONS = {
     yield* sql`DROP TRIGGER items_changed`
     yield* followItems
   }),
+  '0066_reviews': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN isReview INTEGER NOT NULL DEFAULT 0`
+    // Those of before can only be told by the name that they got.
+    yield* sql`UPDATE threads SET isReview = 1 WHERE title LIKE 'Review: %' AND id IN (SELECT threadId FROM asides)`
+  }),
 }
 
 /**
@@ -523,9 +536,12 @@ export class Store extends Context.Service<
      * The chats that have every one of the words, of which at least one needs three letters. First those with all of
      * them in one item, the newest such item first. Then, if there is room, those that have some elsewhere: in other
      * items, their title or the name of their project. `cut` when there may be others, `filling` while the index
-     * is still without the oldest.
+     * is still without the oldest. `within` is for agents: nor do they find what the user ran, whose output comes with it.
      */
-    readonly search: (words: ReadonlyArray<string>) => Effect.Effect<{
+    readonly search: (
+      words: ReadonlyArray<string>,
+      within?: Within,
+    ) => Effect.Effect<{
       readonly found: ReadonlyArray<typeof Found.Type>
       readonly cut: boolean
       readonly filling: boolean
@@ -559,8 +575,25 @@ export class Store extends Context.Service<
       }).pipe(Effect.catchCause((cause) => Effect.logError('the search could not be filled', cause)))
       // Not while the app starts.
       if (!isFilled) yield* Effect.forkScoped(Effect.delay(fill, '2 seconds'))
+      const isWithin = ({ chats, own }: Within) => {
+        const seqOf = (item: ItemId) =>
+          sql`(SELECT seq FROM items WHERE threadId = ${own?.id ?? null} AND id = ${item})`
+        return sql.and([
+          sql`items.json ->> '$.content.ran' IS NULL`,
+          sql.or([
+            sql`items.threadId IN (SELECT value FROM json_each(${JSON.stringify(chats)}))`,
+            ...(own
+              ? [sql`(items.threadId = ${own.id} AND items.seq BETWEEN ${seqOf(own.from)} AND ${seqOf(own.to)})`]
+              : []),
+          ]),
+        ])
+      }
       /** The chats with an item that has all the words. */
-      const inOneItem = Effect.fnUntraced(function* (long: ReadonlyArray<string>, short: ReadonlyArray<string>) {
+      const inOneItem = Effect.fnUntraced(function* (
+        long: ReadonlyArray<string>,
+        short: ReadonlyArray<string>,
+        within: Within | undefined,
+      ) {
         // What an item is, and its text, are inside its JSON: without short words, only read for the chats that are listed.
         return yield* decodeFound(
           yield* sql`WITH
@@ -569,6 +602,7 @@ export class Store extends Context.Service<
               FROM item_search JOIN items ON items.seq = item_search.rowid JOIN item_texts ON item_texts.seq = items.seq
               WHERE ${sql.and([
                 sql`item_search MATCH ${long.map(quoted).join(' ')}`,
+                ...(within ? [isWithin(within)] : []),
                 ...short.map((word) => sql`instr(lower(item_texts.text), lower(${word})) > 0`),
               ])}
               ORDER BY item_search.rowid DESC LIMIT ${GROUPED}
@@ -594,12 +628,15 @@ export class Store extends Context.Service<
         long: ReadonlyArray<string>,
         short: ReadonlyArray<string>,
         others: ReadonlyArray<typeof Found.Type>,
+        within: Within | undefined,
       ) {
+        const allowed = within && new Set([...within.chats, ...(within.own ? [within.own.id] : [])])
+        const inside = within ? isWithin(within) : sql`TRUE`
         const known = new Set(others.map(({ threadId }) => threadId))
         const all = yield* sql<{ id: ThreadId; title: string; project: string }>`
           SELECT threads.id, title, name AS project FROM threads JOIN projects ON projects.id = projectId
           ORDER BY threads.rowid DESC`
-        let left = all.filter(({ id }) => !known.has(id))
+        let left = all.filter(({ id }) => !known.has(id) && allowed?.has(id) !== false)
         // The longest is the rarest, mostly, and what is left of the chats is all that is looked through for the next.
         for (const word of [...long.toSorted((a, b) => b.length - a.length), ...short]) {
           const folded = fold(word)
@@ -608,11 +645,11 @@ export class Store extends Context.Service<
           const unnamed = JSON.stringify(left.flatMap((chat) => (isNamed(chat) ? [] : chat.id)))
           const rows = yield* isLong(word)
             ? sql<{ id: ThreadId }>`SELECT DISTINCT threadId AS id FROM items
-                WHERE threadId IN (SELECT value FROM json_each(${unnamed}))
+                WHERE threadId IN (SELECT value FROM json_each(${unnamed})) AND ${inside}
                   AND seq IN (SELECT rowid FROM item_search WHERE item_search MATCH ${quoted(word)})`
             : sql<{ id: ThreadId }>`SELECT value AS id FROM json_each(${unnamed}) WHERE EXISTS (
                 SELECT 1 FROM items JOIN item_texts USING (seq)
-                WHERE threadId = value AND instr(lower(text), lower(${word})) > 0
+                WHERE threadId = value AND ${inside} AND instr(lower(text), lower(${word})) > 0
               )`
           const having = new Set(rows.map(({ id }) => id))
           left = left.filter((chat) => isNamed(chat) || having.has(chat.id))
@@ -625,7 +662,7 @@ export class Store extends Context.Service<
               ) AS nth
               FROM json_each(${JSON.stringify(long.map(quoted))}) AS word
                 CROSS JOIN item_search JOIN items ON items.seq = item_search.rowid
-              WHERE item_search MATCH word.value
+              WHERE item_search MATCH word.value AND ${inside}
                 AND threadId IN (SELECT value FROM json_each(${JSON.stringify(left.map(({ id }) => id))}))
               GROUP BY items.seq
             )
@@ -635,7 +672,7 @@ export class Store extends Context.Service<
         )
         const inItems = new Set(found.map(({ threadId }) => threadId))
         const byName = left.flatMap(({ id }) =>
-          inItems.has(id) ? [] : { threadId: id, itemId: null, at: null, text: '', more: 0 },
+          inItems.has(id) || id === within?.own?.id ? [] : { threadId: id, itemId: null, at: null, text: '', more: 0 },
         )
         // With more than are listed, some of these have an item too, and are left out below.
         return [...found, ...byName]
@@ -838,13 +875,13 @@ export class Store extends Context.Service<
           },
           (effect) => effect.pipe(sql.withTransaction, Effect.orDie),
         ),
-        search: (words) => {
+        search: (words, within) => {
           const [long, short] = [words.filter(isLong), words.filter((word) => !isLong(word))]
           if (long.length === 0) return Effect.succeed({ found: [], cut: false, filling: !isFilled })
           return Effect.gen(function* () {
-            const inOne = yield* inOneItem(long, short)
+            const inOne = yield* inOneItem(long, short, within)
             const grouped = inOne.reduce((sum, { more }) => sum + 1 + more, 0)
-            const spread = inOne.length > LISTED ? [] : yield* spreadOver(long, short, inOne)
+            const spread = inOne.length > LISTED ? [] : yield* spreadOver(long, short, inOne, within)
             const found = [...inOne, ...spread]
             const cut = found.length > LISTED || grouped === GROUPED
             return { found: found.slice(0, LISTED), cut, filling: !isFilled }

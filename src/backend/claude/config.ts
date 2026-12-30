@@ -1,7 +1,7 @@
 import type { HookInput, HookJSONOutput, McpServerConfig, Options } from '@anthropic-ai/claude-agent-sdk/core'
 import { Effect } from 'effect'
 import type { Grant, Permission } from '../../shared/domain.ts'
-import { APP_INTRO, APP_SERVER, type AppAccess } from '../appTools/access.ts'
+import { APP_INTRO, APP_SERVER, type AppAccess, EARLIER_INTRO } from '../appTools/access.ts'
 import { STEPS_INTRO } from '../appTools/steps.ts'
 import type { Env } from '../LoginEnv.ts'
 import { REPLIES_INTRO } from '../replies.ts'
@@ -127,6 +127,7 @@ export const queryOptions = (input: {
         input.context.instructions,
         input.nested,
         input.tools && APP_INTRO,
+        input.tools?.looksBack && EARLIER_INTRO,
         input.tools && STEPS_INTRO,
         REPLIES_INTRO,
         OUTPUT_IS_SEEN,

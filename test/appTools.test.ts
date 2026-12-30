@@ -217,7 +217,7 @@ describe('a server that can’t start', () => {
 describe('how agents get the tools', () => {
   const context = { instructions: 'Be brief.', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
   const hook = { url: 'http://127.0.0.1:1/hook', answerWith: () => {} }
-  const tools = { url: 'http://127.0.0.1:1/mcp', token: 'secret', hook }
+  const tools = { url: 'http://127.0.0.1:1/mcp', token: 'secret', looksBack: false, hook }
 
   it('gives them to Claude, which leaves the question to the app', () => {
     const own = { command: 'x' }
@@ -240,6 +240,15 @@ describe('how agents get the tools', () => {
     expect(introFor('/m', 'ask', [], tools).join()).toContain('follow_up')
     expect(introFor('/m', 'ask', [], tools).join()).toContain('`! gh auth login`')
     expect(introFor('/m', 'ask', [], tools).join()).not.toContain('steps that')
+  })
+  it('speaks of earlier chats only to who can look there', () => {
+    for (const looksBack of [true, false]) {
+      const given = { ...tools, looksBack }
+      const input = { cwd: '/r', context, bridge: '/b', permission: 'ask', grants: [], mcpServers: {} } as const
+      const { append } = queryOptions({ ...input, tools: given }).systemPrompt
+      const intro = introFor('/m', 'ask', [], given).join()
+      expect([append, intro].map((text) => text.includes('earlier_chats'))).toEqual([looksBack, looksBack])
+    }
   })
   it('keeps what they ask this computer away from the user’s proxy', () => {
     expect(pastProxies({})).toEqual({})

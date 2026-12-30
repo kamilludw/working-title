@@ -11,6 +11,7 @@ import {
   type ThreadId,
   WRONG,
 } from '../shared/domain.ts'
+import { lookIn } from '../shared/earlierChats.ts'
 import { commandsIn } from '../shared/neverRun.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { newestLine, printed } from '../shared/printed.ts'
@@ -24,6 +25,7 @@ import { ShortPaths } from './files/FileLink.tsx'
 import { lengthOf, MINUTE } from './finish.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { InlineCode } from './InlineCode.tsx'
+import { LookBackLine, WithPlace } from './LookBack.tsx'
 import { MessageActions } from './MessageActions.tsx'
 import { NeverRunHere, neverRunFromAtom } from './NeverRun.tsx'
 import { nowAtom, todayAtom } from './now.ts'
@@ -111,8 +113,10 @@ const Now = ({ children }: { readonly children: string }) => (
 )
 
 type Step = Extract<Item['content'], { _tag: 'Command' | 'Tool' }>
-const StepLine = ({ content, hasNow = false }: { readonly content: Step; readonly hasNow?: boolean }) =>
-  content._tag === 'Command' ? (
+const StepLine = ({ content, hasNow = false }: { readonly content: Step; readonly hasNow?: boolean }) => {
+  const look = lookIn(content)
+  if (look) return <LookBackLine look={look} />
+  return content._tag === 'Command' ? (
     // What the agent says of it looks other than the command itself, and is nowhere in what it opens.
     content.says ? (
       <span className={nameLook(hasNow)}>{content.says}</span>
@@ -126,6 +130,7 @@ const StepLine = ({ content, hasNow = false }: { readonly content: Step; readonl
       <ShortPaths>{content.name}</ShortPaths>
     </Code>
   )
+}
 
 /** A quick command would only flicker. */
 const LONG = 3_000
@@ -570,14 +575,17 @@ const ItemView = ({
           </Details>
         </WithStop>
       )
-    case 'Tool':
-      return (
+    case 'Tool': {
+      const look = lookIn(content)
+      const step = (
         <Details {...details} summary={<StepLine content={content} />}>
           {content.input && <Output>{content.input}</Output>}
           {content.output && <Output>{content.output}</Output>}
           {content.images && <Pictures threadId={threadId} ids={content.images} />}
         </Details>
       )
+      return look?._tag === 'Place' ? <WithPlace place={look.place}>{step}</WithPlace> : step
+    }
   }
 }
 

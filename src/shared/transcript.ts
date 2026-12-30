@@ -164,6 +164,9 @@ export const SUMMARISED = {
   codex: 'Codex summarised the conversation so far to free up space.',
 } as const
 
+export const isSummarised = ({ content }: Item) =>
+  content._tag === 'Notice' && Object.values<string>(SUMMARISED).includes(content.text)
+
 /** All of them when nobody knows that one. */
 export const itemsAfter = (items: ReadonlyArray<Item>, last: ItemId | null) =>
   items.slice(items.findIndex(({ id }) => id === last) + 1)
