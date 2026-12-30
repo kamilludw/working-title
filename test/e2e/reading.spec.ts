@@ -7,8 +7,8 @@ const jump = (hearthside: Hearthside) => hearthside.page.getByRole('button', { n
 const scroller = (hearthside: Hearthside) => hearthside.transcript().locator('xpath=..')
 const top = (hearthside: Hearthside) => scroller(hearthside).evaluate(({ scrollTop }) => scrollTop)
 /** How far below the top edge a part is. */
-const placeOf = async (hearthside: Hearthside, n: number) => {
-  const [it, area] = [await part(hearthside, n).boundingBox(), await scroller(hearthside).boundingBox()]
+const placeOf = async (hearthside: Hearthside, n: number, answer = 0) => {
+  const [it, area] = [await part(hearthside, n).nth(answer).boundingBox(), await scroller(hearthside).boundingBox()]
   return it && area ? Math.round(it.y - area.y) : Number.NaN
 }
 const beginsAtTop = (hearthside: Hearthside) => expect.poll(() => placeOf(hearthside, 1)).toBe(12)
@@ -88,12 +88,7 @@ test('a queued message and its answer leave a long answer where it is', async ({
   await hearthside.send('say Fourth answer.')
   hearthside.goOn()
   await expect(part(hearthside, 90)).toHaveCount(2)
-  await expect
-    .poll(async () => {
-      const [it, area] = [await part(hearthside, 1).last().boundingBox(), await scroller(hearthside).boundingBox()]
-      return it && area && Math.round(it.y - area.y)
-    })
-    .toBe(12)
+  await expect.poll(() => placeOf(hearthside, 1, 1)).toBe(12)
   const before = await top(hearthside)
   hearthside.goOn()
   await expect(hearthside.transcript()).toContainText('Fourth answer.')
@@ -118,6 +113,16 @@ test('a long remark gives way to what comes after it in its turn', async ({ hear
     await expect(jump(hearthside)).toBeHidden()
     if (word === 'run') hearthside.goOn()
   }
+
+  // More words are a new answer, with a first line of its own.
+  await hearthside.newThread()
+  await hearthside.send('grow 90 again')
+  await expect(part(hearthside, 90)).toBeAttached()
+  await beginsAtTop(hearthside)
+  hearthside.goOn()
+  await expect(part(hearthside, 90)).toHaveCount(2)
+  await expect(stop(hearthside)).toBeHidden()
+  await expect.poll(() => placeOf(hearthside, 1, 1)).toBe(12)
 
   // The next round of a chat that is kept going is more of the same.
   await hearthside.newThread()

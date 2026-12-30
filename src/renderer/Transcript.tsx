@@ -257,15 +257,16 @@ export const Transcript = ({
   }, [rows])
   useLayoutEffect(() => {
     if (items.length === 0) return
-    const reply = items.findLast(isReply)
-    newest.current = reply && afterReply(items, reply.id) === null ? reply : null
-    // What waits is below it, in sight.
-    if (waiting && newest.current) passed.add(newest.current.id)
+    // Before the newest reply is known: that one may be held in turn, as the user didn't go to its end.
     if (held.current?.mayGiveWay) {
       const after = afterReply(items, held.current.key)
       if (after === 'more' || (after === null && waiting)) follow()
       else if (after !== null || settled) held.current = { ...held.current, mayGiveWay: false }
     }
+    const reply = items.findLast(isReply)
+    newest.current = reply && afterReply(items, reply.id) === null ? reply : null
+    // What waits is below it, in sight.
+    if (waiting && newest.current) passed.add(newest.current.id)
     holdStart()
   }, [items, waiting, settled])
   // New output, rows that turn out higher than expected, images that load, a message box that grows.
