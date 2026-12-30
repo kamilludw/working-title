@@ -623,19 +623,31 @@ const isBuild = (rule: string, words: ReadonlyArray<string>) => {
     more.every((word, index) => /^-|=/.test(word) || builds(word) || isValue(more[index - 1]))
   )
 }
+/** What tools of one word do besides that: they install, or run a package from elsewhere. */
+const BESIDES: ReadonlyMap<string, RegExp> = new Map([
+  ['eslint', /^--(init|inspect-config|mcp)$/],
+  ['vitest', /^init$/],
+  ['biome', /^upgrade$/],
+  ['golangci-lint', /^custom$/],
+  ['xcodebuild', /^-(download|import|runFirstLaunch|license)/],
+])
 /** Whether Playwright is to do more than test: it also installs, records and serves. By itself it only shows its help. */
-const isBesidesTests = (rule: string, words: ReadonlyArray<string>) => {
-  const known = rule.split(' ')
-  const args = words.slice(known.length)
+const isBesidesTests = (args: ReadonlyArray<string>) => {
   const command = args.find((word) => !word.startsWith('-')) ?? 'test'
   // For a script of that name. Only at the start: after an option it can be that one's value, with a command to come.
   const isFile = /[./]/.test(command) && command === args.find((word) => word !== '--')
-  return programOf(known.at(-1) ?? '') === 'playwright' && !isFile && !/^(test|show-report)$/.test(command)
+  return !isFile && !/^(test|show-report|merge-reports)$/.test(command)
+}
+const isBesides = (tool: string, args: ReadonlyArray<string>) => {
+  const program = programOf(tool)
+  return program === 'playwright' ? isBesidesTests(args) : args.some((arg) => BESIDES.get(program)?.test(arg))
 }
 /** The rule for a command, or null when it can't have one. */
 const ruleFor = (words: ReadonlyArray<string>) => {
   const rule = ruleOf(words)
-  if (rule === null || isBesidesTests(rule, words)) return null
+  if (rule === null) return null
+  const known = rule.split(' ')
+  if (isBesides(known.at(-1) ?? '', words.slice(known.length))) return null
   return reachesProduction(words) && !isBuild(rule, words) ? null : rule
 }
 
@@ -812,7 +824,7 @@ export const isFinal = (pattern: string) => {
   if (tool === 'git') return !GIT.has(second)
   if (tool === 'gh') return !GH.has(third)
   // It would cover `install` too.
-  if (programOf(words.at(-1) ?? '') === 'playwright') return true
+  if (programOf(words.at(-1) ?? '') === 'playwright' || isBesides(tool, rest)) return true
   // Claude often names only what starts it, as in `npm run *`.
   if (TWO_WORDS.has(tool)) return ruleFor(words) === null || isTaskless(words)
   if (RUNS_ANYTHING.has(tool) || GROUP.test(words.join(' ')) || reachesProduction([named, ...rest])) return true

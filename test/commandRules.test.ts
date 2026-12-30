@@ -212,6 +212,7 @@ describe('isFinal', () => {
       ...['npm add *', 'pnpm add *', 'yarn add *', 'cargo add *', 'uv add *', 'npm ci *', 'pip install *'],
       ...['go get *', 'uv sync *', 'pnpm up *', 'yarn global *', 'npm it *'],
       ...['npx playwright *', 'playwright:*', 'pnpm exec playwright *', 'npx playwright install *'],
+      ...['playwright codegen *', 'npx eslint --init *', 'vitest init *', 'xcodebuild -downloadPlatform *'],
       // However it is written, and whatever comes before it.
       ...['/bin/bash *', './node_modules/.bin/tsx *', 'python3.13 *', "'git' *", '\\git *', 'A=1 bash *', 'A=1 *'],
       ...['npm test && rm *', 'git commit -m x; git push *', 'git log | sh *', 'npm test\nrm *', 'echo $(rm *'],
@@ -234,7 +235,7 @@ describe('isFinal', () => {
       ],
       ...['A=1 npm test *', 'git log --grep "a|b" *', './run.sh *', 'sed *', 'sqlite3x *'],
       ...['curl *', 'curl -sS *', 'ls *', 'mkdir q *', 'touch *', 'cp *', 'npx vitest *', 'pnpm exec tsc *'],
-      'npx playwright test *',
+      ...['npx playwright test *', 'playwright test *', 'npx eslint *', 'biome check *', 'xcodebuild *'],
       ...[
         'npm run build',
         'npm ls *',
@@ -1787,7 +1788,7 @@ describe('missingRules', () => {
     ]) {
       const what = ['install', 'install --with-deps chromium', 'uninstall', 'codegen', 'run-server', '--x install']
       for (const args of what) expect(missingRules(`${start} ${args}`, [start], '/repo'), `${start} ${args}`).toBeNull()
-      for (const args of ['test', 'test install', '--version', 'show-report'])
+      for (const args of ['test', 'test install', '--version', 'show-report', 'merge-reports blobs'])
         expect(missing(`${start} ${args}`, start), `${start} ${args}`).toEqual([])
       expect(isStillRule(start, '/repo'), start).toBe(true)
     }
@@ -1803,6 +1804,23 @@ describe('missingRules', () => {
       expect(missingRules(`npm run playwright ${args}`, ['npm run playwright'], '/repo'), args).toBeNull()
     for (const line of ['npx playwright@1.50 install', 'npx --yes playwright install'])
       expect(missingRules(line, ['npx playwright', 'npx playwright@1.50'], '/repo'), line).toBeNull()
+  })
+  it('has none for what other tools of one word do when they install, or run a package from elsewhere', () => {
+    for (const [tool, ...what] of [
+      ['eslint', '--init', '--inspect-config', '--mcp', 'src --init', '-- --init'],
+      ['vitest', 'init', 'init browser', 'run init'],
+      ['biome', 'upgrade', '--verbose upgrade'],
+      ['golangci-lint', 'custom', '-v custom'],
+      ['xcodebuild', '-downloadPlatform iOS', '-downloadAllPlatforms', '-downloadComponent MetalToolchain'],
+      ['xcodebuild', '-importPlatform a.dmg', '-importComponent x', '-runFirstLaunch', '-license accept'],
+    ] as const)
+      for (const by of ['', 'npx ', 'pnpm exec ', 'yarn ', 'uv run ', 'pnpm --filter web ']) {
+        const start = by + tool
+        for (const args of what)
+          expect(missingRules(`${start} ${args}`, [start], '/repo'), `${start} ${args}`).toBeNull()
+        expect(missing(`${start} src`, start), start).toEqual([])
+      }
+    expect(missingRules('npx @biomejs/biome upgrade', ['npx @biomejs/biome'], '/repo')).toBeNull()
   })
   it('asks for a script or git when nobody says in which folder it would run', () => {
     expect(missingRules('./run.sh', ['./run.sh'], '/repo', null)).toBeNull()
