@@ -183,7 +183,7 @@ export const QuickAsk = () => {
             <Switch
               label={keepGoingLabel(declined ? null : going.until)}
               // A new chat never begins with Full access.
-              title={keepGoingTitle(going.until, false)}
+              title={keepGoingTitle(going.until, false, true)}
               checked={!declined}
               disabled={asking}
               onChange={(on) => setDeclined(!on)}

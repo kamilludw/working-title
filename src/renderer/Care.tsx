@@ -57,7 +57,7 @@ export const useKeptGoing = (threadId: ThreadId | null) => {
 }
 
 const KeepGoing = ({ thread }: { readonly thread: Thread }) => {
-  const { id: threadId, permission, planning, state } = thread
+  const { id: threadId, permission, planning, provider, state } = thread
   const call = useCall()
   const kept = useKeptGoing(threadId)
   const asked = useAtomValue(askedAtom(threadId))
@@ -76,7 +76,7 @@ const KeepGoing = ({ thread }: { readonly thread: Thread }) => {
     <>
       <Switch
         label={keepGoingLabel((declined ? null : asked?.until) ?? kept?.until ?? null)}
-        title={keepGoingTitle((asked ?? kept)?.until ?? null, permission === 'full')}
+        title={keepGoingTitle((asked ?? kept)?.until ?? null, permission === 'full', provider === 'claude')}
         checked={kept !== null || !declined}
         disabled={false}
         onChange={change}

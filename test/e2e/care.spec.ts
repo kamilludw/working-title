@@ -230,6 +230,10 @@ test('words in a message keep the agent going, until nothing is left or you say 
 
 test('what Claude asks before a long run skips itself, unless you touch it', async ({ hearthside }) => {
   const { page } = hearthside
+  await page.getByLabel('Message', { exact: true }).fill('todo ask, ask, keep going')
+  await expect(
+    page.getByTitle(/What Claude asks at the start skips itself after five minutes, other questions wait/),
+  ).toBeVisible()
   await hearthside.send('todo ask, ask, keep going')
   const card = page.getByRole('form', { name: 'Questions' })
   const clock = card.getByText(/^Skips itself at \d\d:\d\d$/)
