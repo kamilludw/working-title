@@ -259,9 +259,11 @@ const setup = Effect.fnUntraced(function* (
   } as unknown as Workspace)
   /** What the agent heard of how commands ended. */
   const told: Array<{ readonly id: ThreadId; readonly message: Message; readonly wasHalted: boolean }> = []
+  const preparing = { now: false }
   const threads = {
     workspace: SubscriptionRef.changes(workspace),
     folderOf: () => Effect.sync(() => folder.now),
+    isPreparing: () => Effect.sync(() => preparing.now),
     findThread: (wanted: ThreadId) =>
       Effect.suspend(() => {
         const thread = SubscriptionRef.getUnsafe(workspace).threads.find(({ id }) => id === wanted)
@@ -311,7 +313,7 @@ const setup = Effect.fnUntraced(function* (
     return { seen, fiber }
   })
   const type = (terminalId: TerminalId, data: string) => api.WriteTerminal({ terminalId, data })
-  return { api, root, folder, scope, workspace, open, watch, type, told, list: () => list }
+  return { api, root, folder, preparing, scope, workspace, open, watch, type, told, list: () => list }
 })
 const live = (name: string, test: () => Effect.Effect<void, unknown, Scope.Scope>) =>
   it.live(name, () => test().pipe(Effect.scoped, Effect.provide(NodeServices.layer)), 20_000)
@@ -340,6 +342,16 @@ describe('a command from the message box', () => {
       yield* until(() => list().length === 0)
       const nowhere = { place: { projectId, threadId: null }, command: lineOf('ls'), ...SIZE }
       assert.isTrue(Exit.isFailure(yield* Effect.exit(api.OpenTerminal(nowhere))))
+    }),
+  )
+
+  live('doesn’t run in the project’s folder while the chat’s worktree is being made', () =>
+    Effect.gen(function* () {
+      const { list, open, preparing } = yield* setup()
+      preparing.now = true
+      const refused = yield* Effect.flip(open(lineOf('ls')))
+      assert.strictEqual(refused.message, 'This chat’s worktree is still being made.')
+      assert.deepStrictEqual(list(), [])
     }),
   )
 

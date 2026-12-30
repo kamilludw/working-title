@@ -20,7 +20,7 @@ import { Exec } from '../Exec.ts'
 import { listFiles } from '../files/list.ts'
 import { isInside } from '../files/paths.ts'
 import { type Env, type EnvChange, FolderEnv, isLeftover, LoginEnv } from '../LoginEnv.ts'
-import { Threads } from '../Threads.ts'
+import { beingMade, Threads } from '../Threads.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { seemsStrange } from '../worktrees/repo.ts'
 import { makeOutputLog, type Reader } from './outputLog.ts'
@@ -403,6 +403,9 @@ export const terminalHandlers = Effect.gen(function* () {
 
     OpenTerminal: Effect.fnUntraced(
       function* ({ command, place, ...size }: Size & { readonly place: Place; readonly command: Command | null }) {
+        // Until then the chat's folder is the project's, which its agent won't work in.
+        if (command?.kind === 'line' && place.threadId !== null && (yield* threads.isPreparing(place.threadId)))
+          return yield* beingMade
         const root = yield* threads.folderOf(place)
         if (!statSync(root, { throwIfNoEntry: false })?.isDirectory())
           return yield* new Rejected({ message: `${root} is not there any more.` })

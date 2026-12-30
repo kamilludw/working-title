@@ -131,7 +131,7 @@ import { Ports } from './worktrees/Ports.ts'
 import { baseOf, isStrange, listWorktrees, seemsStrange } from './worktrees/repo.ts'
 
 const gone = new Rejected({ message: 'This chat no longer exists.' })
-const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
+export const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
 const setupStopped = new Rejected({ message: 'You stopped the setup of this chat’s worktree. Send it again to go on.' })
 const beingRemoved = new Rejected({ message: 'This worktree is being removed.' })
 const inSettings = new Rejected({ message: 'This account is being signed in or removed in Settings.' })

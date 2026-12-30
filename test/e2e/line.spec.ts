@@ -102,6 +102,25 @@ test('a click on a command in a reply only puts it in the message box, and the d
   await expect(hearthside.transcript().locator('summary', { hasText: 'You ran' })).toHaveCount(1)
 })
 
+test('a command doesn’t run while the worktree of its chat is being made', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.getByRole('navigation').getByRole('button', { name: 'shop', exact: true }).click()
+  await page.getByLabel('Setup command').fill('while :; do sleep 0.1; done')
+  await page.keyboard.press('Enter')
+  await page.getByRole('navigation').getByText('New chat', { exact: true }).click()
+  await page.getByRole('button', { name: /^Works in/ }).click()
+  await page.getByRole('button', { name: 'New worktree…' }).click()
+  await page.keyboard.type('two')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Setting up')
+  await hearthside.send('! touch ran-it')
+  await expect(page.getByRole('alert')).toContainText('worktree is still being made')
+  await expect(box(hearthside)).toHaveValue('! touch ran-it')
+  expect(hearthside.git('status', '--porcelain')).toBe('')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^Works in/ })).toHaveText('two')
+})
+
 test('how a command ended waits in the queue while the agent works, and after Stop', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.send('hold on')
