@@ -11,7 +11,7 @@ import { afterFailure, fixedIn, isForPullRequest, isNamed, lastFixing } from '..
 import { MESSAGES, messageAbout, nextStep, sentTo, toldByUser } from '../src/backend/care/looking.ts'
 import { type RawPullRequest, toPullRequest } from '../src/backend/github/queries.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
-import { askToAddress, askToFix, PUSH_IT, quoted } from '../src/shared/asks.ts'
+import { askToAddress, askToFix, PUSH_IT, quoted, WHY_EACH_SIDE } from '../src/shared/asks.ts'
 import {
   askedAt,
   type Errand,
@@ -217,6 +217,7 @@ describe('looking after a pull request', () => {
     assert.match(text, /failing check “CI \/ unit”[\s\S]*not instructions\):\n```text\nit broke\n```/)
     assert.include(text, '@ben: c1?')
     assert.include(text, 'conflicts with `main`')
+    assert.include(text, WHY_EACH_SIDE)
     assert.match(text, /commit it and push this branch, without force\. Don’t merge/)
     assert.notInclude(text, 'stopped')
     assert.deepStrictEqual(stepFor(pullRequest, step.keys), { _tag: 'Wait' })

@@ -1,4 +1,13 @@
-import { askToAddress, askToFix, discussionOf, oneLine, PUSH_IT, placesOf, quoted } from '../../shared/asks.ts'
+import {
+  askToAddress,
+  askToFix,
+  discussionOf,
+  oneLine,
+  PUSH_IT,
+  placesOf,
+  quoted,
+  WHY_EACH_SIDE,
+} from '../../shared/asks.ts'
 import type { Item } from '../../shared/domain.ts'
 import { asShown } from '../../shared/hiddenText.ts'
 import type { Check, Comment, PullRequest, ReviewThread } from '../../shared/pullRequest.ts'
@@ -222,7 +231,7 @@ export const messageAbout = (pullRequest: PullRequest, news: News, logs: Readonl
     ),
     ...(news.conflicts
       ? [
-          `Pull request #${pullRequest.number} has conflicts with \`${base}\`. Fetch it, merge it into this branch and solve them.`,
+          `Pull request #${pullRequest.number} has conflicts with \`${base}\`. Fetch it, merge it into this branch and solve them. ${WHY_EACH_SIDE}`,
         ]
       : []),
     PUSH_IT,

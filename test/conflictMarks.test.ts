@@ -1,5 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 import { askToSolve } from '../src/renderer/conflicts.ts'
+import { WHY_EACH_SIDE } from '../src/shared/asks.ts'
 import { findConflicts, taking } from '../src/shared/conflictMarks.ts'
 
 const take = (text: string, taken: Parameters<typeof taking>[2]) => {
@@ -51,7 +52,15 @@ describe('asking an agent to solve conflicts', () => {
       '- a.ts\n- ../b.ts\n',
       'HEAD is origin/main and the other side is feature',
       'Don’t continue or abort the rebase',
+      WHY_EACH_SIDE,
     ])
       assert.include(request, part)
+  })
+  it('has it read why each side changed a file, but not after a stash, which has no commits to read', () => {
+    const request = (kind: 'merge' | 'apply') =>
+      askToSolve({ kind, current: 'main', incoming: 'feature', step: null, commit: null }, ['a.ts'], '')
+    assert.include(request('merge'), '`git log --merge --left-right -p -- <file>`')
+    assert.notInclude(request('apply'), 'git log')
+    assert.include(request('apply'), 'keep what both meant')
   })
 })

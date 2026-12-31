@@ -1,4 +1,5 @@
 import { Atom } from 'effect/reactivity'
+import { WHY_EACH_SIDE } from '../shared/asks.ts'
 import type { Place } from '../shared/domain.ts'
 import { seenFrom } from '../shared/paths.ts'
 import type { Stopped } from '../shared/rpc/git.ts'
@@ -37,7 +38,7 @@ export const askToSolve = (stopped: Stopped, files: ReadonlyArray<string>, prefi
     `${sentenceOf(stopped).join('')}${at} stopped at conflicts in:`,
     ...files.map((path) => `- ${seenFrom(prefix, path)}`),
     '',
-    `In the files, HEAD is ${current} and the other side is ${incoming}. Look at why each side changed it, and keep what both meant.`,
+    `In the files, HEAD is ${current} and the other side is ${incoming}. ${kind === 'apply' ? 'Look at why each side changed it, and keep what both meant.' : WHY_EACH_SIDE}`,
     `Stage each file once it is solved. ${kind === 'apply' ? 'Don’t commit.' : `Don’t continue or abort the ${OPERATIONS[kind]}: I do that after a look.`}`,
   ].join('\n')
 }
