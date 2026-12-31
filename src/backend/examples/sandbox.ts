@@ -78,7 +78,11 @@ export const runIn = Effect.fnUntraced(function* (side: Side, command: string, e
   // Not the user's shell: only so does a failure anywhere show.
   const args = ['-p', rulesFor(side, scratch), '/bin/bash', '-e', '-o', 'pipefail', '-c', command]
   const plain = (text: string) =>
-    legible(printed(text)).replaceAll(scratch, '$TMPDIR').replaceAll(`${root}/`, '').replaceAll(root, '.').trim()
+    legible(printed(text).replace(/\p{Zs}/gu, ' '))
+      .replaceAll(scratch, '$TMPDIR')
+      .replaceAll(`${root}/`, '')
+      .replaceAll(root, '.')
+      .trim()
   return yield* (yield* Exec)
     .run('/usr/bin/sandbox-exec', args, {
       cwd,

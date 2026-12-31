@@ -130,6 +130,18 @@ EOF`
       assert.include(yield* heard(app, id), '- 3 pens: €1.26 → €1.25')
     }))
 
+  test('show a price as it looks, not how its space is made', (_, app) =>
+    Effect.gen(function* () {
+      const id = yield* chat(app)
+      const price = "Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })"
+      yield* work(
+        app,
+        id,
+        show([{ label: '3 pens', command: `node -p "${price}.format(require('@acme/tax').total(3))"` }]),
+      )
+      assert.deepStrictEqual(yield* tables(app, id), [[{ label: '3 pens', before: '1,26 €', now: '1,25 €' }]])
+    }))
+
   test('run only after the yes without Full access', (_, app) =>
     Effect.gen(function* () {
       const id = yield* chat(app, 'edit')
