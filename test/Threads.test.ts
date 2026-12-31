@@ -67,6 +67,7 @@ import {
 } from '../src/shared/domain.ts'
 import { SET_BY_AGENT } from '../src/shared/followUp.ts'
 import { GO_ON, stoppedBy, unsentIn } from '../src/shared/limits.ts'
+import { listNow } from '../src/shared/oneByOne.ts'
 import { askingIn, repliesIn } from '../src/shared/openQuestions.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 import * as Transcript from '../src/shared/transcript.ts'
@@ -6713,6 +6714,54 @@ describe('Messages', () => {
       yield* stateIs(threads, id, 'Idle')
       yield* threads.sendQueued(id)
       assert.strictEqual((yield* threadOf(threads, id))?.state._tag, 'Idle')
+    }),
+  )
+
+  it.live('sends a list one line at a time, and what failed holds up the rest, also after a restart', () =>
+    Effect.gen(function* () {
+      const { calls, crash, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      const far = Effect.fnUntraced(function* (threads: Service) {
+        const { items } = yield* snapshot(threads, id)
+        const list = listNow(items, (yield* threadOf(threads, id))?.queue ?? [], false)
+        return [...(list?.begun ?? []).map(({ line, mark }) => `${line} ${mark}`), `of ${list?.of}`]
+      })
+      yield* first.threads.sendLines(id, say('Fix:\n- a\n- b\n- c'))
+      yield* turnIs(calls, 'Fix:\n\na')
+      assert.deepStrictEqual(yield* queued(first.threads, id), ['Fix:\n\nb', 'Fix:\n\nc'])
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit(ended)
+      yield* turnIs(calls, 'Fix:\n\nb')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* crash()
+      yield* stateIs(first.threads, id, 'Failed')
+      assert.deepStrictEqual(yield* far(first.threads), ['a done', 'b failed', 'of 3'])
+      yield* first.quit
+
+      const { threads } = yield* launch
+      yield* Effect.sleep('30 millis')
+      assert.deepStrictEqual(yield* far(threads), ['a done', 'b failed', 'of 3'])
+      assert.deepStrictEqual(yield* queued(threads, id), ['Fix:\n\nc'])
+      yield* threads.sendQueued(id)
+      yield* turnIs(calls, 'Fix:\n\nc')
+      // While it works they wait, after what waits already.
+      yield* threads.queueMessage(id, say('d'), 'afterTurn')
+      yield* threads.sendLines(id, say('- e\n- f'))
+      assert.deepStrictEqual(yield* queued(threads, id), ['d', 'e', 'f'])
+      yield* emit(ended)
+      yield* turnIs(calls, 'd')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* threads.interrupt(id)
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      // With nothing to do it goes at once, as any message, and the rest after it.
+      yield* threads.sendLines(id, say('- g\n- h'))
+      yield* turnIs(calls, 'g')
+      assert.deepStrictEqual(yield* queued(threads, id), ['h', 'e', 'f'])
+      assert.deepStrictEqual(yield* far(threads), ['g failed', 'of 2'])
     }),
   )
 

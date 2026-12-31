@@ -28,6 +28,7 @@ import {
 import { besideSignIn, GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
 import { lineCommand } from '../shared/lineCommand.ts'
 import { progressOf } from '../shared/obstacleText.ts'
+import { listNow } from '../shared/oneByOne.ts'
 import {
   answeredBy,
   answersAsText,
@@ -518,8 +519,13 @@ export const ThreadView = ({
     (message) => (client) =>
       client('AskAll', { threadId, message }).pipe(Effect.tap(() => Effect.sync(() => compare(threadId)))),
   )
+  const sendLines = askOthers((message) => {
+    controls.current?.follow()
+    return (client) => client('SendLines', { threadId, message })
+  })
   const compareWith = useCompare()
   const items = transcript?.items ?? []
+  const list = listNow(items, thread.queue, active)
   const isTalk = items.some(({ content }) => content._tag === 'UserMessage')
   const failure = active ? null : obstacleIn(items)
   const obstacle = failure && isInTheWay(thread, failure) ? failure : null
@@ -832,6 +838,8 @@ export const ThreadView = ({
         latest={items.findLast(({ content }) => content._tag === 'UserMessage' && content.by === undefined)}
         call={call}
         onSend={sendFromBox}
+        list={list}
+        onSendLines={sendLines}
         isAnswer={(message) => cardFor(message) !== undefined}
         others={
           group

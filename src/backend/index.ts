@@ -167,6 +167,8 @@ const handlers = BackendRpc.toLayer(
       SetGrant: ({ grant, on }) => threads.setGrant(grant, on),
       SendTurn: ({ threadId, message, when }) =>
         Effect.tap(threads.queueMessage(threadId, message, when), () => nameChat([threadId], message.text)),
+      SendLines: ({ threadId, message }) =>
+        Effect.tap(threads.sendLines(threadId, message), () => nameChat([threadId], message.text)),
       SendAgain: ({ threadId }) =>
         threads.sendAgain(threadId).pipe(
           Effect.tap(({ text }) => nameChat([threadId], text)),

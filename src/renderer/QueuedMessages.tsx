@@ -1,8 +1,10 @@
 import { useAtomValue } from '@effect/atom-react'
+import { useLayoutEffect, useRef } from 'react'
 import { lineInstead, type QueuedId, type QueuedMessage } from '../shared/domain.ts'
 import { besideSignIn, firstToSend, LATE } from '../shared/limits.ts'
 import { momentOf } from '../shared/obstacleText.ts'
-import { Icon, IconButton } from './Icon.tsx'
+import type { LineMark, ListNow } from '../shared/oneByOne.ts'
+import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { nowAtom } from './now.ts'
 import { once } from './once.ts'
 
@@ -29,9 +31,48 @@ const Moment = ({ at, missed, signIn }: QueuedMessage & { readonly at: number })
   )
 }
 
-/** What goes to the agent next. Waits for the user when the agent isn't working. */
+const MARKS: Readonly<Record<LineMark, { readonly icon: IconName; readonly says: string; readonly look: string }>> = {
+  done: { icon: 'check', says: 'Done:', look: 'text-muted' },
+  running: { icon: 'chevron', says: 'Now:', look: 'text-accent' },
+  failed: { icon: 'close', says: 'Not done:', look: 'text-warn' },
+}
+
+/** The lines of the user's list that went to the agent. Those that wait come below it. */
+const Begun = ({ begun, of }: ListNow) => {
+  const newest = useRef<HTMLLIElement>(null)
+  // What is on now and what comes next, not the start of a long list.
+  useLayoutEffect(() => {
+    const box = newest.current?.parentElement
+    const count = box?.firstElementChild
+    if (newest.current && count) box.scrollTop = newest.current.offsetTop - count.clientHeight
+  }, [begun.length])
+  return (
+    <>
+      <li className="sticky top-0 bg-bg px-3 py-1.5 text-muted tabular-nums">
+        {begun.filter(({ mark }) => mark === 'done').length} of {of} done
+      </li>
+      {begun.map(({ line, mark }, at) => (
+        <li
+          key={at}
+          ref={at === begun.length - 1 ? newest : undefined}
+          aria-current={mark === 'running'}
+          className={`flex items-center gap-2 border-t border-line px-3 py-1.5 ${MARKS[mark].look}`}
+        >
+          <Icon name={MARKS[mark].icon} />
+          <span className="sr-only">{MARKS[mark].says}</span>
+          <span className="flex-1 truncate" title={line}>
+            {line}
+          </span>
+        </li>
+      ))}
+    </>
+  )
+}
+
+/** What goes to the agent next, and how far a list is. Waits for the user when the agent isn't working. */
 export const QueuedMessages = (props: {
   readonly queue: ReadonlyArray<QueuedMessage>
+  readonly list: ListNow | null
   readonly handed: ReadonlyArray<QueuedId>
   readonly waiting: boolean
   readonly forCheck: boolean
@@ -43,16 +84,18 @@ export const QueuedMessages = (props: {
     data-keep
     data-asks
     aria-label="Queue"
-    className="mb-2 max-h-40 overflow-y-auto rounded-lg border border-line text-xs"
+    className="relative mb-2 max-h-40 overflow-y-auto rounded-lg border border-line text-xs"
   >
+    {props.list && <Begun {...props.list} />}
     {props.queue.map((message) => (
       <li
         key={message.id}
         className="flex items-center gap-1 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line"
       >
+        {message.list && <span className="w-4 shrink-0" />}
         {message.at !== undefined && <Moment {...message} at={message.at} />}
         <span className="flex-1 truncate" title={message.text}>
-          {(message.ran && lineInstead(message, 'completed')) ?? message.text}
+          {(message.ran && lineInstead(message, 'completed')) ?? message.list?.line ?? message.text}
         </span>
         {message.images.length > 0 && (
           <span className="flex items-center gap-1 text-muted">

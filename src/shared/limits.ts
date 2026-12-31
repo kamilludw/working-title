@@ -115,12 +115,19 @@ export const unsentIn = (items: ReadonlyArray<Item>): (Message & { readonly by?:
   const last = items.findLast(({ content }) => content._tag === 'UserMessage')
   // It is interrupted when the user stopped it, or when it is still in the queue or the message box.
   if (last?.status !== 'failed' || last.content._tag !== 'UserMessage') return null
-  const { by, images = [], ran, text, upTo } = last.content
+  const { by, images = [], list, ran, text, upTo } = last.content
   // What a check or a pull request had to say may no longer be so, and a round has the time in it.
   if (by === 'check' || by === 'gone' || by === 'pullRequest' || by === 'keepGoing') return null
   // Whoever asked for it no longer waits.
   if (by === 'review') return null
-  return { text, images, ...(upTo !== undefined && { upTo }), ...(by && { by }), ...(ran && { ran }) }
+  return {
+    text,
+    images,
+    ...(upTo !== undefined && { upTo }),
+    ...(by && { by }),
+    ...(ran && { ran }),
+    ...(list && { list }),
+  }
 }
 
 type Owner = Pick<Thread, 'account' | 'providerThreadOf'>

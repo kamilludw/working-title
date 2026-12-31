@@ -341,6 +341,10 @@ export const Ran = Schema.Struct({ command: Schema.String, code: Schema.Number }
 export type Ran = typeof Ran.Type
 const ran = Schema.optionalKey(Ran)
 
+/** Which line of a list of the user's a message is. The agent gets those one at a time. */
+export const ListLine = Schema.Struct({ id: Schema.String, at: Schema.Number, line: Schema.String })
+export type ListLine = typeof ListLine.Type
+
 /** What the user says to the agent. */
 export const Message = Schema.Struct({
   text: Schema.String,
@@ -350,6 +354,7 @@ export const Message = Schema.Struct({
   leaves: Schema.optionalKey(Schema.Literal(true)),
   /** The text tells of this instead of what the user wrote. */
   ran,
+  list: Schema.optionalKey(ListLine),
 })
 export type Message = typeof Message.Type
 
@@ -607,6 +612,8 @@ export const ItemContent = Schema.Union([
     during: Schema.optionalKey(Schema.Literal(true)),
     upTo,
     ran,
+    /** `done` once its turn ended well. */
+    list: Schema.optionalKey(Schema.Struct({ ...ListLine.fields, done: Schema.optionalKey(Schema.Literal(true)) })),
   }),
   Schema.TaggedStruct('AgentMessage', {
     text: Schema.String,

@@ -107,6 +107,7 @@ import {
   stateAtStart,
   unsentIn,
 } from '../shared/limits.ts'
+import { linesIn } from '../shared/oneByOne.ts'
 import { askedLast, askingIn, seenIn } from '../shared/openQuestions.ts'
 import { Rejected } from '../shared/rejected.ts'
 import type { RestorePreview } from '../shared/rpc/undo.ts'
@@ -722,6 +723,11 @@ export class Threads extends Context.Service<
       message: Message,
       when: 'afterTurn' | 'join' | 'now',
     ) => Effect.Effect<void, Rejected>
+    /**
+     * Sends each line of the list in a message as one of its own, when the turn before it has ended well. All are saved
+     * before the first goes, so that a quit loses none.
+     */
+    readonly sendLines: (id: ThreadId, message: Message) => Effect.Effect<void, Rejected>
     /**
      * Tells the agent how a command of the user's ended, like a message of theirs. It only waits in the queue when they
      * put the chat away, a limit is to be over first, or they stopped it since: `haltsBefore` is what `haltsOf`
@@ -1485,6 +1491,7 @@ export class Threads extends Context.Service<
         // One with a time waits for that, also when the agent woke before it.
         const next = thread.row.queue.find(({ at }) => at === undefined)
         const isDone = isGood && !(wokenAt !== null && halted.has(id))
+        if (isDone) yield* tickLine(thread)
         const isOpen = workingSince !== null && !thread.row.archived && isDecided(thread.row)
         const forCheck = isDone && isOpen && !thread.held && steering.size === 0 && isChecked(thread.row)
         if (next && !thread.restoring && !forCheck && (steering.size > 0 || (isGood && !thread.held))) {
@@ -1520,6 +1527,16 @@ export class Threads extends Context.Service<
         yield* tellFinished(thread, workingSince, failure !== null ? 'failed' : isDone ? 'done' : 'cut')
         if (failure?.obstacle?._tag === 'Limit' && !stopped && !wasHalted) yield* PubSub.publish(limited, id)
       })
+
+      /** Marks the line of a list that the agent was at as done. */
+      const tickLine = (thread: Live) => {
+        const asked = thread.transcript.items.findLast(
+          (item) => Transcript.beginsTurn(item) && item.content._tag === 'UserMessage' && !isGoingOn(item.content),
+        )
+        if (asked?.content._tag !== 'UserMessage' || !asked.content.list || asked.content.list.done) return Effect.void
+        const list = { ...asked.content.list, done: true as const }
+        return putItem(thread, { ...asked, content: { ...asked.content, list } })
+      }
 
       const noteAsks = (thread: Live, rests = false) =>
         Effect.suspend(() => {
@@ -2471,7 +2488,7 @@ export class Threads extends Context.Service<
         /** Null when the user is there. How a command of theirs ended doesn't say so. */
         nobody: Alone | null | 'asBefore' = by === undefined && !message.ran ? null : 'asBefore',
       ) {
-        const { images, ran, text, upTo } = message
+        const { images, list, ran, text, upTo } = message
         const asksFirst = message.leaves === true && thread.row.provider === 'claude'
         const asksUntil = asksFirst ? (yield* Clock.currentTimeMillis) + ALONE : null
         const turn: Turn = {
@@ -2507,6 +2524,7 @@ export class Threads extends Context.Service<
           ...(by && by !== 'later' && { by }),
           ...(upTo !== undefined && { upTo }),
           ...(ran && { ran }),
+          ...(list && { list }),
         } as const
         // Until the agent has begun with it. One that never gets it is told with the next.
         yield* putItem(thread, { id, status: 'running', content })
@@ -2787,6 +2805,29 @@ export class Threads extends Context.Service<
         thread.stopped = false
         thread.steering.add(queued.id)
         yield* canJoin && thread.session ? steer(thread, thread.session.api, queued, when === 'now') : makeRoom(thread)
+      })
+
+      const sendLines = Effect.fn('Threads.sendLines')(function* (id: ThreadId, message: Message) {
+        const lines = linesIn(message.text)
+        if (lines === null) return yield* queueMessage(id, message, 'afterTurn')
+        const thread = yield* open(id)
+        const list = randomUUID()
+        const queued = lines.map(({ line, text }, at) => ({
+          ...{ id: QueuedId.make(randomUUID()), ...seenIn(thread.transcript.items), ...message, text },
+          list: { id: list, at, line },
+        }))
+        const [first] = queued
+        if (first === undefined || isActive(stateOf(id)) || preparing.has(id) || queuesForCheck(stateOf(id))) {
+          yield* noteWritten(thread, message)
+          thread.held = false
+          return yield* update(thread, { queue: [...thread.row.queue, ...queued] }, choose)
+        }
+        yield* claimTurn(thread)
+        yield* noteWritten(thread, message)
+        yield* orGiveUp(
+          thread,
+          Effect.andThen(update(thread, { queue: [...queued, ...thread.row.queue] }), beginQueued(thread, first)),
+        )
       })
 
       const tellRan = Effect.fn('Threads.tellRan')(function* (id: ThreadId, message: Message, haltsBefore: number) {
@@ -3840,6 +3881,7 @@ export class Threads extends Context.Service<
         }),
 
         queueMessage,
+        sendLines,
         tellRan,
 
         unqueueMessage: Effect.fn('Threads.unqueueMessage')(function* (id, message) {
@@ -3998,6 +4040,11 @@ const failIfUnsent = (item: Item): Item => (isOnItsWay(item) ? { ...item, status
 
 /** In a fork: what stopped the first chat doesn't stop this one. Not failed either, or it would turn red. */
 const asHistory = (item: Item): Item => {
+  if (item.content._tag === 'UserMessage' && item.content.list) {
+    // How far that list is says the other chat.
+    const { list: _, ...content } = item.content
+    return { ...item, content }
+  }
   if (item.content._tag !== 'Notice' || !item.content.obstacle) return item
   const { obstacle: _, ...content } = item.content
   return { ...item, status: 'completed', content }

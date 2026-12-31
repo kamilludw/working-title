@@ -98,6 +98,8 @@ export const BackendRpc = RpcGroup.make(
     payload: { threadId: ThreadId, message: Message, when: Schema.Literals(['afterTurn', 'join', 'now']) },
     error: Rejected,
   }),
+  /** Sends each line of the list in it as a message of its own, once the one before is done. */
+  Rpc.make('SendLines', { payload: { threadId: ThreadId, message: Message }, error: Rejected }),
   /** The message that never reached the agent, whoever it is from. */
   Rpc.make('SendAgain', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('UnqueueMessage', { payload: { threadId: ThreadId, id: QueuedId }, error: Rejected }),

@@ -8,6 +8,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -24,6 +25,7 @@ import {
 } from '../shared/domain.ts'
 import { lineCommand } from '../shared/lineCommand.ts'
 import { wakesText } from '../shared/obstacleText.ts'
+import { type ListNow, linesIn } from '../shared/oneByOne.ts'
 import { blankLeft, fill, namesIn, nextBlank, type Range } from '../shared/placeholders.ts'
 import { branchIn } from '../shared/rpc/worktrees.ts'
 import { ticketIn } from '../shared/ticket.ts'
@@ -126,6 +128,10 @@ export const Composer = (props: {
   readonly call: (request: Call) => Promise<boolean>
   /** `now` doesn't wait for the turn to end. */
   readonly onSend: (message: Message, now: boolean) => Promise<boolean>
+  /** How far the user's list is. */
+  readonly list: ListNow | null
+  /** Sends each line of the list in it as a message of its own. */
+  readonly onSendLines: Deliver
   /** Whether that answers the questions on a card. */
   readonly isAnswer: (message: Message) => boolean
   /** Sends it to other models too, by `send` once the user has chosen those. Null when that can't be. */
@@ -164,6 +170,7 @@ export const Composer = (props: {
   const isEmpty = text.trim() === '' && images.length === 0
   const blocked = adding > 0 || isEmpty || line === ''
   const guess = text === '' && images.length === 0 && adding === 0 ? props.guess : null
+  const lines = useMemo(() => linesIn(text), [text])
   const isAnswer = !isEmpty && line === null && props.isAnswer({ text, images })
 
   const menu = useId()
@@ -455,8 +462,9 @@ export const Composer = (props: {
             </ul>
           )}
           <RunningLines place={placeOf(projectId, threadId)} />
-          {queue.length > 0 && (
+          {(queue.length > 0 || props.list) && (
             <QueuedMessages
+              list={props.list}
               queue={queue}
               handed={handed}
               waiting={!active && !making}
@@ -602,6 +610,20 @@ export const Composer = (props: {
         </div>
         <div className="flex flex-wrap items-center gap-x-3 pt-2 text-xs text-muted *:min-h-6">
           {props.children}
+          {lines && !isAnswer && line === null && (
+            <button
+              type="button"
+              disabled={blocked}
+              className="order-last rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-40"
+              title="Each line goes as a message of its own, once the one before is done"
+              onClick={() => {
+                input.current?.focus()
+                void send(props.onSendLines)
+              }}
+            >
+              Queue {lines.length} one by one
+            </button>
+          )}
           {others && !making && line === null && (
             <button
               type="button"

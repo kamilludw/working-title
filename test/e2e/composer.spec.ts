@@ -1706,3 +1706,25 @@ test('go on with an unsent message where it ended, and below what was passed on 
     /^Look\n\nFrom the chat “.*”:\n[\s\S]*Use a map\.[\s\S]*\n\nIs that right\?$/,
   )
 })
+
+test('sends a list one line at a time, and shows how far it is', async ({ hearthside }) => {
+  const oneByOne = hearthside.page.getByRole('button', { name: /one by one$/ })
+  await box(hearthside).fill('- [x] zero\n- one')
+  await expect(oneByOne).toBeHidden()
+  await box(hearthside).fill('- [x] zero\n- one\n- wait\n- three')
+  await expect(oneByOne).toHaveText('Queue 3 one by one')
+  await oneByOne.click()
+  await expect(box(hearthside)).toHaveValue('')
+  await expect(queue(hearthside)).toHaveText(['1 of 3 done', 'Done:one', 'Now:wait', 'three'])
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+
+  // The rest waits for the user.
+  await button(hearthside, 'Stop').click()
+  await expect(queue(hearthside)).toHaveText(['1 of 3 done', 'Done:one', 'Not done:wait', /^three/])
+  await button(hearthside, 'Send queued').click()
+  await expect(queue(hearthside)).toHaveText(['2 of 3 done', 'Done:one', 'Not done:wait', 'Done:three'])
+
+  await hearthside.send('thanks')
+  await expect(hearthside.transcript()).toContainText('Echo: thanks')
+  await expect(queue(hearthside)).toHaveCount(0)
+})
