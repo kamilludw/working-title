@@ -145,6 +145,24 @@ describe('a chat that nobody is in, and that missed an AWS sign-in', () => {
   )
 
   run(
+    'waits until the user deletes the line, also when its agent wakes by itself',
+    Effect.gen(function* () {
+      const { app, queueOf, start } = yield* play
+      const [kept, deleted] = [yield* start(`${LOOK} &`), yield* start(`${LOOK} &`)]
+      const [line] = yield* queueOf(deleted)
+      yield* app().threads.unqueueMessage(deleted, line?.id ?? assert.fail())
+      for (const id of [kept, deleted]) yield* app().threads.stopTask(id, 'build')
+      yield* app().settled
+      for (const id of [kept, deleted])
+        assert.isTrue(
+          (yield* app().itemsOf(id)).some(({ content }) => 'text' in content && content.text === 'Woke up.'),
+        )
+      assert.lengthOf(yield* queueOf(kept), 1)
+      assert.lengthOf(yield* queueOf(deleted), 0)
+    }),
+  )
+
+  run(
     'waits neither in the archive nor longer than 12 hours, and then holds up no schedule',
     Effect.gen(function* () {
       const { app, asked, queueOf, start } = yield* play

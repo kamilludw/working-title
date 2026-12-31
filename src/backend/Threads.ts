@@ -3632,6 +3632,8 @@ export class Threads extends Context.Service<
             return yield* new Rejected({ message: 'This message has been sent already.' })
           // The message that is on its way to the agent no longer has to make room.
           if (thread.steering.delete(message) && thread.steering.size === 0) thread.stopRequested = false
+          // The user is back, so an agent that wakes by itself doesn't wait for the sign-in again.
+          if (thread.row.queue[at]?.signIn !== undefined) yield* setAlone(id, false)
           yield* update(thread, { queue: thread.row.queue.toSpliced(at, 1) }, choose)
         }),
 
