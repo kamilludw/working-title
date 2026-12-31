@@ -1,8 +1,9 @@
 import { RegistryContext, useAtomRefresh, useAtomValue } from '@effect/atom-react'
-import { Exit } from 'effect'
+import { Effect, Exit } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useContext, useState } from 'react'
 import type { ProjectId } from '../shared/domain.ts'
+import { askToTidy, fullness, type IndexSize } from '../shared/memoryIndex.ts'
 import type { MemoryNote, SharedDoc, SharedSkill } from '../shared/rpc/context.ts'
 import { About } from './About.tsx'
 import { claudeNotesAtom, docAtom, mcpServersAtom, memoryAtom, send, sharedSkillsAtom } from './backend.ts'
@@ -11,6 +12,7 @@ import { DocEditor, editedAtom } from './DocEditor.tsx'
 import { useEditing, useFormDraft } from './formDraft.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { holds } from './projectRows.ts'
+import { draftsAtom, openedAtom } from './ui.ts'
 
 const INSTRUCTIONS: SharedDoc = { _tag: 'Instructions' }
 const FIELD = 'min-w-0 rounded border border-line bg-panel px-2 py-1'
@@ -41,7 +43,10 @@ const Foldable = (props: {
           <span className="min-w-0 truncate" title={props.title}>
             {props.title}
           </span>
-          <span className={`min-w-0 flex-1 truncate ${props.warning ? 'text-warn' : 'text-muted'}`}>
+          <span
+            className={`min-w-0 flex-1 truncate ${props.warning ? 'text-warn' : 'text-muted'}`}
+            title={props.warning ?? undefined}
+          >
             {props.warning ?? props.detail}
           </span>
           <span className="shrink-0 text-muted">{props.at}</span>
@@ -83,11 +88,33 @@ const ClaudeNotes = ({ onBrought, projectId }: { readonly onBrought: () => void;
   )
 }
 
+/** Has an agent make room in the index: a new chat, with the request in its message box. */
+const TidyUp = ({ index, projectId }: { readonly index: IndexSize; readonly projectId: ProjectId }) => {
+  const registry = useContext(RegistryContext)
+  const call = useCall()
+  const tidy = () =>
+    call((client) =>
+      client('CreateThread', { projectId }).pipe(
+        Effect.tap(({ id }) =>
+          Effect.sync(() => {
+            registry.set(draftsAtom, { id, message: { text: askToTidy(index), images: [] } })
+            registry.set(openedAtom, id)
+          }),
+        ),
+      ),
+    )
+  return (
+    <button type="button" className="mt-1 mr-2 rounded border border-line px-2 py-0.5 hover:bg-panel" onClick={tidy}>
+      Tidy up
+    </button>
+  )
+}
+
 const memoryDoc = (projectId: ProjectId, file: string) => same({ _tag: 'Memory', projectId, file })
 /** Also text that isn't saved yet, and notes of Claude's to copy. */
 export const useHasMemory = (projectId: ProjectId) => {
   const typed = useAtomValue(editedAtom(memoryDoc(projectId, 'MEMORY.md')))
-  const own = holds(useAtomValue(memoryAtom(projectId)), ({ hasIndex, notes }) => hasIndex || notes.length > 0)
+  const own = holds(useAtomValue(memoryAtom(projectId)), ({ index, notes }) => index !== null || notes.length > 0)
   const claudes = useAtomValue(claudeNotesAtom(projectId))
   // Nothing says why those can't be read.
   const toCopy = !AsyncResult.isFailure(claudes) && holds(claudes, (count) => count > 0)
@@ -105,7 +132,8 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
   const typed = useAtomValue(editedAtom(docOf('MEMORY.md')))
   if (AsyncResult.isFailure(result)) return <p className="text-bad">{messageOf(result.cause)}</p>
   if (!AsyncResult.isSuccess(result)) return 'Loading…'
-  const { hasIndex, notes } = result.value
+  const { index, notes } = result.value
+  const warning = index && fullness(index)
   const edit = (file: string) => <DocEditor doc={docOf(file)} label={file} onSaved={refresh} />
   const remove = async ({ changedAt, file }: MemoryNote) => {
     const isGone = await call((client) => client('DeleteMemory', { projectId, file, changedAt }))
@@ -128,12 +156,13 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
             {() => edit(note.file)}
           </Foldable>
         ))}
-        {(notes.length > 0 || hasIndex || typed) && (
-          <Foldable title="Index" detail="What agents see first">
+        {(notes.length > 0 || index || typed) && (
+          <Foldable title="Index" detail="What agents see first" warning={warning}>
             {() => edit('MEMORY.md')}
           </Foldable>
         )}
       </ul>
+      {warning && <TidyUp projectId={projectId} index={index} />}
       <ClaudeNotes projectId={projectId} onBrought={refresh} />
     </>
   )

@@ -455,8 +455,12 @@ describe('a schedule that only tells what is new', () => {
       agent.next = says('MCP server "wiki" failed to start.')
       yield* until('2026-12-23T12:01')
       assert.strictEqual(app().told().length, 2)
+      // Each run may add a line.
+      agent.next = says('Agents don’t see the last 12 lines of this project’s memory. Tidy it up.')
+      yield* until('2026-12-23T13:01')
+      assert.strictEqual(app().told().length, 2)
       agent.next = says('Held back: git push')
-      yield* until('2026-12-23T14:01')
+      yield* until('2026-12-23T15:01')
       assert.strictEqual(app().told().length, 4)
     }),
   )

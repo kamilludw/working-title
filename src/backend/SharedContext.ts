@@ -4,6 +4,7 @@ import { mkdir, readFile, readlink, realpath, writeFile } from 'node:fs/promises
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { Effect, Option, Schema } from 'effect'
+import { sizeOf, unseenNotice } from '../shared/memoryIndex.ts'
 import { ProviderError } from './Driver.ts'
 import { gitDirOf, notThere, sharedGitDir } from './worktrees/head.ts'
 
@@ -36,17 +37,14 @@ export interface SharedContext {
 export const memoryKey = (root: string) =>
   `${basename(root).replace(/[^\w.-]+/g, '-') || 'root'}-${createHash('sha256').update(root).digest('hex').slice(0, 8)}`
 
-/** Same limits Claude applies to its own index. */
-const MOST_LINES = 200
-const MOST_BYTES = 25_000
+/** As Claude cuts its own. */
 export const clipIndex = (index: string) => {
-  const lines = index.trimEnd().split('\n')
-  let bytes = 0
-  const kept = lines.slice(0, MOST_LINES).filter((line) => {
-    bytes += Buffer.byteLength(line) + 1
-    return bytes <= MOST_BYTES
-  })
-  if (kept.length === lines.length) return index
+  const size = sizeOf(index)
+  if (size === null || size.unseen === 0) return index
+  const kept = index
+    .trim()
+    .split('\n')
+    .slice(0, size.lines - size.unseen)
   const cut = `Cut off from line ${kept.length + 1} on. Open the file for the rest, and keep each entry to one short line.`
   return [...kept, cut].join('\n')
 }
@@ -143,9 +141,9 @@ export const signInNotice = (server: string) =>
 
 /**
  * Reads `~/.agents` for a project, creating what is missing. Existing files are never changed. With what the user should
- * know about it.
+ * know about it. `isNew`: for a new conversation.
  */
-export const load = Effect.fn('SharedContext.load')(function* (cwd: string) {
+export const load = Effect.fn('SharedContext.load')(function* (cwd: string, isNew = false) {
   const agents = join(homedir(), '.agents')
   const memoryDir = yield* findMemory(cwd)
   const files = yield* Effect.tryPromise({
@@ -177,5 +175,6 @@ export const load = Effect.fn('SharedContext.load')(function* (cwd: string) {
   }
   const wrong = servers.filter(([, it]) => Option.isNone(it))
   const notices = wrong.map(([name]) => `MCP server "${name}" from ~/.agents/mcp.json skipped: its entry is not valid.`)
-  return { ...context, notices }
+  const unseen = isNew ? unseenNotice(sizeOf(files.index)) : null
+  return { ...context, notices: unseen === null ? notices : [...notices, unseen] }
 })

@@ -206,6 +206,44 @@ test('copy the notes Claude took outside the app', async ({ hearthside }) => {
   expect(existsSync(join(claude, 'tea.md'))).toBe(true)
 })
 
+test('the page says when the index is full, also after a copy, and has an agent tidy it up', async ({ hearthside }) => {
+  const { home, page, project } = hearthside
+  const claude = join(home, '.claude/projects', project.replace(/[^a-zA-Z0-9]/g, '-'), 'memory')
+  mkdirSync(claude, { recursive: true })
+  const names = Array.from({ length: 33 }, (_, i) => `n${i}`)
+  for (const name of names) writeFileSync(join(claude, `${name}.md`), name)
+  writeFileSync(join(claude, 'MEMORY.md'), names.map((name) => `- [${name}](${name}.md)`).join('\n'))
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  const copy = page.getByRole('button', { name: 'Copy 33 notes' })
+  await expect(copy).toBeVisible()
+  const memory = join(home, '.agents/memory')
+  const [folder = ''] = readdirSync(memory)
+  const fill = (lines: number) => writeFileSync(join(memory, folder, 'MEMORY.md'), '- x\n'.repeat(lines))
+  const again = async () => {
+    await hearthside.newThread()
+    await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  }
+  const index = page.getByRole('button', { name: /^Index/ })
+  const tidy = page.getByRole('button', { name: 'Tidy up' })
+  fill(179)
+  await again()
+  await expect(index).toHaveText(/What agents see first/)
+  await expect(tidy).toBeHidden()
+  await copy.click()
+  await expect(index).toHaveText(/Agents don’t see its last 12 lines/)
+  await tidy.click()
+  await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
+  const message = page.getByLabel('Message', { exact: true })
+  await expect(message).toHaveValue(
+    /^MEMORY\.md, the index of this project’s memory, has 212 lines and 1,\d{3} characters\./,
+  )
+  await expect(message).toBeFocused()
+  await expect(hearthside.transcript()).not.toContainText('MEMORY.md')
+  fill(184)
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await expect(index).toHaveText(/Nearly full: 184 of 200 lines/)
+})
+
 test('keeps unsaved instructions while the user looks elsewhere, and after a restart', async ({ hearthside }) => {
   // The window is another one after the restart.
   const button = (name: string) => hearthside.page.getByRole('button', { name })

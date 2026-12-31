@@ -26,8 +26,8 @@ export type MemoryNote = typeof MemoryNote.Type
 
 export const ProjectMemory = Schema.Struct({
   notes: Schema.Array(MemoryNote),
-  /** Whether the index says anything. It can without a note. */
-  hasIndex: Schema.Boolean,
+  /** Null when it says nothing. It can say something without a note. */
+  index: Schema.NullOr(Schema.Struct({ lines: Schema.Number, characters: Schema.Number, unseen: Schema.Number })),
 })
 export type ProjectMemory = typeof ProjectMemory.Type
 

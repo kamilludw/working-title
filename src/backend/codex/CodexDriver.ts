@@ -789,8 +789,8 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
   /** Of a process that is not for a project. */
   const accountKey = (home: Home) => JSON.stringify([home ?? homedir(), home, false, []])
 
-  const load = Effect.fnUntraced(function* (cwd: string, home: Home, isStrange: boolean) {
-    const { notices: wrong, ...shared } = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
+  const load = Effect.fnUntraced(function* (cwd: string, home: Home, isStrange: boolean, isNew = false) {
+    const { notices: wrong, ...shared } = yield* SharedContext.load(cwd, isNew).pipe(Effect.provideContext(services))
     const skipped = isStrange ? '' : yield* Effect.promise(() => skippedInstructions(cwd))
     const nested = isStrange ? '' : yield* nestedInstructions(cwd).pipe(Effect.provideContext(services))
     const { named, unnamed } = yield* Effect.promise(() =>
@@ -868,7 +868,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       function* ({ cwd, env: extra, grants, home, isStrange, neverRules, permission, resume, tools }) {
         const env = yield* login
         const runtime = findRuntime && (yield* findRuntime)
-        const { context, mcp: servers, notices } = yield* load(cwd, home, isStrange)
+        const { context, mcp: servers, notices } = yield* load(cwd, home, isStrange, resume === null)
         const mcp = withAppTools(servers, tools)
         // Its own process. In a shared one the conversation stays loaded when the session closes, and then its subagents
         // and what was allowed "for this session" survive a change to a stricter permission.

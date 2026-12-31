@@ -739,7 +739,7 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
     }: Parameters<ProviderDriver['start']>[0]) {
       const env = yield* login
       const binary = yield* locate(CLAUDE, env)
-      const context = yield* SharedContext.load(cwd)
+      const context = yield* SharedContext.load(cwd, resume === null)
       const mcp = resolveServers(context.mcpServers, env)
       const { bridge, folders, skipped } = yield* shareSkills(env, cwd, home)
       // The project may choose the Node, a stranger may not.

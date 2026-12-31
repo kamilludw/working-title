@@ -3,6 +3,7 @@ import { appendFile, mkdir, readdir, readFile, readlink, realpath, rename, stat,
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Effect, Semaphore } from 'effect'
+import { sizeOf } from '../../shared/memoryIndex.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { ProjectMemory, SharedDoc, SharedSkill } from '../../shared/rpc/context.ts'
 import { readSkill } from '../skillFile.ts'
@@ -160,10 +161,9 @@ export const listMemory = (dir: string) =>
         ]
       }),
     )
-    const index = await readFile(join(dir, INDEX), 'utf8').catch(missing)
     return {
       notes: notes.flat().sort((a, b) => b.changedAt - a.changedAt),
-      hasIndex: index !== null && index.trim() !== '',
+      index: sizeOf((await readFile(join(dir, INDEX), 'utf8').catch(missing)) ?? ''),
     }
   })
 

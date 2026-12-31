@@ -1202,6 +1202,53 @@ else require('node:readline').createInterface({ input: process.stdin }).on('line
     }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 
+  it.live('says in a new chat of either agent, and not in one that goes on, what it misses of the memory', () =>
+    Effect.gen(function* () {
+      script(
+        'codex',
+        `[ "$1" = --version ] && { echo 99.0.0; exit; }
+while read line; do id=$(echo "$line" | sed 's/.*"id":\\([0-9]*\\).*/\\1/'); case "$line" in
+  *'"initialize"'*) echo '{"id":0,"result":{}}';;
+  *account/read*) echo '{"id":'$id',"result":{"account":null,"requiresOpenaiAuth":false}}';;
+  *thread/goal/get*) echo '{"id":'$id',"error":{"message":"unknown"}}';;
+  *thread/start*|*thread/resume*) echo '{"id":'$id',"result":{"thread":{"id":"t"},"model":"m"}}';;
+esac; done`,
+      )
+      const claude = script('claude', '')
+      writeFileSync(
+        claude,
+        `#!${process.execPath}
+if (process.argv[2] === '--version') console.log('99.0.0')
+else require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { request_id } = JSON.parse(line)
+  const response = { account: { tokenSource: 'x' }, commands: [], models: [], settings_applied: true }
+  if (request_id) console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id, response } }))
+})`,
+      )
+      const { memoryDir } = yield* load(dir)
+      writeFileSync(join(memoryDir, 'MEMORY.md'), '- x\n'.repeat(212))
+      // Always told, so that there is something to wait for.
+      writeFileSync(join(homedir(), '.agents/mcp.json'), '{"mcpServers":{"port":{"command":"x","env":{"PORT":3000}}}}')
+      const wrong = 'MCP server "port" from ~/.agents/mcp.json skipped: its entry is not valid.'
+      const config = {
+        ...{ cwd: dir, home: null, isStrange: false, title: 'x' },
+        ...{ permission: 'ask' as const, grants: [], tools: null },
+      }
+      for (const driver of [yield* CodexDriver.make(null), yield* ClaudeDriver.make(join(dir, 'bridges'))]) {
+        const said = Effect.fnUntraced(function* (resume: string | null) {
+          const { events } = yield* driver.start({ ...config, resume })
+          const first = yield* events.pipe(Stream.interruptWhen(Effect.sleep('1 second')), Stream.runCollect)
+          return first.flatMap((event) => (event._tag === 'Notice' ? [event.text] : []))
+        }, Effect.scoped)
+        assert.deepStrictEqual(yield* said(null), [
+          wrong,
+          'Agents don’t see the last 12 lines of this project’s memory. Tidy it up on the project’s page.',
+        ])
+        assert.deepStrictEqual(yield* said('00000000-0000-4000-8000-000000000000'), [wrong])
+      }
+    }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
   it.live('says in a new chat with Codex, and not in one that goes on, which skill it can’t read', () =>
     Effect.gen(function* () {
       const skill = join(homedir(), '.agents/skills/star')

@@ -44,6 +44,7 @@ import {
   UNSET,
 } from '../src/shared/domain.ts'
 import { legible } from '../src/shared/legible.ts'
+import { askToTidy, fullness, sizeOf, unseenNotice } from '../src/shared/memoryIndex.ts'
 import type { Rival } from '../src/shared/rpc/start.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 import { clearedBy, handOver as handOverTo, imagesToHandOver, TOOK_OVER } from '../src/shared/transcript.ts'
@@ -522,15 +523,45 @@ describe('shared context', () => {
     expect(text('', Array.from({ length: 300 }, (_, i) => `line ${i}`).join('\n'))).not.toContain('line 200')
     const long = text('', 'é'.repeat(20_000))
     expect(long).not.toContain('\uFFFD')
-    expect(Buffer.byteLength(long)).toBeLessThan(26_000)
+    expect(long.length).toBeLessThan(26_000)
   })
   it('cuts the memory index at a whole line, and says where', () => {
     const lines = (length: number, text: string) => Array.from({ length }, (_, i) => `${i} ${text}`).join('\n')
     expect(clipIndex(lines(200, 'x'))).toBe(lines(200, 'x'))
     expect(clipIndex(`${lines(201, 'x')}\n`)).toMatch(/\n199 x\nCut off from line 201 on\./)
-    const wide = clipIndex(lines(100, 'é'.repeat(200)))
-    expect(wide).toMatch(/\n\d+ é{200}\nCut off from line \d+ on\.[^\n]*$/)
-    expect(Buffer.byteLength(wide)).toBeLessThan(25_200)
+    // Characters count, as with Claude, not bytes.
+    expect(clipIndex(lines(100, 'é'.repeat(200)))).toBe(lines(100, 'é'.repeat(200)))
+    const wide = clipIndex(lines(100, 'é'.repeat(300)))
+    expect(wide).toMatch(/\n\d+ é{300}\nCut off from line \d+ on\.[^\n]*$/)
+    expect(wide.length).toBeLessThan(25_200)
+  })
+  it('says when the memory index is nearly full, and what agents miss of it', () => {
+    const index = (count: number, width = 5) => Array.from({ length: count }, () => 'é'.repeat(width - 1)).join('\n')
+    const said = (text: string) => {
+      const size = sizeOf(text)
+      return size && fullness(size)
+    }
+    expect(sizeOf(' \n\n')).toBeNull()
+    expect(said(index(179))).toBeNull()
+    expect(said(index(180))).toBe('Nearly full: 180 of 200 lines')
+    // Blank lines around it don't count.
+    expect(said(`\n\n${index(200)}\n\n`)).toBe('Nearly full: 200 of 200 lines')
+    expect(said(index(201))).toBe('Agents don’t see its last line')
+    expect(said(index(212))).toBe('Agents don’t see its last 12 lines')
+    expect(said(index(100, 251))).toBe('Agents don’t see its last line')
+    expect(said('é'.repeat(24_000))).toBe('Nearly full: 24,000 of 25,000 characters')
+    // As Claude 2.1.358 counted.
+    const both = Array.from({ length: 300 }, (_, i) => `- L${i + 1}z${'x'.repeat(150)}`)
+    expect(sizeOf(both.join('\n'))?.unseen).toBe(142)
+    expect(said('x'.repeat(25_000))).toBe('Nearly full: 25,000 of 25,000 characters')
+    expect(said(`${'x'.repeat(24_999)}\ny`)).toBe('Agents don’t see its last line')
+    const size = sizeOf(index(212))
+    expect(unseenNotice(size)).toBe(
+      'Agents don’t see the last 12 lines of this project’s memory. Tidy it up on the project’s page.',
+    )
+    expect(unseenNotice(sizeOf(index(200)))).toBeNull()
+    expect(size && askToTidy(size)).toContain('has 212 lines and 1,059 characters.')
+    expect(size && askToTidy(size)).toContain('under 140 lines and 17,500 characters:')
   })
   it('tells only the lines of the index that are new to a chat', () => {
     const lines = Array.from({ length: 205 }, (_, i) => `- [Note ${i}](n${i}.md) — hook`)
