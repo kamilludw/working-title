@@ -1,10 +1,9 @@
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from './harness.ts'
+import { expect, type Hearthside, test } from './harness.ts'
 
-test('a long chat goes on from a summary after an hour, and takes the whole conversation back', async ({
-  hearthside,
-}) => {
+/** A chat that goes on from its summary with the next message. */
+const makeLong = async (hearthside: Hearthside, summary: object | null) => {
   for (let turn = 1; turn <= 5; turn++) {
     await hearthside.send(`turn ${turn}`)
     await expect(hearthside.transcript()).toContainText(`Echo: turn ${turn}`)
@@ -16,12 +15,17 @@ test('a long chat goes on from a summary after an hour, and takes the whole conv
   const short = {
     ...{ of: 'fake-thread', providerThreadId: 'copy of fake-thread', cwd: hearthside.project, from: 0 },
     ...{ context: { used: 21_000, size: 200_000 }, sharedSeen: null },
-    summary: { text: 'You asked for five things.', keptLast: true },
+    summary,
   }
   db.prepare('UPDATE threads SET short = ?').run(JSON.stringify(short))
   db.close()
   await hearthside.launch()
+}
 
+test('a long chat goes on from a summary after an hour, and takes the whole conversation back', async ({
+  hearthside,
+}) => {
+  await makeLong(hearthside, { text: 'You asked for five things.', keptLast: true })
   await hearthside.send('the morning after')
   const transcript = hearthside.transcript()
   await expect(transcript).toContainText('Resumed echo: the morning after')
@@ -33,6 +37,17 @@ test('a long chat goes on from a summary after an hour, and takes the whole conv
   await hearthside.send('and now')
   await expect(transcript).toContainText('Claude goes on. It gets what was done meanwhile')
   await expect(transcript).toContainText('You went on with this chat from a summary of it')
+})
+
+test('the whole conversation can be taken back without the text of the summary', async ({ hearthside }) => {
+  await makeLong(hearthside, null)
+  await hearthside.send('the morning after')
+  const transcript = hearthside.transcript()
+  await expect(transcript).toContainText('Goes on from a summary, 200k → 21k tokens.')
+  const whole = transcript.getByRole('button', { name: 'Use the whole conversation' })
+  await expect(whole).toBeEnabled()
+  await whole.click()
+  await expect(whole).toHaveCount(0)
 })
 
 test('long chats are only summarised once that is switched on', async ({ hearthside }) => {

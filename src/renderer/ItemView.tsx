@@ -22,7 +22,15 @@ import { commandsIn } from '../shared/neverRun.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { newestLine, printed } from '../shared/printed.ts'
 import { capital, firstWords, kindOf, labelOf, type Sent } from '../shared/sent.ts'
-import { empty, isWaiting, lastPass, numbered, reviewedText, thrownAwayText } from '../shared/transcript.ts'
+import {
+  empty,
+  FROM_SUMMARY,
+  isWaiting,
+  lastPass,
+  numbered,
+  reviewedText,
+  thrownAwayText,
+} from '../shared/transcript.ts'
 import { progressOf } from '../shared/workflow.ts'
 import { AgentText, BUTTON, FindingsCard } from './AgentText.tsx'
 import { timeOf } from './ages.ts'
@@ -72,7 +80,8 @@ const TakeWhole = (props: { readonly threadId: ThreadId; readonly itemId: ItemId
   const call = useCall()
   const { threads } = AsyncResult.getOrElse(useAtomValue(workspaceAtom), () => ({ threads: [] }))
   const thread = threads.find(({ id }) => id === threadId)
-  if (!thread?.wholes?.some(({ account, item }) => item === itemId && account === thread.account)) return null
+  const whole = thread?.wholes?.find(({ item }) => item === itemId)
+  if (!whole || whole.account !== thread?.account) return null
   return (
     <button
       type="button"
@@ -696,28 +705,28 @@ const ItemView = ({
     case 'Examples':
       return <ExamplesTable id={item.id} rows={content.rows} revealed={revealed} />
     case 'Notice': {
-      if (content.summary)
-        return (
-          <div className="flex flex-wrap items-start gap-2">
-            <div className="min-w-0 flex-1 basis-60">
-              <Details {...details} summary={<span className="flex-1 text-muted">{content.text}</span>}>
-                {content.summary.keptLast && (
-                  <p data-repeated className="text-muted">
-                    Claude also keeps the last messages before this, word for word.
-                  </p>
-                )}
-                <Prose keepsLines text={content.summary.text} />
-              </Details>
-            </div>
-            <TakeWhole threadId={threadId} itemId={item.id} working={working} />
-          </div>
-        )
-      const text = (
+      const text = content.summary ? (
+        <Details {...details} summary={<span className="flex-1 text-muted">{content.text}</span>}>
+          {content.summary.keptLast && (
+            <p data-repeated className="text-muted">
+              Claude also keeps the last messages before this, word for word.
+            </p>
+          )}
+          <Prose keepsLines text={content.summary.text} />
+        </Details>
+      ) : (
         <p className={`whitespace-pre-wrap ${status === 'failed' && !content.obstacle ? 'text-bad' : 'text-muted'}`}>
           {content.text}
         </p>
       )
-      return content.chat ? <WithPlace place={{ threadId: content.chat, itemId: null }}>{text}</WithPlace> : text
+      if (content.chat) return <WithPlace place={{ threadId: content.chat, itemId: null }}>{text}</WithPlace>
+      if (!content.text.startsWith(FROM_SUMMARY)) return text
+      return (
+        <div className="flex flex-wrap items-start gap-2">
+          <div className="min-w-0 flex-1 basis-60">{text}</div>
+          <TakeWhole threadId={threadId} itemId={item.id} working={working} />
+        </div>
+      )
     }
     case 'BugSearch':
       return <BugSearchView item={item} content={content} revealed={revealed} threadId={threadId} />
