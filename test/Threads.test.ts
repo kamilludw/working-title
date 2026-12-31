@@ -1799,6 +1799,9 @@ describe('Threads', () => {
       yield* snapshotIs(first.threads, id, ({ approvals }) => approvals.length === 3)
       yield* first.quit
       const { threads } = yield* launch
+      const { state } = yield* threads.findThread(id)
+      const at = state._tag === 'Failed' && state.obstacle?._tag === 'CutOff' ? state.obstacle.at : undefined
+      assert.isDefined(at)
       assert.deepStrictEqual((yield* snapshot(threads, id)).items.at(-1)?.content, {
         _tag: 'Notice',
         text: [
@@ -1807,7 +1810,7 @@ describe('Threads', () => {
           'Run this command? make test',
           `Allow WebFetch? { "url": "https://a.example", "prompt": "${'x'.repeat(159)}…`,
         ].join('\n'),
-        obstacle: { _tag: 'CutOff' },
+        obstacle: { _tag: 'CutOff', at },
         news: true,
       })
     }),

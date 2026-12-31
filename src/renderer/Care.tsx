@@ -56,10 +56,14 @@ export const useAskedToKeepGoing = (threadId: ThreadId) => {
   const registry = useContext(RegistryContext)
   return (text: string) => (registry.get(declinedAtom(threadId)) ? null : keepGoingIn(text, Date.now()))
 }
-/** How a thread is kept going. Null when it isn't. */
-export const useKeptGoing = (threadId: ThreadId | null) => {
+/** Tells how a thread is kept going. Null when it isn't. */
+export const useKept = () => {
   const { threads } = useAtomValue(careAtom)
-  return threadId === null ? null : (threads[threadId]?.going ?? null)
+  return (threadId: ThreadId) => threads[threadId]?.going ?? null
+}
+export const useKeptGoing = (threadId: ThreadId | null) => {
+  const keptOf = useKept()
+  return threadId === null ? null : keptOf(threadId)
 }
 
 const KeepGoing = ({ thread }: { readonly thread: Thread }) => {

@@ -223,12 +223,25 @@ export const endedAs = (failure: Failure | null, thread: Asked): ThreadState =>
 export const restingAs = (state: ThreadState, thread: Asked) =>
   state._tag === 'Idle' && !isChecking(state) ? idleOf(thread) : state
 
-/** How a thread starts with the app: idle, unless something still keeps it from going on. */
-export const stateAtStart = (thread: Owner & Asked, items: ReadonlyArray<Item>): ThreadState => {
+/**
+ * How a thread starts with the app: idle, unless something still keeps it from going on. `cutAt`: when the app last cut
+ * any off.
+ */
+export const stateAtStart = (
+  thread: Owner & Asked,
+  items: ReadonlyArray<Item>,
+  cutAt: number | null = null,
+): ThreadState => {
   const failure = failureIn(items)
   if (!failure?.obstacle) return idleOf(thread)
-  const isUnsent = failure.obstacle._tag === 'CutOff' && unsentIn(items) !== null
-  const obstacle: Obstacle = isUnsent ? { _tag: 'CutOff', unsent: true } : failure.obstacle
+  const obstacle: Obstacle =
+    failure.obstacle._tag === 'CutOff'
+      ? {
+          _tag: 'CutOff',
+          ...(unsentIn(items) !== null && { unsent: true }),
+          ...(cutAt !== null && failure.obstacle.at === cutAt && { at: cutAt }),
+        }
+      : failure.obstacle
   return isInTheWay(thread, obstacle) ? { _tag: 'Failed', reason: failure.text, obstacle } : idleOf(thread)
 }
 

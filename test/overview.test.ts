@@ -11,7 +11,7 @@ import { activityOf } from '../src/backend/overview/activity.ts'
 import { overviewHandlers } from '../src/backend/overview/handlers.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { groupsOf, lineOf, queuedIn, startOf, togetherIn } from '../src/renderer/overview/groups.ts'
+import { cutOffIn, groupsOf, lineOf, queuedIn, startOf, togetherIn } from '../src/renderer/overview/groups.ts'
 import { statusOf } from '../src/renderer/Sidebar.tsx'
 import {
   AccountId,
@@ -408,6 +408,17 @@ describe('the overview', () => {
       limitText({ limit, resetsAt }, true),
       `Plan limit reached (Week · Opus). It was reset at ${momentOf(resetsAt)}.`,
     )
+  })
+  it('lets chats go on together that the newest quit or crash cut off, but not one alone', () => {
+    const at = (rest: object = {}): ThreadState => ({ ...cutOff, obstacle: { _tag: 'CutOff', at: 1, ...rest } })
+    const together = (...threads: ReadonlyArray<Thread>) =>
+      cutOffIn(
+        threads.map((thread) => ({ thread, activity: undefined, since: null })),
+        (id) => id === 'kept going',
+      ).map(({ id }) => id)
+    const others = [chat('older', cutOff), chat('kept going', at()), chat('limit', limited)]
+    assert.deepStrictEqual(together(chat('one', at()), chat('two', at({ unsent: true })), ...others), ['one', 'two'])
+    assert.deepStrictEqual(together(chat('one', at()), ...others), [])
   })
   it('lets chats go on together that one limit stopped, but not those that wait for its end', () => {
     const at = (resetsAt: number | null): ThreadState => ({

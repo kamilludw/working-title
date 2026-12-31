@@ -109,6 +109,15 @@ export const togetherIn = (chats: ReadonlyArray<Chat>) => {
   })
 }
 
+/** The chats that the newest quit or crash cut off, where there are several. Not those that are sent on anyway. */
+export const cutOffIn = (chats: ReadonlyArray<Chat>, goesOn: (id: ThreadId) => boolean): ReadonlyArray<Thread> => {
+  const threads = chats.flatMap(({ thread }) => {
+    const obstacle = stoppedBy(thread)
+    return obstacle?._tag === 'CutOff' && obstacle.at !== undefined && !goesOn(thread.id) ? [thread] : []
+  })
+  return threads.length < 2 ? [] : threads
+}
+
 export interface Visit {
   /** The user went to a row, so the page didn't mark it by itself. */
   readonly chosen: boolean

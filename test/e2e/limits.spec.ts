@@ -402,6 +402,51 @@ test('go on from the overview, also with a chat that was only looked at', async 
   await expect(chat('wait two').getByRole('button', { name: 'Go on: wait two' })).toBeVisible()
 })
 
+test('go on together with all chats that one crash cut off', async ({ hearthside }) => {
+  const inData = <A>(use: (db: DatabaseSync) => A) => {
+    const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+    try {
+      return use(db)
+    } finally {
+      db.close()
+    }
+  }
+  const HAS_IT = "SELECT 1 FROM items WHERE json ->> '$.content.text' = ? AND json ->> '$.status' = 'completed'"
+  const begin = async (text: string) => {
+    await hearthside.newThread()
+    await hearthside.send(text)
+    await expect.poll(() => inData((db) => db.prepare(HAS_IT).all(text).length)).toBe(1)
+  }
+  await begin('wait before')
+  await hearthside.restart()
+  for (const text of ['wait one', 'wait two', 'wait three']) await begin(text)
+  // As if the agent of one hadn't got its message yet.
+  const UNSENT = "UPDATE items SET json = json_set(json, '$.status', 'running') WHERE json ->> '$.content.text' = ?"
+  await hearthside.crash(() => inData((db) => db.prepare(UNSENT).run('wait two')))
+  const { page } = hearthside
+  await expect(hearthside.sidebar()).toContainText('Cut off')
+  await page.keyboard.press('Meta+Shift+d')
+  const stopped = page.getByRole('main').getByRole('region', { name: 'Stopped' })
+  await expect(stopped.getByRole('listitem')).toHaveCount(4)
+  await expect(stopped.getByRole('button', { name: 'Try again: wait two' })).toBeVisible()
+  const together = stopped.getByRole('button', { name: /^Go on with/ })
+  await expect(together).toHaveText('Go on with 3')
+  await together.dblclick()
+  await expect(stopped.getByRole('listitem')).toHaveCount(1)
+  await expect(stopped).toContainText('wait before')
+  await expect(together).toBeHidden()
+  await expect(page.getByRole('main').getByText('Resumed echo: Go on where you stopped.')).toHaveCount(2)
+  await expect(page.locator('[data-open]:focus')).toBeVisible()
+
+  // Only the one that got its message again still works.
+  await hearthside.restart()
+  await expect(hearthside.sidebar()).toContainText('Cut off')
+  await hearthside.page.keyboard.press('Meta+Shift+d')
+  const again = hearthside.page.getByRole('main').getByRole('region', { name: 'Stopped' })
+  await expect(again.getByRole('listitem')).toHaveCount(2)
+  await expect(again.getByRole('button', { name: /^Go on with/ })).toBeHidden()
+})
+
 test('go on with another agent after a quit', async ({ hearthside }) => {
   await hearthside.send('ask')
   await expect(hearthside.transcript()).toContainText('Which database?')

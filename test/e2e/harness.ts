@@ -33,12 +33,13 @@ export class Hearthside {
     await this.app.close()
     await this.launch()
   }
-  /** Ends it without a chance to save anything, and starts it again. */
-  async crash() {
+  /** Ends it without a chance to save anything, and starts it again. `meanwhile`: before that. */
+  async crash(meanwhile = () => {}) {
     const running = this.app.process()
     const gone = once(running, 'exit')
     running.kill('SIGKILL')
     await gone
+    meanwhile()
     await this.launch()
   }
   git(...args: ReadonlyArray<string>) {

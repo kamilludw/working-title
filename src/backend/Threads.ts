@@ -274,10 +274,10 @@ const leftIn = ({ background, provider, state, timer }: Thread, now: number) => 
 }
 type Left = NonNullable<ReturnType<typeof leftIn>>
 /** What a chat says of that. After a timer it is a failure, so that Go on is offered. */
-const lostItem = (how: string, { isWaiting, what }: Left): Item => ({
+const lostItem = (how: string, { isWaiting, what }: Left, cutOff: Obstacle = { _tag: 'CutOff' }): Item => ({
   id: ItemId.make(randomUUID()),
   status: isWaiting ? 'failed' : 'completed',
-  content: { _tag: 'Notice', text: `${how} ${what}`, ...(isWaiting && { obstacle: { _tag: 'CutOff' } }), news: true },
+  content: { _tag: 'Notice', text: `${how} ${what}`, ...(isWaiting && { obstacle: cutOff }), news: true },
 })
 
 const asLegible = (approval: Approval): Approval => {
@@ -332,6 +332,8 @@ type Working = ThreadId | readonly [ThreadId, ItemId, 'quit'?]
 const LEFT = 'left'
 /** The same for threads whose worktree is being made. */
 const PREPARING = 'preparing'
+/** The setting that says when the app last cut any off. */
+const CUT_AT = 'cutAt'
 /** The setting with what `setUnread` did. */
 const SET_UNREAD = 'setUnread'
 /** The setting with the threads that only the user can say go on, as `isHalted` tells. */
@@ -849,8 +851,8 @@ export class Threads extends Context.Service<
         yield* store.saveItems(row.id, [{ id: ItemId.make(randomUUID()), status: 'failed', content }])
         return yield* saveUnread(row)
       })
-      const saveLost = Effect.fnUntraced(function* (row: ThreadRow, how: string, left: Left) {
-        yield* store.saveItems(row.id, [lostItem(how, left)])
+      const saveLost = Effect.fnUntraced(function* (row: ThreadRow, how: string, left: Left, cutOff: Obstacle) {
+        yield* store.saveItems(row.id, [lostItem(how, left, cutOff)])
         return yield* saveUnread(row)
       })
       /** With the worktree each has until then. */
@@ -872,6 +874,9 @@ export class Threads extends Context.Service<
       // first: the agents may take longer to stop than the app has.
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
+          const at = yield* Clock.currentTimeMillis
+          const cutOff = { _tag: 'CutOff', at } as const
+          let isAnyCutOff = false
           for (const thread of live.values()) {
             // From here on nobody listens to it.
             thread.session = null
@@ -887,19 +892,25 @@ export class Threads extends Context.Service<
               thread.workingSince = null
               yield* store.saveThread({ ...row, archived: true })
               yield* patchThread(row.id, { archived: true, state: { _tag: 'Idle' } })
-            } else if (workingSince !== null)
-              yield* saveCutOff(row, quitDuring(transcript.approvals), { _tag: 'CutOff' })
-            else if (lost) yield* saveLost(row, 'Quitting ended', lost)
+            } else if (workingSince !== null) {
+              isAnyCutOff = true
+              yield* saveCutOff(row, quitDuring(transcript.approvals), cutOff)
+            } else if (lost) {
+              isAnyCutOff ||= lost.isWaiting
+              yield* saveLost(row, 'Quitting ended', lost, cutOff)
+            }
             // Or it would say so again once its agent has stopped.
             yield* patchThread(row.id, NOTHING_LEFT)
           }
+          if (isAnyCutOff) yield* store.saveSetting(CUT_AT, JSON.stringify(at))
           yield* store.saveSetting(LEFT, '[]')
           yield* saveWorking(workingNow().map(([id, since]) => [id, since, 'quit']))
         }),
       )
 
       const settings = yield* store.settings
-      const settingOf = (name: string) => JSON.parse(settings.find(({ key }) => key === name)?.value ?? '[]')
+      const settingOf = (name: string, instead = '[]') =>
+        JSON.parse(settings.find(({ key }) => key === name)?.value ?? instead)
       const marked: ReadonlyArray<readonly [ThreadId, number]> = settingOf(SET_UNREAD)
       for (const [id, unread] of marked) setByUser.set(id, unread)
       /**
@@ -940,6 +951,9 @@ export class Threads extends Context.Service<
       // Read once: with a big memory that takes most of the start. So each is saved here too, or the next one undoes it.
       const rows = new Map((yield* store.threads).map((row) => [row.id, row]))
       const crashed: Array<ThreadRow> = []
+      const startedAt = yield* Clock.currentTimeMillis
+      const cutOff = { _tag: 'CutOff', at: startedAt } as const
+      let isAnyCutOff = false
       for (const row of [...rows.values()].filter(({ id }) => lost.includes(id))) {
         const items = row.reviewOf === null ? [] : yield* store.items(row.id)
         if (isAskedToReview(items) && !belongsToUser(row, items)) {
@@ -947,7 +961,8 @@ export class Threads extends Context.Service<
           yield* store.saveThread({ ...row, archived: true })
           continue
         }
-        rows.set(row.id, yield* saveCutOff(row, 'The app stopped while the agent was working.', { _tag: 'CutOff' }))
+        rows.set(row.id, yield* saveCutOff(row, 'The app stopped while the agent was working.', cutOff))
+        isAnyCutOff = true
         crashed.push(row)
       }
       if (working.length > 0) yield* saveWorking([])
@@ -955,9 +970,12 @@ export class Threads extends Context.Service<
       for (const row of rows.values()) {
         const ended = left.get(row.id)
         if (!ended || working.some((it) => it === row.id || it[0] === row.id)) continue
-        rows.set(row.id, yield* saveLost(row, 'The app stopped, which ended', ended))
+        rows.set(row.id, yield* saveLost(row, 'The app stopped, which ended', ended, cutOff))
+        isAnyCutOff ||= ended.isWaiting
         crashed.push(row)
       }
+      if (isAnyCutOff) yield* store.saveSetting(CUT_AT, JSON.stringify(startedAt))
+      const lastCut: number | null = isAnyCutOff ? startedAt : settingOf(CUT_AT, 'null')
       const waiting: ReadonlyArray<readonly [string, string | null]> = settingOf(PREPARING)
       for (const row of rows.values())
         if (waiting.some(([id, path]) => id === row.id && path === (row.worktree?.path ?? null)))
@@ -974,7 +992,7 @@ export class Threads extends Context.Service<
         })),
         threads: [...rows.values()].map((row) => {
           // Of all that can go wrong only this has yet to go on, perhaps the next day.
-          const state = stateAtStart(row, (stopped.get(row.id) ?? []).map(failIfUnsent))
+          const state = stateAtStart(row, (stopped.get(row.id) ?? []).map(failIfUnsent), lastCut)
           return {
             ...forWindow(row),
             moveLine: row.moves?.line ?? null,

@@ -31,6 +31,7 @@ import { branchIn, lastBranch } from '../../shared/rpc/worktrees.ts'
 import { age, dateOf } from '../ages.ts'
 import { isFocusFree } from '../areas.ts'
 import { type Call, expectingAtom } from '../backend.ts'
+import { useKept } from '../Care.tsx'
 import { useCall } from '../call.ts'
 import { canFork, canMarkUnread, finishing } from '../chats.ts'
 import { useAppCommands } from '../commands.ts'
@@ -50,7 +51,7 @@ import { placeOf, unsentAtom } from '../ui.ts'
 import { useFresh } from '../useFresh.ts'
 import { useIsOver } from '../useIsOver.ts'
 import { headAtom, makingAtom } from '../worktrees.ts'
-import { type Group, lineOf, queuedIn, startOf, togetherIn } from './groups.ts'
+import { cutOffIn, type Group, lineOf, queuedIn, startOf, togetherIn } from './groups.ts'
 import {
   branchesAtom,
   branchPullRequestsAtom,
@@ -341,6 +342,15 @@ const Waiting = (props: {
   )
 }
 
+const goOnWith =
+  (thread: Thread, obstacle: Obstacle | null): Call =>
+  (client) => {
+    const { id: threadId } = thread
+    if (obstacle?._tag === 'CutOff' && obstacle.unsent) return client('SendAgain', { threadId })
+    if (resumesAt(thread) !== undefined) return client('SendQueued', { threadId })
+    return client('SendTurn', { threadId, message: GO_ON, when: 'afterTurn' })
+  }
+
 /** For another account, or to read why, there is the chat. */
 const GoOn = (props: {
   readonly thread: Thread
@@ -354,7 +364,6 @@ const GoOn = (props: {
   const ask = async (request: Call) => {
     if (await call(request)) props.onGone()
   }
-  const isUnsent = obstacle._tag === 'CutOff' && obstacle.unsent
   return (
     // Below the row sooner than the rest gives way, as it is the widest and the title needs the room.
     <div className="flex empty:hidden @max-[850px]/chat:order-last @max-[850px]/chat:w-full @max-[850px]/chat:pt-1 @max-[850px]/chat:pb-2 @max-[850px]/chat:pl-7.5">
@@ -362,15 +371,7 @@ const GoOn = (props: {
         inRow={{ className: BUTTON, tabIndex: props.tabIndex }}
         obstacle={obstacle}
         thread={thread}
-        onGoOn={() =>
-          void ask((client) =>
-            isUnsent
-              ? client('SendAgain', { threadId })
-              : resumesAt(thread) !== undefined
-                ? client('SendQueued', { threadId })
-                : client('SendTurn', { threadId, message: GO_ON, when: 'afterTurn' }),
-          )
-        }
+        onGoOn={() => void ask(goOnWith(thread, obstacle))}
         onWait={() => void ask((client) => client('ContinueAfterLimit', { threadId }))}
         onStay={() => {
           const [next] = thread.queue
@@ -384,29 +385,21 @@ const GoOn = (props: {
 /** What the button of each of them does. */
 const GoOnTogether = (props: {
   readonly threads: ReadonlyArray<Thread>
-  readonly accounts: ReadonlyArray<Account>
-  readonly resetsAt: number
+  readonly label: string
+  readonly requestOf: (thread: Thread) => Call
   readonly onGone: () => void
 }) => {
-  const account = props.accounts.find(({ id }) => id === props.threads[0]?.account)
-  const at = continuesAt(props.resetsAt)
-  const isOver = useIsOver(at)
+  const { label, requestOf, threads } = props
   const call = useCall()
   const [isBusy, setBusy] = useState(false)
   const goOn = async () => {
     if (isBusy) return
     setBusy(true)
     const isDone = await call((client) =>
-      Effect.forEach(
-        props.threads,
-        ({ id: threadId }) =>
-          Effect.exit(
-            isOver
-              ? client('SendTurn', { threadId, message: GO_ON, when: 'afterTurn' })
-              : client('ContinueAfterLimit', { threadId }),
-          ),
-        // One that can't doesn't keep the others from it.
-      ).pipe(Effect.flatMap((all) => all.find(Exit.isFailure) ?? Effect.void)),
+      // One that can't doesn't keep the others from it.
+      Effect.forEach(threads, (thread) => Effect.exit(requestOf(thread)(client))).pipe(
+        Effect.flatMap((all) => all.find(Exit.isFailure) ?? Effect.void),
+      ),
     )
     setBusy(false)
     if (isDone) props.onGone()
@@ -414,16 +407,40 @@ const GoOnTogether = (props: {
   return (
     <button
       type="button"
-      title={props.threads.map(({ title }) => title).join('\n')}
+      title={threads.map(({ title }) => title).join('\n')}
       aria-disabled={isBusy}
       className={`${BUTTON} aria-disabled:opacity-50`}
       // As with Archive: the button of another limit may take its place.
       onClick={once(goOn)}
     >
-      Continue {props.threads.length}
-      {account && ` on ${accountLabel(account, props.accounts)}`}
-      {!isOver && ` at ${momentOf(at)}`}
+      {label}
     </button>
+  )
+}
+
+const ContinueTogether = (props: {
+  readonly threads: ReadonlyArray<Thread>
+  readonly accounts: ReadonlyArray<Account>
+  readonly resetsAt: number
+  readonly onGone: () => void
+}) => {
+  const { accounts, onGone, resetsAt, threads } = props
+  const account = accounts.find(({ id }) => id === threads[0]?.account)
+  const at = continuesAt(resetsAt)
+  const isOver = useIsOver(at)
+  const on = account ? ` on ${accountLabel(account, accounts)}` : ''
+  return (
+    <GoOnTogether
+      threads={threads}
+      label={`Continue ${threads.length}${on}${isOver ? '' : ` at ${momentOf(at)}`}`}
+      requestOf={({ id: threadId }) =>
+        (client) =>
+          isOver
+            ? client('SendTurn', { threadId, message: GO_ON, when: 'afterTurn' })
+            : client('ContinueAfterLimit', { threadId })
+        }
+      onGone={onGone}
+    />
   )
 }
 
@@ -452,6 +469,8 @@ export const Overview = (props: {
     return () => setAtTop(false)
   }, [isLoaded])
   const chats = groups?.flatMap((group) => group.chats) ?? []
+  const keptOf = useKept()
+  const cutOff = cutOffIn(chats, (id) => keptOf(id) !== null)
   const [marked, setMarked] = useAtom(markedAtom)
   const isIn = (id: ThreadId | null) => chats.some(({ thread }) => thread.id === id)
   const current = isIn(marked) ? marked : (chats[0]?.thread.id ?? null)
@@ -673,9 +692,17 @@ export const Overview = (props: {
                 {group.name}
                 <span className="tabular-nums">{group.chats.length}</span>
               </h2>
+              {group.name === 'Stopped' && cutOff.length > 0 && (
+                <GoOnTogether
+                  threads={cutOff}
+                  label={`Go on with ${cutOff.length}`}
+                  requestOf={(thread) => goOnWith(thread, stoppedBy(thread))}
+                  onGone={() => cutOff[0] && focus(cutOff[0].id)}
+                />
+              )}
               {group.name === 'Stopped' &&
                 togetherIn(group.chats).map(({ key, resetsAt, threads }) => (
-                  <GoOnTogether
+                  <ContinueTogether
                     key={key}
                     threads={threads}
                     resetsAt={resetsAt}

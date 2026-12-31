@@ -143,6 +143,8 @@ export const Obstacle = Schema.Union([
   Schema.TaggedStruct('CutOff', {
     /** Only in the state of a thread: the message that it was about never reached the agent. */
     unsent: Schema.optionalKey(Schema.Literal(true)),
+    /** When the app was quit or crashed: one moment for all that this stopped. In the state of a thread only the newest. */
+    at: Schema.optionalKey(Schema.Number),
   }),
 ])
 export type Obstacle = typeof Obstacle.Type

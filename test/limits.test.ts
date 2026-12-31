@@ -660,8 +660,8 @@ describe('going on after a limit', () => {
       )
       yield* during(
         Effect.gen(function* () {
-          assert.deepStrictEqual(yield* obstacleOf(id), { _tag: 'CutOff' })
-          assert.deepStrictEqual(yield* obstacleOf(first), { _tag: 'CutOff', unsent: true })
+          assert.deepStrictEqual(yield* obstacleOf(id), { _tag: 'CutOff', at: 0 })
+          assert.deepStrictEqual(yield* obstacleOf(first), { _tag: 'CutOff', unsent: true, at: 0 })
           const threads = yield* Threads
           yield* threads.look([id, first], true)
           assert.isNull((yield* threadOf(id))?.unread)
@@ -672,8 +672,8 @@ describe('going on after a limit', () => {
       const forks = yield* during(
         Effect.gen(function* () {
           const threads = yield* Threads
-          assert.deepStrictEqual(yield* obstacleOf(id), { _tag: 'CutOff' })
-          assert.deepStrictEqual(yield* obstacleOf(first), { _tag: 'CutOff', unsent: true })
+          assert.deepStrictEqual(yield* obstacleOf(id), { _tag: 'CutOff', at: 0 })
+          assert.deepStrictEqual(yield* obstacleOf(first), { _tag: 'CutOff', unsent: true, at: 0 })
           yield* threads.sendTurn(id, GO_ON.text)
           yield* threads.sendAgain(first)
           yield* until(id, 'Idle')
