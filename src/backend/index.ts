@@ -51,6 +51,7 @@ import { Preferences } from './Preferences.ts'
 import { readProjectContext } from './projectContext.ts'
 import { reportHandlers } from './report.ts'
 import { Schedules } from './Schedules.ts'
+import { SetAsides } from './SetAsides.ts'
 import { hadNoRoom, Store, whyFailed } from './Store.ts'
 import { scratchHandlers } from './scratch.ts'
 import { layer as sleeps } from './sleeps.ts'
@@ -105,6 +106,7 @@ const handlers = BackendRpc.toLayer(
     const schedules = yield* Schedules
     const followUps = yield* FollowUps
     const lookouts = yield* Lookouts
+    const setAsides = yield* SetAsides
     const images = yield* Images
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const exec = yield* Exec
@@ -125,6 +127,9 @@ const handlers = BackendRpc.toLayer(
       WatchLookouts: () => lookouts.all,
       LookNow: ({ threadId }) => lookouts.lookNow(threadId),
       DeleteLookout: ({ threadId }) => lookouts.remove(threadId),
+      WatchSetAside: () => setAsides.all,
+      NoteSetAsideShown: ({ threadId, titles }) => setAsides.noteShown(threadId, titles),
+      DropSetAside: (aside) => Effect.asVoid(setAsides.remove(aside)),
       PreviewRestore: ({ threadId, itemId }) => threads.previewRestore(threadId, itemId),
       RestoreFiles: ({ threadId, itemId, changes }) => threads.restoreFiles(threadId, itemId, changes),
       ForkThread: ({ threadId, itemId }) => threads.forkThread(threadId, itemId),
@@ -238,6 +243,7 @@ const runtime = ManagedRuntime.make(
     Layer.provide(FollowUps.layer),
     Layer.provide(Examples.layer),
     Layer.provide(Lookouts.layer),
+    Layer.provide(SetAsides.layer),
     Layer.provide(Threads.layer),
     Layer.provide(appTools()),
     Layer.provide(Preferences.layer),

@@ -15,6 +15,7 @@ import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Lookouts } from '../src/backend/Lookouts.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
+import { SetAsides } from '../src/backend/SetAsides.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import {
@@ -168,7 +169,7 @@ describe('what an agent reads of an earlier chat', () => {
 describe('earlier_chats', () => {
   const layerOn = (dir: string) =>
     agentTools.pipe(
-      Layer.provideMerge(Layer.mergeAll(Examples.layer, FollowUps.layer, Lookouts.layer)),
+      Layer.provideMerge(Layer.mergeAll(Examples.layer, FollowUps.layer, Lookouts.layer, SetAsides.layer)),
       Layer.provideMerge(Threads.layer),
       Layer.provideMerge(appTools()),
       Layer.provideMerge(Preferences.layer),

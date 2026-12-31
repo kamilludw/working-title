@@ -23,6 +23,7 @@ import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Lookouts } from '../src/backend/Lookouts.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
+import { SetAsides } from '../src/backend/SetAsides.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import {
@@ -368,7 +369,7 @@ describe('what is left of the plan', () => {
 describe('the tools of the app', () => {
   const layerOn = (dir: string, drivers = fakeDriver.layer) =>
     agentTools.pipe(
-      Layer.provideMerge(Layer.mergeAll(Examples.layer, FollowUps.layer, Lookouts.layer)),
+      Layer.provideMerge(Layer.mergeAll(Examples.layer, FollowUps.layer, Lookouts.layer, SetAsides.layer)),
       Layer.provideMerge(Threads.layer),
       Layer.provideMerge(appTools()),
       Layer.provideMerge(Preferences.layer),
@@ -598,6 +599,50 @@ describe('the tools of the app', () => {
         assert.match(yield* lastSaid(id), /^Error: the user was not asked/)
         assert.strictEqual((yield* set)?.script, 'true')
       }).pipe(Effect.provide(layerOn(dir)))
+    }).pipe(Effect.scoped),
+  )
+
+  effectIt.live('sets things aside for the user, at most five in a chat, also over a restart', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      const listed = Effect.map(
+        Effect.flatMap(SetAsides, ({ all }) => Stream.runHead(all)),
+        (all) => Option.getOrThrow(all).map(({ isShown, text, title }) => [title, text, isShown]),
+      )
+      const id = yield* Effect.gen(function* () {
+        const [asides, threads] = [yield* SetAsides, yield* Threads]
+        const { id: projectId } = yield* threads.addProject(dir)
+        const { id } = yield* threads.createThread(projectId)
+        const access = yield* (yield* AppTools).admit(id, 'codex', true)
+        if (!access) return assert.fail('no tools')
+        const set = (title: unknown, text?: string) =>
+          Effect.promise((signal) => fakeDriver.callTool(access, 'set_aside', { title, text }, signal))
+        for (const name of ['a', 'b', 'c', 'd', 'e']) assert.match(yield* set(name, `${name}.ts:1`), /^Set aside/)
+        assert.match(yield* set('f', 'f.ts:1'), /^Error: this chat has five.*“a”, “b”, “c”, “d”, “e”/)
+        assert.match(yield* set(' ', 'x'), /^Error: title is empty/)
+        yield* asides.noteShown(id, ['a', 'b'])
+        assert.match(yield* set('a', 'a.ts:2\u200b'), /^Set aside/)
+        assert.match(yield* set(' b\n', 'b.ts:1'), /^Set aside/)
+        assert.match(yield* set('c'), /^“c” is no longer set aside/)
+        assert.match(yield* set('c', ' '), /^Error: nothing/)
+        return id
+      }).pipe(Effect.provide(layerOn(dir)))
+      yield* Effect.gen(function* () {
+        const [asides, threads] = [yield* SetAsides, yield* Threads]
+        assert.deepStrictEqual(yield* listed, [
+          // The new text is yet to be seen.
+          ['a', 'a.ts:2\\u{200b}', false],
+          ['b', 'b.ts:1', true],
+          ['d', 'd.ts:1', false],
+          ['e', 'e.ts:1', false],
+        ])
+        // The user decided about another text than the one that is there by now.
+        yield* asides.remove({ threadId: id, title: 'd', text: 'old' })
+        yield* asides.remove({ threadId: id, title: 'e', text: 'e.ts:1' })
+        assert.lengthOf(yield* listed, 3)
+        yield* threads.deleteThread(id)
+      }).pipe(Effect.provide(layerOn(dir)))
+      assert.deepStrictEqual(yield* Effect.provide(listed, layerOn(dir)), [])
     }).pipe(Effect.scoped),
   )
 

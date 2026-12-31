@@ -28,19 +28,20 @@ const readAhead = Effect.fnUntraced(function* (client: Client, registry: Registr
     Effect.flatMap(Stream.runHead(stream), (found) =>
       Option.isSome(found) ? Effect.succeed(found.value) : Effect.fail({ message: 'No answer.' }),
     )
-  const [followUps, lookouts, terminals, forks, groups, secondAnswers] = yield* Effect.all([
+  const [followUps, lookouts, terminals, forks, groups, secondAnswers, setAside] = yield* Effect.all([
     first(client('WatchFollowUps', undefined)),
     first(client('WatchLookouts', undefined)),
     first(client('WatchTerminals', undefined)),
     first(client('WatchForks', undefined)),
     first(client('WatchGroups', undefined)),
     first(client('WatchSecondAnswers', undefined)),
+    first(client('WatchSetAside', undefined)),
   ])
   const opened = registry.get(openedThreadAtom)
   const beside = opened && registry.get(comparedAtom) === opened.id ? registry.get(groupAtom(opened.id)) : null
   const keys = keptKeys()
   return {
-    ...{ followUps, lookouts, terminals, forks, groups, secondAnswers },
+    ...{ followUps, lookouts, terminals, forks, groups, secondAnswers, setAside },
     onScreen: [...(opened ? [opened.id] : []), ...(beside ?? []).map(({ id }) => id)],
     hasUnsent: (id) => keys.some((key) => isTextOf(id, key)),
   } satisfies Ahead

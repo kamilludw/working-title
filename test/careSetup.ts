@@ -16,6 +16,7 @@ import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Lookouts } from '../src/backend/Lookouts.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Schedules } from '../src/backend/Schedules.ts'
+import { SetAsides } from '../src/backend/SetAsides.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads, UndoPatience } from '../src/backend/Threads.ts'
 import { Watch } from '../src/backend/Watch.ts'
@@ -54,7 +55,7 @@ export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending,
           Layer.provide(Continuations),
           Layer.provideMerge(Schedules.layer),
           Layer.provideMerge(
-            hasTools ? agentTools.pipe(Layer.provide([FollowUps.layer, Lookouts.layer])) : Layer.empty,
+            hasTools ? agentTools.pipe(Layer.provide([FollowUps.layer, Lookouts.layer, SetAsides.layer])) : Layer.empty,
           ),
           Layer.provideMerge(Examples.layer),
           Layer.provideMerge(Threads.layer),

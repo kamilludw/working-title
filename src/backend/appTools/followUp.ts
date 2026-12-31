@@ -12,6 +12,7 @@ import { KEEP_CHECKING, makeKeepChecking } from './keepChecking.ts'
 import type { Tool, ToolResult } from './mcpServer.ts'
 import { makePlanLeft, PLAN_LEFT } from './planLeft.ts'
 import { makeReview, REVIEW } from './review.ts'
+import { makeSetAside, SET_ASIDE } from './setAside.ts'
 import { afterCall, STEPS, type Steps } from './steps.ts'
 import { distance, localTime, moment, timeOf } from './time.ts'
 
@@ -37,7 +38,7 @@ const said = (text: string, isError = false): ToolResult => ({ content: [{ type:
 
 /**
  * Lets an agent set the follow-up of its own chat, have the app keep an eye on something, see what is left of the plan,
- * look in earlier chats, show what its change does and have the other agent review it, and Claude tell its steps. The app
+ * look in earlier chats, set things aside, show what its change does and have the other agent review it, and Claude tell its steps. The app
  * asks the user itself where it has to, so that Full access doesn't skip it.
  */
 export const agentTools = Layer.effectDiscard(
@@ -51,6 +52,7 @@ export const agentTools = Layer.effectDiscard(
     const keepChecking = yield* makeKeepChecking
     const beforeAndNow = yield* makeBeforeAndNow
     const review = yield* makeReview
+    const setAside = yield* makeSetAside
     const run = Effect.runForkWith(yield* Effect.context())
 
     const setFollowUp = Effect.fnUntraced(function* (threadId: ThreadId, input: Readonly<Record<string, unknown>>) {
@@ -100,7 +102,8 @@ export const agentTools = Layer.effectDiscard(
       FOLLOW_UP,
       KEEP_CHECKING,
       BEFORE_AND_NOW,
-      ...(looksBack ? [EARLIER_CHATS] : []),
+      // Nor to set aside: what a reviewer notices is its reply.
+      ...(looksBack ? [EARLIER_CHATS, SET_ASIDE] : []),
       // Not for a reviewer, or two agents could go on for ever, and that one looks back neither.
       ...(looksBack && provider !== 'local' ? [REVIEW] : []),
       // A model on this computer has no plan.
@@ -115,6 +118,8 @@ export const agentTools = Layer.effectDiscard(
           return keepChecking(threadId, Object(input))
         case BEFORE_AND_NOW.name:
           return beforeAndNow(threadId, Object(input))
+        case SET_ASIDE.name:
+          return setAside(threadId, Object(input))
         case REVIEW.name:
           return review(threadId)
         case PLAN_LEFT.name:

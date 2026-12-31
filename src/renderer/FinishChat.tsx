@@ -8,6 +8,7 @@ import { errorAtom, useCall } from './call.ts'
 import { type Finishing, finishing, sharing } from './chats.ts'
 import { useAppCommands } from './commands.ts'
 import { inspectWorktree, removeWorktrees } from './removeWorktrees.ts'
+import { useSeeSetAside } from './SetAside.tsx'
 import { openedAtom } from './ui.ts'
 import { nameOf } from './worktrees.ts'
 
@@ -24,8 +25,10 @@ export const aboutFinishing = (how: Finishing) => {
 export const useFinishChat = () => {
   const registry = useContext(RegistryContext)
   const call = useCall()
+  const seeSetAside = useSeeSetAside()
   const underway = useAtomValue(underwayAtom)
   const finish = async (id: ThreadId) => {
+    if (registry.get(underwayAtom) !== null || !(await seeSetAside(id, 'Finish'))) return false
     const workspace = registry.get(workspaceAtom)
     if (!AsyncResult.isSuccess(workspace)) return false
     const thread = workspace.value.threads.find((it) => it.id === id)

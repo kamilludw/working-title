@@ -55,6 +55,7 @@ const GROUPS = {
     fork: { title: 'Fork with another model…' },
     archive: { title: 'Archive this chat' },
     finish: { title: 'Finish this chat' },
+    'set-aside': { title: 'Set aside in this chat' },
     export: { title: 'Export this chat' },
     'panel-changes': { title: 'Show Changes', keys: '⌘⇧G' },
     'panel-files': { title: 'Show Files', keys: '⌘⇧E' },

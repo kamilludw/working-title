@@ -27,7 +27,16 @@ const chat = (name: string, rest: object = {}) =>
     ...rest,
   }) as unknown as Thread
 const NOTHING: Ahead = {
-  ...{ followUps: [], lookouts: [], terminals: [], forks: [], groups: [], secondAnswers: [], onScreen: [] },
+  ...{
+    followUps: [],
+    lookouts: [],
+    terminals: [],
+    forks: [],
+    groups: [],
+    secondAnswers: [],
+    setAside: [],
+    onScreen: [],
+  },
   hasUnsent: () => false,
 }
 const HERE = { projectId: 'shop', worktree: null }
@@ -98,6 +107,12 @@ describe('a merged worktree', () => {
       expect(decide([chat('one', rest)]), JSON.stringify(rest)).toBeNull()
     expect(decide([chat('one')], { onScreen: ['one'] })).toBeNull()
     expect(decide([chat('one')], { hasUnsent: (other: string) => other === 'one' })).toBeNull()
+  })
+  it('stays for what an agent set aside there until the user has seen it', () => {
+    const aside = (isShown: boolean) => ({ setAside: [{ threadId: 'one', title: 'a', text: 'b', isShown }] })
+    expect(decide([chat('one')], aside(false))).toBeNull()
+    expect(decide([chat('one')], aside(true))).toEqual(['one'])
+    expect(decide([chat('two')], aside(false))).toEqual(['two'])
   })
   it('stays for a follow-up, also in the archive', () => {
     const followUps = [{ threadId: 'one', text: 'go on', at: 1 }]

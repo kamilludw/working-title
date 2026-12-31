@@ -11,6 +11,7 @@ import type { FollowUp } from '../shared/followUp.ts'
 import type { Lookout } from '../shared/lookout.ts'
 import { count } from '../shared/markdown.ts'
 import type { SecondAnswer } from '../shared/rpc/care.ts'
+import type { SetAside } from '../shared/rpc/setAside.ts'
 import type { Fork, Group } from '../shared/rpc/start.ts'
 import type { Terminal } from '../shared/rpc/terminal.ts'
 import {
@@ -78,6 +79,7 @@ export interface Ahead {
   readonly forks: ReadonlyArray<Fork>
   readonly groups: ReadonlyArray<Group>
   readonly secondAnswers: ReadonlyArray<SecondAnswer>
+  readonly setAside: ReadonlyArray<SetAside>
   readonly onScreen: ReadonlyArray<ThreadId>
   readonly hasUnsent: (id: ThreadId) => boolean
 }
@@ -111,6 +113,7 @@ export const chatsToArchive = (
     askedAt(thread.state) !== null ||
     ahead.onScreen.includes(thread.id) ||
     ahead.hasUnsent(thread.id) ||
+    ahead.setAside.some(({ isShown, threadId }) => !isShown && threadId === thread.id) ||
     finishing(thread, all, expecting) === null
   const needsFolder =
     // Those in the archive only count with something that brings them back, or that is still to be fetched from them.

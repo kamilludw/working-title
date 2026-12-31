@@ -134,6 +134,9 @@ export const followUpsAtom = Backend.runtime.atom(
 export const lookoutsAtom = Backend.runtime.atom(
   Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchLookouts', undefined)))),
 )
+export const setAsideAtom = Backend.runtime.atom(
+  Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchSetAside', undefined)))),
+)
 /** The chats in which something is still to happen by itself. Null while that isn't known. */
 export const expectingAtom = Atom.make((get): ReadonlySet<ThreadId> | null => {
   const [followUps, lookouts] = [get(followUpsAtom), get(lookoutsAtom)]

@@ -48,6 +48,7 @@ import { PartsRpc } from './rpc/parts.ts'
 import { ReportRpc } from './rpc/report.ts'
 import { SchedulesRpc } from './rpc/schedules.ts'
 import { ScratchRpc } from './rpc/scratch.ts'
+import { SetAsideRpc } from './rpc/setAside.ts'
 import { SlowGitRpc } from './rpc/slowGit.ts'
 import { StartRpc } from './rpc/start.ts'
 import { TerminalRpc } from './rpc/terminal.ts'
@@ -149,6 +150,7 @@ export const BackendRpc = RpcGroup.make(
   SchedulesRpc,
   FollowUpsRpc,
   LookoutsRpc,
+  SetAsideRpc,
   StartRpc,
   UndoRpc,
   UsageRpc,

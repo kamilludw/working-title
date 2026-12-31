@@ -55,6 +55,7 @@ import { ProjectView } from './ProjectView.tsx'
 import { PullRequestInbox } from './PullRequestInbox.tsx'
 import { Panel } from './panels.tsx'
 import { SOURCE } from './pointing.ts'
+import { SetAsides, useSeeSetAside, useShowSetAside } from './SetAside.tsx'
 import { Settings, SettingsSidebar } from './Settings.tsx'
 import { Shortcuts } from './Shortcuts.tsx'
 import { Sidebar } from './Sidebar.tsx'
@@ -167,7 +168,9 @@ export const App = () => {
     useAtomValue(topAtom),
   )
 
-  const archiveThread = (threadId: ThreadId, on: boolean) => {
+  const seeSetAside = useSeeSetAside()
+  const archiveThread = async (threadId: ThreadId, on: boolean) => {
+    if (on && !(await seeSetAside(threadId, 'Archive'))) return
     if (on && threadId === opened) {
       const others = inOrder(groups).filter((chat) => !chat.archived || chat.id === threadId)
       setOpened(nextAfter(others, threadId) ?? openedThread?.projectId ?? null)
@@ -317,6 +320,7 @@ export const App = () => {
   /** The only chat on screen. Settings hides it, and of those that are compared nothing says which one is meant. */
   const alone = isSettings || sides ? null : openedThread
 
+  const showSetAside = useShowSetAside(alone?.id ?? null)
   const isKeptGoing = useKeptGoing(alone?.id ?? null) !== null
   useLostRows()
   const shortcuts = useShortcuts()
@@ -388,6 +392,7 @@ export const App = () => {
             title: alone.archived ? 'Bring this chat back' : 'Archive this chat',
             run: () => archiveThread(alone.id, !alone.archived),
           },
+          ...(showSetAside ? [{ id: 'set-aside' as const, run: showSetAside }] : []),
           { id: 'follow-up' as const, run: () => setFollowingUp(alone.id) },
           ...(canFork(alone) ? [{ id: 'fork' as const, run: () => setForking(alone.id) }] : []),
           ...(isKeptGoing || !(alone.archived || alone.planning || isUnused(alone))
@@ -573,6 +578,7 @@ export const App = () => {
       <DayReport onOpen={openThread} />
       <BringIn onOpen={() => setSettings(null)} />
       {palette && <CommandPalette onOpen={show} onClose={() => setPalette(false)} />}
+      <SetAsides />
       {toExport && <ExportChat thread={toExport} onClose={() => setExported(null)} />}
       {toFollowUp && <FollowUpForm thread={toFollowUp} onClose={() => setFollowingUp(null)} />}
       {toFork && (
