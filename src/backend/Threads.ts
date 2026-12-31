@@ -87,6 +87,7 @@ import {
   besideSignIn,
   continuesAt,
   endedAs,
+  firstToSend,
   GO_ON,
   idleOf,
   isAhead,
@@ -2446,11 +2447,12 @@ export class Threads extends Context.Service<
           // Nor sends it twice: both or neither.
         ).pipe(Effect.uninterruptible)
 
-      /** The first queued message, to an agent that is idle. */
+      /** The first queued message, to an agent that is idle. `isPast`: never the line that waits for a sign-in. */
       const sendFirst = Effect.fnUntraced(function* (thread: Live, by?: QueuedMessage['by'], isPast = false) {
         const isBefore = queuesForCheck(stateOf(thread.row.id))
         yield* claimTurn(thread)
-        const [next] = isPast ? besideSignIn(thread.row.queue) : thread.row.queue
+        const { queue } = thread.row
+        const next = by === 'signIn' ? queue[0] : isPast ? besideSignIn(queue)[0] : firstToSend(queue)
         yield* next
           ? orGiveUp(thread, beginQueued(thread, next, by, isBefore))
           : setState(thread.row.id, idleOf(thread.row))

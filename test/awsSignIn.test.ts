@@ -6,7 +6,7 @@ import { Clock, Effect, type Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 import { profilesIn } from '../src/backend/awsSignIn.ts'
 import { AccountId, type Item, ItemId, type ThreadId, UNSET } from '../src/shared/domain.ts'
-import { waitingIn } from '../src/shared/limits.ts'
+import { firstToSend, waitingIn } from '../src/shared/limits.ts'
 import { isTakenUp } from '../src/shared/schedule.ts'
 import { setup, waitFor } from './careSetup.ts'
 import { checkRun, checksOf, rawPullRequest } from './fakeGh.ts'
@@ -247,6 +247,45 @@ describe('a chat that nobody is in, and that missed an AWS sign-in', () => {
       )
       assert.isTrue(yield* threads.isAlone(id))
       assert.isTrue(yield* threads.isHalted(id))
+    }),
+  )
+
+  run(
+    'is not what Send sends while a message of the user’s waits too',
+    Effect.gen(function* () {
+      const { app, queueOf, start } = yield* play
+      const { itemsOf, threads, until } = app()
+      const id = yield* start(LOOK)
+      yield* threads.sendTurn(id, 'wait', [], 'later', undefined, undefined, { worksApart: false })
+      yield* until(threads.findThread(id), ({ state }) => state._tag === 'Running')
+      yield* threads.queueMessage(id, { text: 'push it', images: [] }, 'afterTurn')
+      yield* threads.interrupt(id)
+      yield* app().settled
+      const queue = yield* queueOf(id)
+      assert.deepStrictEqual(
+        queue.map(({ by, text }) => by ?? text),
+        ['signIn', 'push it'],
+      )
+      assert.strictEqual(firstToSend(queue)?.text, 'push it')
+      yield* threads.sendQueued(id)
+      yield* app().settled
+      const sent = (yield* itemsOf(id)).flatMap(({ content }) => (content._tag === 'UserMessage' ? [content.text] : []))
+      assert.deepStrictEqual(sent, [LOOK, 'wait', 'push it'])
+      // The user is back, so nothing goes on without them.
+      assert.lengthOf(yield* queueOf(id), 0)
+    }),
+  )
+
+  run(
+    'is what Send sends when nothing else waits',
+    Effect.gen(function* () {
+      const { app, queueOf, start } = yield* play
+      const id = yield* start(LOOK)
+      const [line] = yield* queueOf(id)
+      yield* app().threads.sendQueued(id)
+      yield* app().settled
+      const last = (yield* app().itemsOf(id)).findLast(({ content }) => content._tag === 'UserMessage')
+      assert.deepInclude(last?.content, { text: line?.text ?? assert.fail() })
     }),
   )
 

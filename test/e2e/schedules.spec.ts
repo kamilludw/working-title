@@ -278,6 +278,25 @@ test('a schedule that missed your AWS sign-in goes on once that works', async ({
   await expect(hearthside.page.getByRole('list', { name: 'Queue' })).toBeHidden()
 })
 
+test('your own message is what you send while the chat also waits for your AWS sign-in', async ({ hearthside }) => {
+  const { env } = await missSignIn(hearthside, 'aws s3 ls --profile prod')
+  await expect(hearthside.page.getByRole('list', { name: 'Queue' })).toBeVisible()
+  await hearthside.app.close()
+  // As after a Stop of what the app had it do meanwhile.
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  const own = JSON.stringify({ id: 'own', text: 'say pushed', images: [] })
+  db.prepare("UPDATE threads SET queue = json_insert(queue, '$[#]', json(?)) WHERE queue != '[]'").run(own)
+  db.close()
+  await hearthside.launch(env)
+  const queue = hearthside.page.getByRole('list', { name: 'Queue' })
+  await expect(queue.getByRole('listitem')).toHaveCount(2)
+  await expect(queue.getByRole('button', { name: 'Send queued' })).toHaveCount(1)
+  await queue.getByRole('listitem').last().getByRole('button', { name: 'Send queued' }).click()
+  await expect(hearthside.transcript().getByText('pushed', { exact: true })).toBeVisible()
+  await expect(queue).toBeHidden()
+  await expect(hearthside.transcript()).not.toContainText('The AWS sign-in works again.')
+})
+
 test('a chat that waits for your AWS sign-in still offers to fix a failed check', async ({ hearthside }) => {
   await missSignIn(hearthside, 'aws s3 ls --profile prod &')
   const { page } = hearthside

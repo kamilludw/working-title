@@ -1,6 +1,6 @@
 import { useAtomValue } from '@effect/atom-react'
 import { lineInstead, type QueuedId, type QueuedMessage } from '../shared/domain.ts'
-import { besideSignIn, LATE } from '../shared/limits.ts'
+import { besideSignIn, firstToSend, LATE } from '../shared/limits.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { nowAtom } from './now.ts'
@@ -45,7 +45,7 @@ export const QueuedMessages = (props: {
     aria-label="Queue"
     className="mb-2 max-h-40 overflow-y-auto rounded-lg border border-line text-xs"
   >
-    {props.queue.map((message, at) => (
+    {props.queue.map((message) => (
       <li
         key={message.id}
         className="flex items-center gap-1 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line"
@@ -65,7 +65,7 @@ export const QueuedMessages = (props: {
             After the check
           </span>
         )}
-        {props.waiting && at === 0 && (
+        {props.waiting && message === firstToSend(props.queue) && (
           <button type="button" className="rounded px-2 py-1 text-accent hover:bg-panel" onClick={once(props.onSend)}>
             Send<span className="sr-only"> queued</span>
           </button>

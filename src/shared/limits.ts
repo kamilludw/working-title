@@ -62,6 +62,9 @@ export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at })
  */
 export const besideSignIn = (queue: ReadonlyArray<QueuedMessage>) => queue.filter(({ signIn }) => signIn === undefined)
 
+/** What Send sends. What waits for a sign-in only once nothing of the user's does. */
+export const firstToSend = (queue: ReadonlyArray<QueuedMessage>) => besideSignIn(queue)[0] ?? queue[0]
+
 /** When a chat goes on by itself after a limit. Undefined when nothing waits for that. */
 export const resumesAt = ({ queue }: Pick<Thread, 'queue'>) => besideSignIn(queue)[0]?.at
 
