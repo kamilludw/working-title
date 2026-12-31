@@ -1711,14 +1711,21 @@ describe('Claude edge cases', () => {
       Effect.gen(function* () {
         const cases = [{ isStrange: true }, { mode: () => ({ mode: 'default' }) }, { mode: () => ({}) }]
         for (const given of cases) {
-          const { alone, notices, session, use, wants } = yield* unwatched(given)
+          const { alone, notices, say, session, use, wants } = yield* unwatched(given)
           yield* alone('one')
+          say(running)
           yield* alone('two')
           const edits = { denies: false, edits: true, judge: null }
           assert.deepStrictEqual(wants(), [...(given.isStrange ? [] : ['auto']), edits, 'default'])
           yield* settle
           assert.lengthOf(notices(), 1)
           assert.strictEqual(yield* use('a', 'Bash', { command: 'git push' }), 'ask')
+          assert.strictEqual(yield* use('b', 'mcp__github__merge_pull_request', {}), 'ask')
+          // A card for each look at a page would come again and again.
+          assert.strictEqual(yield* use('c', 'mcp__claude-in-chrome__tabs_context_mcp', {}), 'deny')
+          say(idle)
+          yield* settle
+          assert.deepStrictEqual(notices().slice(1), ['Held back: Chrome · tabs_context_mcp'])
           yield* session.sendTurn('three', UNSET, [])
           assert.deepStrictEqual(wants().slice(-2), [DEFAULTS, 'bypassPermissions'])
         }

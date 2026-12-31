@@ -63,7 +63,7 @@ import { seemsStrange } from '../worktrees/repo.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
 import { changeAhead } from './changeAhead.ts'
-import { mayUseChrome } from './chrome.ts'
+import { CHROME, mayUseChrome } from './chrome.ts'
 import {
   AUTO,
   aloneOptions,
@@ -265,8 +265,8 @@ export const openSession = Effect.fnUntraced(function* (
   let entered: string | null = null
   const folderNow = Effect.suspend(() => (entered === null ? where : Effect.succeed(entered)))
   /** Has a call wait for the user, who may not be there to ask. */
-  const hold = (id: string, what: string) => {
-    if (way === 'edits') {
+  const hold = (id: string, what: string, mayAsk = true) => {
+    if (mayAsk && way === 'edits') {
       const permissionDecisionReason = 'It reaches others or deletes outside the folder.'
       return { permissionDecision: 'ask' as const, permissionDecisionReason }
     }
@@ -361,9 +361,10 @@ export const openSession = Effect.fnUntraced(function* (
               async (told) => {
                 if (told.hook_event_name !== 'PreToolUse' || !isUnwatched() || !isHeldTool(told.tool_name)) return {}
                 const { hook_event_name: hookEventName } = told
-                return {
-                  hookSpecificOutput: { hookEventName, ...hold(told.tool_use_id, callName(told.tool_name, {})) },
-                }
+                // Each look at a page would be a card, and a yes to one doesn't cover the next.
+                const mayAsk = partsIn(told.tool_name)?.server !== CHROME
+                const held = hold(told.tool_use_id, callName(told.tool_name, {}), mayAsk)
+                return { hookSpecificOutput: { hookEventName, ...held } }
               },
             ],
           },
