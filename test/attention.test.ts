@@ -653,6 +653,7 @@ describe('what the user hears about', () => {
       [idle, said('It is ready.\n\nShall I push? It takes a minute.')],
       [idle, said(`Shall I push? ${'It takes a while. '.repeat(20)}`)],
       [idle, item({ _tag: 'AgentMessage', text: 'Which', asks })],
+      [idle, item({ _tag: 'AgentMessage', text: 'Where to?\n\n- A: a branch\n- B: the PR', replies: ['A', 'B'] })],
       [idle, item({ _tag: 'Proposal', text: 'First this.' })],
       [{ _tag: 'Failed', reason: 'It broke.' }, said('Done.')],
       [idle, said('All pass.'), check],

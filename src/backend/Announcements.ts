@@ -175,7 +175,7 @@ const waits = (thread: Thread, items: Transcript['items']) => {
   const last = lastIn(items)
   switch (last?._tag) {
     case 'AgentMessage':
-      return last.asks !== undefined || hasQuestion(last.text)
+      return last.asks !== undefined || last.replies !== undefined || hasQuestion(last.text)
     case 'Notice':
       return last.waits === true || last.newsOf !== undefined || last.obstacle !== undefined
     // Only told when it failed.
