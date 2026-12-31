@@ -852,6 +852,7 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
           HEARTHSIDE_CHAT: randomUUID(),
           ...(shell !== null && { CLAUDE_ENV_FILE: shell }),
           ...(path !== undefined && { HEARTHSIDE_PATH: path }),
+          CLAUDE_CODE_ENABLE_CFC: '0',
         },
         pathToClaudeCodeExecutable: yield* locate(CLAUDE, env),
         // Or it has another model make one.
