@@ -445,6 +445,40 @@ describe('the tools of the app', () => {
     }).pipe(Effect.scoped),
   )
 
+  effectIt.live('says when Claude’s sign-in may end before it, until the user has signed in again', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      let endsAt = new Date('2099-12-31T17:04').getTime()
+      const drivers = Layer.effect(
+        Drivers,
+        Effect.map(Drivers, (all) => ({
+          ...all,
+          claude: { ...all.claude, status: () => Effect.sync(() => ({ _tag: 'SignedIn', as: null, endsAt }) as const) },
+        })),
+      ).pipe(Layer.provide(fakeDriver.layer))
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const { id } = yield* threads.createThread((yield* threads.addProject(dir)).id)
+        const reasonFor = Effect.fnUntraced(function* (at: string) {
+          yield* threads.sendTurn(id, `remind ${at} Look at the run`)
+          yield* until(id, 'AwaitingApproval')
+          const [approval] = (yield* threads.peek(id))?.approvals ?? []
+          if (approval?._tag !== 'Action') return assert.fail('no question')
+          yield* threads.respond(id, approval.id, 'decline')
+          yield* until(id, 'Idle')
+          return approval.reason ?? ''
+        })
+        assert.match(
+          yield* reasonFor('2099-12-30T09:30'),
+          /Claude’s sign-in may end before that, by .*31 Dec.* at the latest\./,
+        )
+        assert.notInclude(yield* reasonFor('2099-12-27T09:30'), 'sign-in')
+        endsAt += 30 * 24 * 3_600_000
+        assert.notInclude(yield* reasonFor('2099-12-30T09:30'), 'sign-in')
+      }).pipe(Effect.provide(layerOn(dir, drivers)))
+    }).pipe(Effect.scoped),
+  )
+
   effectIt.live('never replaces one that the user wasn’t told of', () =>
     Effect.gen(function* () {
       const dir = yield* folder

@@ -1,4 +1,5 @@
 import {
+  type AccountStatus,
   type BackgroundTask,
   type Obstacle,
   PROVIDER_NAMES,
@@ -9,6 +10,8 @@ import {
 } from './domain.ts'
 
 const DAY = 24 * 3_600_000
+/** A login of Claude can end this much before the date that it tells. */
+const EARLIER = 3 * DAY
 
 /** The time, with the day when that isn't obvious, and the date when the weekday could be another week's. */
 export const momentOf = (at: number) => {
@@ -35,13 +38,19 @@ export const sleptText = ({ from, until }: { readonly from: number; readonly unt
   return `The Mac slept from ${start} to ${end}.`
 }
 
-/** For what an agent set itself. */
+/** For something that is to happen at `at`: that the login may have ended by then. */
+export const signInEndText = (status: AccountStatus | null, at: number) =>
+  status?._tag === 'SignedIn' && status.endsAt !== undefined && at > status.endsAt - EARLIER
+    ? `Claude’s sign-in may end before that, by ${momentOf(status.endsAt)} at the latest.`
+    : null
+
 /** What an account has to end a limit with. */
 export const savedText = ({ count, until }: { readonly count: number; readonly until: number | null }) => {
   const end = until === null ? '' : `, ${count === 1 ? '' : 'the first '}until ${momentOf(until)}`
   return `You have ${count} saved reset${count === 1 ? '' : 's'}${end}.`
 }
 
+/** For what an agent set itself. */
 export const wakesText = ({ at }: Timer) => (at === null ? 'Wakes itself later' : `Wakes itself at ${momentOf(at)}`)
 
 /** For what an agent left running. */

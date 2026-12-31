@@ -52,6 +52,8 @@ export const AccountStatus = Schema.Union([
   Schema.TaggedStruct('SignedIn', {
     as: Schema.NullOr(Schema.String),
     command: Schema.optionalKey(Schema.String),
+    /** The latest moment at which the login ends, however much it is used. It can be three days earlier. */
+    endsAt: Schema.optionalKey(Schema.Number),
     noGuesses,
   }),
 ])

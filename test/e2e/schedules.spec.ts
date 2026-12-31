@@ -194,6 +194,61 @@ test('follow up in a chat later', async ({ hearthside }) => {
   await expect(form.getByLabel('Date and time')).toHaveValue('2098-01-03T09:30')
 })
 
+test('see that Claude’s sign-in may end before something planned, until you sign in again', async ({ hearthside }) => {
+  const { page } = hearthside
+  const LINE = /Claude’s sign-in may end before that, by .*\d\d:\d\d at the latest\./
+  /** Signs in again elsewhere, which the window looks for when it is back in front. */
+  const endsIn = async (hours: number) => {
+    writeFileSync(join(hearthside.home, 'sign-in-ends'), String(hours))
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  }
+  await endsIn(200)
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('follow up')
+  await page.keyboard.press('Enter')
+  const form = page.getByRole('dialog', { name: 'Follow up' })
+  await form.getByLabel('Date and time').fill('2099-12-31T09:30')
+  await expect(form).toContainText(LINE)
+  // Long before that it says nothing.
+  const soon = new Date(Date.now() + 26 * 3_600_000).toISOString().slice(0, 16)
+  await form.getByLabel('Date and time').fill(soon)
+  await expect(form).not.toContainText('sign-in')
+  await form.getByLabel('Date and time').fill('2099-12-31T09:30')
+  await expect(form).toContainText(LINE)
+  await endsIn(2_000_000)
+  await expect(form).not.toContainText('sign-in')
+  await page.keyboard.press('Escape')
+
+  await endsIn(24)
+  await hearthside.send('limit 3600')
+  const limit = page.getByRole('region', { name: 'Plan limit' })
+  await expect(limit).toContainText(LINE)
+  await endsIn(200)
+  await expect(limit).not.toContainText('sign-in')
+
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Schedules')
+  await page.getByRole('button', { name: 'Add schedule' }).click()
+  await page.getByRole('textbox', { name: 'Name' }).fill('Morning checks')
+  await page.getByLabel('First message').fill('look')
+  await page.getByRole('button', { name: 'Save' }).click()
+  const row = page.getByRole('listitem').filter({ hasText: 'Morning checks' })
+  await expect(row).toContainText('next')
+  await endsIn(24)
+  await page.keyboard.press('Meta+,')
+  await page.getByRole('button', { name: 'Anthropic' }).click()
+  await expect(page.getByRole('region', { name: 'Anthropic' })).toContainText(
+    /The sign-in ends by .*\d\d:\d\d, or up to three days before\./,
+  )
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await expect(row).toContainText(LINE)
+  await endsIn(2_000_000)
+  await expect(row).not.toContainText('sign-in')
+})
+
 test('a chat that only has a follow-up is in use', async ({ hearthside }) => {
   const { page } = hearthside
   await page.keyboard.press('Meta+k')

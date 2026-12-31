@@ -46,7 +46,7 @@ import {
  * which model wrote it, and two answers to one question say the same unless there is a `differs`; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent; while there is a file `~/still-reading`, a search says that it reads them. With a file `~/no-local-models` there are none on this computer, with
  * `~/another-local-model` there are two, with `~/no-guesses` Claude's own settings have turned guesses off, with
- * `~/signed-out` the user's own logins are gone, with `~/saved-reset` (`reset 1`, `noEffect 2`) Codex's week is used up, with `~/no-agent` no agent starts, and Claude's models are only told once
+ * `~/signed-out` the user's own logins are gone, with `~/saved-reset` (`reset 1`, `noEffect 2`) Codex's week is used up, with `~/sign-in-ends` (`48`) Claude's sign-in ends in so many hours, with `~/no-agent` no agent starts, and Claude's models are only told once
  * `~/slow-models` is gone, those of others once `~/slow-local-models` or `~/slow-codex-models` is.
  */
 const HOUR = 3_600_000
@@ -133,6 +133,10 @@ const driver = (provider: Provider): ProviderDriver => ({
         ? {
             _tag: 'SignedIn',
             ...(existsSync(join(home ?? homedir(), 'no-guesses')) && { noGuesses: true as const }),
+            ...(provider === 'claude' &&
+              existsSync(join(home ?? homedir(), 'sign-in-ends')) && {
+                endsAt: Date.now() + Number(readFileSync(join(home ?? homedir(), 'sign-in-ends'), 'utf8')) * HOUR,
+              }),
             ...(home === null && { command: `${provider} login` }),
             as: provider === 'local' ? 'Ollama: qwen3.8:27b' : home === null ? 'me@home.example' : 'me@work.example',
           }

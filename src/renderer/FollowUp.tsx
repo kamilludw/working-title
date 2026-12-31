@@ -9,6 +9,7 @@ import { useCall } from './call.ts'
 import { submitOnKey } from './finishKey.ts'
 import { useFormDraft } from './formDraft.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { SignInEnd } from './SignInEnd.tsx'
 import { useIsOver } from './useIsOver.ts'
 import { useModal } from './useModal.ts'
 
@@ -38,6 +39,7 @@ export const FollowUpForm = ({ onClose, thread }: { readonly thread: Thread; rea
   )
   const now = Date.now()
   const keptAt = kept?.at && new Date(kept.at).getTime() > now ? kept.at : null
+  const [at, setAt] = useState(keptAt ?? localTime(current?.at ?? tomorrow()))
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
@@ -74,13 +76,15 @@ export const FollowUpForm = ({ onClose, thread }: { readonly thread: Thread; rea
             name="at"
             aria-label="Date and time"
             min={localTime(Math.min(now, current?.at ?? now))}
-            defaultValue={keptAt ?? localTime(current?.at ?? tomorrow())}
+            defaultValue={at}
+            onChange={({ currentTarget }) => setAt(currentTarget.value)}
             className={FIELD}
           />
           <button type="submit" className="ml-auto rounded bg-accent px-3 py-1 text-bg">
             Save
           </button>
         </div>
+        {thread.provider === 'claude' && <SignInEnd account={thread.account} at={new Date(at).getTime()} />}
         <p className="text-xs text-muted">
           Sent to this chat by itself, if the app runs then or within 12 hours.{' '}
           {goesAlone(thread)

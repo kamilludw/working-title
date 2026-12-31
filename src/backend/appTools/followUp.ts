@@ -1,6 +1,8 @@
 import { Clock, Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { isRefusal, type Provider, type ThreadId } from '../../shared/domain.ts'
 import { goesAlone } from '../../shared/followUp.ts'
+import { signInEndText } from '../../shared/obstacleText.ts'
+import { Accounts } from '../Accounts.ts'
 import { FollowUps, isLowered } from '../FollowUps.ts'
 import { Threads } from '../Threads.ts'
 import { AppTools } from './access.ts'
@@ -43,6 +45,7 @@ export const agentTools = Layer.effectDiscard(
     const { serve } = yield* AppTools
     const followUps = yield* FollowUps
     const threads = yield* Threads
+    const accounts = yield* Accounts
     const planLeft = yield* makePlanLeft
     const earlierChats = yield* makeEarlierChats
     const keepChecking = yield* makeKeepChecking
@@ -61,9 +64,17 @@ export const agentTools = Layer.effectDiscard(
       const thread = yield* threads.findThread(threadId)
       const isLess = isLowered(thread)
       const isAlone = goesAlone(thread)
+      const status = yield* thread.provider === 'claude'
+        ? accounts.status(thread.account).pipe(
+            Effect.timeout('5 seconds'),
+            Effect.orElseSucceed(() => null),
+          )
+        : Effect.succeed(null)
+      const signIn = signInEndText(status, time)
       const reasons = [
         ...(isLess ? ['Runs with Edit files, not Full access.'] : []),
         ...(isAlone ? ['Claude decides about commands then. A push or merge waits for you.'] : []),
+        ...(signIn === null ? [] : [signIn]),
         ...(other ? [`Replaces the one of ${moment(other.at)}: ${other.text}`] : []),
       ]
       const answer = yield* threads.askUser(threadId, {

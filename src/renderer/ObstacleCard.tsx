@@ -19,6 +19,7 @@ import { useCall } from './call.ts'
 import { nowAtom } from './now.ts'
 import { once } from './once.ts'
 import { OwnSignIn } from './Settings.tsx'
+import { SignInEnd } from './SignInEnd.tsx'
 import { settingsAtom } from './ui.ts'
 import { useIsOver } from './useIsOver.ts'
 
@@ -178,6 +179,9 @@ export const ObstacleCard = (props: {
           </span>
         )}
       </p>
+      {resetsAt !== null && !isOver && thread.provider === 'claude' && (
+        <SignInEnd account={thread.account} at={continuesAt(resetsAt)} />
+      )}
       {signIn === 'own' && <OwnSignInAgain id={thread.account} />}
       <div className="flex flex-wrap gap-2">
         {signIn === 'added' && (

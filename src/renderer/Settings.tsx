@@ -6,6 +6,7 @@ import type { Shortcuts } from '../shared/commands.ts'
 import { type Account, AccountId, type Grant, type HostedProvider, type Provider } from '../shared/domain.ts'
 import { About } from './About.tsx'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
+import { dayMomentOf } from './amounts.ts'
 import { type Call, preferencesAtom, signInAtom, statusAtom, usageAtom, workspaceAtom } from './backend.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { messageOf } from './call.ts'
@@ -200,6 +201,9 @@ const AccountRow = (props: {
       </div>
       {value?._tag === 'SignedOut' && value.command !== null && <OwnSignIn command={value.command} />}
       {failure !== null && <p className="text-bad">{failure}</p>}
+      {login?.endsAt !== undefined && !signingIn && !removing && (
+        <p className="text-muted">The sign-in ends by {dayMomentOf(login.endsAt)}, or up to three days before.</p>
+      )}
       {login && !signingIn && !removing && <UsageDetails account={account} />}
       {same && <p className="text-warn">Both accounts use the same login. Sign in again to change this one.</p>}
       {signingIn && (

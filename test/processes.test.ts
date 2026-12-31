@@ -769,7 +769,7 @@ login) echo "Opening browser to sign in…"; echo "If the browser didn't open, v
   printf "Paste code here if prompted > "
   while read code; do [ "$code" = good ] && { touch "$CLAUDE_CONFIG_DIR/in"; exit 0; }; echo "Not the full code." >&2; done;;
 status) if [ -z "$CLAUDE_CONFIG_DIR" ]; then echo '{"loggedIn":true,"email":"me@home","orgName":null,"subscriptionType":"max"}'
-  elif [ -e "$CLAUDE_CONFIG_DIR/in" ]; then echo '{"loggedIn":true}'; else echo '{"loggedIn":false}'; exit 1; fi;;
+  elif [ -e "$CLAUDE_CONFIG_DIR/in" ]; then echo '{"loggedIn":true,"loginExpiresAt":"2026-11-23T17:04:11.000Z"}'; else echo '{"loggedIn":false}'; exit 1; fi;;
 logout) rm "$CLAUDE_CONFIG_DIR/in";;
 esac`,
       )
@@ -791,7 +791,8 @@ esac`,
         { _tag: 'Link', url: 'https://claude.ai/x?y=1' },
         { _tag: 'CodeRejected', reason: 'Not the full code.' },
       ])
-      assert.deepStrictEqual(yield* claude.status(home), { _tag: 'SignedIn', as: null })
+      const endsAt = Date.UTC(2026, 10, 23, 17, 4, 11)
+      assert.deepStrictEqual(yield* claude.status(home), { _tag: 'SignedIn', as: null, endsAt })
       yield* claude.signOut(home)
       assert.include((yield* Effect.flip(claude.signOut(home))).message, 'could not sign out')
       const [own, ...added] = logOf('claude')

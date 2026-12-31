@@ -25,7 +25,7 @@ import {
   ThreadId,
   type ThreadState,
 } from '../src/shared/domain.ts'
-import { BUSY, limitText, momentOf, OFFLINE } from '../src/shared/obstacleText.ts'
+import { BUSY, limitText, momentOf, OFFLINE, signInEndText } from '../src/shared/obstacleText.ts'
 import type { Activity } from '../src/shared/rpc/overview.ts'
 import { checkIn, isLastWord } from '../src/shared/transcript.ts'
 import { pretending } from './agents.ts'
@@ -408,6 +408,17 @@ describe('the overview', () => {
       limitText({ limit, resetsAt }, true),
       `Plan limit reached (Week · Opus). It was reset at ${momentOf(resetsAt)}.`,
     )
+  })
+  it('says when Claude’s sign-in may end before something, from three days before its date', () => {
+    const DAY = 24 * 3_600_000
+    const endsAt = Date.now() + 10 * DAY
+    const signedIn = { _tag: 'SignedIn', as: null } as const
+    const line = `Claude’s sign-in may end before that, by ${momentOf(endsAt)} at the latest.`
+    assert.isNull(signInEndText({ ...signedIn, endsAt }, endsAt - 4 * DAY))
+    assert.strictEqual(signInEndText({ ...signedIn, endsAt }, endsAt - 2 * DAY), line)
+    assert.strictEqual(signInEndText({ ...signedIn, endsAt }, endsAt + DAY), line)
+    for (const status of [null, signedIn, { _tag: 'SignedOut', command: null } as const])
+      assert.isNull(signInEndText(status, endsAt + DAY))
   })
   it('lets chats go on together that the newest quit or crash cut off, but not one alone', () => {
     const at = (rest: object = {}): ThreadState => ({ ...cutOff, obstacle: { _tag: 'CutOff', at: 1, ...rest } })

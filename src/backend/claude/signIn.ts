@@ -12,7 +12,12 @@ export const requireSignIn = (account: AccountInfo) =>
 
 const Optional = Schema.optionalKey(Schema.NullOr(Schema.String))
 const Status = Schema.fromJsonString(
-  Schema.Struct({ loggedIn: Schema.Boolean, email: Optional, orgName: Optional, subscriptionType: Optional }),
+  Schema.Struct({
+    loggedIn: Schema.Boolean,
+    ...{ email: Optional, orgName: Optional, subscriptionType: Optional },
+    /** Since 2.1.318, and only for a login of claude.ai. */
+    loginExpiresAt: Schema.optionalKey(Schema.Unknown),
+  }),
 )
 
 export const readStatus = Effect.fnUntraced(
@@ -22,10 +27,12 @@ export const readStatus = Effect.fnUntraced(
     const output = yield* spawner.string(
       ChildProcess.make(binary, ['auth', 'status', '--json'], { env, forceKillAfter: '3 seconds' }),
     )
-    const { email, loggedIn, orgName, subscriptionType } = yield* Schema.decodeUnknownEffect(Status)(output)
+    const { email, loggedIn, loginExpiresAt, orgName, subscriptionType } =
+      yield* Schema.decodeUnknownEffect(Status)(output)
     if (!loggedIn) return { _tag: 'SignedOut', command: null } satisfies AccountStatus
     const as = [email, orgName, subscriptionType].filter(Boolean).join(' · ') || null
-    return { _tag: 'SignedIn', as } satisfies AccountStatus
+    const endsAt = typeof loginExpiresAt === 'string' ? Date.parse(loginExpiresAt) : NaN
+    return { _tag: 'SignedIn', as, ...(!Number.isNaN(endsAt) && { endsAt }) } satisfies AccountStatus
   },
   Effect.timeout('20 seconds'),
   Effect.mapError(() => new ProviderError({ message: 'Claude did not say whether it is signed in.' })),

@@ -15,6 +15,7 @@ import { IconButton } from './Icon.tsx'
 import { usable } from './modelLists.ts'
 import { nowAtom } from './now.ts'
 import { holds } from './projectRows.ts'
+import { SignInEnd } from './SignInEnd.tsx'
 import { Switch } from './Switch.tsx'
 import { openedAtom } from './ui.ts'
 
@@ -287,52 +288,57 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
           const next = schedule.on ? nextRun(schedule.when, since) : null
           const run = last && threads.find((thread) => thread.id === last.threadId)
           return (
-            <li key={id} className="flex items-center gap-1">
-              <span className="truncate">{name}</span>
-              {last && run && (
-                <button
-                  type="button"
-                  title={`Open the last run of ${name}`}
-                  className="truncate rounded px-1 text-muted hover:text-text"
-                  onClick={() => open(run.id)}
-                >
-                  {askedAt(run.state) === null ? saysOf(last) : `${momentOf(last.at)} waits for you`}
-                </button>
-              )}
-              <span className="min-w-0 flex-1 truncate px-1 text-muted">
-                {schedule.on && schedule.when._tag === 'LeftOver' ? (
-                  <LeftOver account={schedule.account} since={since} />
-                ) : next === null ? (
-                  'Off'
-                ) : (
-                  `next ${run ? momentOf(next) : dayMomentOf(next)}`
+            <li key={id}>
+              <div className="flex items-center gap-1">
+                <span className="truncate">{name}</span>
+                {last && run && (
+                  <button
+                    type="button"
+                    title={`Open the last run of ${name}`}
+                    className="truncate rounded px-1 text-muted hover:text-text"
+                    onClick={() => open(run.id)}
+                  >
+                    {askedAt(run.state) === null ? saysOf(last) : `${momentOf(last.at)} waits for you`}
+                  </button>
                 )}
-              </span>
-              <Switch
-                label=""
-                title={`Run ${name}`}
-                checked={schedule.on}
-                disabled={false}
-                onChange={(on) => void save({ ...schedule, on })}
-              />
-              <IconButton
-                icon="play"
-                label={`Run ${name} now`}
-                onClick={() =>
-                  void call((client) =>
-                    client('RunSchedule', { id }).pipe(Effect.tap((thread) => Effect.sync(() => open(thread)))),
-                  )
-                }
-              />
-              <IconButton icon="pencil" label={`Change ${name}`} onClick={() => setEditing(id)} />
-              <IconButton
-                icon="trash"
-                label={`Delete ${name}`}
-                onClick={async () => {
-                  if (await window.bridge.confirmDeleteForGood('schedule', name))
-                    await call((client) => client('DeleteSchedule', { id }))
-                }}
-              />
+                <span className="min-w-0 flex-1 truncate px-1 text-muted">
+                  {schedule.on && schedule.when._tag === 'LeftOver' ? (
+                    <LeftOver account={schedule.account} since={since} />
+                  ) : next === null ? (
+                    'Off'
+                  ) : (
+                    `next ${run ? momentOf(next) : dayMomentOf(next)}`
+                  )}
+                </span>
+                <Switch
+                  label=""
+                  title={`Run ${name}`}
+                  checked={schedule.on}
+                  disabled={false}
+                  onChange={(on) => void save({ ...schedule, on })}
+                />
+                <IconButton
+                  icon="play"
+                  label={`Run ${name} now`}
+                  onClick={() =>
+                    void call((client) =>
+                      client('RunSchedule', { id }).pipe(Effect.tap((thread) => Effect.sync(() => open(thread)))),
+                    )
+                  }
+                />
+                <IconButton icon="pencil" label={`Change ${name}`} onClick={() => setEditing(id)} />
+                <IconButton
+                  icon="trash"
+                  label={`Delete ${name}`}
+                  onClick={async () => {
+                    if (await window.bridge.confirmDeleteForGood('schedule', name))
+                      await call((client) => client('DeleteSchedule', { id }))
+                  }}
+                />
+              </div>
+              {next !== null && accounts.find(({ id }) => id === schedule.account)?.provider === 'claude' && (
+                <SignInEnd account={schedule.account} at={next} />
+              )}
             </li>
           )
         })}
