@@ -247,6 +247,12 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
     const since = yield* Clock.currentTimeMillis
     const seen = before?.number === number ? before.seen : []
     yield* store.save(id, { pullRequest: { number, since, seen } })
+    // It was opened again, or its next look tells anew that it is over.
+    for (const item of yield* checks.itemsOf(id)) {
+      if (item.content._tag !== 'Notice' || item.content.over?.number !== number) continue
+      const { over: _, ...content } = item.content
+      yield* threads.putItem(id, { ...item, content })
+    }
     yield* start(id)
   })
 

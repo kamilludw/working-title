@@ -103,6 +103,29 @@ describe('a chat that looks after its pull request', () => {
   )
 
   it.live(
+    'is not told that it was closed once it is looked after again',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        const { care, idle, itemsOf, lastly, newThread, quit } = yield* launch
+        const id = yield* newThread
+        gitHub.set({ pullRequests: [rawPullRequest({ state: 'CLOSED' })] })
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* lastly(id, 'was closed')
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* lastly(id, 'pullRequest')
+        yield* idle(id)
+        const reply = (yield* itemsOf(id)).findLast(({ content }) => content._tag === 'AgentMessage')?.content
+        assert(reply?._tag === 'AgentMessage')
+        assert.include(reply.text, 'expected 2')
+        assert.notInclude(reply.text, 'was closed')
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'says once that a check takes far too long, and asks GitHub how long it usually takes only then',
     () =>
       Effect.gen(function* () {
