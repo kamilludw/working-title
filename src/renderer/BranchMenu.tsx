@@ -35,7 +35,7 @@ export const onMenuKey = (event: KeyboardEvent<HTMLElement>) => {
     event.currentTarget.querySelector<HTMLElement>('input[type=search]')?.focus()
   if (!step) return
   event.preventDefault()
-  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-item]')]
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-item]:enabled')]
   items.at((items.indexOf(event.target as HTMLElement) + step) % items.length)?.focus()
 }
 
