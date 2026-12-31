@@ -66,15 +66,22 @@ test('ask on the side about selected words', async ({ hearthside }) => {
   await expect(words).toBeVisible()
   const select = (to: number) =>
     words.evaluate(async (element, to) => {
-      const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()
-      if (!text) throw new Error('There is no text.')
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      const from = walker.nextNode()
+      let [end, left] = [from, to]
+      // A number is a node of its own.
+      while (end?.nodeValue && left > end.nodeValue.length) {
+        left -= end.nodeValue.length
+        end = walker.nextNode()
+      }
+      if (!from || !end) throw new Error('There is too little text.')
       const { activeElement } = document
       if (activeElement instanceof HTMLElement) activeElement.blur()
       // The browser says so a moment later, and a key of the test could be there first.
       const told = new Promise<void>((resolve) =>
         document.addEventListener('selectionchange', ({ target }) => target === document && resolve()),
       )
-      document.getSelection()?.setBaseAndExtent(text, 0, text, to)
+      document.getSelection()?.setBaseAndExtent(from, 0, end, left)
       await told
     }, to)
   await select(5)

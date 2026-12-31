@@ -1,7 +1,6 @@
 import { join } from 'node:path'
-import tailwindcss from '@tailwindcss/vite'
-import react from '@vitejs/plugin-react'
 import { build, type InlineConfig, preview } from 'vite'
+import config from '../../electron.vite.config.ts'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const message = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
@@ -82,13 +81,13 @@ test('one dialog at a time, about what is behind it', async ({ hearthside }) => 
 test('a dialog stays open under `pnpm dev`, where React runs each effect twice', async ({ hearthside }) => {
   const { home } = hearthside
   await hearthside.app.close()
+  const { renderer } = config as { readonly renderer: InlineConfig }
   const vite: InlineConfig = {
+    ...renderer,
     configFile: false,
     logLevel: 'error',
-    root: 'src/renderer',
-    plugins: [react(), tailwindcss()],
-    define: { 'process.env.NODE_ENV': '"development"' },
-    build: { outDir: join(home, 'ui'), minify: false },
+    define: { ...renderer.define, 'process.env.NODE_ENV': '"development"' },
+    build: { ...renderer.build, outDir: join(home, 'ui'), minify: false },
     preview: { host: '127.0.0.1', port: 0 },
   }
   await build(vite)
