@@ -455,6 +455,30 @@ describe('a review that the agent asks for', () => {
     }),
   )
   run(
+    'isn’t judged by what the user stopped in its chat before, and leaves that to them',
+    Effect.gen(function* () {
+      const { agent, app, call, count, firstly, lines, reviewers, say, write } = yield* play
+      yield* say('fix it')
+      yield* firstly
+      yield* app().until(reviewers, ([review]) => review?.archived === true)
+      const [{ id } = assert.fail('no review')] = yield* reviewers
+      agent.next = 'hangs'
+      yield* app().threads.sendTurn(id, 'thanks')
+      yield* app().until(count, (all) => all === 2)
+      yield* app().threads.interrupt(id)
+      yield* app().idle(id)
+      agent.next = [said('One point.')]
+      write('two.ts')
+      assert.include(yield* call, 'One point.')
+      assert.deepStrictEqual(yield* lines, ['completed', 'completed'])
+      yield* Effect.promise(() => setTimeout(300))
+      assert.deepStrictEqual(
+        (yield* reviewers).map((it) => [it.id, it.archived]),
+        [[id, false]],
+      )
+    }),
+  )
+  run(
     'counts for the account of the reviewer',
     Effect.gen(function* () {
       const { firstly, folder, reviewers, say } = yield* play

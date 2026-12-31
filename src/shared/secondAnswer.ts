@@ -17,9 +17,14 @@ export const saidLast = (items: ReadonlyArray<Item>) =>
     .at(-1) ?? null
 
 /** Whether a turn ended before its agent was done, so that what it said last is no answer. */
-const isCutOff = (items: ReadonlyArray<Item>) =>
+export const isCutOff = (items: ReadonlyArray<Item>) =>
   items
-    .slice(items.findLastIndex(({ content }) => content._tag === 'AgentMessage'))
+    .slice(
+      Math.max(
+        0,
+        items.findLastIndex(({ content }) => content._tag === 'AgentMessage'),
+      ),
+    )
     .some(
       ({ content, status }) =>
         status === 'interrupted' || (content._tag === 'Notice' && (status === 'failed' || content.text === STOPPED)),
