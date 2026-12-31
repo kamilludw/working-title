@@ -290,6 +290,41 @@ test('the agent looks after the pull request until it is merged', async ({ heart
   expect(gitHub.changes()).toEqual([])
 })
 
+test('one Go on tells Codex of a merge and how its command ended', async ({ hearthside }) => {
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'), { pullRequests: [rawPullRequest()] })
+  hearthside.git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+  hearthside.git('checkout', '-qb', 'basket')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  const { page } = hearthside
+  const chat = hearthside.transcript()
+  await page.getByRole('button', { name: 'Model:' }).click()
+  await page.getByRole('menuitem', { name: 'Sol' }).click()
+  await page.getByRole('menuitemradio').first().click()
+  await hearthside.send('test-run left')
+  await expect(chat.getByText('I report back.')).toBeVisible()
+  for (const _ of ['prints', 'ends']) {
+    hearthside.goOn()
+    await expect.poll(() => existsSync(join(hearthside.home, 'go-on'))).toBe(false)
+  }
+  await expect(chat.getByText('Done: pnpm test')).toBeVisible()
+  await hearthside.panel('Pull request')
+  const lookAfter = page
+    .getByRole('complementary', { name: 'Pull request' })
+    .getByRole('switch', { name: 'Look after #12' })
+  await expect(lookAfter).toBeVisible()
+  gitHub.set({ pullRequests: [rawPullRequest({ state: 'MERGED' })] })
+  await lookAfter.click()
+  await expect(chat.getByText('Pull request #12 was merged, so it is no longer looked after.')).toBeVisible()
+  const goOn = chat.getByRole('button', { name: 'Go on', exact: true })
+  await expect(goOn).toHaveCount(1)
+  await goOn.click()
+  await expect(chat.getByText('Told the agent how its command ended')).toBeVisible()
+  await expect(chat).toContainText('Pull request #12 (basket) was merged. New commits on that branch')
+  await expect(chat).toContainText('It ended well. The end of its output')
+  await expect(goOn).toBeHidden()
+})
+
 test('the agent gets the comments of a bot only with your yes', async ({ hearthside }) => {
   const by = (id: string, author: object) => {
     const comment = { id, body: `${id}?`, author, createdAt: '2026-12-23T14:00:00Z', diffHunk: '' }

@@ -5,10 +5,10 @@ import { useContext, useEffect } from 'react'
 import { commandOf } from '../shared/commands.ts'
 import { type Item, isActive, type Place, type ProjectId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { keepGoingIn, keepGoingLabel, keepGoingTitle } from '../shared/keepGoing.ts'
-import { besideSignIn } from '../shared/limits.ts'
+import { besideSignIn, endedUnheard } from '../shared/limits.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import type { Care } from '../shared/rpc/care.ts'
-import { checkIn, endedUnheard, isMerged, waitingNews } from '../shared/transcript.ts'
+import { checkIn, isMerged, waitingNews } from '../shared/transcript.ts'
 import { Backend, type Call } from './backend.ts'
 import { useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
@@ -200,6 +200,10 @@ export const LookAfter = (props: {
   )
 }
 
+/** Whether its agent doesn't know how what it left running ended. Claude hears of that by itself. */
+const hasEnded = ({ provider }: Thread, items: ReadonlyArray<Item>) =>
+  provider !== 'claude' && endedUnheard(items).length > 0
+
 /**
  * Lets the agent have what is new on the pull request after a turn that was stopped or failed, or go on once that was
  * merged.
@@ -216,7 +220,8 @@ export const NewsButton = (props: {
   const number = waitingNews(items)?.content.newsOf
   const isWaiting = number !== undefined && number === threads[thread.id]?.pullRequest
   const goesOn = !isWaiting && besideSignIn(thread.queue).length === 0 && isMerged(items)
-  if (thread.archived || !(isWaiting || goesOn)) return null
+  // Telling how a command ended brings along a merge, and any news after it.
+  if (thread.archived || hasEnded(thread, items) || !(isWaiting || goesOn)) return null
   return (
     <div data-asks>
       <button
@@ -243,7 +248,7 @@ export const EndedButton = (props: {
   readonly onSend: () => void
 }) => {
   const { className, items, onSend, thread } = props
-  if (thread.provider === 'claude' || thread.archived || endedUnheard(items).length === 0) return null
+  if (thread.archived || !hasEnded(thread, items)) return null
   return (
     <div data-asks>
       <button type="button" title="Tells the agent how its command ended" className={className} onClick={once(onSend)}>

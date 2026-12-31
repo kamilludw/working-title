@@ -262,6 +262,16 @@ const APPS_WORDS = [GO_ON.text, SIGNED_IN.text]
 /** Whether a message says what the user wants. Going on only takes a click, and how their command ended is no wish. */
 export const isOwnWords = ({ by, ran, text }: Pick<Message, 'ran' | 'text'> & { readonly by?: Errand }) =>
   by === undefined && ran === undefined && !APPS_WORDS.includes(text)
+/** Other errands of the app, and a click to go on, say nothing of how a command ended. */
+const mayTellEnded = ({ content }: Item) =>
+  content._tag === 'UserMessage' &&
+  (content.by === 'ended' || (content.by === undefined && !APPS_WORDS.includes(content.text)))
+/** The commands that went on after their turn and ended since the user's newest message, which their agent doesn't know. */
+export const endedUnheard = (items: ReadonlyArray<Item>) =>
+  items.slice(items.findLastIndex(mayTellEnded) + 1).flatMap(({ content }) => {
+    const command = content._tag === 'Notice' && content.ended ? items.find(({ id }) => id === content.ended) : null
+    return command?.content._tag === 'Command' ? [{ status: command.status, ...command.content }] : []
+  })
 /** Whether another agent asked for what a chat does now, or did last, and waits for it. */
 export const isAskedToReview = (items: ReadonlyArray<Item>) => {
   const last = items.findLast(({ content }) => content._tag === 'UserMessage')

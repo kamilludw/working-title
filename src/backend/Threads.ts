@@ -91,6 +91,7 @@ import {
   besideSignIn,
   continuesAt,
   endedAs,
+  endedUnheard,
   firstToSend,
   GO_ON,
   idleOf,
@@ -3900,7 +3901,7 @@ export class Threads extends Context.Service<
 
         tellEnded: Effect.fn('Threads.tellEnded')(function* (id) {
           const thread = yield* open(id)
-          const ended = Transcript.endedUnheard(thread.transcript.items)
+          const ended = endedUnheard(thread.transcript.items)
           if (ended.length === 0) return
           yield* claimTurn(thread)
           const message = { text: endedAsText(ended), images: [] }

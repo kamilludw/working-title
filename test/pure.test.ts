@@ -45,6 +45,7 @@ import {
   UNSET,
 } from '../src/shared/domain.ts'
 import { legible } from '../src/shared/legible.ts'
+import { endedUnheard, GO_ON } from '../src/shared/limits.ts'
 import { askToTidy, fullness, sizeOf, unseenNotice } from '../src/shared/memoryIndex.ts'
 import type { Rival } from '../src/shared/rpc/start.ts'
 import { otherAgent } from '../src/shared/secondOpinion.ts'
@@ -626,18 +627,20 @@ describe('transcript', () => {
     expect([failed, failed].reduce(Transcript.apply, Transcript.empty).items).toEqual([failed.item])
   })
   it('tells what ended until you write or it is told', () => {
-    const heard = (by?: Errand): Item => ({
+    const heard = (by?: Errand, text = 'a'): Item => ({
       id: ItemId.make('m'),
       status: 'completed',
-      content: { _tag: 'UserMessage', text: 'a', images: [], ...(by && { by }) },
+      content: { _tag: 'UserMessage', text, images: [], ...(by && { by }) },
     })
     const ended: Item = {
       id: ItemId.make('n'),
       status: 'completed',
       content: { _tag: 'Notice', text: 'Done: ls', news: true, ended: ItemId.make('c') },
     }
-    const told = (last: Item) => Transcript.endedUnheard([heard(), command('a', 'completed'), ended, last]).length
+    const told = (last: Item) => endedUnheard([heard(), command('a', 'completed'), ended, last]).length
     expect([heard('pullRequest'), heard('check'), heard('ended'), heard()].map(told)).toEqual([1, 1, 0, 0])
+    // Going on by a click tells it no more than going on by itself.
+    expect([heard('limit'), heard(undefined, GO_ON.text)].map(told)).toEqual([1, 1])
   })
   it('caps output, keeping the end', () => {
     const { items } = Transcript.apply(Transcript.empty, {
