@@ -1,5 +1,13 @@
+import { isGenerated, isLast } from '../shared/generated.ts'
 import { seenFrom } from '../shared/paths.ts'
-import { type ChangedFile, type ChangedGroup, type Comparison, isCounted, totalOf } from '../shared/rpc/git.ts'
+import {
+  type ChangedFile,
+  type ChangedGroup,
+  type Comparison,
+  type DiffTotals,
+  isCounted,
+  totalOf,
+} from '../shared/rpc/git.ts'
 import type { ChangesScope } from './changes.ts'
 import { isWritten, type ReviewComment } from './review.ts'
 import type { Step } from './steps.ts'
@@ -14,10 +22,36 @@ export const editable = (comparison: Comparison, { path, status, submodule }: Ch
   return isThere && !local.startsWith('../') ? local : null
 }
 
-/** With how many files it had before the filter, if there is one, and whether the lines of all those were counted. */
-export type ListedGroup = ChangedGroup & { readonly total?: number; readonly counted?: boolean }
-/** How many lines the files of a list have. Null when not all were counted. */
-export const linesOf = (group: ListedGroup) => (group.counted === false ? null : totalOf([group]).lines)
+/** With what it was before the filter, if there is one. */
+export type ListedGroup = ChangedGroup & { readonly unfiltered?: ChangedGroup }
+export interface Sum {
+  readonly files: ReadonlyArray<ChangedFile>
+  /** How many there are, with those that aren't in the list. */
+  readonly total: number
+  /** Null when not all were counted. */
+  readonly lines: DiffTotals['lines']
+}
+/** The files that people write, and apart from them the lockfiles and generated ones. Null when only one kind changed. */
+export const sumsOf = (group: ListedGroup): { readonly own: Sum; readonly generated: Sum | null } => {
+  const { files: all, unlisted } = group.unfiltered ?? group
+  const last = all.filter(isLast).length
+  // Of those that a filter leaves, nobody could tell.
+  const isKnown = isCounted([group.unfiltered ?? group])
+  const sum = (files: ReadonlyArray<ChangedFile>, total: number): Sum => ({
+    files,
+    total,
+    lines: isKnown ? totalOf([{ ...group, files, unlisted: 0 }]).lines : null,
+  })
+  if (last === 0 || last === all.length) return { own: sum(group.files, all.length + unlisted), generated: null }
+  return {
+    own: sum(
+      group.files.filter((file) => !isLast(file)),
+      all.length - last,
+    ),
+    // They come last, so what didn't fit in the list is theirs.
+    generated: sum(group.files.filter(isLast), last + unlisted),
+  }
+}
 
 export const needsFilter = (groups: ReadonlyArray<ChangedGroup>) =>
   groups.reduce((sum, { files, unlisted }) => sum + files.length + unlisted, 0) > 15
@@ -29,9 +63,7 @@ export const matching = (groups: ReadonlyArray<ChangedGroup>, filter: string): R
   return groups.map((group) => ({
     ...group,
     files: group.files.filter(({ from, path, status }) => status === 'conflicted' || isWanted(path) || isWanted(from)),
-    total: group.files.length + group.unlisted,
-    // Of those it leaves, nobody could tell.
-    counted: isCounted([group]),
+    unfiltered: group,
   }))
 }
 
@@ -46,24 +78,34 @@ export interface Spot {
   readonly offset: number
 }
 
-const keysOf = (groups: ReadonlyArray<ChangedGroup>) =>
-  groups.flatMap(({ comparison, files }) => files.map(({ path }) => openKey(comparison, path)))
-export const hasKey = (groups: ReadonlyArray<ChangedGroup>, key: string) => keysOf(groups).includes(key)
+export const hasKey = (groups: ReadonlyArray<ChangedGroup>, key: string) =>
+  groups.some(({ comparison, files }) => files.some(({ path }) => openKey(comparison, path) === key))
+
+const groupOf = (key: string) => key.slice(0, key.indexOf(' ') + 1)
+/** Whether a file comes after one that is gone, in the order of `inOrder`. */
+const isAfter = (path: string, last: boolean, gone: string) => (last === isGenerated(gone) ? path > gone : last)
 
 /** The spot in a list that may have changed since: when the file is gone, at the next one. Null for the top. */
 export const spotIn = (groups: ReadonlyArray<ChangedGroup>, spot: Spot | null): Spot | null => {
   if (spot === null) return null
-  const keys = keysOf(groups)
-  if (keys.includes(spot.key)) return spot
-  const group = spot.key.slice(0, spot.key.indexOf(' ') + 1)
-  const next = keys.find((key) => key.startsWith(group) && key > spot.key)
-  return next === undefined ? null : { key: next, offset: 0 }
+  if (hasKey(groups, spot.key)) return spot
+  const name = groupOf(spot.key)
+  const group = groups.find(({ comparison }) => openKey(comparison, '') === name)
+  const gone = spot.key.slice(name.length)
+  const next = group?.files.find((file) => isAfter(file.path, isLast(file), gone))
+  return group && next ? { key: openKey(group.comparison, next.path), offset: 0 } : null
 }
 
 /** Where the keyboard goes on once a file is gone from the drawn `keys`: at the next one of its group, or the last. */
 export const nextTo = (keys: ReadonlyArray<string>, gone: string) => {
-  const group = keys.filter((key) => key.startsWith(gone.slice(0, gone.indexOf(' ') + 1)))
-  return group.find((key) => key >= gone) ?? group.at(-1) ?? keys[0] ?? null
+  const name = groupOf(gone)
+  const group = keys.filter((key) => key.startsWith(name))
+  const next = group.find((key) => {
+    const path = key.slice(name.length)
+    // Those with conflicts have a list of their own where files can go.
+    return key === gone || isAfter(path, isGenerated(path), gone.slice(name.length))
+  })
+  return next ?? group.at(-1) ?? keys[0] ?? null
 }
 
 /**

@@ -3,7 +3,7 @@ import {
   countComments,
   countIn,
   editable,
-  linesOf,
+  type ListedGroup,
   listWith,
   matching,
   needsFilter,
@@ -11,7 +11,9 @@ import {
   nextTo,
   pathsOf,
   spotIn,
+  sumsOf,
 } from '../src/renderer/changedFiles.ts'
+import { inOrder } from '../src/shared/generated.ts'
 import { type ChangedFile, Commit, type Comparison, diffSizeOf, totalOf } from '../src/shared/rpc/git.ts'
 
 const file = (path: string, value: Partial<ChangedFile> = {}): ChangedFile => ({
@@ -68,6 +70,7 @@ describe('how much changed', () => {
   })
   it('nor in the heading of a list, also with a filter', () => {
     const counted = file('a.ts', { lines })
+    const linesOf = (group: ListedGroup) => sumsOf(group).own.lines
     expect(linesOf(group(unstaged, counted, ...created(300)))).toEqual(lines)
     expect(linesOf(group(unstaged, counted, ...created(301)))).toBeNull()
     const found = (count: number) =>
@@ -88,7 +91,7 @@ describe('a filter on the changed files', () => {
   it('finds any part of a path, also of where a file was, and keeps how many there are', () => {
     const groups = [group(staged, moved), group(unstaged, ...many)]
     const found = (filter: string) =>
-      matching(groups, filter).map(({ files, total }) => [files.map(({ path }) => path), total])
+      matching(groups, filter).map((it) => [it.files.map(({ path }) => path), sumsOf(it).own.total])
     expect(found(' MANY/1.')).toEqual([
       [[], 1],
       [['many/1.ts'], 15],
@@ -126,6 +129,49 @@ describe('the place in a list of files', () => {
     expect(nextTo(keys, 'Unstaged e.ts')).toBe('Unstaged d.ts')
     expect(nextTo(keys.slice(0, 2), 'Unstaged b.ts')).toBe('Staged a.ts')
     expect(nextTo([], 'Unstaged b.ts')).toBeNull()
+  })
+})
+
+describe('lockfiles and generated files', () => {
+  const lines = { added: 100, removed: 50 }
+  const lock = file('pnpm-lock.yaml', { lines })
+  const snapshot = file('src/__snapshots__/a.snap', { lines })
+  const files = [file('credentials.ts'), file('go.sum', { status: 'conflicted' }), lock, snapshot, file('z.ts')]
+  const list = group(unstaged, ...inOrder(files))
+  const names = (files: ReadonlyArray<ChangedFile>) => files.map(({ path }) => path)
+
+  it('come last, but not one with conflicts', () => {
+    expect(names(list.files)).toEqual(['credentials.ts', 'go.sum', 'z.ts', 'pnpm-lock.yaml', snapshot.path])
+  })
+  it('have a sum of their own, also with a filter', () => {
+    const { generated, own } = sumsOf(list)
+    expect([own.total, own.lines]).toEqual([3, { added: 3, removed: 0 }])
+    expect([generated?.total, generated?.lines]).toEqual([2, { added: 200, removed: 100 }])
+    const many = Array.from({ length: 15 }, (_, n) => file(`many/${n}.ts`))
+    const [found] = matching([group(unstaged, ...inOrder([...files, ...many]))], '.yaml')
+    const filtered = found && sumsOf(found)
+    expect([filtered?.own.files.length, filtered?.own.total]).toEqual([1, 18])
+    expect([names(filtered?.generated?.files ?? []), filtered?.generated?.total]).toEqual([['pnpm-lock.yaml'], 2])
+  })
+  it('are no list apart when nothing else changed, and have what is not listed', () => {
+    expect(sumsOf(group(unstaged, lock, snapshot))).toMatchObject({ own: { total: 2 }, generated: null })
+    expect(sumsOf({ ...list, unlisted: 4 })).toMatchObject({ own: { total: 3 }, generated: { total: 6, lines: null } })
+    expect(sumsOf({ ...group(unstaged, file('a.ts')), unlisted: 4 }).own.total).toBe(5)
+  })
+  it('leave your place and the keyboard at the file below, in this order', () => {
+    // The keyboard stays among files without conflicts: those have a list of their own.
+    const keys = names(list.files)
+      .filter((path) => path !== 'go.sum')
+      .map((path) => `Unstaged ${path}`)
+    const after = (gone: string) => {
+      const next = spotIn([list], { key: `Unstaged ${gone}`, offset: 3 })?.key.slice(9)
+      return [next, nextTo(keys, `Unstaged ${gone}`)?.slice(9)]
+    }
+    expect(after('src/a.ts')).toEqual(['z.ts', 'z.ts'])
+    // The last that somebody wrote.
+    expect(after('zz.ts')).toEqual(['pnpm-lock.yaml', 'pnpm-lock.yaml'])
+    expect(after('a.lock')).toEqual(['pnpm-lock.yaml', 'pnpm-lock.yaml'])
+    expect(after('src/__snapshots__/b.snap')).toEqual([undefined, snapshot.path])
   })
 })
 

@@ -44,7 +44,6 @@ import {
   editable,
   hasKey,
   type ListedGroup,
-  linesOf,
   listWith,
   matching,
   needsFilter,
@@ -52,7 +51,9 @@ import {
   openKey,
   pathsOf,
   type Spot,
+  type Sum,
   spotIn,
+  sumsOf,
 } from './changedFiles.ts'
 import {
   amendAtom,
@@ -511,25 +512,31 @@ const Rows = ({
   ))
 }
 
-/** How much a group is, and what stages or unstages all that is listed of it. */
+const SumText = ({ sum, isFiltered }: { readonly sum: Sum; readonly isFiltered: boolean }) => (
+  <>
+    <span className="shrink-0 text-xs text-muted">
+      {isFiltered && `${sum.files.length.toLocaleString('en')} of `}
+      {count(sum.total, 'file')}
+    </span>
+    {sum.lines && <Lines {...sum.lines} />}
+  </>
+)
+
+/** How much a group is, without what nobody wrote, and what stages or unstages all that is listed of it. */
 const Summary = ({ place, group }: { readonly place: Place; readonly group: ListedGroup }) => {
   const git = useGit(place)
   const running = useRunning(place)
   const { busy } = useSlowAction(place)
-  const { comparison, files, total, unlisted } = group
+  const { comparison, files, unfiltered } = group
+  const { own } = sumsOf(group)
   const [stage, unstage] = [
-    { _tag: 'Stage', paths: total === undefined ? null : pathsOf(files) },
+    { _tag: 'Stage', paths: unfiltered ? pathsOf(files) : null },
     { _tag: 'Unstage', paths: pathsOf(files) },
   ] as const
-  const lines = linesOf(group)
-  const listed = files.length.toLocaleString('en')
-  const which = total === undefined ? 'all' : listed
+  const which = unfiltered ? files.length.toLocaleString('en') : 'all'
   return (
     <>
-      <span className="shrink-0 text-xs text-muted">
-        {total === undefined ? count(files.length + unlisted, 'file') : `${listed} of ${count(total, 'file')}`}
-      </span>
-      {lines && <Lines {...lines} />}
+      <SumText sum={own} isFiltered={unfiltered !== undefined} />
       {comparison._tag === 'Unstaged' && (
         <IconButton
           icon="plus"
@@ -561,6 +568,8 @@ const GROUP_NAMES: Record<Comparison['_tag'], string> = {
   SinceMessage: 'Last turn',
   InCommit: 'Changes',
 }
+const GENERATED = 'Lockfiles and generated'
+/** The files of one comparison. */
 const Files = ({
   place,
   group,
@@ -591,9 +600,26 @@ const Files = ({
     [running, isStaged],
   )
   const { busy } = useSlowAction(place)
-  const { comparison, files, total, unlisted } = group
-  const parts = Array.from({ length: Math.ceil(files.length / ROWS_AT_ONCE) }, (_, part) =>
-    files.slice(part * ROWS_AT_ONCE, (part + 1) * ROWS_AT_ONCE),
+  const { comparison, unfiltered, unlisted } = group
+  const { generated, own } = sumsOf(group)
+  const rowsOf = ({ files }: Sum) => (
+    <ul>
+      {Array.from({ length: Math.ceil(files.length / ROWS_AT_ONCE) }, (_, part) => (
+        <Rows
+          key={part}
+          files={files.slice(part * ROWS_AT_ONCE, (part + 1) * ROWS_AT_ONCE)}
+          first={part === 0}
+          place={place}
+          comparison={comparison}
+          prefix={prefix}
+          counts={counts}
+          opened={opened}
+          seen={seen}
+          pending={pending}
+          busy={busy}
+        />
+      ))}
+    </ul>
   )
   return (
     <section aria-label={name}>
@@ -603,27 +629,20 @@ const Files = ({
           <Summary place={place} group={group} />
         </div>
       )}
-      <ul>
-        {parts.map((part, index) => (
-          <Rows
-            key={index}
-            files={part}
-            first={index === 0}
-            place={place}
-            comparison={comparison}
-            prefix={prefix}
-            counts={counts}
-            opened={opened}
-            seen={seen}
-            pending={pending}
-            busy={busy}
-          />
-        ))}
-      </ul>
+      {rowsOf(own)}
+      {generated && generated.files.length > 0 && (
+        <section aria-label={GENERATED}>
+          <div className="flex h-8 items-center gap-2 border-t border-line pr-3 pl-3">
+            <h4 className="flex-1 text-xs text-muted">{GENERATED}</h4>
+            <SumText sum={generated} isFiltered={unfiltered !== undefined} />
+          </div>
+          {rowsOf(generated)}
+        </section>
+      )}
       {unlisted > 0 && (
         <Note>
           And {count(unlisted, 'more file')}
-          {total !== undefined && ', not filtered'}
+          {unfiltered && ', not filtered'}
         </Note>
       )}
     </section>

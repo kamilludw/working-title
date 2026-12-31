@@ -22,7 +22,7 @@ import { Desktop } from '../src/backend/Desktop.ts'
 import { readCommit } from '../src/backend/draft/material.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
-import { parseDiff, readChanges } from '../src/backend/git/changes.ts'
+import { parseDiff, readChanges, readCommitted } from '../src/backend/git/changes.ts'
 import { ownIndex, saveCheckpoint } from '../src/backend/git/checkpoints.ts'
 import { fileIn, makeDiffReader, makeVersionsReader, readDiff } from '../src/backend/git/diff.ts'
 import { git } from '../src/backend/git/git.ts'
@@ -114,6 +114,26 @@ const copyOf = (root: string) =>
     })
     return { stale: stale.trim(), at: statSync(env.GIT_INDEX_FILE).mtimeMs }
   }).pipe(Effect.scoped)
+
+describe('the order of a list', () => {
+  test('has lockfiles and generated files last, also in a commit and since a message', ({ git, read, root, write }) =>
+    Effect.gen(function* () {
+      const thread = ThreadId.make('t')
+      const message = ItemId.make('m')
+      yield* saveCheckpoint(root, thread, message)
+      for (const path of ['Cargo.lock', 'b.txt', 'dist/a.js', 'z.txt']) write(path, 'x\n')
+      const wanted = ['b.txt', 'z.txt', 'Cargo.lock', 'dist/a.js']
+      const names = ({ groups }: Pick<Repository, 'groups'>) => groups.map(({ files }) => files.map((it) => it.path))
+      assert.deepStrictEqual(names(yield* read()), [wanted])
+      const turn = yield* readChanges(root, null, { thread, messages: [[message]] })
+      assert.deepStrictEqual(names(turn as Repository), [wanted])
+      git('add', '.')
+      git('commit', '-qm', 'More')
+      const [commit, parent] = ['HEAD', 'HEAD^'].map((name) => Commit.make(git('rev-parse', name)))
+      const group = yield* readCommitted(root, { _tag: 'InCommit', commit: commit as Commit, parent: parent ?? null })
+      assert.deepStrictEqual(names({ groups: [group] }), [wanted])
+    }))
+})
 
 describe('git', () => {
   it.live('is asked again when a file was written while it read it, but not for ever', () =>

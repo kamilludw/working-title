@@ -149,7 +149,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 
 | Feature | What it is | Purpose | Rationale |
 |---|---|---|---|
-| Changes panel | The branch, how far it is from its server, and every changed file with its diff, of the open chat's folder (⌘⇧G). Pictures up to 1 MB show how they were and are | Read what the agent did before it counts | Diffs are only read when opened, so thousands of files stay quick. Lines of new files are counted up to 300 of them; beyond that, the list shows no sum |
+| Changes panel | The branch, how far it is from its server, and every changed file with its diff, of the open chat's folder (⌘⇧G). Lockfiles and generated files stand last, with a sum of their own. Pictures up to 1 MB show how they were and are | Read what the agent did before it counts | Diffs are only read when opened. No sum beyond 300 new files. What is generated goes by name and folder, so your own `build/` too |
 | Filter files | A field above the list once there are more than 15 files. “Stage 2” or “Unstage 2” then takes only the files shown | Stage or read one part of a big change | The commit button is still about everything. Conflicts are always shown |
 | Whole branch | The same list, but from where the branch started, with what isn't committed yet | See what a pull request will show | Compares with what the chat was started from, or else the repo's main branch |
 | Last turn | The same list, but only what changed since your last message that led to changes, commits included | After “now fix the tests”, read just what is new | Read only, with comments. Go on starts no new list, unless nothing was kept here for your message. Other chats in the folder may have changed files too, which it says |

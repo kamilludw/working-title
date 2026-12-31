@@ -310,6 +310,20 @@ test('stage, unstage, discard and commit', async ({ hearthside }) => {
   await expect(panel.getByRole('region', { name: 'Undo' })).toContainText('Amended')
 })
 
+test('lockfiles and generated files stand last, with a sum of their own', async ({ hearthside }) => {
+  const { page } = hearthside
+  prepare(hearthside)
+  hearthside.write('pnpm-lock.yaml', lines(500))
+  hearthside.write('dist/cart.js', lines(20))
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await expect(panel.getByRole('listitem')).toHaveText([/^Dold/, /^Mcart/, /basket/, /^\?cart.js/, /pnpm-lock/])
+  await expect(panel).toContainText('3 files+4−2')
+  await expect(panel.getByRole('region', { name: 'Lockfiles and generated' })).toContainText('2 files+520')
+  await panel.getByRole('button', { name: 'Stage all' }).click()
+  await expect.poll(() => hearthside.git('diff', '--cached', '--name-only').split('\n').length).toBe(5)
+})
+
 test('a file that git is slow to stage says so, and is staged once', async ({ hearthside }) => {
   prepare(hearthside)
   const held = await withHeldGit(hearthside, '*add*')

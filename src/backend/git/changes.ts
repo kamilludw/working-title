@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { Effect } from 'effect'
 import type { Asked } from '../../shared/asked.ts'
 import type { ThreadId } from '../../shared/domain.ts'
+import { inOrder } from '../../shared/generated.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import {
   type ChangedFile,
@@ -202,7 +203,7 @@ const readMoved = Effect.fnUntraced(function* (
   return files.filter(({ from, path }) => from !== null && deleted.has(from) && untracked.has(path))
 }, Effect.scoped)
 const cut = (files: ReadonlyArray<ChangedFile>) => ({
-  files: files.slice(0, MAX_FILES),
+  files: inOrder(files).slice(0, MAX_FILES),
   unlisted: Math.max(0, files.length - MAX_FILES),
 })
 
@@ -325,7 +326,7 @@ const readOnce = Effect.fnUntraced(function* (
         .filter((path) => !inMoved.has(path))
         .map((path): ChangedFile => ({ path, from: null, status: 'untracked', submodule: false, lines: null })),
     ].sort((a, b) => (a.path < b.path ? -1 : 1))
-    const listed = files.slice(0, MAX_FILES)
+    const { files: listed, unlisted } = cut(files)
     const counted =
       added.length > MAX_COUNTED
         ? listed
@@ -337,7 +338,7 @@ const readOnce = Effect.fnUntraced(function* (
                 : Effect.succeed(file),
             { concurrency: 16 },
           )
-    return { comparison, files: counted, unlisted: files.length - listed.length }
+    return { comparison, files: counted, unlisted }
   })
   const comparisons: ReadonlyArray<Comparison> =
     scope === 'uncommitted'

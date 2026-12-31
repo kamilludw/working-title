@@ -1,5 +1,6 @@
 import { Option, Schema } from 'effect'
 import type { Catalog, Model, Provider, Settings } from '../../shared/domain.ts'
+import { isGenerated } from '../../shared/generated.ts'
 
 /** The smallest of a family, by the names their makers use. */
 const SMALL = /haiku|luna|nano|mini|spark/i
@@ -25,16 +26,11 @@ export const quickest = ({ defaults, models }: Catalog, chat: Settings): Setting
   return { model: model?.id ?? null, effort: model?.efforts[0] ?? null, speed: null, ultracode: null }
 }
 
-const LOCKFILES =
-  /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|bun\.lockb?|[^/]+\.lock|[^/]+\.lock\.hcl|go\.sum|Package\.resolved)$/i
-const GENERATED =
-  /(^|\/)(dist|build|out|vendor|node_modules|__snapshots__|__generated__|generated)\/|\.(min\.(js|css)|map|snap|pb\.go)$|\.(generated|gen)\.\w+$|_pb2\.py$/i
 /** Files that tend to hold secrets. Their names say enough. */
 const SECRET =
   /(^|\/)([^/]*\.env|\.env[.-][^/]*|\.envrc|\.npmrc|\.netrc|\.pgpass|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|[^/]*(secrets?|credentials?)(\.[^/]+)?|[^/]+\.(pem|key|p8|p12|pfx|jks|keystore|tfvars(\.json)?|tfstate(\.[^/]*)?|kdbx))$/i
-export const isLockfile = (path: string) => LOCKFILES.test(path)
 /** Whether the content of a file helps to say what changed, and may leave for that. */
-export const isTelling = (path: string) => ![LOCKFILES, GENERATED, SECRET].some((pattern) => pattern.test(path))
+export const isTelling = (path: string) => !isGenerated(path) && !SECRET.test(path)
 
 const MAX_LINE = 400
 const MAX_PATCH = 6_000
