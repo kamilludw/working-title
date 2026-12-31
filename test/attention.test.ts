@@ -408,6 +408,23 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live('is not a chat that the app marks as unread, which is read once they are back at it', () =>
+    Effect.gen(function* () {
+      const { idle, newThread, news, threadOf, threads, until } = yield* (yield* setup).launch
+      const [id, other] = [yield* newThread, yield* newThread]
+      yield* threads.look([id], true)
+      yield* threads.look([], false)
+      yield* threads.setUnread(id, false)
+      assert.isNumber((yield* threadOf(id))?.unread)
+      yield* threads.sendTurn(other, 'more')
+      yield* idle(other)
+      yield* until(() => news().some((it) => it._tag === 'Notify' && it.threadId === other))
+      assert.isFalse(news().some((it) => it._tag === 'Notify' && it.threadId === id))
+      yield* threads.look([id], false)
+      assert.isNull((yield* threadOf(id))?.unread)
+    }),
+  )
+
   it.live('leaves the chat they marked as unread so when the app starts with it open', () =>
     Effect.gen(function* () {
       const { launch } = yield* setup

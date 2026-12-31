@@ -46,7 +46,7 @@ export const makeNoteNews = Effect.gen(function* () {
     const [last] = chats.filter(({ worked }) => worked !== null).sort((a, b) => (usedAt(b) ?? 0) - (usedAt(a) ?? 0))
     if (!last || isActive(last.state) || isChecking(last.state)) return
     if (yield* isLookingAfter(sql, last.id, pullRequest.number)) return
-    yield* Effect.ignore(threads.setUnread(last.id))
+    yield* Effect.ignore(threads.setUnread(last.id, false))
   })
 
   return Effect.fnUntraced(function* (found: ReadonlyArray<BranchPullRequest>) {

@@ -598,8 +598,11 @@ export class Threads extends Context.Service<
     readonly left: Stream.Stream<number>
     readonly isLookedAt: (id: ThreadId) => boolean
     readonly seesQuestions: () => boolean
-    /** For the user, to come back to it. One that is in front of them stays unread until they go elsewhere. */
-    readonly setUnread: (id: ThreadId) => Effect.Effect<void, Rejected>
+    /**
+     * Without a notification. By the user, to come back to it: one that is in front of them stays unread until they go
+     * elsewhere. By the app it is read once they look at it.
+     */
+    readonly setUnread: (id: ThreadId, byUser?: boolean) => Effect.Effect<void, Rejected>
     /** Whether it is unread because of that, which is no news. */
     readonly isSetUnread: (thread: Pick<Thread, 'id' | 'unread'>) => boolean
     readonly configureThread: (id: ThreadId, account: AccountId, settings: Settings) => Effect.Effect<void, Rejected>
@@ -790,13 +793,15 @@ export class Threads extends Context.Service<
       let seesQuestions = false
       /** When something last ended in front of the user. */
       const seen = new Map<ThreadId, number>()
-      /** What `setUnread` gave threads as `unread`, since the user last went to another one. */
+      /** What `setUnread` gave threads as `unread` for the user, since they last went to another one. */
       const setByUser = new Map<ThreadId, number>()
+      /** The same for the app. After a restart nothing unread is news. */
+      const setByApp = new Map<ThreadId, number>()
       const saveSetByUser = Effect.suspend(() =>
         Effect.ignoreCause(store.saveSetting(SET_UNREAD, JSON.stringify([...setByUser])), { log: 'Error' }),
       )
       const isSetUnread = ({ id, unread }: Pick<Thread, 'id' | 'unread'>) =>
-        unread !== null && setByUser.get(id) === unread
+        unread !== null && (setByUser.get(id) === unread || setByApp.get(id) === unread)
       /** Threads whose worktree is still being made. `path` is null until there is a folder. */
       const preparing = new Map<
         ThreadId,
@@ -3360,7 +3365,8 @@ export class Threads extends Context.Service<
           }
           const read = { unread: null, unreadFrom: null }
           for (const { id, unread, unreadFrom } of SubscriptionRef.getUnsafe(workspace).threads) {
-            if ((unread ?? unreadFrom) === null || !ids.includes(id) || isSetUnread({ id, unread })) continue
+            if ((unread ?? unreadFrom) === null || !ids.includes(id)) continue
+            if (unread !== null && setByUser.get(id) === unread) continue
             const thread = yield* open(id)
             yield* patchThread(id, read)
             // It has been read, also when that can't be saved.
@@ -3381,14 +3387,15 @@ export class Threads extends Context.Service<
         left: Stream.fromPubSub(userLeft),
         isLookedAt: (id) => lookedAt.includes(id),
         seesQuestions: () => seesQuestions,
-        setUnread: Effect.fn('Threads.setUnread')(function* (id) {
+        setUnread: Effect.fn('Threads.setUnread')(function* (id, byUser = true) {
           const thread = yield* open(id)
           if (thread.row.archived || thread.row.unread !== null) return
           const unread = Date.now()
           yield* choose(thread, { unread })
-          setByUser.set(id, unread)
+          const marks = byUser ? setByUser : setByApp
+          marks.set(id, unread)
           yield* patchThread(id, { unread })
-          yield* saveSetByUser
+          if (byUser) yield* saveSetByUser
         }),
         isSetUnread,
 

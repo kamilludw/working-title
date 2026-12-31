@@ -585,11 +585,11 @@ describe('asked of the backend', () => {
           yield* Stream.runHead(isDone)
           yield* threads.look([], true)
         })
-        return { projectId, say, see, threads }
+        return { overview, projectId, say, see, threads, unread }
       })
       const id = yield* Effect.scoped(
         Effect.gen(function* () {
-          const { projectId, say, see, threads } = yield* start
+          const { overview, projectId, say, see, threads, unread } = yield* start
           const [older, newer] = [yield* threads.createThread(projectId), yield* threads.createThread(projectId)]
           yield* threads.createThread(projectId)
           yield* say(older.id, 'hello')
@@ -600,6 +600,16 @@ describe('asked of the backend', () => {
           assert.deepStrictEqual(yield* see(rawPullRequest(checks('SUCCESS'))), [newer.id], 'green')
           assert.deepStrictEqual(yield* see(rawPullRequest(checks('SUCCESS'))), [], 'the same')
           assert.deepStrictEqual(yield* see(rawPullRequest(checks('FAILURE'))), [newer.id], 'red')
+          // Open, but behind another app until they come back to it.
+          yield* threads.look([newer.id], true)
+          yield* threads.look([], false)
+          gh.set({ pullRequests: [rawPullRequest(checks('SUCCESS'))] })
+          yield* overview.ReadBranchPullRequests({ places: [{ projectId, threadId: null }] })
+          assert.deepStrictEqual(yield* unread, [newer.id], 'behind another app')
+          yield* threads.look([newer.id], false)
+          assert.deepStrictEqual(yield* unread, [], 'in front again')
+          yield* threads.look([], true)
+          assert.deepStrictEqual(yield* see(rawPullRequest(checks('FAILURE'))), [newer.id], 'red again')
           yield* threads.look([older.id], true)
           assert.deepStrictEqual(yield* see(rawPullRequest(checks('SUCCESS'))), [], 'seen beside another chat')
           assert.deepStrictEqual(yield* see(rawPullRequest({ number: 13, ...checks('FAILURE') })), [], 'another one')
