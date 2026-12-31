@@ -56,6 +56,18 @@ type Review = Extract<Item['content'], { _tag: 'Reviewed' }>
 const isAsked = ({ content }: Item) => content._tag === 'UserMessage' && content.by === 'review'
 const isOwn = ({ content }: Item) => content._tag === 'UserMessage' && isOwnWords(content)
 
+/** What came of the last request. A message that the user queued gets an answer of its own. */
+const reviewIn = (items: Items) => {
+  const since = items.slice(items.findLastIndex(isAsked))
+  const next = since.findIndex((item) => beginsTurn(item) && !isAsked(item))
+  return next < 0 ? since : since.slice(0, next)
+}
+/** Whether the agent has gone on with a message of the user. */
+const isTaken = (items: Items) => {
+  const turn = items.findLast(beginsTurn)
+  return turn !== undefined && !isAsked(turn)
+}
+
 /** The reviews since the user last wrote, the newest last. What the app sends to keep an agent going brings no new ones. */
 export const reviewsIn = (items: Items) =>
   items
@@ -97,6 +109,16 @@ export const makeReview = Effect.gen(function* () {
       Stream.runHead,
     )
 
+  /** Also once it goes on with what the user queued: it is never at rest in between. */
+  const untilReviewed = (id: ThreadId) =>
+    Effect.raceFirst(
+      untilRests(id),
+      threads.watch(id).pipe(
+        Stream.filter((event) => isTaken('items' in event ? event.items : 'item' in event ? [event.item] : [])),
+        Stream.runHead,
+      ),
+    )
+
   /** Null when there is nothing that can be reviewed. A branch with commits of its own is reviewed whole. */
   const changesOf = Effect.fnUntraced(
     function* ({ id, projectId, title, worktree }: Thread, items: Items) {
@@ -135,14 +157,13 @@ export const makeReview = Effect.gen(function* () {
     return null
   })
 
-  /** What came of a review. Its agent is at rest, or it was given up for `why`. */
+  /** What came of a review. Its agent is done with it, or it was given up for `why`. */
   const resultOf = Effect.fnUntraced(function* (chat: ThreadId, provider: Provider, why: string | null) {
     const none = (why: string) => ({ text: noReview(why), isDone: false })
     if (why !== null) return none(why)
     const thread = yield* Effect.option(threads.findThread(chat))
     if (Option.isNone(thread) || thread.value.archived) return none('the user put its chat away')
-    const items = yield* itemsOf(chat)
-    const since = items.slice(items.findLastIndex(isAsked))
+    const since = reviewIn(yield* itemsOf(chat))
     const failed = since.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')?.content
     const agent = PROVIDER_NAMES[provider]
     if (failed?._tag === 'Notice') return none(`${agent} said “${failed.text}”`)
@@ -157,9 +178,7 @@ export const makeReview = Effect.gen(function* () {
   const putAway = Effect.fnUntraced(
     function* (chat: ThreadId) {
       if (isActive((yield* threads.findThread(chat)).state)) {
-        const turn = (yield* itemsOf(chat)).findLast(beginsTurn)
-        // Its agent answers the user by now.
-        if (turn && !isAsked(turn)) return
+        if (isTaken(yield* itemsOf(chat))) return
         yield* threads.interrupt(chat)
         yield* within(untilRests(chat), PATIENCE, () => Effect.void)
       }
@@ -242,7 +261,7 @@ export const makeReview = Effect.gen(function* () {
         begin,
         (reviewer) =>
           within(
-            Effect.raceFirst(Effect.as(untilRests(reviewer), null), Effect.as(isLeft, 'it was stopped')),
+            Effect.raceFirst(Effect.as(untilReviewed(reviewer), null), Effect.as(isLeft, 'it was stopped')),
             MINUTES * 60_000,
             () => Effect.succeed(`it took more than ${MINUTES} minutes`),
           ).pipe(

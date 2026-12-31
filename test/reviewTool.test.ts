@@ -392,7 +392,7 @@ describe('a review that the agent asks for', () => {
   run(
     'tells the agent when the user stops the other one, and leaves a chat that they took up',
     Effect.gen(function* () {
-      const { agent, app, call, count, firstly, reviewers, say } = yield* play
+      const { agent, app, call, count, firstly, lines, reviewers, say } = yield* play
       agent.next = 'hangs'
       yield* say('fix it')
       const calling = yield* Effect.forkChild(firstly)
@@ -405,9 +405,15 @@ describe('a review that the agent asks for', () => {
       yield* app().until(count, (all) => all === 2)
       const second = (yield* reviewers).find(({ archived }) => !archived) ?? assert.fail('no second')
       yield* app().threads.queueMessage(second.id, { text: 'thanks', images: [] }, 'afterTurn')
-      agent.next = [said('You are welcome.')]
       yield* agent.end
-      yield* Fiber.join(next)
+      yield* app().until(count, (all) => all === 3)
+      // Before that is answered, and without what comes of it.
+      assert.match(yield* Fiber.join(next), /\n\nLate\.$/)
+      assert.deepStrictEqual(yield* lines, ['interrupted', 'completed'])
+      const { end, stopped } = agent
+      yield* Effect.promise(() => setTimeout(300))
+      assert.strictEqual(agent.stopped, stopped)
+      yield* end
       yield* app().idle(second.id)
       yield* Effect.promise(() => setTimeout(300))
       assert.isFalse((yield* app().threads.findThread(second.id)).archived)
