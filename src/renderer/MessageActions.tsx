@@ -6,6 +6,7 @@ import { type ItemId, type Message, type PathChange, SCRATCH, type ThreadId } fr
 import type { RestorePreview } from '../shared/rpc/undo.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
+import { fromHome } from './files/tabs.ts'
 import { useHasDraft } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
 import { TemplateForm } from './Templates.tsx'
@@ -104,7 +105,7 @@ export const MessageActions = (props: {
       {found && (
         <section aria-label="Put files back" className="w-full space-y-2 rounded-lg border border-line p-3">
           {found.changes.length + found.stays.length === 0 ? (
-            <p>The files are still as they were then.</p>
+            found.elsewhere.length === 0 && <p>The files are still as they were then.</p>
           ) : (
             <>
               <p>
@@ -131,6 +132,18 @@ export const MessageActions = (props: {
                   What stays can’t be copied: it is too large, not readable, or a repo of its own.
                 </p>
               )}
+            </>
+          )}
+          {found.elsewhere.length > 0 && (
+            <>
+              <p>Not put back, as outside this repo:</p>
+              <ul className="max-h-40 overflow-y-auto font-mono text-xs">
+                {found.elsewhere.map((path) => (
+                  <li key={path} title={path} className="truncate">
+                    {fromHome(path)}
+                  </li>
+                ))}
+              </ul>
             </>
           )}
           <div className="flex gap-2">

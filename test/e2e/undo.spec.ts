@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, withHeldGit } from './harness.ts'
 
@@ -148,4 +148,29 @@ test('undo says what stays, as there is no copy of it', async ({ hearthside }) =
   await question.getByRole('button', { name: 'Put back 1 file' }).click()
   await expect.poll(() => existsSync(file)).toBe(false)
   expect(existsSync(film)).toBe(true)
+})
+
+test('undo names the files elsewhere that it does not put back', async ({ hearthside }) => {
+  // The home folder of a test is among what is there only for a while, unless that is somewhere else.
+  const passing = join(hearthside.home, 'passing')
+  mkdirSync(passing)
+  await hearthside.app.close()
+  await hearthside.launch({ TMPDIR: passing })
+  const { page } = hearthside
+  const price = join(hearthside.home, 'price.ts')
+  await hearthside.send(`outside ${price}`)
+  await expect(hearthside.transcript()).toContainText('It is there.')
+  const undo = page.getByRole('button', { name: 'Put the files back to how they were here' })
+  await expect(undo).toBeEnabled()
+  const question = page.getByRole('region', { name: 'Put files back' })
+  await undo.click()
+  await expect(question).toHaveText(`Not put back, as outside this repo:${price}Close`)
+  await question.getByRole('button', { name: 'Close' }).click()
+
+  hearthside.write('a.txt', 'new')
+  await undo.click()
+  await expect(question.getByRole('listitem')).toHaveText(['a.txtgoes', price])
+  await question.getByRole('button', { name: 'Put back 1 file' }).click()
+  await expect.poll(() => existsSync(join(hearthside.project, 'a.txt'))).toBe(false)
+  expect(existsSync(price)).toBe(true)
 })

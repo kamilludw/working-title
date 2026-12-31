@@ -14,6 +14,14 @@ export const saysAlready = (items: ReadonlyArray<Item>, deed: Deed) => {
   return known?._tag === 'Did' && JSON.stringify(known.deed) === JSON.stringify(deed)
 }
 
+/** The files that these say were written outside the checkout at `top`, of which there are no copies. */
+export const writtenOutside = (items: ReadonlyArray<Item>, top: string): ReadonlyArray<string> => {
+  const paths = items.flatMap(({ content }) =>
+    content._tag === 'Did' && content.deed._tag === 'Wrote' ? [content.deed.path] : [],
+  )
+  return [...new Set(paths)].filter((path) => !path.startsWith(`${top}/`))
+}
+
 /** Whether the step itself says it, right there in the chat. */
 export const isInStep = ({ deed, step }: Did) => deed._tag === 'Wrote' && step !== undefined
 

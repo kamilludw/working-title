@@ -22,7 +22,7 @@ import {
   SubscriptionRef,
 } from 'effect'
 import { reminderOf } from '../shared/asks.ts'
-import { saysAlready } from '../shared/did.ts'
+import { saysAlready, writtenOutside } from '../shared/did.ts'
 import {
   type Account,
   AccountId,
@@ -1051,13 +1051,19 @@ export class Threads extends Context.Service<
         if (yield* isFolder(thread.worktree.path)) return thread.worktree.path
         return yield* new Rejected({ message: `This chat’s folder is gone: ${thread.worktree.path}` })
       })
+      const topOf = (folder: string) =>
+        findRoot(folder).pipe(
+          Effect.provideService(Exec, exec),
+          Effect.orElseSucceed(() => null),
+          Effect.map((root) => root ?? folder),
+        )
+      /** What undo doesn't reach. What a command threw away is put back by itself, so that says nothing of the rest. */
+      const elsewhereSince = Effect.fnUntraced(function* (items: ReadonlyArray<Item>, message: ItemId, cwd: string) {
+        const content = items.find(({ id }) => id === message)?.content
+        if (content?._tag === 'ThrownAway' || (content?._tag === 'FilesRestored' && content.thrownAway)) return []
+        return writtenOutside(Transcript.itemsAfter(items, message), yield* topOf(cwd))
+      })
       const findBeside = Effect.fnUntraced(function* (folder: string, among: ReadonlyArray<Thread>) {
-        const topOf = (folder: string) =>
-          findRoot(folder).pipe(
-            Effect.provideService(Exec, exec),
-            Effect.orElseSucceed(() => null),
-            Effect.map((root) => root ?? folder),
-          )
         const top = yield* topOf(folder)
         for (const other of among) {
           const theirs = yield* Effect.option(folderOf({ projectId: other.projectId, threadId: other.id }))
@@ -2859,9 +2865,10 @@ export class Threads extends Context.Service<
         }, projects.withPermit),
 
         previewRestore: Effect.fn('Threads.previewRestore')(function* (id, message) {
-          const { row } = yield* open(id)
+          const { row, transcript } = yield* open(id)
           const cwd = yield* folderOf({ projectId: row.projectId, threadId: id })
-          return yield* previewRestore(cwd, id, message).pipe(Effect.provideService(Exec, exec))
+          const preview = yield* previewRestore(cwd, id, message).pipe(Effect.provideService(Exec, exec))
+          return { ...preview, elsewhere: yield* elsewhereSince(transcript.items, message, cwd) }
         }),
 
         restoreFiles: Effect.fn('Threads.restoreFiles')(function* (id, message, shown) {
@@ -2918,11 +2925,18 @@ export class Threads extends Context.Service<
             item.content._tag === 'ThrownAway' || (item.content._tag === 'FilesRestored' && item.content.thrownAway)
           yield* Effect.gen(function* () {
             const cwd = yield* lookBeside
+            const elsewhere = yield* elsewhereSince(thread.transcript.items, message, cwd)
             yield* restoreCheckpoint(cwd, id, message, undo, shown, (changes) =>
               putItem(thread, {
                 id: undo,
                 status: 'completed',
-                content: { _tag: 'FilesRestored', to, ...(isPart && { thrownAway: true }), changes },
+                content: {
+                  _tag: 'FilesRestored',
+                  to,
+                  ...(isPart && { thrownAway: true }),
+                  changes,
+                  ...(elsewhere.length > 0 && { elsewhere }),
+                },
               }),
             ).pipe(Effect.provideService(Exec, exec))
             // Sent meanwhile, to a thread that only seemed to work.

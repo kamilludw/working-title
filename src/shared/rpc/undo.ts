@@ -9,6 +9,8 @@ export const RestorePreview = Schema.Struct({
   changes: Schema.Array(PathChange),
   /** What is new since and stays, as there is no copy of it: too large, not readable, or a repo of its own. */
   stays: Schema.Array(Schema.String),
+  /** What the agent wrote since outside the repo, by its whole path. It stays too. */
+  elsewhere: Schema.Array(Schema.String),
 })
 export type RestorePreview = typeof RestorePreview.Type
 

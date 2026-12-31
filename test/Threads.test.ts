@@ -4500,6 +4500,64 @@ describe('going back', () => {
     }),
   )
 
+  it.live('says which files elsewhere it does not put back, and tells the agent', () =>
+    Effect.gen(function* () {
+      const { calls, dir: home, emit, launch, ready } = yield* setup
+      const repo = join(home, 'repo')
+      const dir = join(repo, 'app')
+      mkdirSync(dir, { recursive: true })
+      yield* Deferred.succeed(ready, undefined)
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: repo })
+      git('init', '-q')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      // Nothing is written there, only said to be.
+      const at = (name: string) => join(homedir(), 'no such folder', name)
+      const turn = Effect.fnUntraced(function* (text: string, paths: ReadonlyArray<string>) {
+        yield* threads.sendTurn(id, text)
+        yield* stateIs(threads, id, 'Running')
+        for (const path of paths) if (path.startsWith(repo)) writeFileSync(path, text)
+        yield* emit({
+          _tag: 'CallEnded',
+          call: { _tag: 'Edit', files: paths.map((path) => ({ path })), step: ItemId.make(text) },
+        })
+        yield* Effect.sleep('300 millis')
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+        return (yield* snapshot(threads, id)).items.findLast(({ content }) => content._tag === 'UserMessage')?.id
+      })
+      yield* turn('one', [at('early.ts')])
+      const two = yield* turn('two', [join(repo, 'a.txt'), at('price.ts'), join(tmpdir(), 'passing.ts')])
+      const three = yield* turn('three', [at('price.ts'), at('tax.ts')])
+      if (!two || !three) return assert.fail('no message')
+      assert.deepStrictEqual(yield* threads.previewRestore(id, two), {
+        changes: [{ path: 'a.txt', kind: 'delete' }],
+        stays: [],
+        elsewhere: [at('price.ts'), at('tax.ts')],
+      })
+      assert.deepStrictEqual(yield* threads.previewRestore(id, three), {
+        changes: [],
+        stays: [],
+        elsewhere: [at('price.ts'), at('tax.ts')],
+      })
+      yield* putBack(threads, id, two)
+      assert.isFalse(existsSync(join(repo, 'a.txt')))
+      const restored = (yield* snapshot(threads, id)).items.at(-1)
+      assert.deepInclude(restored?.content, { _tag: 'FilesRestored', elsewhere: [at('price.ts'), at('tax.ts')] })
+      yield* threads.sendTurn(id, 'four')
+      yield* stateIs(threads, id, 'Running')
+      const told = calls.findLast((call) => call.startsWith('turn')) ?? ''
+      assert.include(
+        told,
+        `Changed by that: a.txt. Not put back, as outside this repo: ${at('price.ts')}, ${at('tax.ts')}`,
+      )
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      if (restored) assert.deepStrictEqual((yield* threads.previewRestore(id, restored.id)).elsewhere, [])
+    }),
+  )
+
   it.live('keeps a chat away that was put away while its files are put back', () =>
     Effect.gen(function* () {
       const { calls, dir: home, emit, launch, ready, tools } = yield* setup

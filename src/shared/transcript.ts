@@ -232,8 +232,13 @@ export const reviewedText = ({ by }: Extract<ItemContent, { _tag: 'Reviewed' }>,
 export const thrownAwayText = ({ paths }: Extract<ItemContent, { _tag: 'ThrownAway' }>) =>
   `Threw away changes that were in no commit: ${nameSome(paths)}`
 
-export const restoredText = ({ changes, thrownAway, to }: Extract<ItemContent, { _tag: 'FilesRestored' }>) =>
-  `The user put ${thrownAway ? 'these files' : 'the files'} back as they were before ${to === null ? 'they last did that' : `the ${thrownAway ? 'command' : 'message'} “${to}”`}. Changed by that: ${changes.map(({ path }) => path).join(', ')}`
+export const restoredText = ({
+  changes,
+  elsewhere = [],
+  thrownAway,
+  to,
+}: Extract<ItemContent, { _tag: 'FilesRestored' }>) =>
+  `The user put ${thrownAway ? 'these files' : 'the files'} back as they were before ${to === null ? 'they last did that' : `the ${thrownAway ? 'command' : 'message'} “${to}”`}. Changed by that: ${changes.map(({ path }) => path).join(', ')}${elsewhere.length === 0 ? '' : `. Not put back, as outside this repo: ${elsewhere.join(', ')}`}`
 
 export const numbered = (lines: ReadonlyArray<string>) => lines.map((line, at) => `${at + 1}. ${line}`).join('\n')
 

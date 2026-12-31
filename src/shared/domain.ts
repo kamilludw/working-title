@@ -716,6 +716,8 @@ export const ItemContent = Schema.Union([
     /** Set when only what a command threw away was put back. `to` is that command then. */
     thrownAway: Schema.optionalKey(Schema.Literal(true)),
     changes: Schema.Array(PathChange),
+    /** What the agent wrote since then outside the repo, which stayed as it was. Older ones don't have it. */
+    elsewhere: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
   /** The user merged a fork: what was said there comes after this. The changes are in the folder, not committed. */
   Schema.TaggedStruct('Merged', { with: Schema.String, changes: Schema.Array(PathChange), joined: Joined }),
