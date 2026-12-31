@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from './harness.ts'
 
 test('edit what both agents know: instructions, MCP servers, skills and memory', async ({ hearthside }) => {
@@ -400,4 +401,48 @@ test('why a server can’t be added stands in its form, and goes with it', async
   await add.click()
   await expect(servers.getByRole('listitem')).toContainText('npx some')
   await expect(alert).toHaveCount(0)
+})
+
+test('the memory says which notes no chat has opened in a month, and so does the request to tidy up', async ({
+  hearthside,
+}) => {
+  const { home } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await hearthside.app.close()
+  const memory = join(home, '.agents/memory')
+  const [folder = ''] = readdirSync(memory)
+  const long = new Date(Date.now() - 40 * 24 * 3_600_000)
+  for (const [name, description] of [
+    ['old-import', 'The import before SQLite'],
+    ['prices', 'How prices are rounded'],
+  ]) {
+    const file = join(memory, folder, `${name}.md`)
+    writeFileSync(file, `---\nname: ${name}\ndescription: ${description}\n---\n`)
+    utimesSync(file, long, long)
+  }
+  writeFileSync(join(memory, folder, 'MEMORY.md'), '- x\n'.repeat(190))
+  const db = new DatabaseSync(join(home, 'data', 'data.db'))
+  db.prepare('UPDATE items SET at = ?').run(long.getTime())
+  const content = { _tag: 'Tool', name: `Read ${join(memory, folder, 'prices.md')}`, input: '', output: '' }
+  db.prepare('INSERT INTO items (threadId, id, json, at) SELECT id, ?, ?, ? FROM threads').run(
+    ...(['read', JSON.stringify({ id: 'read', status: 'completed', content }), Date.now()] as const),
+  )
+  db.close()
+  await hearthside.launch()
+
+  const { page } = hearthside
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  const old = page.getByRole('button', { name: /^old-import/ })
+  await expect(old).toContainText('The import before SQLite')
+  await expect(old).toContainText('not opened in 30 days')
+  await expect(page.getByRole('button', { name: /^prices/ })).not.toContainText('not opened')
+  // The name is whole in the smallest window too.
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(640, 760))
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(640)
+  expect(await old.getByTitle('old-import').evaluate((it) => it.scrollWidth - it.clientWidth)).toBe(0)
+  await page.getByRole('button', { name: 'Tidy up' }).click()
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(
+    /No chat in the app has opened these in 30 days: old-import\.md\. That is only a hint/,
+  )
 })

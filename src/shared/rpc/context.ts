@@ -63,6 +63,12 @@ export const ContextRpc = RpcGroup.make(
   /** `version` is what `ReadDoc` or the last save returned. */
   Rpc.make('SaveDoc', { payload: { doc: SharedDoc, ...DocText.fields }, success: DocText, error: Rejected }),
   Rpc.make('ListMemory', { payload: { projectId: ProjectId }, success: ProjectMemory, error: Rejected }),
+  /** The files that no chat has opened for a month. Beside the list, which must not wait for it. */
+  Rpc.make('ListUnopened', {
+    payload: { projectId: ProjectId },
+    success: Schema.Array(Schema.String),
+    error: Rejected,
+  }),
   /** To the Trash, with its line in the index. `changedAt` is what `ListMemory` told. */
   Rpc.make('DeleteMemory', {
     payload: { projectId: ProjectId, file: Schema.String, changedAt: Schema.Number },

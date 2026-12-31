@@ -9,6 +9,7 @@ import {
   Grant,
   HostedProvider,
   Item,
+  type ItemContent,
   ItemId,
   MoveLine,
   Permission,
@@ -664,6 +665,14 @@ export class Store extends Context.Service<
     readonly lastWord: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
     /** When its newest item began, in milliseconds. Null without one, or when that wasn't noted. */
     readonly lastAt: (threadId: ThreadId) => Effect.Effect<number | null>
+    /** Whether a chat of the project was used here before that. One that was brought in was used elsewhere. */
+    readonly hasChatBefore: (id: ProjectId, at: number) => Effect.Effect<boolean>
+    /** What was saved from one time until another and has any of the texts, wherever in it. */
+    readonly contentsNaming: (
+      texts: ReadonlyArray<string>,
+      from: number,
+      until: number,
+    ) => Effect.Effect<ReadonlyArray<ItemContent>>
     /** The newest message and why it got no further, of every thread that a plan limit, a quit or a crash stopped. */
     readonly stopped: Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<Item>>>
     /** Where its tickets are. Null when the user hasn't said. */
@@ -962,6 +971,18 @@ export class Store extends Context.Service<
         lastAt: (threadId) =>
           sql<{ at: number | null }>`SELECT at FROM items WHERE threadId = ${threadId} ORDER BY seq DESC LIMIT 1`.pipe(
             Effect.map(([row]) => row?.at ?? null),
+            Effect.orDie,
+          ),
+        hasChatBefore: (id, at) =>
+          sql`SELECT 1 FROM items JOIN threads ON threads.id = threadId
+            WHERE at < ${at} AND projectId = ${id} AND threadId NOT IN (SELECT threadId FROM brought_in) LIMIT 1`.pipe(
+            Effect.map((rows) => rows.length > 0),
+            Effect.orDie,
+          ),
+        contentsNaming: (texts, from, until) =>
+          sql<{ json: string }>`SELECT json FROM items WHERE at >= ${from} AND at < ${until}
+            AND ${sql.or(texts.map((text) => sql`instr(json, ${text}) > 0`))}`.pipe(
+            Effect.flatMap(Effect.forEach(({ json }) => Effect.map(decodeItem(json), ({ content }) => content))),
             Effect.orDie,
           ),
         // Like `lastWord`, but for all threads at once, as the app waits for it when it starts.

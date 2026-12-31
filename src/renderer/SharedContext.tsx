@@ -4,10 +4,18 @@ import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useContext, useState } from 'react'
 import type { ProjectId } from '../shared/domain.ts'
 import { count } from '../shared/markdown.ts'
-import { askToTidy, fullness, type IndexSize } from '../shared/memoryIndex.ts'
+import { askToTidy, fullness, type IndexSize, UNOPENED_DAYS } from '../shared/memoryIndex.ts'
 import type { ClaudesMemory, MemoryNote, SharedDoc, SharedSkill } from '../shared/rpc/context.ts'
 import { About } from './About.tsx'
-import { claudesMemoryAtom, docAtom, mcpServersAtom, memoryAtom, send, sharedSkillsAtom } from './backend.ts'
+import {
+  claudesMemoryAtom,
+  docAtom,
+  mcpServersAtom,
+  memoryAtom,
+  send,
+  sharedSkillsAtom,
+  unopenedAtom,
+} from './backend.ts'
 import { messageOf, useCall } from './call.ts'
 import { DocEditor, editedAtom } from './DocEditor.tsx'
 import { useEditing, useFormDraft } from './formDraft.ts'
@@ -23,6 +31,7 @@ const Foldable = (props: {
   readonly title: string
   readonly detail?: string
   readonly warning?: string | null
+  readonly hint?: string | false
   readonly at?: string
   /** Beside the line. */
   readonly action?: ReactNode
@@ -48,6 +57,12 @@ const Foldable = (props: {
           <span className={`min-w-0 grow ${props.warning ? 'basis-1/2 text-warn' : 'basis-0 truncate text-muted'}`}>
             {props.warning ?? props.detail}
           </span>
+          {/* The name goes first in a small window. */}
+          {props.hint && (
+            <span className="min-w-0 shrink-[9999] truncate text-muted" title={props.hint}>
+              {props.hint}
+            </span>
+          )}
           <span className="shrink-0 text-muted">{props.at}</span>
         </button>
         {props.action}
@@ -105,7 +120,12 @@ export const aboutClaudes = (claudes: ClaudesMemory | null) => {
 }
 
 /** Has an agent make room in the index: a new chat, with the request in its message box. */
-const TidyUp = ({ index, projectId }: { readonly index: IndexSize; readonly projectId: ProjectId }) => {
+const TidyUp = (props: {
+  readonly index: IndexSize
+  readonly unopened: ReadonlyArray<string>
+  readonly projectId: ProjectId
+}) => {
+  const { index, projectId, unopened } = props
   const registry = useContext(RegistryContext)
   const call = useCall()
   const tidy = () =>
@@ -113,7 +133,7 @@ const TidyUp = ({ index, projectId }: { readonly index: IndexSize; readonly proj
       client('CreateThread', { projectId }).pipe(
         Effect.tap(({ id }) =>
           Effect.sync(() => {
-            registry.set(draftsAtom, { id, message: { text: askToTidy(index), images: [] } })
+            registry.set(draftsAtom, { id, message: { text: askToTidy(index, unopened), images: [] } })
             registry.set(openedAtom, id)
           }),
         ),
@@ -137,11 +157,18 @@ export const useHasMemory = (projectId: ProjectId) => {
   if (typed || own || offered) return true
   return own === null || offered === null ? null : false
 }
+const NONE: ReadonlyArray<string> = []
 /** What the agents remember about a project. */
 export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) => {
   const atom = memoryAtom(projectId)
   const result = useAtomValue(atom)
-  const refresh = useAtomRefresh(atom)
+  const unopened = AsyncResult.getOrElse(useAtomValue(unopenedAtom(projectId)), () => NONE)
+  const refreshList = useAtomRefresh(atom)
+  const refreshUnopened = useAtomRefresh(unopenedAtom(projectId))
+  const refresh = () => {
+    refreshList()
+    refreshUnopened()
+  }
   const registry = useContext(RegistryContext)
   const call = useCall()
   const docOf = (file: string) => memoryDoc(projectId, file)
@@ -171,6 +198,7 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
             key={note.file}
             title={note.name}
             detail={note.description}
+            hint={unopened.includes(note.file) && `not opened in ${UNOPENED_DAYS} days`}
             at={day.format(note.changedAt)}
             action={<IconButton icon="trash" label={`Delete ${note.name}`} onClick={() => remove(note)} />}
           >
@@ -183,7 +211,7 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
           </Foldable>
         )}
       </ul>
-      {warning && <TidyUp projectId={projectId} index={index} />}
+      {warning && <TidyUp projectId={projectId} index={index} unopened={unopened} />}
       <ClaudesNotes projectId={projectId} onUsed={reload} />
     </>
   )

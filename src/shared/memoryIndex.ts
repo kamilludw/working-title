@@ -47,6 +47,12 @@ export const unseenNotice = (size: IndexSize | null) =>
     : `${UNSEEN}${lastLines(size.unseen)} of this project’s memory. Tidy it up on the project’s page.`
 export const isUnseenNotice = (text: string) => text.startsWith(UNSEEN)
 
-/** Asks an agent to make room. */
-export const askToTidy = ({ characters, lines }: IndexSize) =>
-  `MEMORY.md, the index of this project’s memory, has ${number.format(lines)} lines and ${number.format(characters)} characters. Agents only see the first ${MOST.lines} lines or ${number.format(MOST.characters)} characters. Bring it under ${MOST.lines * TIDY} lines and ${number.format(MOST.characters * TIDY)} characters: join lines about the same thing, and move those about finished work to one note, finished.md, with one line for it in the index. Keep every line about how I like to work. Delete no note. Then tell me what you joined and moved.`
+/** After so long without being opened, a note is pointed out. */
+export const UNOPENED_DAYS = 30
+
+/** Asks an agent to make room. `unopened` are files. */
+export const askToTidy = ({ characters, lines }: IndexSize, unopened: ReadonlyArray<string>) =>
+  `MEMORY.md, the index of this project’s memory, has ${number.format(lines)} lines and ${number.format(characters)} characters. Agents only see the first ${MOST.lines} lines or ${number.format(MOST.characters)} characters. Bring it under ${MOST.lines * TIDY} lines and ${number.format(MOST.characters * TIDY)} characters: join lines about the same thing, and move those about finished work to one note, finished.md, with one line for it in the index. Keep every line about how I like to work. Delete no note. Then tell me what you joined and moved.` +
+  (unopened.length > 0
+    ? ` No chat in the app has opened these in ${UNOPENED_DAYS} days: ${unopened.join(', ')}. That is only a hint: the line in the index may have been enough.`
+    : '')

@@ -577,8 +577,12 @@ describe('shared context', () => {
       'Agents don’t see the last 12 lines of this project’s memory. Tidy it up on the project’s page.',
     )
     expect(unseenNotice(sizeOf(index(200)))).toBeNull()
-    expect(size && askToTidy(size)).toContain('has 212 lines and 1,059 characters.')
-    expect(size && askToTidy(size)).toContain('under 140 lines and 17,500 characters:')
+    expect(size && askToTidy(size, [])).toContain('has 212 lines and 1,059 characters.')
+    expect(size && askToTidy(size, [])).toContain('under 140 lines and 17,500 characters:')
+    expect(size && askToTidy(size, [])).not.toContain('opened')
+    expect(size && askToTidy(size, ['old-import.md', 'icons.md'])).toContain(
+      'No chat in the app has opened these in 30 days: old-import.md, icons.md. That is only a hint: the line in the index may have been enough.',
+    )
   })
   it('tells only the lines of the index that are new to a chat', () => {
     const lines = Array.from({ length: 205 }, (_, i) => `- [Note ${i}](n${i}.md) — hook`)

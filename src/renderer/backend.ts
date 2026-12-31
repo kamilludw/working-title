@@ -116,9 +116,12 @@ export const projectContextAtom = Atom.family((projectId: ProjectId) =>
 )
 /** Look it up by the same object each time. */
 export const docAtom = Atom.family((doc: SharedDoc) => Backend.query('ReadDoc', { doc }))
-/** These three are read anew each time they are shown, as agents and editors write them too. */
+/** These four are read anew each time they are shown, as agents and editors write them too. */
 export const memoryAtom = Atom.family((projectId: ProjectId) =>
   Backend.query('ListMemory', { projectId }).pipe(Atom.setIdleTTL(0)),
+)
+export const unopenedAtom = Atom.family((projectId: ProjectId) =>
+  Backend.query('ListUnopened', { projectId }).pipe(Atom.setIdleTTL(0)),
 )
 export const claudesMemoryAtom = Atom.family((projectId: ProjectId) =>
   Backend.query('FindClaudesMemory', { projectId }).pipe(Atom.setIdleTTL(0)),
