@@ -11,6 +11,7 @@ import {
   type FileChange,
   type Grant,
   type Item,
+  type ItemContent,
   ItemId,
   type ItemStatus,
   type Permission,
@@ -242,6 +243,13 @@ export interface SessionConfig {
   readonly tools: AppAccess | null
 }
 
+/** A step of a conversation, to be taken once more. */
+export interface AgainConfig extends Pick<SessionConfig, 'cwd' | 'whose' | 'home' | 'grants' | 'title' | 'tools'> {
+  readonly providerThreadId: string
+  readonly step: ItemId
+  readonly settings: Settings
+}
+
 export interface AloneConfig {
   readonly cwd: string
   /** The folder that `cwd` is a copy of. Only there does direnv load an `.envrc` that the user has allowed. */
@@ -317,6 +325,11 @@ export interface ProviderDriver {
    * and `scratch`, and has no network, no helpers and none of the user's servers. Whatever it still asks for is to be declined.
    */
   readonly startAlone: (config: AloneConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
+  /**
+   * What the agent does now where it once took a step, asked four times, with today's instructions and memory. None of it
+   * runs, and the conversation never knows. Only Claude can go back to a step.
+   */
+  readonly askAgain?: (config: AgainConfig) => Effect.Effect<ReadonlyArray<ItemContent>, ProviderError>
   /** The models the user can pick in a project. Slow: it may have to start the agent. */
   readonly models: (cwd: string, home: Home) => Effect.Effect<Catalog, ProviderError>
   /** The skills that are installed for a project, and `COMPACT`. Slow too. */

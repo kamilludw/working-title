@@ -186,6 +186,7 @@ const handlers = BackendRpc.toLayer(
       StopTask: ({ threadId, id }) => threads.stopTask(threadId, id),
       AskSide: ({ earlier, question, threadId }) => threads.askSide(threadId, question, earlier),
       TakeWhole: ({ threadId, itemId }) => threads.takeWhole(threadId, itemId),
+      AskAgain: ({ step, threadId }) => threads.askAgain(threadId, step),
       SendQueued: ({ threadId }) => threads.sendQueued(threadId),
       // Finding the thread first keeps anything else out of the paths.
       AddImage: ({ threadId, base64 }) => Effect.andThen(threads.findThread(threadId), images.add(threadId, base64)),

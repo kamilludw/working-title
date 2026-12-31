@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { globSync, readFileSync } from 'node:fs'
 import { AsyncResult } from 'effect/reactivity'
 import { describe, expect, it } from 'vitest'
+import { queryOptions } from '../src/backend/claude/config.ts'
 import { bare } from '../src/backend/codex/command.ts'
 import {
   introFor,
@@ -535,6 +536,13 @@ describe('shared context', () => {
   it('gives different repos with the same name different memory', () => {
     expect(memoryKey('/a/app')).toMatch(/^app-[0-9a-f]{8}$/)
     expect(memoryKey('/a/app')).not.toBe(memoryKey('/b/app'))
+  })
+  it('tells both agents that the index has a rule itself, not only its title', () => {
+    const { append } = queryOptions({
+      ...{ cwd: '/', bridge: '/b', mcpServers: {}, permission: 'ask', grants: [], tools: null },
+      context: { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} },
+    }).systemPrompt
+    for (const said of [append, text('', '')]) expect(said).toContain('its line in MEMORY.md is the rule itself')
   })
   it('limits the memory index without breaking characters', () => {
     expect(text('', Array.from({ length: 300 }, (_, i) => `line ${i}`).join('\n'))).not.toContain('line 200')

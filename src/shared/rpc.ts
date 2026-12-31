@@ -10,6 +10,7 @@ import {
   Grant,
   HostedProvider,
   ImageId,
+  ItemContent,
   ItemId,
   Message,
   Permission,
@@ -113,6 +114,12 @@ export const BackendRpc = RpcGroup.make(
   Rpc.make('AskSide', {
     payload: { threadId: ThreadId, question: Schema.String, earlier: Schema.Array(SideAnswer) },
     success: Schema.String,
+    error: Rejected,
+  }),
+  /** What Claude does now instead of one of its steps, asked four times. None of it runs. Closing it calls that off. */
+  Rpc.make('AskAgain', {
+    payload: { threadId: ThreadId, step: ItemId },
+    success: Schema.Array(ItemContent),
     error: Rejected,
   }),
   /** Sends the first one that waits. The others follow when its turn ends. */

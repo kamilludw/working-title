@@ -37,6 +37,7 @@ import { mayFillFile } from '../commandRules.ts'
 import { claudesMessageIn, isHeldTool, partsIn } from '../connectors.ts'
 import { nestedInstructions } from '../context/nestedInstructions.ts'
 import {
+  type AgainConfig,
   type AloneConfig,
   type AroundCommand,
   COMPACT,
@@ -51,6 +52,7 @@ import {
   ProviderError,
   type ProviderEvent,
   type Session,
+  type SessionConfig,
 } from '../Driver.ts'
 import { Exec } from '../Exec.ts'
 import { isInside } from '../files/paths.ts'
@@ -83,6 +85,7 @@ import { writeNames } from './ghGuard.ts'
 import { heldIn, realOf } from './held.ts'
 import { endOfOutput } from './longOutput.ts'
 import { flagSettings, listModels } from './models.ts'
+import { onceMore } from './onceMore.ts'
 import { hasGuessesOff } from './ownGuesses.ts'
 import { type Launcher, makeLauncher } from './process.ts'
 import { makeSearch } from './search.ts'
@@ -775,25 +778,19 @@ export const make = (
       return { bridge, skipped, folders }
     })
 
-    const start = Effect.fn('ClaudeDriver.start')(function* ({
-      aroundCommand,
+    /** How a Claude in a project's folder is started. */
+    const optionsFor = Effect.fnUntraced(function* ({
       cwd,
       env: extra,
       grants,
       home,
-      isFromElsewhere,
-      neverRules,
       permission,
-      reminder,
       resume,
       title,
       tools,
-      where,
       whose,
-    }: Parameters<ProviderDriver['start']>[0]) {
+    }: Omit<SessionConfig, 'isFromElsewhere'>) {
       const isStrange = whose === 'strange'
-      // Claude needs longer to get to its first command.
-      if (shell !== null) yield* Effect.forkScoped(writeNames(dirname(shell), projects))
       const env = yield* login
       const binary = yield* locate(CLAUDE, env)
       const context = yield* SharedContext.load(cwd, resume === null)
@@ -814,10 +811,6 @@ export const make = (
           whose,
           tools,
         }),
-        hooks: {
-          SubagentStart: [{ hooks: instructHelper }],
-          ...(reminder && { SessionStart: [{ matcher: 'compact', hooks: [remind(reminder)] }] }),
-        },
         env: {
           ...envOf(env, home),
           ...extra,
@@ -831,15 +824,25 @@ export const make = (
         pathToClaudeCodeExecutable: binary,
         title,
       }
-      const notices = [...context.notices, ...mcp.notices, ...skipped]
+      return { options, notices: [...context.notices, ...mcp.notices, ...skipped] }
+    })
+    const start = Effect.fn('ClaudeDriver.start')(function* (config: SessionConfig) {
+      const { aroundCommand, isFromElsewhere, neverRules, reminder, resume, where, whose } = config
+      // Claude needs longer to get to its first command.
+      if (shell !== null) yield* Effect.forkScoped(writeNames(dirname(shell), projects))
+      const { notices, options } = yield* optionsFor(config)
+      const hooks = {
+        SubagentStart: [{ hooks: instructHelper }],
+        ...(reminder && { SessionStart: [{ matcher: 'compact', hooks: [remind(reminder)] }] }),
+      }
       return yield* openSession(
-        options,
+        { ...options, hooks },
         yield* makeLauncher,
         resume,
         notices,
         neverRules,
         aroundCommand,
-        isStrange,
+        whose === 'strange',
         isFromElsewhere,
         mayGuess,
         where,
@@ -850,6 +853,23 @@ export const make = (
             : error,
         ),
       )
+    })
+    const askAgain = Effect.fn('ClaudeDriver.askAgain')(function* (config: AgainConfig) {
+      const { home, providerThreadId: resume, settings, step } = config
+      const resumeSessionAt = yield* History.entryBefore(resume, step, envOf(yield* login, home))
+      const { options } = yield* optionsFor({ ...config, resume, permission: 'ask' })
+      const { effortLevel, model } = flagSettings(settings)
+      const at = {
+        ...options,
+        ...(model && { model }),
+        ...(effortLevel && { effort: effortLevel }),
+        resume,
+        resumeSessionAt,
+      }
+      const once = Effect.scoped(Effect.flatMap(makeLauncher, (launcher) => onceMore(at, launcher)))
+      // The first reads the whole chat, the others what the service then still has of it.
+      const first = yield* once
+      return [first, ...(yield* Effect.all([once, once, once], { concurrency: 3 }))]
     })
     const startAlone = Effect.fn('ClaudeDriver.startAlone')(function* ({
       cwd,
@@ -921,6 +941,8 @@ export const make = (
       start: (config) =>
         start(config).pipe(orNotRead(login, shellAnswer), orSignIn(config.home), Effect.provideContext(services)),
       startAlone: (config) => startAlone(config).pipe(orSignIn(config.home), Effect.provideContext(services)),
+      askAgain: (config) =>
+        askAgain(config).pipe(orNotRead(login, shellAnswer), orSignIn(config.home), Effect.provideContext(services)),
       draft: (request, home) => draft(request, home).pipe(orSignIn(home), Effect.provideContext(services)),
       models: (cwd, home) => models(cwd, home).pipe(orSignIn(home), Effect.provideContext(services)),
       skills: (cwd, home) => skills(cwd, home).pipe(orSignIn(home), Effect.provideContext(services)),

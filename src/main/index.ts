@@ -861,7 +861,7 @@ const inWindow = ({ x, y }: Point, { webContents }: BrowserWindow) => ({
 })
 
 /** Resolves to what was chosen, or null. */
-const choose = <A extends string>(
+const choose = <A>(
   parent: BrowserWindow,
   at: Point,
   choices: ReadonlyArray<A>,
@@ -882,7 +882,10 @@ ipcMain.handle('item-menu', (event, actions: ReadonlyArray<ItemAction>, at: Poin
   isOurs(event) && window ? choose(window, at, actions, (action) => ITEM_ACTIONS[action]) : null,
 )
 
-ipcMain.handle('never-run-menu', async (event, commands: ReadonlyArray<string>, selectionText: string, at: Point) => {
+/** What the user wants of a step: a rule against one of its commands, or to know whether Claude does it again. */
+export type StepChoice = 'again' | { readonly never: string }
+
+ipcMain.handle('step-menu', async (event, choices: ReadonlyArray<StepChoice>, selectionText: string, at: Point) => {
   if (!isOurs(event) || !window) return null
   // This menu is there instead of that of text.
   const editFlags = { canCut: false, canCopy: selectionText !== '', canPaste: false, canSelectAll: false }
@@ -896,7 +899,9 @@ ipcMain.handle('never-run-menu', async (event, commands: ReadonlyArray<string>, 
   }
   const items = await textItems(event.sender, step)
   const before = items.length > 0 ? [...items, { type: 'separator' } as const] : []
-  return choose(window, at, commands, (command) => `Never Run “${command}”…`, before)
+  const label = (choice: StepChoice) =>
+    choice === 'again' ? 'Would It Do This Again?' : `Never Run “${choice.never}”…`
+  return choose(window, at, choices, label, before)
 })
 
 const FILE_MENU = {

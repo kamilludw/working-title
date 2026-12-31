@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Locator } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -31,7 +33,7 @@ test('forbid a command from a step, for as long as the rule is there', async ({ 
 
   const pick = 'Never Run “pnpm format”…'
   const menu = await chooseFrom(hearthside, pick, () => steps(transcript).last().click({ button: 'right' }))
-  expect(menu).toEqual(['Never Run “cd”…', pick, 'Never Run “git add”…'])
+  expect(menu).toEqual(['Never Run “cd”…', pick, 'Never Run “git add”…', 'Would It Do This Again?'])
   await expect(form.getByLabel('Never run')).toHaveValue('pnpm format')
   await expect(form.getByLabel('For')).toHaveValue('project')
   await form.getByLabel('Instead').fill('Format only the files you changed.')
@@ -103,8 +105,59 @@ test('copy what is selected in a step', async ({ hearthside }) => {
   const line = steps(hearthside.transcript()).last().getByText('cat src/rates.ts')
   await line.selectText()
   const menu = await chooseFrom(hearthside, 'Copy', () => line.click({ button: 'right', position: { x: 12, y: 8 } }))
-  expect(menu).toEqual(['Copy', 'Quote', '', 'Look Up', '', 'Never Run “cat”…'])
+  expect(menu).toEqual(['Copy', 'Quote', '', 'Look Up', '', 'Never Run “cat”…', 'Would It Do This Again?'])
   expect(await app.evaluate(() => Object.hasOwn(globalThis, 'hasCopied'))).toBe(true)
   expect(await page.evaluate(() => String(getSelection()))).toBe('cat src/rates.ts')
   await expect(page.getByRole('form', { name: 'Never run' })).toBeHidden()
+})
+
+test('see whether Claude takes a step again', async ({ hearthside }) => {
+  const { page } = hearthside
+  const transcript = hearthside.transcript()
+  const card = page.getByRole('region', { name: 'Run this command?' })
+  const run = async (line: string) => {
+    await hearthside.send(`approve run ${line}`)
+    await card.getByRole('button', { name: 'Decline' }).click()
+    await expect(card).toBeHidden()
+  }
+  const pick = 'Would It Do This Again?'
+  const ask = () => chooseFrom(hearthside, pick, () => steps(transcript).first().click({ button: 'right' }))
+  await run('gh pr create')
+  const said = await transcript.innerText()
+  const again = page.getByRole('region', { name: 'Once more' })
+  const slow = join(hearthside.home, 'slow-again')
+  writeFileSync(slow, '')
+  expect(await ask()).toEqual(['Never Run “gh pr”…', pick])
+  await expect(again).toContainText('Asking Claude four times')
+  await expect(again.getByRole('listitem')).toHaveCount(0)
+  // Closed, that is called off.
+  await again.getByRole('button', { name: 'Close' }).click()
+  await expect(again).toBeHidden()
+  rmSync(slow)
+
+  await ask()
+  await expect(again).toContainText('None of it ran.')
+  await expect(again.getByRole('listitem')).toHaveCount(4)
+  await expect(again.getByRole('listitem').first()).toContainText('gh pr create --draft --title')
+  await expect(again.getByRole('listitem').nth(1)).toContainText('“Shall it be a draft?”')
+  await expect(again).not.toContainText('Your note says so.')
+  await again.getByText('docs/hours.md').click()
+  await expect(again).toContainText('Hours')
+  await again.getByRole('button', { name: 'Close' }).click()
+  await expect(again).toBeHidden()
+  expect(await transcript.innerText()).toBe(said)
+
+  const none = join(hearthside.home, 'no-agent')
+  writeFileSync(none, '')
+  await ask()
+  await expect(again).toContainText('The fake agent did not start.')
+  rmSync(none)
+
+  // Codex can't be put back to a step.
+  await hearthside.newThread()
+  await page.getByRole('button', { name: 'Model:' }).click()
+  await page.getByRole('menuitem', { name: 'Sol' }).hover()
+  await page.getByRole('menuitemradio', { name: '6', exact: true }).click()
+  await run('gh pr create')
+  expect(await ask()).toEqual(['Never Run “gh pr”…'])
 })

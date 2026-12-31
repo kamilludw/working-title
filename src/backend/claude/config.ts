@@ -5,7 +5,7 @@ import { APP_INTRO, APP_SERVER, type AppAccess, EARLIER_INTRO } from '../appTool
 import { STEPS_INTRO } from '../appTools/steps.ts'
 import type { Env } from '../LoginEnv.ts'
 import { REPLIES_INTRO } from '../replies.ts'
-import { readInstructions, type SharedContext } from '../SharedContext.ts'
+import { RULE_IN_INDEX, readInstructions, type SharedContext } from '../SharedContext.ts'
 import type { Whose } from '../worktrees/heldBack.ts'
 import { mayUseChrome, TABS } from './chrome.ts'
 
@@ -158,6 +158,7 @@ export const queryOptions = (input: {
         input.tools?.looksBack && EARLIER_INTRO,
         input.tools && STEPS_INTRO,
         REPLIES_INTRO,
+        RULE_IN_INDEX,
         OUTPUT_IS_SEEN,
         FINDINGS_ARE_SHOWN,
       ]

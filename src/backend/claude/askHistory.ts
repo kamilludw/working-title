@@ -12,6 +12,7 @@ export type Question =
   | { readonly _tag: 'Copy'; readonly cut: Cut }
   | { readonly _tag: 'Forget'; readonly id: string }
   | { readonly _tag: 'Keep'; readonly ids: ReadonlyArray<string>; readonly quietSince: number }
+  | { readonly _tag: 'Before'; readonly id: string; readonly step: string }
   /** Answers once for each, in this order. */
   | { readonly _tag: 'Hear'; readonly ids: ReadonlyArray<ConversationId> }
 
@@ -54,6 +55,12 @@ export const forget = (id: string, env: Env) => askHistory<void>({ _tag: 'Forget
 
 export const keep = (ids: ReadonlyArray<string>, quietSince: number, env: Env) =>
   askHistory<void>({ _tag: 'Keep', ids, quietSince }, env)
+
+export const NO_STEP = 'Claude no longer has this step in its conversation.'
+export const entryBefore = (id: string, step: string, env: Env) =>
+  Effect.flatMap(askHistory<string | null>({ _tag: 'Before', id, step }, env), (entry) =>
+    entry === null ? new ProviderError({ message: NO_STEP }) : Effect.succeed(entry),
+  )
 
 const PATIENCE = 60_000
 

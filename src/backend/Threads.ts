@@ -772,6 +772,8 @@ export class Threads extends Context.Service<
       question: string,
       earlier: ReadonlyArray<SideAnswer>,
     ) => Effect.Effect<string, Rejected>
+    /** Asks Claude what it does now instead of this step. Leaves nothing of it in the chat or its conversation. */
+    readonly askAgain: (id: ThreadId, step: ItemId) => Effect.Effect<ReadonlyArray<ItemContent>, Rejected>
     /**
      * Queues a message for when the limit that stopped the thread is over. Only the first turn until then counts. `by`
      * when it isn't the user who asks for it.
@@ -4082,6 +4084,31 @@ export class Threads extends Context.Service<
           }
           return yield* session.api.askSide(question, earlier).pipe(
             Effect.map((answer) => takeReplies(answer).text),
+            Effect.mapError((e) => new Rejected({ message: e.message })),
+          )
+        }),
+
+        askAgain: Effect.fn('Threads.askAgain')(function* (id, step) {
+          const { row, session } = yield* open(id)
+          const { account: accountId, projectId, providerThreadId, providerThreadOf, settings, title } = row
+          const { askAgain } = drivers[row.provider]
+          if (!askAgain || providerThreadId === null || providerThreadOf !== accountId)
+            return yield* new Rejected({
+              message: 'Only Claude can go back to a step, in a conversation that it still has.',
+            })
+          const cwd = yield* folderOf({ projectId, threadId: id })
+          const whose = yield* Effect.provideService(whoseCode(cwd, session?.whose), Exec, exec)
+          const home = yield* accounts.home(yield* accounts.find(accountId))
+          const { grants } = SubscriptionRef.getUnsafe(workspace)
+          return yield* Effect.gen(function* () {
+            const looksBack = whose !== 'strange' && !row.isReview && projectId !== SCRATCH
+            const ownTools = yield* tools.admit(id, row.provider, looksBack)
+            return yield* askAgain({
+              ...{ cwd, whose, home, grants, title, providerThreadId, step, settings },
+              tools: ownTools,
+            })
+          }).pipe(
+            Effect.scoped,
             Effect.mapError((e) => new Rejected({ message: e.message })),
           )
         }),

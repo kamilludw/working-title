@@ -1,4 +1,4 @@
-import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { createContext, type MouseEvent, memo, type ReactNode, type RefCallback, useContext, useMemo } from 'react'
 import { flushSync } from 'react-dom'
@@ -48,6 +48,7 @@ import { LookBackLine, WithPlace } from './LookBack.tsx'
 import { MessageActions } from './MessageActions.tsx'
 import { NeverRunHere, neverRunFromAtom } from './NeverRun.tsx'
 import { nowAtom, todayAtom } from './now.ts'
+import { OnceMoreHere, onceMoreAtom } from './OnceMore.tsx'
 import { useOpen } from './opened.ts'
 import { partsOf, startOf } from './ownText.ts'
 import { PassOn } from './PassOn.tsx'
@@ -902,6 +903,9 @@ const ItemView = ({
   }
 }
 
+/** Whether Claude called a tool for it, which is where it can be put back to. */
+const isClaudes = ({ content }: Item) => /^(Command|FileChange|Tool|Subagent)$/.test(content._tag)
+
 /** Memoised: while one item streams, the rest of the transcript keeps its identity and skips rendering. */
 export const RowView = memo(
   ({
@@ -926,19 +930,27 @@ export const RowView = memo(
     readonly keep: RefCallback<HTMLElement>
   }) => {
     const setNeverRun = useAtomSet(neverRunFromAtom(threadId))
+    const askAgain = useAtomSet(onceMoreAtom(threadId))
+    const registry = useContext(RegistryContext)
     const step = onlyStep(items)
-    const offerNeverRun = async (event: MouseEvent) => {
+    const offerChoices = async (event: MouseEvent) => {
       const summary = event.target instanceof Element && event.target.closest('summary')
       if (!summary) return
       const id = summary.closest('[data-item]')?.getAttribute('data-item') ?? step?.id
       const item = items.find((item) => item.id === id)
-      const commands = item?.content._tag === 'Command' ? commandsIn(item.content.command) : []
-      if (!item || commands.length === 0) return
+      if (!item) return
+      const commands = item.content._tag === 'Command' ? commandsIn(item.content.command) : []
+      const workspace = AsyncResult.getOrElse(registry.get(workspaceAtom), () => null)
+      const thread = workspace?.threads.find(({ id }) => id === threadId)
+      const canAsk = thread?.provider === 'claude' && isClaudes(item)
+      const choices = [...commands.map((never) => ({ never })), ...(canAsk ? (['again'] as const) : [])]
+      if (choices.length === 0) return
       event.preventDefault()
       const selection = getSelection()
       const selected = selection?.containsNode(summary, true) ? selection.toString().trim() : ''
-      const command = await window.bridge.neverRunMenu(commands, selected)
-      if (command !== null) setNeverRun({ step: item.id, command })
+      const choice = await window.bridge.stepMenu(choices, selected)
+      if (choice === 'again') askAgain(item.id)
+      else if (choice !== null) setNeverRun({ step: item.id, command: choice.never })
     }
     const views = items.map((item) => (
       <div key={item.id} ref={keep} data-item={item.id}>
@@ -954,7 +966,7 @@ export const RowView = memo(
     ))
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: the summaries in it are buttons, also for the keyboard.
-      <div onContextMenu={(event) => void offerNeverRun(event)}>
+      <div onContextMenu={(event) => void offerChoices(event)}>
         {items.length === 1 ? (
           views
         ) : (
@@ -969,6 +981,11 @@ export const RowView = memo(
           </Details>
         )}
         <NeverRunHere steps={items.map(({ id }) => id)} threadId={threadId} />
+        <OnceMoreHere
+          steps={items.map(({ id }) => id)}
+          threadId={threadId}
+          show={(item) => <ItemView item={item} threadId={threadId} revealed={false} working={working} late={false} />}
+        />
       </div>
     )
   },

@@ -90,6 +90,8 @@ const putBack = (threads: Threads['Service'], id: ThreadId, message: ItemId) =>
   Effect.flatMap(threads.previewRestore(id, message), ({ changes }) => threads.restoreFiles(id, message, changes))
 
 /** A driver the test controls step by step. */
+/** What Claude does when it is put back to a step. */
+const DID = { _tag: 'Command', command: 'gh pr create --draft', output: '' } as const
 const setup = Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
     Effect.sync(() => mkdtempSync(join(tmpdir(), 'threads-'))),
@@ -198,6 +200,13 @@ const setup = Effect.gen(function* () {
     search: () => Stream.empty,
     conversations: () => Effect.succeed([]),
     adopt: () => new ProviderError({ message: 'none' }),
+    ...(name === 'claude ' && {
+      askAgain: ({ home, providerThreadId, settings, step, whose }) =>
+        Effect.suspend(() => {
+          calls.push(`${name}${folderOf(home)}again ${providerThreadId} ${step} ${whose} ${settings.model}`)
+          return step === 'gone' ? new ProviderError({ message: 'No such step.' }) : Effect.succeed([DID])
+        }),
+    }),
     copyUpTo: ({ message, providerThreadId, reply }, cwd) =>
       Effect.suspend(() => {
         calls.push(`${name}copy ${providerThreadId} ${message} ${reply} ${cwd}`)
@@ -2918,6 +2927,33 @@ describe('Threads', () => {
       yield* stateIs(threads, id, 'Running')
       yield* rest.emit({ _tag: 'ItemUpdated', item: reply('completed', 'back') })
       yield* Fiber.join(watching)
+    }),
+  )
+
+  it.live('has Claude take a step once more, and leaves nothing of it in the chat', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* Deferred.succeed(ready, undefined)
+      const step = ItemId.make('step')
+      const none = 'Only Claude can go back to a step, in a conversation that it still has.'
+      const why = (step: string) =>
+        Effect.map(Effect.flip(threads.askAgain(id, ItemId.make(step))), ({ message }) => message)
+      assert.strictEqual(yield* why('step'), none)
+      yield* threads.configureThread(id, AccountId.make('claude'), { ...UNSET, model: 'opus' })
+      // Nothing was said yet.
+      assert.strictEqual(yield* why('step'), none)
+      yield* threads.sendTurn(id, 'one')
+      yield* callIs(calls, 'turn one')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      const before = yield* snapshot(threads, id)
+      assert.deepStrictEqual(yield* threads.askAgain(id, step), [DID])
+      assert.match(calls.at(-1) ?? '', /^claude again \S+ step own opus$/)
+      assert.strictEqual(yield* why('gone'), 'No such step.')
+      assert.deepStrictEqual(yield* snapshot(threads, id), before)
     }),
   )
 

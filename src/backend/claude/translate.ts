@@ -173,7 +173,7 @@ const findingsOf = (tool: ItemContent): ItemContent | null => {
   return findings && { _tag: 'Findings', findings }
 }
 
-const contentOf = (name: string, raw: unknown): ItemContent => {
+export const contentOf = (name: string, raw: unknown): ItemContent => {
   const command = name === 'Bash' ? bashInput(raw) : null
   if (command) {
     const says = purposeOf(command.description)

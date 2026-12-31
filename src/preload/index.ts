@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { GitQuestion } from '../main/gitQuestions.ts'
-import type { FileAction, FileMenuOf } from '../main/index.ts'
+import type { FileAction, FileMenuOf, StepChoice } from '../main/index.ts'
 import type { Theme } from '../shared/appearance.ts'
 import type { Shortcuts } from '../shared/commands.ts'
 import type { ThreadId } from '../shared/domain.ts'
@@ -143,9 +143,9 @@ const bridge = {
   /** Shows the right-click menu of a project or thread where that was clicked. Null when nothing was chosen. */
   itemMenu: (actions: ReadonlyArray<ItemAction>): Promise<ItemAction | null> =>
     ipcRenderer.invoke('item-menu', actions, clicked),
-  /** The same for a step, with what the user may want agents never to run, and what can be done with the text in it that is selected. Resolves to the one that was chosen. */
-  neverRunMenu: (commands: ReadonlyArray<string>, selected: string): Promise<string | null> =>
-    ipcRenderer.invoke('never-run-menu', commands, selected, clicked),
+  /** The same for a step, with what can be done with the text in it that is selected. Resolves to the one that was chosen. */
+  stepMenu: (choices: ReadonlyArray<StepChoice>, selected: string): Promise<StepChoice | null> =>
+    ipcRenderer.invoke('step-menu', choices, selected, clicked),
   /** In Finder, or whatever the system uses. Resolves to what went wrong, or null. */
   openFolder: (path: string): Promise<string | null> => ipcRenderer.invoke('open-folder', path),
   /** Shows the right-click menu of a file or folder where that was clicked. */

@@ -17,3 +17,4 @@ What can be seen or pressed since the last version, for the line at the foot of 
 - Keep going: say “work until 10” in a message
 - Compare models: “Compare models…” below the message box, and pick which
 - Fork with another model: right-click a chat; “Merge into …” at its top brings it back
+- See if a new rule works: right-click a step of Claude’s, “Would It Do This Again?”

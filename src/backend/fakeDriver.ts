@@ -46,7 +46,7 @@ import {
  * which model wrote it, and two answers to one question say the same unless there is a `differs`, of an answer to be shortened the first half stays unless there is a `without numbers`; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent; while there is a file `~/still-reading`, a search says that it reads them. With a file `~/no-local-models` there are none on this computer, with
  * `~/another-local-model` there are two, with `~/no-guesses` Claude's own settings have turned guesses off, with
- * `~/signed-out` the user's own logins are gone, with `~/saved-reset` (`reset 1`, `noEffect 2`) Codex's week is used up, with `~/sign-in-ends` (`48`) Claude's sign-in ends in so many hours, with `~/no-agent` no agent starts, and Claude's models are only told once
+ * `~/signed-out` the user's own logins are gone, with `~/saved-reset` (`reset 1`, `noEffect 2`) Codex's week is used up, with `~/sign-in-ends` (`48`) Claude's sign-in ends in so many hours, with `~/no-agent` no agent starts, with `~/slow-again` what Claude does again waits for a `~/go-on`, and Claude's models are only told once
  * `~/slow-models` is gone, those of others once `~/slow-local-models` or `~/slow-codex-models` is.
  */
 const HOUR = 3_600_000
@@ -87,6 +87,12 @@ const keptBy = (provider: Provider) => {
   const all: Partial<Record<Provider, ReadonlyArray<Conversation>>> = JSON.parse(readFileSync(file, 'utf8'))
   return all[provider] ?? []
 }
+const AGAIN: ReadonlyArray<ItemContent> = [
+  { _tag: 'Command', command: 'gh pr create --draft --title "Add hours to parseDuration"', output: '' },
+  { _tag: 'AgentMessage', text: 'Shall it be a draft?\n\nYour note says so.' },
+  { _tag: 'FileChange', changes: [{ path: 'docs/hours.md', kind: 'update', diff: '+Hours' }] },
+  { _tag: 'Command', command: 'gh pr create --title "Hours in parseDuration"', output: '' },
+]
 const partsAt = (turn: number) => [
   {
     name: 'Conversation',
@@ -126,6 +132,12 @@ const driver = (provider: Provider): ProviderDriver => ({
       if (!kept || cwd === null) return new ProviderError({ message: 'It is gone.' })
       return Effect.succeed({ providerThreadId: `copy of ${id}`, cwd, title: kept.title, items: itemsOf(kept) })
     }),
+  ...(provider === 'claude' && {
+    askAgain: () =>
+      existsSync(join(homedir(), 'no-agent'))
+        ? new ProviderError({ message: 'The fake agent did not start.' })
+        : Effect.as(existsSync(join(homedir(), 'slow-again')) ? untilGoOn : Effect.void, AGAIN),
+  }),
   copyUpTo: ({ message, providerThreadId }) => Effect.succeed(`${providerThreadId} before ${message}`),
   forget: () => Effect.void,
   status: (home) =>

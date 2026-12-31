@@ -1,5 +1,8 @@
+import { createReadStream, existsSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import {
   deleteSession,
   forkSession,
@@ -102,6 +105,41 @@ export const keep = async (ids: ReadonlyArray<string>, quietSince: number) => {
       const { effective } = await resolveSettings({ cwd: info.cwd ?? homedir() })
       if (effective.cleanupPeriodDays === undefined) await tagSession(id, TAG)
     } catch {}
+}
+
+/**
+ * The entry just before the message with a step. Null when the conversation doesn't have it. From the file itself: the
+ * SDK leaves out what isn't a message, and gives one that came while Claude worked an id that can't be gone back to.
+ */
+export const entryBefore = async (id: string, step: string): Promise<string | null> => {
+  const projects = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects')
+  const folders = await readdir(projects).catch(() => [])
+  const file = folders.map((folder) => join(projects, folder, `${id}.jsonl`)).find((path) => existsSync(path))
+  if (file === undefined) return null
+  /** Each block of a message is an entry of its own. */
+  const before = new Map<string, string | null>()
+  for await (const line of createInterface({ input: createReadStream(file), crlfDelay: Number.POSITIVE_INFINITY })) {
+    if (!line.includes('"assistant"')) continue
+    const { message, parentUuid = null, type } = parsed(line)
+    if (type !== 'assistant' || message?.id === undefined) continue
+    if (!before.has(message.id)) before.set(message.id, parentUuid)
+    if (blocksOf(message).some((block) => block.type === 'tool_use' && block.id === step))
+      return before.get(message.id) ?? null
+  }
+  return null
+}
+interface Entry {
+  readonly type?: string
+  readonly parentUuid?: string | null
+  readonly message?: { readonly id?: string }
+}
+/** The last line may still be on its way. */
+const parsed = (line: string): Entry => {
+  try {
+    return JSON.parse(line)
+  } catch {
+    return {}
+  }
 }
 
 /** What Claude Code itself puts in the user's messages, for Claude to read. */

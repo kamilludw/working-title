@@ -1437,7 +1437,7 @@ describe('Claude set-up', () => {
       systemPrompt: {
         preset: 'claude_code',
         append: expect.stringMatching(
-          /^Be brief\.\n\nWhen your message ends with a question.*\n\nThe user sees the newest line.*\n\nWhen you give the user the findings/,
+          /^Be brief\.\n\nWhen your message ends with a question.*\n\nWhen a memory is a rule.*\n\nThe user sees the newest line.*\n\nWhen you give the user the findings/,
         ),
       },
       settings: {

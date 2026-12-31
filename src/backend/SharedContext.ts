@@ -49,6 +49,10 @@ export const clipIndex = (index: string) => {
   return [...kept, cut].join('\n')
 }
 
+/** Without this the line can be only a title, and then the agent does the wrong thing before it opens the file. */
+export const RULE_IN_INDEX =
+  'When a memory is a rule for how to work, its line in MEMORY.md is the rule itself, as that is all that every chat reads.'
+
 /** For agents without a memory of their own that can be pointed at ours: explains it and includes its index. */
 export const withMemory = ({
   instructions,
@@ -62,6 +66,7 @@ Persistent memory for this repo lives in ${memoryDir}. Other agents read and wri
 - MEMORY.md is the index: one line per memory, \`- [Title](file.md) — hook\`.
 - Each memory is its own .md file with frontmatter: name, description, metadata.type (user | feedback | project | reference).
 - When asked to remember something, write or update a memory file, then its index line. Do not duplicate.
+- ${RULE_IN_INDEX}
 - When a memory looks relevant, open its file.`,
     memoryIndex.trim() === ''
       ? 'There are no memories yet, so MEMORY.md may not exist.'
