@@ -220,6 +220,9 @@ export const isAskedToReview = (items: ReadonlyArray<Item>) => {
   const last = items.findLast(({ content }) => content._tag === 'UserMessage')
   return last?.content._tag === 'UserMessage' && last.content.by === 'review'
 }
+/** Whether the user has written in a chat that another agent began, also what waits there. Then only they put it away. */
+export const isTakenUp = ({ queue }: Pick<Thread, 'queue'>, items: ReadonlyArray<Item>) =>
+  queue.length > 0 || items.some(({ content }) => content._tag === 'UserMessage' && isOwnWords(content))
 /** Whether a message only makes the agent go on with what it was asked before, by itself or by a click. */
 export const isGoingOn = ({ by, text }: { readonly by?: Errand; readonly text: string }) =>
   by === 'limit' || by === 'signIn' || (by === undefined && APPS_WORDS.includes(text))

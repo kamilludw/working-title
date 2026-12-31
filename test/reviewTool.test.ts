@@ -377,6 +377,43 @@ describe('a review that the agent asks for', () => {
         assert.strictEqual((yield* app().threads.findThread(main)).state._tag, 'Failed')
       }),
     )
+  for (const isCrash of [false, true])
+    for (const how of ['a message waits', 'the user wrote before'] as const)
+      run(
+        `stays with the user after ${isCrash ? 'a crash' : 'a quit'} when ${how}`,
+        Effect.gen(function* () {
+          const { agent, app, call, count, firstly, restart, reviewers, say, write } = yield* play
+          yield* say('fix it')
+          if (how === 'the user wrote before') {
+            yield* firstly
+            yield* app().until(reviewers, ([review]) => review?.archived === true)
+            const [{ id } = assert.fail('no review')] = yield* reviewers
+            yield* app().threads.sendTurn(id, 'thanks')
+            yield* app().until(count, (all) => all === 2)
+            yield* app().idle(id)
+            yield* app().threads.look([id], true)
+            yield* app().threads.look([], true)
+            write('two.ts')
+          }
+          const before = yield* count
+          agent.next = 'hangs'
+          yield* Effect.forkChild(Effect.ignoreCause(before === 0 ? firstly : call))
+          yield* app().until(count, (all) => all > before)
+          const [{ id } = assert.fail('no review')] = yield* reviewers
+          if (before === 0) yield* app().threads.queueMessage(id, { text: 'thanks', images: [] }, 'afterTurn')
+          const asked = (yield* app().itemsOf(id)).findLast(({ content }) => content._tag === 'UserMessage')?.id
+          yield* restart((db) => {
+            if (!isCrash) return
+            db.prepare('UPDATE threads SET archived = 0, unread = NULL WHERE id = ?').run(id)
+            db.prepare("UPDATE settings SET value = ? WHERE key = 'working'").run(JSON.stringify([[id, asked]]))
+          })
+          const all = yield* reviewers
+          assert.deepStrictEqual(
+            all.map((it) => [it.id, it.archived, it.unread !== null, it.queue.length, it.state._tag]),
+            [[id, false, true, before === 0 ? 1 : 0, 'Failed']],
+          )
+        }),
+      )
   run(
     'tells the agent when a limit stops it, and never goes on',
     Effect.gen(function* () {
