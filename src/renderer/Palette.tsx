@@ -52,10 +52,18 @@ export const Palette = (props: {
   const marked = useRef<HTMLDivElement>(null)
   const list = useId()
   const [query, setQuery] = useState(props.initial ?? '')
-  const [index, setIndex] = useState(0)
+  /** By its id too, as others can come above it later. */
+  const [mark, setMark] = useState<{ readonly id?: string | undefined; readonly index: number }>({ index: 0 })
   const [picking, setPicking] = useState(false)
   const choices = props.choicesFor(query)
-  const at = Math.min(index, choices.length - 1)
+  const markedAt = choices.findIndex(({ id }) => id === mark.id)
+  const at = markedAt === -1 ? Math.min(mark.index, choices.length - 1) : markedAt
+  const setIndex = (index: number) => setMark({ id: choices[index]?.id, index })
+  const shownId = props.stale ? undefined : choices[at]?.id
+  // Also the first one, once it is seen.
+  useLayoutEffect(() => {
+    if (shownId !== undefined) setMark({ id: shownId, index: at })
+  }, [shownId])
   useLayoutEffect(() => {
     marked.current?.scrollIntoView({ block: 'nearest' })
   }, [at, query])
@@ -102,7 +110,7 @@ export const Palette = (props: {
         value={query}
         onChange={({ target }) => {
           setQuery(target.value)
-          setIndex(0)
+          setMark({ index: 0 })
           setPicking(false)
           props.onQuery?.(target.value)
         }}

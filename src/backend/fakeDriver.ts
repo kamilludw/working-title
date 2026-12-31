@@ -99,16 +99,18 @@ const driver = (provider: Provider): ProviderDriver => ({
       ? new ProviderError({ message: 'Not signed in.' })
       : Effect.sync(() => keptBy(provider)),
   search: (words, among) => {
-    const said = new Map(keptBy(provider).map((one) => [one.id, allSaid(itemsOf(one))]))
     return Stream.fromEffectSchedule(
-      Effect.sync(() => ({
-        found: among.flatMap(({ id, names }) => {
-          const heard = hear(said.get(id) ?? [], names, words)
-          return heard ? [{ ...heard, id }] : []
-        }),
-        cut: false,
-        reading: existsSync(join(homedir(), 'still-reading')),
-      })),
+      Effect.sync(() => {
+        const said = new Map(keptBy(provider).map((one) => [one.id, allSaid(itemsOf(one))]))
+        return {
+          found: among.flatMap(({ id, names }) => {
+            const heard = hear(said.get(id) ?? [], names, words)
+            return heard ? [{ ...heard, id }] : []
+          }),
+          cut: false,
+          reading: existsSync(join(homedir(), 'still-reading')),
+        }
+      }),
       Schedule.spaced('100 millis'),
     ).pipe(Stream.takeUntil(({ reading }) => !reading))
   },

@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Locator } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -214,4 +214,32 @@ test('the search of all chats finds one, and opens it at the words', async ({ he
   await expect(hearthside.page.getByRole('dialog').getByRole('status')).toHaveText(
     'Nothing found. Codex and Claude could not be asked.',
   )
+})
+
+test('what is found later leaves the mark where it is', async ({ hearthside }) => {
+  const kept = (number: number, title: string, said: string) => ({
+    ...{ id: uuid(number), title, cwd: hearthside.project, at: Date.now() - number * HOUR, said: [said] },
+  })
+  const codex = [kept(3, 'Oldest', 'The retry limit is 3.'), kept(2, 'Older', 'The retry limit is 4.')]
+  const reading = join(hearthside.home, 'still-reading')
+  writeFileSync(reading, '')
+  await withConversations(hearthside, { codex, claude: [kept(1, 'Newest', 'Not read yet.')] })
+  const { page } = hearthside
+  const options = page.getByRole('dialog', { name: 'Search all chats' }).getByRole('option')
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  await page.keyboard.press('Meta+Shift+k')
+  await page.keyboard.type('retry limit')
+  await expect(options).toHaveCount(2)
+  await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true')
+  // Nobody has moved it, but it was seen there.
+  const next = join(hearthside.home, 'next.json')
+  writeFileSync(next, JSON.stringify({ codex, claude: [kept(1, 'Newest', 'The retry limit is 5.')] }))
+  // In one go, as it is being read.
+  renameSync(next, join(hearthside.home, 'conversations.json'))
+  await expect(options).toHaveCount(3)
+  await expect(options.nth(0)).toContainText('Newest')
+  await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true')
+  rmSync(reading)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Older')
 })
