@@ -3,11 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { describe, expect, it } from 'vitest'
+import { saidIn } from '../src/backend/handOver.ts'
 import { decode, encode, figuresIn } from '../src/renderer/figures.ts'
 import { nthOf, termFor } from '../src/renderer/finding.ts'
 import { markFigures } from '../src/renderer/markFigures.ts'
 import { sourceOf } from '../src/renderer/sources.ts'
-import { type Item, type ItemContent, ItemId, type ThreadEvent } from '../src/shared/domain.ts'
+import { type Item, type ItemContent, ItemId, type ThreadEvent, ThreadId } from '../src/shared/domain.ts'
 import { apply, empty } from '../src/shared/transcript.ts'
 
 const numbers = (text: string) => figuresIn(text).map(encode)
@@ -176,6 +177,12 @@ describe('where a number comes from', () => {
     const progress = Array.from({ length: 5_000 }, (_, at) => `\r${at} of 9000`).join('')
     expect(find([ran('a', `${progress}\rdone`)], '1873')).toBeNull()
     expect(find([ran('a', `${progress}\r1873 done`)], '1873')).toBe('a: 1873 done')
+  })
+  it('is still found once a fork is merged, also when another step began before it was printed', () => {
+    const items = [{ ...ran('a', '1873'), until: ItemId.make('b') }, ran('b', 'x'), answer]
+    const at = { id: answer.id, items }
+    const merged = { id: ItemId.make(`fork/${answer.id}`), items: saidIn(ThreadId.make('fork'), items) }
+    for (const { id, items } of [at, merged]) expect(sourceOf(items, id, decode('1873'), [])?.shown).toBe('1873')
   })
   it('is cut to what is around the number', () => {
     const found = sourceOf(

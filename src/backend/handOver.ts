@@ -92,9 +92,9 @@ export const saidIn = (fork: ThreadId, items: ReadonlyArray<Item>): ReadonlyArra
   const first = items.findIndex(({ content }) => joinedIn(content) !== null)
   // Two agents can give the same id.
   const idIn = (id: ItemId) => ItemId.make(`${fork}/${id}`)
-  return items.flatMap((item, at): ReadonlyArray<Item> => {
-    const id = idIn(item.id)
-    const { content } = item
+  return items.flatMap((said, at): ReadonlyArray<Item> => {
+    const { content, id, until } = said
+    const item = { ...said, id: idIn(id), ...(until && { until: idIn(until) }) }
     switch (content._tag) {
       case 'Check':
       case 'ThrownAway':
@@ -103,25 +103,25 @@ export const saidIn = (fork: ThreadId, items: ReadonlyArray<Item>): ReadonlyArra
         return []
       case 'Notice':
         return at > first && content.joined
-          ? [{ ...item, id, content: { _tag: 'Notice', text: content.text, joined: content.joined } }]
+          ? [{ ...item, content: { _tag: 'Notice', text: content.text, joined: content.joined } }]
           : []
       case 'Did': {
         const { deed, step } = content
-        return [{ ...item, id, content: { _tag: 'Did', deed, ...(step && { step: idIn(step) }) } }]
+        return [{ ...item, content: { _tag: 'Did', deed, ...(step && { step: idIn(step) }) } }]
       }
       // The copy for undo is of the fork's folder.
       case 'Merged':
-        return [{ ...item, id, content: { ...content, changes: [] } }]
+        return [{ ...item, content: { ...content, changes: [] } }]
       case 'AgentMessage': {
         const { asks: _, replies: __, ...rest } = content
-        return [{ ...item, id, content: rest }]
+        return [{ ...item, content: rest }]
       }
       case 'UserMessage': {
         const { upTo: _, ...rest } = content
-        return [{ ...item, id, content: rest }]
+        return [{ ...item, content: rest }]
       }
       default:
-        return [{ ...item, id }]
+        return [item]
     }
   })
 }
