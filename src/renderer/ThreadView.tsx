@@ -818,14 +818,15 @@ export const ThreadView = ({
                     onClick={() => void thenFocus(() => call((client) => client('LeaveUnanswered', { threadId })))}
                   />
                 </span>
-                {replies.map((text) => (
+                {replies.map(({ label, sends }) => (
                   <button
-                    key={text}
+                    key={label}
                     type="button"
+                    title={sends && `Sends “${sends}”`}
                     className={`${CARD_BUTTON} text-left wrap-anywhere`}
-                    onClick={once(() => void thenFocus(() => send({ text, images: [] }, false)))}
+                    onClick={once(() => void thenFocus(() => send({ text: sends ?? label, images: [] }, false)))}
                   >
-                    {text}
+                    {label}
                   </button>
                 ))}
                 <span className="text-xs text-muted">or say something else</span>

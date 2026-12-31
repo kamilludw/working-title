@@ -849,3 +849,24 @@ test('answer the question at the end with one of its replies, or say that there 
   await expect(hearthside.transcript().locator('pre').last()).toContainText('<replies>Yes | No</replies>')
   await expect(replies()).toHaveCount(0)
 })
+
+test('a question that keeps coming can be answered once for the whole chat', async ({ hearthside }) => {
+  const { page } = hearthside
+  const always = page.getByRole('button', { name: 'Yes, and don’t ask this again' })
+  await hearthside.send('say Part 3 is done. Start part 4?\n<replies>Yes, go on | No, wait</replies>')
+  await expect(page.getByRole('button', { name: 'Yes, go on' })).toBeVisible()
+  await expect(always).toBeHidden()
+  await hearthside.send('say Part 3 is done. Start part 4?\n<replies>Yes, go on | No, wait | always</replies>')
+  await expect(page.getByRole('region', { name: 'Replies' }).getByRole('button')).toHaveText([
+    '',
+    'Yes, go on',
+    'No, wait',
+    'Yes, and don’t ask this again',
+  ])
+  const says =
+    'Yes. From now on in this chat, don’t stop to ask this: “Start part 4?” Just go on. Still ask about anything else.'
+  await expect(always).toHaveAttribute('title', `Sends “${says}”`)
+  await always.click()
+  await expect(hearthside.transcript()).toContainText(`Echo: ${says}`)
+  await expect(always).toBeHidden()
+})

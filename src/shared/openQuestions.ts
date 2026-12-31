@@ -54,9 +54,17 @@ export const askingIn = (items: ReadonlyArray<Item>, waiting: Waiting) => openIn
  */
 export const offerIn = (items: ReadonlyArray<Item>, waiting: Waiting) =>
   openIn(items, waiting, ({ replies }) => !!replies).at(-1)
-export const repliesIn = (items: ReadonlyArray<Item>, waiting: Waiting): ReadonlyArray<string> => {
+/** As buttons: what each says, and what it sends if that is more. */
+export const repliesIn = (
+  items: ReadonlyArray<Item>,
+  waiting: Waiting,
+): ReadonlyArray<{ readonly label: string; readonly sends?: string }> => {
   const last = offerIn(items, waiting)?.content
-  return (last?._tag === 'AgentMessage' && last.replies) || []
+  if (last?._tag !== 'AgentMessage' || !last.replies) return []
+  const replies = last.replies.map((label) => ({ label }))
+  if (last.always === undefined) return replies
+  const sends = `Yes. From now on in this chat, don’t stop to ask this: “${last.always}” Just go on. Still ask about anything else.`
+  return [...replies, { label: 'Yes, and don’t ask this again', sends }]
 }
 
 /**

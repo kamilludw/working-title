@@ -628,6 +628,8 @@ export const ItemContent = Schema.Union([
     wentOn: Schema.optionalKey(Schema.Number),
     /** What the user may want to say to the question at its end, once the turn is over. Gone when they want to say nothing. */
     replies: Schema.optionalKey(Schema.Array(Schema.String)),
+    /** The question itself, which the user has said yes to before. Only beside `replies`. */
+    always: Schema.optionalKey(Schema.String),
   }),
   Schema.TaggedStruct('Reasoning', { text: Schema.String }),
   Schema.TaggedStruct('Command', {

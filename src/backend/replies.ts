@@ -1,9 +1,11 @@
 import type { Item } from '../shared/domain.ts'
 
 /** For every agent, also without the app's tools. */
-export const REPLIES_INTRO = `When your message ends with a question that the user has to answer before the work can go on, add one last line after it with one to three short replies, the best first, as the user would type them, in their language: \`<replies>Yes, open the PR | No, leave it on the branch</replies>\`. The app shows them as buttons, and a click sends one word for word. Write your answer and the question in full all the same. Not after a mere offer at the end of finished work, and never ask something only for this.`
+export const REPLIES_INTRO = `When your message ends with a question that the user has to answer before the work can go on, add one last line after it with one to three short replies, the best first, as the user would type them, in their language: \`<replies>Yes, open the PR | No, leave it on the branch</replies>\`. The app shows them as buttons, and a click sends one word for word. Write your answer and the question in full all the same. If the user has already said yes to this same question in this chat, end the list with \`always\`, but never for a merge, a release, a deployment or a deletion. Not after a mere offer at the end of finished work, and never ask something only for this.`
 
 const MOST = 3
+/** In place of a reply: this question need not come again. */
+const ALWAYS = /^`?always`?$/i
 /** Blocks, also one that is still being written, and code in a line. */
 const CODE =
   /^[ \t>]*(`{3,}|~{3,})[^\n`]*(?:$(?![\s\S])|\n[\s\S]*?(?:^[ \t>]*\1[`~]*[ \t]*$|$(?![\s\S])))|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/gm
@@ -27,8 +29,29 @@ const without = (text: string, parts: ReadonlyArray<{ readonly from: number; rea
   parts.map(({ from: end }, at) => text.slice(parts[at - 1]?.to ?? from, end)).join('') +
   text.slice(parts.at(-1)?.to ?? from)
 
+/** The last sentence that asks something, without its marks. Not one in code or in an address. */
+const questionIn = (text: string) => {
+  const bare = withoutCode(text)
+  const end = [...bare.matchAll(/[?？](?!\w)/g)].at(-1)?.index
+  if (end === undefined) return null
+  // A list, a heading or an empty line ends a sentence too, but not the point of “i.e. now”.
+  const starts =
+    /[。！？]|[.!?]["”’)*_]*\s+(?!\p{Ll})|\n\s*(?:\n|(?:[-*+>]|#+|\d+\.)\s)|(?<=^\s*(?:[-*+>]|\d+\.)\s.*)\n/gmu
+  const start = [...bare.slice(0, end).matchAll(starts)].at(-1)
+  const sentence = text.slice(start ? start.index + start[0].length : 0, end + 1)
+  return sentence
+    .replace(/^\s*(?:[-*+>]|#+)\s+|\*\*|__/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export interface Offer {
+  readonly replies: ReadonlyArray<string>
+  /** The question, when a click may also say that it need not come again. */
+  readonly always?: string
+}
 /** An answer without the line that offers replies, and those. */
-export const takeReplies = (text: string): { readonly text: string; readonly replies: ReadonlyArray<string> } => {
+export const takeReplies = (text: string): { readonly text: string } & Offer => {
   if (!text.includes('<')) return { text, replies: [] }
   const bare = withoutCode(text)
   const tags = tagsIn(bare)
@@ -38,7 +61,10 @@ export const takeReplies = (text: string): { readonly text: string; readonly rep
   const last = tags.at(-1)
   const inside = last ? text.slice(last.from, last.to).trimEnd().slice('<replies>'.length, -'</replies>'.length) : ''
   const said = inside.split(/[|\n]/).flatMap((reply) => reply.trim() || [])
-  return { text: without(text, parts).trimEnd(), replies: [...new Set(said)].slice(0, MOST) }
+  const rest = without(text, parts).trimEnd()
+  const replies = [...new Set(said.filter((reply) => !ALWAYS.test(reply)))].slice(0, MOST)
+  const always = replies.length > 0 && said.some((reply) => ALWAYS.test(reply)) ? questionIn(rest) : null
+  return { text: rest, replies, ...(always !== null && { always }) }
 }
 
 /** What of the text that comes may be shown after what is `shown` already. The rest may yet be that line. */
@@ -56,6 +82,6 @@ export const holdBack = (before: string, coming: string): { readonly shown: stri
 export const withoutReplies = (item: Item): Item => {
   const { content } = item
   if (content._tag !== 'AgentMessage' && content._tag !== 'Proposal') return item
-  const { replies: _, ...rest } = { replies: null, ...content }
+  const { always: _, replies: __, ...rest } = { always: null, replies: null, ...content }
   return { ...item, content: { ...rest, text: takeReplies(content.text).text } }
 }

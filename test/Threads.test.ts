@@ -7157,7 +7157,7 @@ describe('Messages', () => {
   const offeredIn = Effect.fnUntraced(function* (threads: Service, id: ThreadId) {
     const thread = yield* threads.findThread(id)
     const { items } = yield* snapshot(threads, id)
-    return { replies: repliesIn(items, thread), isAsked: askedAt(thread.state) !== null }
+    return { replies: repliesIn(items, thread).map(({ label }) => label), isAsked: askedAt(thread.state) !== null }
   })
   const OPEN = { replies: ['Yes', 'No, leave it'], isAsked: true }
   const CLOSED = { replies: [], isAsked: false }

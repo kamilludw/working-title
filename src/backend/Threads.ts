@@ -156,7 +156,7 @@ import { Images } from './Images.ts'
 import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
 import { answeredItem, lineFor, openItem, refusedItem } from './questions.ts'
 import { quoted } from './quoted.ts'
-import { holdBack, takeReplies, withoutReplies } from './replies.ts'
+import { holdBack, type Offer, takeReplies, withoutReplies } from './replies.ts'
 import { type Moves, Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
 import { findWork, mayBeElsewhere, type WorkPlace } from './workElsewhere.ts'
@@ -417,7 +417,7 @@ interface Live {
   /** What was streamed and isn't shown yet, as it may be the line that offers replies. */
   readonly heldBack: Map<ItemId, string>
   /** What the newest message of the agent offers. That counts once it is the end of a turn. */
-  offered: { readonly by: ItemId; readonly replies: ReadonlyArray<string> } | null
+  offered: { readonly by: ItemId; readonly offer: Offer } | null
   /** What undo lacks for the last message, as the user was told once. It may be so for every one. */
   undoLacks: string | null
   /** The message after which it has been working without a pause. Null while it is idle. */
@@ -1553,12 +1553,12 @@ export class Threads extends Context.Service<
           return asks === thread.row.asks ? Effect.void : saveRow(thread, { asks })
         })
       /** Not beside a plan, which has buttons of its own. */
-      const offerReplies = Effect.fnUntraced(function* (thread: Live, { by, replies }: NonNullable<Live['offered']>) {
+      const offerReplies = Effect.fnUntraced(function* (thread: Live, { by, offer }: NonNullable<Live['offered']>) {
         const { items } = thread.transcript
         const turn = items.slice(items.findLastIndex(Transcript.beginsTurn) + 1)
         const item = turn.find(({ id }) => id === by)
         if (item?.content._tag !== 'AgentMessage' || turn.some(({ content }) => content._tag === 'Proposal')) return
-        yield* putItem(thread, { ...item, content: { ...item.content, replies } })
+        yield* putItem(thread, { ...item, content: { ...item.content, ...offer } })
       })
       /** Leaves the question without an answer. */
       const dropReplies = Effect.fnUntraced(function* (thread: Live) {
@@ -1849,8 +1849,8 @@ export class Threads extends Context.Service<
             const item = withoutReplies(event.item)
             if (event.item.content._tag === 'AgentMessage') {
               thread.heldBack.delete(item.id)
-              const { replies } = takeReplies(event.item.content.text)
-              thread.offered = replies.length > 0 ? { by: item.id, replies } : null
+              const { text: _, ...offer } = takeReplies(event.item.content.text)
+              thread.offered = offer.replies.length > 0 ? { by: item.id, offer } : null
             }
             const whole = yield* withQuotes(thread, event.seen ? yield* withImages(thread, item, event.seen) : item)
             for (const it of reported(thread.transcript.items, whole)) yield* putItem(thread, it)

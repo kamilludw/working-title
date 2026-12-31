@@ -35,10 +35,38 @@ describe('the replies that an agent offers', () => {
     assert.deepStrictEqual(takeReplies(`${ASKS}\n${LINE}\nI wait.`).text, `${ASKS}\n\nI wait.`)
   })
 
+  it('come with the question, when that is not to be asked again', () => {
+    const always = (text: string) => takeReplies(`${text}\n<replies>Yes, go on | No, wait | always</replies>`).always
+    const all = `${ASKS}\n<replies>Yes | No | Later | always</replies>`
+    assert.deepStrictEqual(takeReplies(all), {
+      text: ASKS,
+      replies: ['Yes', 'No', 'Later'],
+      always: 'Shall I open the PR?',
+    })
+    for (const [text, question] of [
+      ['Part 3 of 5 is done. Shall I commit it and\nstart part 4?', 'Shall I commit it and start part 4?'],
+      ['Done.\n\n**Shall I run `a?b` in v1.2, i.e. now?** I wait.', 'Shall I run `a?b` in v1.2, i.e. now?'],
+      ['- One?\n- Shall I go on?', 'Shall I go on?'],
+      ['1. Build it\n2. Test it\nShall I go on?', 'Shall I go on?'],
+      ['第三部分完成了。要继续吗？', '要继续吗？'],
+      ['See https://x.org/?a=b. Go on?', 'Go on?'],
+    ] as const)
+      assert.strictEqual(always(text), question)
+    // Without a question there is nothing to stop asking, and it is no reply either.
+    assert.deepStrictEqual(takeReplies('I wait.\n<replies>Go on | always</replies>'), {
+      text: 'I wait.',
+      replies: ['Go on'],
+    })
+    assert.deepStrictEqual(takeReplies('Go on?\n<replies>always</replies>'), { text: 'Go on?', replies: [] })
+  })
+
   it('are gone from a conversation that comes from elsewhere', () => {
     const of = (content: ItemContent) => withoutReplies({ id: ItemId.make('a'), status: 'completed', content }).content
     const text = `${ASKS}\n${LINE}`
-    assert.deepStrictEqual(of({ _tag: 'AgentMessage', text, replies: ['Yes'] }), { _tag: 'AgentMessage', text: ASKS })
+    assert.deepStrictEqual(of({ _tag: 'AgentMessage', text, replies: ['Yes'], always: 'Go on?' }), {
+      _tag: 'AgentMessage',
+      text: ASKS,
+    })
     assert.deepStrictEqual(of({ _tag: 'Proposal', text }), { _tag: 'Proposal', text: ASKS })
     // What the user wrote is theirs.
     assert.deepStrictEqual(of({ _tag: 'UserMessage', text }), { _tag: 'UserMessage', text })
