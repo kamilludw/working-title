@@ -50,6 +50,11 @@ describe('the replies that an agent offers', () => {
       ['1. Build it\n2. Test it\nShall I go on?', 'Shall I go on?'],
       ['第三部分完成了。要继续吗？', '要继续吗？'],
       ['See https://x.org/?a=b. Go on?', 'Go on?'],
+      ['Done. Shall I commit it (incl. README) and go on?', 'Shall I commit it (incl. README) and go on?'],
+      ['Done. Shall I commit it (see Fig. 3) and go on?', 'Shall I commit it (see Fig. 3) and go on?'],
+      ['Done. Shall I fix no. 4 next?', 'Shall I fix no. 4 next?'],
+      ['Done. Shall I update e.g. README.md and go on?', 'Shall I update e.g. README.md and go on?'],
+      ['The tests say no. (All of them.) Shall I go on?', 'Shall I go on?'],
     ] as const)
       assert.strictEqual(always(text), question)
     // Without a question there is nothing to stop asking, and it is no reply either.

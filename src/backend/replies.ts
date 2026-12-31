@@ -29,15 +29,22 @@ const without = (text: string, parts: ReadonlyArray<{ readonly from: number; rea
   parts.map(({ from: end }, at) => text.slice(parts[at - 1]?.to ?? from, end)).join('') +
   text.slice(parts.at(-1)?.to ?? from)
 
+/** Words whose point ends no sentence. */
+const SHORT = String.raw`(?<![\p{L}\p{N}])(?:\p{L}\.\p{L}|[Ii]ncl|[Ee]xcl|[Aa]pprox|etc|vs|cf|[Nn]os?(?=\.\s+\d))`
+/**
+ * Where a sentence starts. A list, a heading or an empty line ends one too, but not the point of “i.e. now”, nor one
+ * in brackets. In doubt it is too much text: half a question says nothing.
+ */
+const STARTS = new RegExp(
+  String.raw`[。！？]|(?<!${SHORT})[.!?]["”’)*_]*\s+(?!\p{Ll}|[^()\n]*\))|\n\s*(?:\n|(?:[-*+>]|#+|\d+\.)\s)|(?<=^\s*(?:[-*+>]|\d+\.)\s.*)\n`,
+  'gmu',
+)
 /** The last sentence that asks something, without its marks. Not one in code or in an address. */
 const questionIn = (text: string) => {
   const bare = withoutCode(text)
   const end = [...bare.matchAll(/[?？](?!\w)/g)].at(-1)?.index
   if (end === undefined) return null
-  // A list, a heading or an empty line ends a sentence too, but not the point of “i.e. now”.
-  const starts =
-    /[。！？]|[.!?]["”’)*_]*\s+(?!\p{Ll})|\n\s*(?:\n|(?:[-*+>]|#+|\d+\.)\s)|(?<=^\s*(?:[-*+>]|\d+\.)\s.*)\n/gmu
-  const start = [...bare.slice(0, end).matchAll(starts)].at(-1)
+  const start = [...bare.slice(0, end).matchAll(STARTS)].at(-1)
   const sentence = text.slice(start ? start.index + start[0].length : 0, end + 1)
   return sentence
     .replace(/^\s*(?:[-*+>]|#+)\s+|\*\*|__/g, '')
