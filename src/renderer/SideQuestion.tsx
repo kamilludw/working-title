@@ -4,7 +4,7 @@ import { Atom } from 'effect/reactivity'
 import { type RefObject, useContext, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { PROVIDER_NAMES, type SideAnswer, type Thread, type ThreadId } from '../shared/domain.ts'
-import { asksHere } from './askFrom.ts'
+import { askHere } from './askFrom.ts'
 import { Backend } from './backend.ts'
 import { messageOf } from './call.ts'
 import { useAppCommands } from './commands.ts'
@@ -121,7 +121,7 @@ export const useSideQuestions = (threadId: ThreadId): SideQuestions => {
     {
       id: 'side-question',
       run: () => {
-        const here = document.activeElement && asksHere.get(document.activeElement)
+        const here = askHere()
         if (here) return here()
         reveal(undefined)
         open(quoted(selectedNow()))

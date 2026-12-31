@@ -15,6 +15,7 @@ import {
 import { isActive, type Place, type ThreadId } from '../shared/domain.ts'
 import { failureAsText } from '../shared/failure.ts'
 import type { Finding } from '../shared/findings.ts'
+import { askHere } from './askFrom.ts'
 import {
   type ChangedFile,
   Commit,
@@ -1605,6 +1606,8 @@ export const ChangesPanel = ({ place }: { readonly place: Place }) => {
   const problem = AsyncResult.isFailure(result) ? messageOf(result.cause) : null
   const known = Option.getOrNull(AsyncResult.value(result))
   const tour = useTour(place.threadId)
+  // The chat has it as well, but isn't there while a comparison is.
+  useAppCommands([{ id: 'side-question', when: () => Boolean(askHere()), keysOnly: true, run: () => askHere()?.() }])
   return (
     <>
       {/* What was read before stays, below why there is nothing newer. */}

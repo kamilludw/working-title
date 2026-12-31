@@ -1,4 +1,4 @@
-import { expect, type Hearthside, test } from './harness.ts'
+import { expect, type Hearthside, OPUS, test } from './harness.ts'
 
 const box = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
 const card = ({ page }: Hearthside) => page.getByRole('region', { name: 'On the side' })
@@ -187,6 +187,24 @@ test('ask about lines of a diff, without a message in the chat', async ({ hearth
   await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeHidden()
   await page.keyboard.press('Meta+;')
   await expect(card(hearthside)).toBeHidden()
+})
+
+test('ask about a line of a diff by key while chats are compared', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('queue.ts', 'const older = 3\nlast()\n')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Queue')
+  await hearthside.send('First')
+  await expect(hearthside.transcript()).toContainText('Echo: First')
+  await hearthside.compare('Go on')
+  await expect(hearthside.side(OPUS).getByRole('button', { name: `Keep ${OPUS}’s` })).toBeEnabled()
+  hearthside.write('queue.ts', 'await retry()\nlast()\n')
+  await hearthside.panel('Changes')
+  await page.getByRole('button', { name: 'queue.ts', expanded: false }).click()
+  await page.getByLabel('Diff of queue.ts').locator('.cm-deletedLine', { hasText: 'older' }).click()
+  await page.keyboard.press('Meta+;')
+  await expect(field(hearthside)).toHaveValue('queue.ts:1 (removed) ')
+  await expect(field(hearthside)).toBeFocused()
 })
 
 test('see why there is no answer, and send it as a message', async ({ hearthside }) => {
