@@ -341,8 +341,8 @@ describe('changes', () => {
       git('commit', '-qm', 'Country')
       rewrite('a.txt')
       assert.strictEqual((yield* copy).stale, 'a.txt')
-      // It is kept in whole seconds, so the next one must not begin meanwhile.
-      if (Date.now() % 1_000 > 500) yield* Effect.sleep(1_000 - (Date.now() % 1_000))
+      // It is kept in whole seconds, so the next one must not begin meanwhile. A timer can be a little early.
+      if (Date.now() % 1_000 > 500) yield* Effect.sleep(1_050 - (Date.now() % 1_000))
       const began = Date.now()
       assert.deepStrictEqual(yield* files, {})
       const kept = yield* copy

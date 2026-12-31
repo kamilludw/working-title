@@ -101,6 +101,8 @@ test('Codex can work for a day: it says until when it rests, and Enter wakes it'
   const { page } = hearthside
   const effort = page.getByRole('combobox', { name: 'Effort' })
   await page.getByRole('button', { name: 'Model:' }).press('Enter')
+  // The menu puts the focus there just after it opened.
+  await expect(page.getByRole('menuitem', { name: 'Opus' })).toBeFocused()
   await page.getByRole('menuitem', { name: 'Sol' }).press('ArrowRight')
   for (const key of ['ArrowDown', 'Enter']) await page.keyboard.press(key)
   await expect(page.getByRole('button', { name: 'Model:' })).toHaveText(/GPT-5.6-Sol/)

@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { Effect, Layer, Queue, Schedule, Stream } from 'effect'
+import { Effect, Fiber, Layer, Queue, Schedule, Stream } from 'effect'
 import {
   ApprovalId,
   type Catalog,
@@ -218,6 +218,9 @@ const driver = (provider: Provider): ProviderDriver => ({
       let endSubagent: Effect.Effect<void> = Effect.void
       let isWaiting = false
       let endRest: Effect.Effect<unknown> = Effect.void
+      /** Or a rest that is over would take the `~/go-on` meant for the next one. */
+      let resting: Fiber.Fiber<unknown> | null = null
+      const leaveRest = Effect.suspend(() => (resting ? Fiber.interrupt(resting) : Effect.void))
       /** What comes after the first of two answers. */
       let afterFirst: Effect.Effect<unknown> | null = null
       let command: Item = {
@@ -299,7 +302,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                   item('running'),
                   { _tag: 'ItemDelta', itemId: print, text: 'Ready on port 5173\n' },
                 )
-                yield* Effect.forkIn(Effect.andThen(untilGoOn, endRest), scope)
+                resting = yield* Effect.forkIn(Effect.andThen(untilGoOn, endRest), scope)
                 return
               }
               case 'slow':
@@ -917,12 +920,13 @@ const driver = (provider: Provider): ProviderDriver => ({
             if (!isWaiting) return yield* new ProviderError({ message: 'Not now.' })
             if (text.startsWith('unread')) return
             isWaiting = false
+            yield* leaveRest
             yield* endRest
             endRest = Effect.void
             yield* emit({ _tag: 'Steered', id })
             yield* finish(`Echo: ${text}`)
           }),
-        interrupt: Effect.asVoid(emit({ _tag: 'TurnEnded', failure: null })),
+        interrupt: Effect.andThen(leaveRest, Effect.asVoid(emit({ _tag: 'TurnEnded', failure: null }))),
         stopTask: (task) =>
           Effect.suspend(() => {
             if (task === 'flow') return endWorkflow
