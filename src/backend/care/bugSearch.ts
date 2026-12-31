@@ -204,12 +204,15 @@ export const makeBugSearch = Effect.fnUntraced(function* (
     const asked = askedFor(yield* itemsOf(id), (run[0]?.at ?? 0) - 1)
     const put = (status: Item['status'], content: Omit<Extract<ItemContent, { _tag: 'BugSearch' }>, '_tag'>) =>
       threads.putItem(id, { id: item, status, content: { _tag: 'BugSearch', ...content } })
-    const ask = Effect.fnUntraced(function* ({ cwd, scratch }: Copy, env: Env, text: string) {
+    const ask = Effect.fnUntraced(function* (copy: Copy, env: Env, text: string) {
       const home = yield* accounts.home(yield* accounts.find(account))
       const neverRules = Effect.map(store.neverRules, (all) =>
         all.filter((rule) => rule.projectId === null || rule.projectId === projectId),
       )
-      const session = yield* drivers[provider].startAlone({ cwd, scratch, env, home, neverRules })
+      const session = yield* drivers[provider].startAlone({
+        ...{ cwd: copy.cwd, project: cwd, scratch: copy.scratch },
+        ...{ env, home, neverRules },
+      })
       return yield* converse(session, session.sendTurn(text, withoutExtras(thread.settings), []), (event) =>
         store.countTokens({ threadId: id, turn: item, account, provider, projectId }, event),
       )

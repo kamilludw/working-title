@@ -846,9 +846,10 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
       env: extra,
       home,
       neverRules,
+      project,
     }: AloneConfig) {
       const env = yield* login
-      const { PATH: path }: EnvChange = yield* folderEnv(cwd)
+      const { PATH: path }: EnvChange = yield* folderEnv(project)
       const options = {
         ...aloneOptions(cwd, yield* Effect.promise(SharedContext.readInstructions)),
         env: {

@@ -1364,6 +1364,20 @@ esac; done; sleep 300`
     ),
   )
 
+  it.live('gives a Claude in a copy the PATH of the project’s folder, as direnv refuses the copy', () =>
+    Effect.gen(function* () {
+      cli('claude', '2.1.354', `echo "$HEARTHSIDE_PATH" > "$0.path"; exit 1`)
+      const claude = yield* ClaudeDriver.make(join(dir, 'app'))
+      const alone = { cwd: dir, project: '/shop', scratch: dir, env: {}, home: null, neverRules: Effect.succeed([]) }
+      yield* Effect.flip(Effect.scoped(claude.startAlone(alone)))
+      assert.strictEqual(readFileSync(join(dir, 'claude.path'), 'utf8').trim(), '/node24 of /shop')
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(FolderEnv, (folder) => Effect.succeed({ PATH: `/node24 of ${folder}` })),
+      Effect.provide(agents()),
+    ),
+  )
+
   it.live('gives Claude the user’s Chrome only once that is granted, and never with a stranger’s code there', () =>
     Effect.gen(function* () {
       cli('claude', '2.1.354', `echo "$CLAUDE_CODE_ENABLE_CFC" > "$0.chrome"; exit 1`)
@@ -1381,7 +1395,14 @@ esac; done; sleep 300`
       assert.strictEqual(yield* chromeFor(['memory'], false), '0')
       yield* Effect.flip(
         Effect.scoped(
-          claude.startAlone({ cwd: dir, scratch: dir, env: {}, home: null, neverRules: Effect.succeed([]) }),
+          claude.startAlone({
+            cwd: dir,
+            project: dir,
+            scratch: dir,
+            env: {},
+            home: null,
+            neverRules: Effect.succeed([]),
+          }),
         ),
       )
       assert.strictEqual(readFileSync(join(dir, 'claude.chrome'), 'utf8').trim(), '0')

@@ -21,7 +21,7 @@ import { aloneParams } from '../src/backend/codex/config.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { findLibraries, linkLibraries } from '../src/backend/examples/oldFiles.ts'
 import { saidIn } from '../src/backend/handOver.ts'
-import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { askToFixBug } from '../src/shared/asks.ts'
 import { type Item, ItemId, ThreadId, UNSET } from '../src/shared/domain.ts'
 import { keepGoingTitle } from '../src/shared/keepGoing.ts'
@@ -158,9 +158,9 @@ const repoWith = (root: string, files: Readonly<Record<string, string>>) => {
   git(root, 'add', '-A')
   git(root, 'commit', '-qm', 'Begin')
 }
-const commands = Exec.layer.pipe(
-  Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(process.env as unknown as Env))),
-)
+const commandsWith = (env: Env) => Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(env))))
+const ownEnv = process.env as unknown as Env
+const commands = commandsWith(ownEnv)
 
 describe('the copy that it is looked for in', () => {
   it.live('has the history, also of a folder in a worktree, but nothing of the project to change', () =>
@@ -222,6 +222,30 @@ it('has the price', () => expect(readFileSync('price.txt', 'utf8')).toBe('fixed'
       assert.strictEqual((yield* prove(base, 'price.test.ts'))?.length, 2)
       assert.deepStrictEqual(readdirSync(join(root, 'node_modules/.vite-temp')), [])
     }).pipe(Effect.scoped, Effect.provide(commands)),
+  )
+
+  it.live('runs a test with what the user’s shell has in the project’s folder, as direnv refuses that in a copy', () =>
+    Effect.gen(function* () {
+      const root = yield* emptyFolder
+      repoWith(root, { 'app/package.json': '{"scripts": {"test": "node --test"}}', 'app/price.txt': 'wrong' })
+      const only = (folder: string) =>
+        Effect.succeed(folder === join(root, 'app') ? { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } : {})
+      yield* Effect.gen(function* () {
+        const { cwd, keep, prove } = yield* makeCopy(join(root, 'app'), git(root, 'rev-parse', 'HEAD'))
+        const base = yield* keep
+        writeFileSync(
+          join(cwd, 'price.test.cjs'),
+          `const text = require('node:fs').readFileSync(__dirname + '/price.txt', 'utf8')
+require('node:test')('has the price', () => require('node:assert').equal(text, 'fixed'))`,
+        )
+        writeFileSync(join(cwd, 'price.txt'), 'fixed')
+        assert.strictEqual((yield* prove(base, 'price.test.cjs'))?.length, 2)
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(FolderEnv, only),
+        Effect.provide(commandsWith({ ...ownEnv, PATH: '/usr/bin:/bin' })),
+      )
+    }).pipe(Effect.scoped),
   )
 
   it.live.skipIf(!has('go'))('runs a new test of Go', () =>

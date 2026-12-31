@@ -24,8 +24,16 @@ export const makeCopy = Effect.fnUntraced(function* (cwd: string, commit: string
   // What works in `inside` can't change what git goes by, or our own git would run whatever that says.
   const [gitDir, inside] = [join(folder, 'git'), join(folder, 'in')]
   const [repo, scratch] = [join(inside, 'repo'), join(inside, 'tmp')]
-  const asked = ['--show-object-format', '--show-prefix', '--git-path', 'objects', '--git-path', 'shallow']
-  const [format, prefix = '', objects = '', shallow = ''] = (yield* git(
+  const asked = [
+    '--show-object-format',
+    '--show-toplevel',
+    '--show-prefix',
+    '--git-path',
+    'objects',
+    '--git-path',
+    'shallow',
+  ]
+  const [format, root = '', prefix = '', objects = '', shallow = ''] = (yield* git(
     ['rev-parse', '--path-format=absolute', ...asked],
     { cwd },
   )).split('\n')
@@ -66,7 +74,8 @@ export const makeCopy = Effect.fnUntraced(function* (cwd: string, commit: string
       path: test,
       tests: { _tag: 'All', names: [] },
     })
-    const chosen = envFor(yield* yield* LoginEnv, yield* (yield* FolderEnv)(cwd))
+    // Not of the copy: direnv loads an `.envrc` only where the user has allowed it.
+    const chosen = envFor(yield* yield* LoginEnv, yield* (yield* FolderEnv)(join(root, relative(repo, cwd))))
     const { code, stderr, stdout } = yield* (yield* Exec).run(
       '/usr/bin/sandbox-exec',
       ['-p', sealed(inside), file, ...args],

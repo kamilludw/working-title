@@ -243,6 +243,8 @@ export interface SessionConfig {
 
 export interface AloneConfig {
   readonly cwd: string
+  /** The folder that `cwd` is a copy of. Only there does direnv load an `.envrc` that the user has allowed. */
+  readonly project: string
   /** For temporary files. Claude has its own place for them, in `/tmp`. */
   readonly scratch: string
   /** For what it runs. */
