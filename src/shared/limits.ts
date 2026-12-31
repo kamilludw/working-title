@@ -62,12 +62,15 @@ export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at })
  */
 export const besideSignIn = (queue: ReadonlyArray<QueuedMessage>) => queue.filter(({ signIn }) => signIn === undefined)
 
+/** When a chat goes on by itself after a limit. Undefined when nothing waits for that. */
+export const resumesAt = ({ queue }: Pick<Thread, 'queue'>) => besideSignIn(queue)[0]?.at
+
 /** Whether an agent is still to wake itself, by the timer it told of last. */
 export const isAhead = (timer: Timer | null, now: number) => timer !== null && (timer.at ?? Number.MAX_VALUE) > now
 
 /** What waits in the queue until the user sends it. */
 export const waitingIn = ({ archived, queue, state }: Pick<Thread, 'archived' | 'queue' | 'state'>) =>
-  archived || isActive(state) || queuesForCheck(state) || queue[0]?.at !== undefined ? [] : queue
+  archived || isActive(state) || queuesForCheck(state) || resumesAt({ queue }) !== undefined ? [] : besideSignIn(queue)
 
 /** What says why the last turn failed. Null once there is a newer message. */
 const failedItemIn = (items: ReadonlyArray<Item>) => {

@@ -6,6 +6,7 @@ import { Clock, Effect, type Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 import { profilesIn } from '../src/backend/awsSignIn.ts'
 import { AccountId, type Item, ItemId, type ThreadId, UNSET } from '../src/shared/domain.ts'
+import { waitingIn } from '../src/shared/limits.ts'
 import { isTakenUp } from '../src/shared/schedule.ts'
 import { setup } from './careSetup.ts'
 
@@ -211,6 +212,40 @@ describe('a chat that nobody is in, and that missed an AWS sign-in', () => {
       const works = yield* start(LOOK)
       assert.lengthOf(asked(), 1)
       for (const id of [theirs, unnamed, works]) assert.lengthOf(yield* queueOf(id), 0)
+    }),
+  )
+
+  run(
+    'is still a chat that nobody is in then, so what the user stopped before goes on waiting for them',
+    Effect.gen(function* () {
+      const { app, nextLook, queueOf, signIn, start } = yield* play
+      const { threads, until } = app()
+      const id = yield* start('hello', false)
+      yield* threads.sendTurn(id, 'wait')
+      yield* until(threads.findThread(id), ({ state }) => state._tag === 'Running')
+      yield* threads.queueMessage(id, { text: 'push it', images: [] }, 'afterTurn')
+      yield* threads.interrupt(id)
+      yield* app().settled
+      yield* threads.sendTurn(id, LOOK, [], 'later', undefined, undefined, { worksApart: false })
+      yield* app().settled
+      assert.deepStrictEqual(
+        (yield* queueOf(id)).map(({ by, text }) => by ?? text),
+        ['signIn', 'push it'],
+      )
+      // The user's own message is what waits for them.
+      assert.deepStrictEqual(
+        waitingIn(yield* threads.findThread(id)).map(({ text }) => text),
+        ['push it'],
+      )
+      signIn()
+      yield* nextLook
+      assert.strictEqual((yield* app().story(id)).at(-1), 'signIn')
+      assert.deepStrictEqual(
+        (yield* queueOf(id)).map(({ text }) => text),
+        ['push it'],
+      )
+      assert.isTrue(yield* threads.isAlone(id))
+      assert.isTrue(yield* threads.isHalted(id))
     }),
   )
 
