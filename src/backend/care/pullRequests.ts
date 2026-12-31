@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Cause, Clock, Effect, FiberMap, Result } from 'effect'
 import { type Item, ItemId, isActive, type ProjectId, queuesForCheck, type ThreadId } from '../../shared/domain.ts'
+import { besideSignIn } from '../../shared/limits.ts'
 import { type GitHubError, notInIt, type PullRequest } from '../../shared/pullRequest.ts'
 import { backOff, goodFor } from '../../shared/pullRequestPace.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -40,7 +41,7 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
   const isFree = Effect.fnUntraced(function* (id: ThreadId) {
     const { archived, queue, state } = yield* threads.findThread(id)
     // Queued messages wait for the user, and would go with the next one.
-    const waits = archived || (!isActive(state) && !queuesForCheck(state) && queue.length > 0)
+    const waits = archived || (!isActive(state) && !queuesForCheck(state) && besideSignIn(queue).length > 0)
     // Nobody hears of its checks until then.
     if (waits || state._tag === 'AwaitingApproval') yield* awaiting.letGo(id)
     const isIdle = !waits && !isActive(state) && !checks.isChecking(id)

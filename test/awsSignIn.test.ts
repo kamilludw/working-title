@@ -9,6 +9,7 @@ import { AccountId, type Item, ItemId, type ThreadId, UNSET } from '../src/share
 import { waitingIn } from '../src/shared/limits.ts'
 import { isTakenUp } from '../src/shared/schedule.ts'
 import { setup } from './careSetup.ts'
+import { checkRun, checksOf, rawPullRequest } from './fakeGh.ts'
 
 const EXPIRED = 'Error when retrieving token from sso: Token has expired and refresh failed'
 const ran = (command: string, output = EXPIRED): Item => ({
@@ -75,7 +76,7 @@ const play = Effect.gen(function* () {
     return id
   })
   return {
-    ...{ start, asked, app: () => app },
+    ...{ start, asked, gitHub, app: () => app },
     signIn: () => appendFileSync(signedIn, ''),
     queueOf: (id: ThreadId) => Effect.map(app.threads.findThread(id), ({ queue }) => queue),
     /** Until `aws` was asked once more, and what came of it is over. */
@@ -279,6 +280,25 @@ describe('a chat that nobody is in, and that missed an AWS sign-in', () => {
       signIn()
       yield* nextLook
       assert.strictEqual((yield* story(id)).at(-1), 'signIn')
+    }),
+  )
+
+  run(
+    'holds back nothing of a pull request that the app looks after, and waits on',
+    Effect.gen(function* () {
+      const { app, gitHub, queueOf, start } = yield* play
+      const { care, idle, story, threads, until } = app()
+      const id = yield* start(LOOK)
+      gitHub.set({
+        pullRequests: [rawPullRequest({ commits: checksOf([checkRun('unit', 'FAILURE')]) })],
+        failedLog: 'expected 2',
+      })
+      yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+      yield* until(story(id), (all) => all.includes('pullRequest'))
+      yield* idle(id)
+      assert.deepStrictEqual(yield* story(id), ['user', 'pullRequest'])
+      assert.lengthOf(yield* queueOf(id), 1)
+      assert.isTrue(yield* threads.isAlone(id))
     }),
   )
 })
