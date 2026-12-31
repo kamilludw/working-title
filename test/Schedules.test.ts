@@ -224,11 +224,13 @@ describe('Schedules', () => {
   })
   /** As starting takes real time. */
   const rest = Effect.promise(() => new Promise((done) => setTimeout(done, 150)))
-  const pass = Effect.fnUntraced(function* (hours: number) {
+  /** `count`: how many chats there are to be then. */
+  const pass = Effect.fnUntraced(function* (hours: number, count = 0) {
     for (let quarter = 0; quarter < hours * 4; quarter++) {
       yield* TestClock.adjust('15 minutes')
       yield* rest
     }
+    yield* untilCount(count)
     return ((yield* titles) ?? []).map((title) => title.split(' ')[0]).toSorted()
   })
 
@@ -238,8 +240,8 @@ describe('Schedules', () => {
       yield* Effect.gen(function* () {
         assert.deepStrictEqual(yield* pass(1.75), [])
         assert.strictEqual(plan.readings, 1)
-        assert.deepStrictEqual(yield* pass(0.5), ['One'])
-        assert.deepStrictEqual(yield* pass(0.25), ['One', 'Two'])
+        assert.deepStrictEqual(yield* pass(0.5, 1), ['One'])
+        assert.deepStrictEqual(yield* pass(0.25, 2), ['One', 'Two'])
         const { threads } = Option.getOrThrow(yield* Stream.runHead((yield* Threads).workspace))
         const chat = yield* (yield* Threads).peek(
           threads.find(({ title }) => title.startsWith('One'))?.id ?? assert.fail(),
@@ -253,12 +255,12 @@ describe('Schedules', () => {
       }).pipe(Effect.provide(layer), Effect.scoped)
       plan.resetsAt += 10 * HOUR
       yield* Effect.gen(function* () {
-        assert.lengthOf(yield* pass(24), 2)
+        assert.lengthOf(yield* pass(24, 2), 2)
       }).pipe(Effect.provide(layer), Effect.scoped)
       plan.resetsAt = RESET + 7 * 24 * HOUR
       yield* TestClock.setTime(plan.resetsAt - 23 * HOUR)
       yield* Effect.gen(function* () {
-        assert.lengthOf(yield* pass(1), 4)
+        assert.lengthOf(yield* pass(1, 4), 4)
       }).pipe(Effect.provide(layer), Effect.scoped)
     }).pipe(Effect.scoped),
   )
@@ -277,7 +279,7 @@ describe('Schedules', () => {
         yield* threads.sendTurn(id, 'wait')
         assert.lengthOf(yield* pass(0.5), 1)
         yield* threads.interrupt(id)
-        assert.include(yield* pass(0.5), 'One')
+        assert.include(yield* pass(0.5, 2), 'One')
       }).pipe(Effect.provide(layer), Effect.scoped)
 
       const other = yield* leftOver(['One'])
@@ -305,7 +307,7 @@ describe('Schedules', () => {
         assert.deepStrictEqual(yield* pass(0.5), [])
         const { id } = yield* threads.createThread((yield* threads.addProject(dir)).id)
         yield* threads.configureThread(id, AccountId.make('codex'), { ...UNSET, model: 'sol-5' })
-        assert.include(yield* pass(0.5), 'One')
+        assert.include(yield* pass(0.5, 2), 'One')
       }).pipe(Effect.provide(layer), Effect.scoped)
     }).pipe(Effect.scoped),
   )
