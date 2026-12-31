@@ -33,6 +33,7 @@ import {
   AccountId,
   type Catalog,
   changeLine,
+  type Errand,
   ImageId,
   type Item,
   type ItemContent,
@@ -623,6 +624,20 @@ describe('transcript', () => {
     ] as const
     expect(events.reduce(Transcript.apply, Transcript.empty).items).toEqual([command('Exit code 1\na\n', 'failed')])
     expect([failed, failed].reduce(Transcript.apply, Transcript.empty).items).toEqual([failed.item])
+  })
+  it('tells what ended until you write or it is told', () => {
+    const heard = (by?: Errand): Item => ({
+      id: ItemId.make('m'),
+      status: 'completed',
+      content: { _tag: 'UserMessage', text: 'a', images: [], ...(by && { by }) },
+    })
+    const ended: Item = {
+      id: ItemId.make('n'),
+      status: 'completed',
+      content: { _tag: 'Notice', text: 'Done: ls', news: true, ended: ItemId.make('c') },
+    }
+    const told = (last: Item) => Transcript.endedUnheard([heard(), command('a', 'completed'), ended, last]).length
+    expect([heard('pullRequest'), heard('check'), heard('ended'), heard()].map(told)).toEqual([1, 1, 0, 0])
   })
   it('caps output, keeping the end', () => {
     const { items } = Transcript.apply(Transcript.empty, {

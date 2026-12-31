@@ -170,9 +170,12 @@ export const isMerged = (items: ReadonlyArray<Item>) =>
     .slice(items.findLastIndex(({ content }) => content._tag === 'UserMessage') + 1)
     .some(({ content }) => content._tag === 'Notice' && content.over?.state === 'merged')
 
-/** The commands that went on after their turn and ended since the newest message, which their agent doesn't know. */
+/** Other errands of the app say nothing of how a command ended. */
+const mayTellEnded = ({ content }: Item) =>
+  content._tag === 'UserMessage' && (content.by === undefined || content.by === 'ended')
+/** The commands that went on after their turn and ended since the user's newest message, which their agent doesn't know. */
 export const endedUnheard = (items: ReadonlyArray<Item>) =>
-  items.slice(items.findLastIndex(({ content }) => content._tag === 'UserMessage') + 1).flatMap(({ content }) => {
+  items.slice(items.findLastIndex(mayTellEnded) + 1).flatMap(({ content }) => {
     const command = content._tag === 'Notice' && content.ended ? items.find(({ id }) => id === content.ended) : null
     return command?.content._tag === 'Command' ? [{ status: command.status, ...command.content }] : []
   })
