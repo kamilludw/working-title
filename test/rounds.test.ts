@@ -468,8 +468,9 @@ describe('a chat that is kept going', () => {
           db.close()
         }
         const again = yield* launch
-        yield* TestClock.adjust('65 seconds')
-        yield* again.lastly(id, 'Kept going until')
+        // In steps, as nobody can tell when it begins to wait.
+        const story = Effect.andThen(TestClock.adjust('5 seconds'), again.story(id))
+        yield* again.until(story, (all) => all.at(-1)?.includes('Kept going until') === true)
         assert.deepStrictEqual(yield* lines(again, id), {
           texts: [status === 'failed' ? 'write a.txt' : 'wait', next, 'write b.txt', 'round'],
           marks: ['done', 'done'],
