@@ -111,7 +111,7 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null, size:
           last && since?._tag === 'New'
             ? askToReviewAgain(
                 since,
-                askedFor(items, last.at),
+                askedFor(items, since.at ?? last.at),
                 dismissedIn(last.later, (item) => registry.get(decisionsAtom(cardOf(id, item)))),
               )
             : askToReviewChanges(base, size, name, askedFor(items))

@@ -13,14 +13,14 @@ const MOST_STEPS = 1_000
 
 /** The snapshot that the last request was about. Null when it is gone, or of another folder. */
 const findStart = Effect.fnUntraced(function* (root: string, thread: ThreadId, since: ReviewStart) {
-  if (since._tag === 'Message') return (yield* findCheckpoint(root, thread, since.id))?.commit ?? null
+  if (since._tag === 'Message') return yield* findCheckpoint(root, thread, since.id)
   const { code, stdout } = yield* tryGit(
     ['log', '-1', '--no-show-signature', '--format=%H%n%B', `${since.commit}^{commit}`],
     { cwd: root },
   )
   const [commit = '', ...message] = stdout.trimEnd().split('\n')
   const about = code === 0 ? yield* Effect.orElseSucceed(readAbout(message.join('\n')), () => null) : null
-  return about?.root === root ? commit : null
+  return about?.root === root ? { commit, at: about.at ?? null } : null
 })
 
 /**
@@ -61,8 +61,9 @@ const keepOnly = Effect.fnUntraced(function* (root: string, thread: ThreadId, fr
 /** What is new in a folder since a review was asked for in the chat `thread`, as two snapshots that `git diff` can compare. */
 export const seeSince = Effect.fn('seeSince')(function* (cwd: string, thread: ThreadId, since: ReviewStart) {
   const place = yield* placeOf(cwd)
-  const from = place && (yield* findStart(place.root, thread, since))
-  if (!place || !from) return UNSURE
+  const first = place && (yield* findStart(place.root, thread, since))
+  if (!place || !first) return UNSURE
+  const { at, commit: from } = first
   const { head, root } = place
   const { commit: to } = yield* snapshot(place)
   const names = yield* git(['rev-parse', `${from}^{tree}`, `${to}^{tree}`, `${from}^`], { cwd: root })
@@ -76,6 +77,7 @@ export const seeSince = Effect.fn('seeSince')(function* (cwd: string, thread: Th
     _tag: 'New',
     from: Commit.make(from),
     to: Commit.make(to),
+    at,
     size: diffSizeOf([{ files, unlisted: 0 }]),
   } satisfies SinceReview
 })

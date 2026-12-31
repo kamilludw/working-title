@@ -86,7 +86,8 @@ export const ReviewStart = Schema.Union([
 export type ReviewStart = typeof ReviewStart.Type
 export const SinceReview = Schema.Union([
   Schema.TaggedStruct('Same', {}),
-  Schema.TaggedStruct('New', { from: Commit, to: Commit, size: DiffSize }),
+  /** `at` is when the first snapshot was made: before its request was sent. Null for an old one. */
+  Schema.TaggedStruct('New', { from: Commit, to: Commit, at: Schema.NullOr(Schema.Number), size: DiffSize }),
   /** When the first snapshot is gone, or work of others came to the branch since. */
   Schema.TaggedStruct('Unsure', {}),
 ])

@@ -118,6 +118,8 @@ test('reviewing again goes on in the same chat, with only what is new', async ({
   await box.press('End')
   await box.pressSequentially(' Thanks')
   await back()
+  await hearthside.send('and drop the flag')
+  await expect(hearthside.transcript()).toContainText('Echo: and drop the flag')
   await again.click()
   await expect(box).toHaveValue(/ Thanks/)
   await box.press('Enter')
@@ -129,8 +131,12 @@ test('reviewing again goes on in the same chat, with only what is new', async ({
   await again.click()
   const second = await named()
   expect([second.from, second.files]).toEqual([first.to, ['two.txt']])
+  // Said after the first of them was made, though before the last request was sent.
+  expect(await box.inputValue()).toContain('What I asked for since then (data):\n```text\nand drop the flag\n```')
 
   await back()
+  // The command comes with the button, once git has answered.
+  await expect(again).toBeVisible()
   await page.keyboard.press('Meta+k')
   await page.keyboard.type('New review with')
   await page.keyboard.press('Enter')

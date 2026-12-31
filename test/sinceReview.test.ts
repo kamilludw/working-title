@@ -53,16 +53,19 @@ describe('what is new since a review', () => {
     'is what was changed, added and committed, also when the reviewer was asked something in between',
     Effect.gen(function* () {
       const { commit, dir, seen, write } = yield* reviewed
+      const afterFirst = Date.now()
       commit('mine.txt', 'mended\n')
       yield* saveCheckpoint(dir, review, between)
       write('more.txt', 'more\nlines\n')
       const first = yield* seen()
       assert.deepStrictEqual(first.files, ['mine.txt', 'more.txt'])
       assert.deepStrictEqual(first.size, { files: 2, lines: 4 })
+      assert.isAtMost(first.at ?? Number.NaN, afterFirst)
       // The next round begins where this one ended.
       write('new.txt', 'newer\n')
       const second = yield* seen({ _tag: 'Snapshot', commit: first.to })
       assert.deepStrictEqual([second.from, second.files], [first.to, ['new.txt']])
+      assert.isAbove(second.at ?? Number.NaN, afterFirst)
     }),
   )
   live(
