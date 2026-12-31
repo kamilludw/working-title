@@ -7,7 +7,8 @@ import { decode, encode, figuresIn } from '../src/renderer/figures.ts'
 import { nthOf, termFor } from '../src/renderer/finding.ts'
 import { markFigures } from '../src/renderer/markFigures.ts'
 import { sourceOf } from '../src/renderer/sources.ts'
-import { type Item, type ItemContent, ItemId } from '../src/shared/domain.ts'
+import { type Item, type ItemContent, ItemId, type ThreadEvent } from '../src/shared/domain.ts'
+import { apply, empty } from '../src/shared/transcript.ts'
 
 const numbers = (text: string) => figuresIn(text).map(encode)
 
@@ -121,6 +122,30 @@ describe('where a number comes from', () => {
     expect(find([{ ...ran('a', '1873'), status: 'running' }], '1873')).toBeNull()
     expect(sourceOf([answer, ran('a', '1873')], answer.id, decode('1873'), [])).toBeNull()
     expect(sourceOf([ran('a', '1873')], answer.id, decode('1873'), [])).toBeNull()
+  })
+  it('is not in what a command printed after somebody wrote it', () => {
+    const server = item('server', { _tag: 'Command', command: 'npm run dev', output: '' }, 'running')
+    const grown = { ...server, content: { ...server.content, output: 'limit 1873' } } as Item
+    const edit = item('edit', {
+      _tag: 'FileChange',
+      changes: [{ path: 'a.ts', kind: 'update', diff: '+const LIMIT = 1873' }],
+    })
+    const [printed, ended] = [
+      { _tag: 'ItemDelta', itemId: server.id, text: 'limit 1873' },
+      { _tag: 'ItemUpserted', item: { ...grown, status: 'completed' } },
+    ] as const
+    const put = (it: Item) => ({ _tag: 'ItemUpserted', item: it }) as const
+    const look = ran('look', 'nothing')
+    const after = (...events: ReadonlyArray<ThreadEvent>) =>
+      sourceOf(events.reduce(apply, empty).items, answer.id, decode('1873'), [])?.item.id ?? null
+    // At its end, or as it went on after its turn, which counts as an end.
+    expect(after(put(server), put(edit), ended, put(answer))).toBeNull()
+    expect(after(put(server), put({ ...server, status: 'completed' }), put(edit), printed, put(answer))).toBeNull()
+    expect(after(put(server), put(edit), printed, ended, put(answer))).toBeNull()
+    expect(after(put(server), put(answer), ended)).toBeNull()
+    // Before that, also beside something else.
+    expect(after(put(server), printed, put(edit), ended, put(answer))).toBe('server')
+    expect(after(put(server), put(look), ended, put(edit), put(answer))).toBe('server')
   })
   it('is only that number', () => {
     for (const line of ['18735', '1.1873', '1,873,000', '1873.5', '2026-1873', 'id-1873', '1:1873'])

@@ -67,6 +67,18 @@ const merge = (previous: Item | undefined, next: Item): Item => {
   return { ...next, content: { ...next.content, output: clip(next.content.output || streamed) } }
 }
 
+const outputOf = (content: ItemContent) =>
+  'output' in content ? content.output : content._tag === 'UserMessage' && content.ran ? content.text : null
+
+/** Puts it in place of the one at `index`. */
+const replace = (items: ReadonlyArray<Item>, index: number, item: Item) => {
+  const { content, until } = items[index] ?? item
+  const last = items.at(-1)?.id
+  const hasGrown = last !== item.id && outputOf(item.content) !== outputOf(content)
+  const now = hasGrown ? last : until
+  return items.with(index, { ...item, ...(now !== undefined && { until: now }) })
+}
+
 /** The one place that knows how events change a transcript; backend and renderer both fold with it. */
 export const apply = (state: Transcript, event: ThreadEvent): Transcript => {
   switch (event._tag) {
@@ -75,13 +87,13 @@ export const apply = (state: Transcript, event: ThreadEvent): Transcript => {
     case 'ItemUpserted': {
       const index = state.items.findLastIndex((item) => item.id === event.item.id)
       const item = merge(state.items[index], event.item)
-      return { ...state, items: index < 0 ? [...state.items, item] : state.items.with(index, item) }
+      return { ...state, items: index < 0 ? [...state.items, item] : replace(state.items, index, item) }
     }
     case 'ItemDelta': {
       const index = state.items.findLastIndex((item) => item.id === event.itemId)
       const item = state.items[index]
       if (!item) return state
-      return { ...state, items: state.items.with(index, { ...item, content: append(item.content, event.text) }) }
+      return { ...state, items: replace(state.items, index, { ...item, content: append(item.content, event.text) }) }
     }
     case 'TaskPrinted': {
       const others = state.printed.filter(({ id }) => id !== event.printed.id)

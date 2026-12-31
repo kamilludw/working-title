@@ -100,15 +100,25 @@ export const sourceOf = (
     `(?<![\\d.])${groups.join('[,_]?')}${decimals === undefined ? '(?:\\.0+)?' : `\\.${decimals}0*`}(?!\\.?\\d)`,
   )
 
-  if (!items.some(({ id }) => id === answer)) return null
+  const answerAt = items.findIndex(({ id }) => id === answer)
+  if (answerAt === -1) return null
+  const wrote = items.slice(0, answerAt).findIndex((item) => {
+    const { written } = sidesOf(item)
+    return (isIn(written) || written.includes('_')) && asWritten.test(written)
+  })
+  const first = wrote === -1 ? answerAt : wrote
+  /** Whether it printed something after that, or perhaps did. */
+  const isLate = ({ until }: Item) => {
+    if (until === undefined) return false
+    const at = items.findIndex(({ id }) => id === until)
+    return at === -1 || at >= first
+  }
   let best: Source | null = null
   let most = isRare(figure) ? -1 : COMPANY - 1
   let left = MOST_LINES
-  for (const item of items) {
-    if (item.id === answer) break
-    const { output, ran, written } = sidesOf(item)
-    if ((isIn(written) || written.includes('_')) && asWritten.test(written)) break
-    if (output === null) continue
+  for (const item of items.slice(0, first)) {
+    const { output, ran } = sidesOf(item)
+    if (output === null || isLate(item)) continue
     let from = 0
     let [start, end] = [0, -1]
     let rewritten = output.indexOf('\r')

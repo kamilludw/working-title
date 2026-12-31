@@ -651,6 +651,8 @@ export const Item = Schema.Struct({
   content: ItemContent,
   /** When it began, as `Date.now()`. Old items don't have it. */
   at: Schema.optionalKey(Schema.Number),
+  /** The newest item when it last printed something, if that was another one. */
+  until: Schema.optionalKey(ItemId),
 })
 export type Item = typeof Item.Type
 
