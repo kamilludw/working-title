@@ -283,7 +283,7 @@ export const ProjectView = (props: {
               <Row
                 optional
                 name="Schedules"
-                about="Chats that start by themselves on the days you choose, or once. One missed by less than 12 hours starts when the app does."
+                about="Chats that start by themselves on the days you choose, once, or when plan is left over. One missed by less than 12 hours starts when the app does."
               >
                 <Schedules projectId={project.id} accounts={accounts} />
               </Row>

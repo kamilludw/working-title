@@ -21,7 +21,7 @@ export const pretending = (dir: string, drivers = fakeDriver.layer) =>
   ).pipe(Layer.provideMerge(drivers))
 
 /** The same on a plan whose week is used as the test says, also later on. */
-export const pretendingIn = (week: { readonly percent: number; readonly resetsAt: number }) => (dir: string) =>
+export const pretendingIn = (week: { readonly percent: number; readonly resetsAt: number | null }) => (dir: string) =>
   pretending(
     dir,
     Layer.effect(

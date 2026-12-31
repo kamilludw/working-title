@@ -18,7 +18,7 @@ import {
   mayGoOn,
   type ThreadId,
 } from '../src/shared/domain.ts'
-import { pretending } from './agents.ts'
+import { pretendingIn } from './agents.ts'
 import { setupWith } from './careSetup.ts'
 import { sleepingMac } from './sleeping.ts'
 
@@ -68,6 +68,7 @@ const play = Effect.gen(function* () {
     compared: [] as Array<string>,
     answer: null as Effect.Effect<string, ProviderError> | null,
     turns: 0,
+    week: { percent: 0, resetsAt: null as number | null },
   }
   const driver = {
     usage: () => Effect.succeed({ limits: [], allowed: true }),
@@ -118,7 +119,10 @@ const play = Effect.gen(function* () {
   } as unknown as ProviderDriver
   const mac = yield* sleepingMac
   const { launch, folder } = yield* setupWith((dir) =>
-    Layer.mergeAll(pretending(dir), Layer.succeed(Drivers, { codex: driver, claude: driver, local: driver })),
+    Layer.mergeAll(
+      pretendingIn(agent.week)(dir),
+      Layer.succeed(Drivers, { codex: driver, claude: driver, local: driver }),
+    ),
   )
   const start = Effect.provide(launch, mac.layer)
   let app = yield* start
@@ -198,6 +202,20 @@ describe('a schedule that only tells what is new', () => {
       assert(last?.how._tag === 'Same')
       assert.closeTo(last.how.since, at('2026-12-23T08:00'), 60_000)
       assert.closeTo(last.at, at('2026-12-23T10:00'), 60_000)
+    }),
+  )
+  run(
+    'does not take what it says of the plan for news',
+    Effect.gen(function* () {
+      const { agent, app, inArchive, sleep, until, wanted } = yield* play
+      Object.assign(agent.week, { percent: 40, resetsAt: at('2026-12-24T07:00') })
+      yield* app().schedules.save({ ...wanted, when: { _tag: 'LeftOver' } })
+      yield* until('2026-12-23T08:10')
+      assert.deepStrictEqual(app().told(), [FINE])
+      Object.assign(agent.week, { percent: 50, resetsAt: at('2026-12-31T07:00') })
+      yield* sleep(7 * 24 * 3_600_000)
+      yield* until('2026-12-30T08:30')
+      assert.deepStrictEqual([app().told(), agent.turns, yield* inArchive], [[FINE], 2, 1])
     }),
   )
   run(

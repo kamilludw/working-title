@@ -1,6 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -11,9 +12,9 @@ import { type NewSchedule, Schedules } from '../src/backend/Schedules.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { refreshTimeZone } from '../src/backend/timeZone.ts'
-import { AccountId, isActive } from '../src/shared/domain.ts'
+import { AccountId, isActive, UNSET } from '../src/shared/domain.ts'
 import { nextRun, ScheduleId, type When } from '../src/shared/schedule.ts'
-import { pretending } from './agents.ts'
+import { pretending, pretendingIn } from './agents.ts'
 import { sleepingMac } from './sleeping.ts'
 
 vi.mock('../src/backend/timeZone.ts', { spy: true })
@@ -80,10 +81,10 @@ describe('nextRun', () => {
 })
 
 describe('Schedules', () => {
-  const layerOn = (dir: string, threads = Threads.layer) =>
+  const layerOn = (dir: string, threads = Threads.layer, agents = pretending) =>
     Schedules.layer.pipe(
       Layer.provideMerge(threads),
-      Layer.provide(pretending(dir)),
+      Layer.provide(agents(dir)),
       Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
       Layer.provide(Store.layer(join(dir, 'data.db'))),
       Layer.fresh,
@@ -167,6 +168,108 @@ describe('Schedules', () => {
         yield* untilCount(5)
         assert.strictEqual((yield* titles)?.length, 5)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  /** A Tuesday, a day before the week resets. */
+  const RESET = at('2026-12-23T09:00')
+  const HOUR = 3_600_000
+  /** With a schedule for each name, in an app that can be started again. */
+  const leftOver = Effect.fnUntraced(function* (names: ReadonlyArray<string>, message = 'look') {
+    const dir = yield* Effect.acquireRelease(
+      Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+      (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+    )
+    const plan = { percent: 70, resetsAt: RESET, readings: 0 }
+    const agents = pretendingIn({
+      get percent() {
+        plan.readings++
+        return plan.percent
+      },
+      get resetsAt() {
+        return plan.resetsAt
+      },
+    })
+    const layer = layerOn(dir, Threads.layer, agents)
+    yield* TestClock.setTime(RESET - 26 * HOUR)
+    yield* Effect.gen(function* () {
+      const { id: projectId } = yield* (yield* Threads).addProject(dir)
+      const account = AccountId.make('codex')
+      const look = { projectId, message, account, permission: 'ask', on: true, when: { _tag: 'LeftOver' } } as const
+      for (const name of names) yield* (yield* Schedules).save({ ...look, id: ScheduleId.make(name), name })
+    }).pipe(Effect.provide(layer), Effect.scoped)
+    return { dir, layer, plan }
+  })
+  /** As starting takes real time. */
+  const rest = Effect.promise(() => new Promise((done) => setTimeout(done, 150)))
+  const pass = Effect.fnUntraced(function* (hours: number) {
+    for (let quarter = 0; quarter < hours * 4; quarter++) {
+      yield* TestClock.adjust('15 minutes')
+      yield* rest
+    }
+    return ((yield* titles) ?? []).map((title) => title.split(' ')[0]).toSorted()
+  })
+
+  it.effect('start for what is left on the last day of the week, one after another, once a week', () =>
+    Effect.gen(function* () {
+      const { layer, plan } = yield* leftOver(['One', 'Two'])
+      yield* Effect.gen(function* () {
+        assert.deepStrictEqual(yield* pass(1.75), [])
+        assert.strictEqual(plan.readings, 1)
+        assert.deepStrictEqual(yield* pass(0.5), ['One'])
+        assert.deepStrictEqual(yield* pass(0.25), ['One', 'Two'])
+        const { threads } = Option.getOrThrow(yield* Stream.runHead((yield* Threads).workspace))
+        const chat = yield* (yield* Threads).peek(
+          threads.find(({ title }) => title.startsWith('One'))?.id ?? assert.fail(),
+        )
+        const [why, asked] = (chat?.items ?? []).map(({ content }) => ('text' in content ? content.text : ''))
+        assert.match(why ?? '', /^Started because 30% of the week was left\. It resets .*09:00\.$/)
+        assert.strictEqual(asked, 'look')
+        const { readings } = plan
+        assert.lengthOf(yield* pass(1), 2)
+        assert.strictEqual(plan.readings, readings, 'nothing can start any more')
+      }).pipe(Effect.provide(layer), Effect.scoped)
+      plan.resetsAt += 10 * HOUR
+      yield* Effect.gen(function* () {
+        assert.lengthOf(yield* pass(24), 2)
+      }).pipe(Effect.provide(layer), Effect.scoped)
+      plan.resetsAt = RESET + 7 * 24 * HOUR
+      yield* TestClock.setTime(plan.resetsAt - 23 * HOUR)
+      yield* Effect.gen(function* () {
+        assert.lengthOf(yield* pass(1), 4)
+      }).pipe(Effect.provide(layer), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('leave the week alone when less than that is left, a chat works, or nobody knows of a week', () =>
+    Effect.gen(function* () {
+      const { dir, layer, plan } = yield* leftOver(['One'])
+      yield* TestClock.setTime(RESET - 23 * HOUR)
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        plan.percent = 71
+        assert.deepStrictEqual(yield* pass(0.5), [])
+        plan.percent = 40
+        const { id } = yield* threads.createThread((yield* threads.addProject(dir)).id)
+        yield* threads.configureThread(id, AccountId.make('codex'), UNSET)
+        yield* threads.sendTurn(id, 'wait')
+        assert.lengthOf(yield* pass(0.5), 1)
+        yield* threads.interrupt(id)
+        assert.include(yield* pass(0.5), 'One')
+      }).pipe(Effect.provide(layer), Effect.scoped)
+
+      const other = yield* leftOver(['One'])
+      const never = layerOn(other.dir, Threads.layer, (dir) => pretendingIn({ percent: 0, resetsAt: null })(dir))
+      yield* TestClock.setTime(RESET - 23 * HOUR)
+      yield* Effect.gen(function* () {
+        assert.deepStrictEqual(yield* pass(1), [])
+      }).pipe(Effect.provide(never), Effect.scoped)
+      // It is off for an older build, which could not read what it doesn't know.
+      const db = new DatabaseSync(join(other.dir, 'data.db'))
+      assert.deepStrictEqual(JSON.parse(String(db.prepare('SELECT "when" FROM schedules').get()?.when)), {
+        ...{ _tag: 'Once', at: '1970-01-01T00:00' },
+      })
+      db.close()
     }).pipe(Effect.scoped),
   )
 

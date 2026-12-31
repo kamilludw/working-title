@@ -3,11 +3,12 @@ import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, useState } from 'react'
 import { type Account, accountLabel, askedAt, type ProjectId } from '../shared/domain.ts'
+import { weekOf } from '../shared/limits.ts'
 import { momentOf } from '../shared/obstacleText.ts'
-import { Every, type LastRun, nextRun, type Schedule, type When } from '../shared/schedule.ts'
+import { Every, type LastRun, LEAST_LEFT, leftOverFrom, nextRun, type Schedule, type When } from '../shared/schedule.ts'
 import { About } from './About.tsx'
 import { dayMomentOf, localTime } from './amounts.ts'
-import { catalogsAtom, schedulesAtom, workspaceAtom } from './backend.ts'
+import { catalogsAtom, schedulesAtom, usageAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { submitOnKey } from './finishKey.ts'
 import { useEditing, useFormDraft, useIsAdding } from './formDraft.ts'
@@ -26,9 +27,14 @@ const dayName = (day: Day) => new Date(2026, 10, 1 + day).toLocaleDateString('en
 
 type Draft = Omit<Schedule, 'id' | 'since' | 'last'> & { readonly id: Schedule['id'] | null }
 
-const REPEATS = { weekly: 'Every', hourly: 'Every few hours', once: 'Once, on' } as const
+const REPEATS = {
+  weekly: 'Every',
+  hourly: 'Every few hours',
+  once: 'Once, on',
+  leftOver: 'When plan is left over',
+} as const
 type Repeat = keyof typeof REPEATS
-const repeatOf = ({ _tag }: When): Repeat => (_tag === 'Weekly' ? 'weekly' : _tag === 'Hourly' ? 'hourly' : 'once')
+const REPEAT_OF = { Weekly: 'weekly', Hourly: 'hourly', Once: 'once', LeftOver: 'leftOver' } as const
 
 const ScheduleForm = (props: {
   readonly schedule: Draft
@@ -44,13 +50,14 @@ const ScheduleForm = (props: {
     finish()
     props.onClose()
   }
-  const [repeat, setRepeat] = useState(kept ? (kept.repeat as Repeat) : repeatOf(schedule.when))
+  const [repeat, setRepeat] = useState(kept ? (kept.repeat as Repeat) : REPEAT_OF[schedule.when._tag])
   const once = repeat === 'once'
+  const onDays = repeat === 'weekly' || repeat === 'hourly'
   const catalogs = useAtomValue(catalogsAtom(schedule.projectId))
   const account = props.accounts.find(({ id }) => id === kept?.account)?.id ?? schedule.account
   const [days, setDays] = useState<ReadonlyArray<Day>>(() => {
     if (kept) return DAYS.filter((day) => kept.days?.includes(String(day)))
-    return schedule.when._tag === 'Once' ? [1, 2, 3, 4, 5] : schedule.when.days
+    return 'days' in schedule.when ? schedule.when.days : [1, 2, 3, 4, 5]
   })
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -60,15 +67,17 @@ const ScheduleForm = (props: {
     const [first, ...others] = days
     const when: When | null = once
       ? { _tag: 'Once', at: of('at') }
-      : first === undefined
-        ? null
-        : repeat === 'weekly'
-          ? { _tag: 'Weekly', days: [first, ...others], time: of('time') }
-          : {
-              _tag: 'Hourly',
-              days: [first, ...others],
-              every: Every.literals.find((it) => it === Number(of('every'))) ?? 1,
-            }
+      : repeat === 'leftOver'
+        ? { _tag: 'LeftOver' }
+        : first === undefined
+          ? null
+          : repeat === 'weekly'
+            ? { _tag: 'Weekly', days: [first, ...others], time: of('time') }
+            : {
+                _tag: 'Hourly',
+                days: [first, ...others],
+                every: Every.literals.find((it) => it === Number(of('every'))) ?? 1,
+              }
     if (!account || !when) return
     const permission = of('permission') === 'ask' ? 'ask' : 'edit'
     const saved = {
@@ -119,7 +128,7 @@ const ScheduleForm = (props: {
             </option>
           ))}
         </select>
-        {once ? (
+        {once && (
           <input
             required
             type="datetime-local"
@@ -130,7 +139,8 @@ const ScheduleForm = (props: {
             }
             className={FIELD}
           />
-        ) : (
+        )}
+        {onDays && (
           <>
             {DAYS.map((day) => (
               <button
@@ -186,6 +196,12 @@ const ScheduleForm = (props: {
           {stops && <option value="stops">Edit files, stop to ask</option>}
         </select>
       </div>
+      {repeat === 'leftOver' && (
+        <About>
+          Once a week, in the last 24 hours before this agent’s week resets: if {LEAST_LEFT}% is left and none of its
+          chats works. Several go one after another, each if that much is still left.
+        </About>
+      )}
       <About>
         Starts a new chat with this message, and the model of your latest chat if that has the same agent, or else the
         agent’s default. Ask first waits before any change. With Edit files, the agent works to the end without you:
@@ -213,7 +229,7 @@ const ScheduleForm = (props: {
       <div className="flex gap-2">
         <button
           type="submit"
-          disabled={!once && days.length === 0}
+          disabled={onDays && days.length === 0}
           className="rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-50"
         >
           Save
@@ -229,6 +245,16 @@ const ScheduleForm = (props: {
 const saysOf = ({ at, how }: LastRun) => {
   if (how._tag === 'Same') return `${momentOf(at)} nothing new since ${momentOf(how.since)}`
   return how._tag === 'Blind' ? `${momentOf(at)} still can’t look, since ${momentOf(how.since)}` : momentOf(at)
+}
+
+/** When one starts for what is left over. */
+const LeftOver = ({ account, since }: Pick<Schedule, 'account' | 'since'>) => {
+  const usage = useAtomValue(usageAtom(account))
+  const isKnown = AsyncResult.isSuccess(usage)
+  const resetsAt = isKnown && weekOf(usage.value, null, Date.now())?.resetsAt
+  const from = resetsAt ? `, from ${momentOf(leftOverFrom(since, resetsAt))}` : ''
+  const text = isKnown && !resetsAt ? 'never: this account has no weekly limit' : `if ${LEAST_LEFT}% is left${from}`
+  return <span title={text}>{text}</span>
 }
 
 const listOf = (projectId: ProjectId) => `schedule/${projectId}`
@@ -277,7 +303,13 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
                 </button>
               )}
               <span className="min-w-0 flex-1 truncate px-1 text-muted">
-                {next === null ? 'Off' : `next ${run ? momentOf(next) : dayMomentOf(next)}`}
+                {schedule.on && schedule.when._tag === 'LeftOver' ? (
+                  <LeftOver account={schedule.account} since={since} />
+                ) : next === null ? (
+                  'Off'
+                ) : (
+                  `next ${run ? momentOf(next) : dayMomentOf(next)}`
+                )}
               </span>
               <Switch
                 label=""

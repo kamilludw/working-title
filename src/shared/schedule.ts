@@ -23,6 +23,8 @@ export const When = Schema.Union([
   Schema.TaggedStruct('Once', {
     at: Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT([01]\d|2[0-3]):[0-5]\d$/)),
   }),
+  /** On the last day of its account's week, if enough of that is left. */
+  Schema.TaggedStruct('LeftOver', {}),
 ])
 export type When = typeof When.Type
 
@@ -56,14 +58,28 @@ export const Schedule = Schema.Struct({
   tellsEach: Schema.Boolean,
   when: When,
   on: Schema.Boolean,
-  /** Runs after this moment, in milliseconds as `Date.now()`: its last run, one left out, or when it was last changed. */
+  /**
+   * Runs after this moment, in milliseconds as `Date.now()`: its last run, one left out, or when it was last changed. For
+   * what is left over only its last run by itself, or 0.
+   */
   since: Schema.Number,
   last: Schema.NullOr(LastRun),
 })
 export type Schedule = typeof Schedule.Type
 
-/** The first moment after `since` that a schedule is due, or null when there is none. */
+const DAY = 24 * 3_600_000
+/** In percent of the week. */
+export const LEAST_LEFT = 30
+/** How a chat begins that says why it started. */
+export const STARTED_BECAUSE = 'Started because '
+/** From when on the week that ends at `resetsAt` is left over for a schedule, or the next one if that had its run. */
+export const leftOverFrom = (since: number, resetsAt: number) =>
+  // By its last run rather than by the end of that week, which may move.
+  since + 6 * DAY > resetsAt ? resetsAt + 6 * DAY : resetsAt - DAY
+
+/** The first moment after `since` that a schedule is due, or null when there is none, or only its plan says when. */
 export const nextRun = (when: When, since: number): number | null => {
+  if (when._tag === 'LeftOver') return null
   if (when._tag === 'Once') {
     const at = new Date(when.at).getTime()
     return at > since ? at : null

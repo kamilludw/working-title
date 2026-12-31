@@ -14,12 +14,25 @@ import {
   SubscriptionRef,
 } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { ItemId, ThreadId, UNSET } from '../shared/domain.ts'
-import { LATE } from '../shared/limits.ts'
+import { type AccountId, ItemId, ThreadId, UNSET } from '../shared/domain.ts'
+import { LATE, limitReached, weekOf } from '../shared/limits.ts'
+import { momentOf } from '../shared/obstacleText.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
-import { Every, isTakenUp, LastRun, nextRun, Schedule, ScheduleId, When } from '../shared/schedule.ts'
+import {
+  Every,
+  isTakenUp,
+  LastRun,
+  LEAST_LEFT,
+  leftOverFrom,
+  nextRun,
+  Schedule,
+  ScheduleId,
+  STARTED_BECAUSE,
+  When,
+} from '../shared/schedule.ts'
 import { dayOf } from '../shared/usage.ts'
+import { works } from './Announcements.ts'
 import { makeSteady, missedText } from './steady.ts'
 import { Threads } from './Threads.ts'
 import { refreshTimeZone } from './timeZone.ts'
@@ -59,6 +72,8 @@ const Row = Schema.Struct({
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row))
 const encodeRow = Schema.encodeEffect(Row)
 const MIDNIGHT = '00:00'
+/** Stands for what is left over, as an older build can't read that. There it is a date that has passed, so it is off. */
+const LEFT_OVER = '1970-01-01T00:00'
 
 /** A schedule with what only the backend knows of it. */
 export interface Planned extends Schedule {
@@ -71,23 +86,38 @@ const decode = (rows: unknown) =>
       ({ every, past, when, ...row }): Planned => ({
         ...row,
         past: past ?? NO_PAST,
-        when: every !== null && when._tag === 'Weekly' ? { _tag: 'Hourly', days: when.days, every } : when,
+        when:
+          every !== null && when._tag === 'Weekly'
+            ? { _tag: 'Hourly', days: when.days, every }
+            : when._tag === 'Once' && when.at === LEFT_OVER
+              ? { _tag: 'LeftOver' }
+              : when,
       }),
     ),
   )
 const encode = ({ when, ...row }: Planned) =>
   encodeRow({
     ...row,
-    when: when._tag === 'Hourly' ? { _tag: 'Weekly', days: when.days, time: MIDNIGHT } : when,
+    when:
+      when._tag === 'Hourly'
+        ? { _tag: 'Weekly', days: when.days, time: MIDNIGHT }
+        : when._tag === 'LeftOver'
+          ? { _tag: 'Once', at: LEFT_OVER }
+          : when,
     every: when._tag === 'Hourly' ? when.every : null,
   })
 
+const DAY = 24 * 3_600_000
+/** How often a plan is looked at on the last day of its week. */
+const QUARTER = 15 * 60_000
 const day = (at: number) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 
 const keyOf = (when: When) =>
   when._tag === 'Once'
     ? when.at
-    : [...when.days.toSorted(), when._tag === 'Weekly' ? when.time : `every ${when.every}`].join()
+    : when._tag === 'LeftOver'
+      ? LEFT_OVER
+      : [...when.days.toSorted(), when._tag === 'Weekly' ? when.time : `every ${when.every}`].join()
 const isSame = (a: When, b: When) => keyOf(a) === keyOf(b)
 
 export type NewSchedule = Omit<Schedule, 'id' | 'since' | 'last' | 'finishes' | 'tellsEach'> & {
@@ -159,15 +189,17 @@ export class Schedules extends Context.Service<
         })
       }, changing.withPermit)
 
+      const send = (schedule: Schedule, id: ThreadId) =>
+        threads.sendTurn(
+          ...([id, schedule.message, [], 'later', undefined, undefined] as const),
+          schedule.finishes ? { worksApart: true } : undefined,
+        )
+
       /** Nobody watches a chat that starts by itself, so that one stays to say why it couldn't. */
       const start = Effect.fnUntraced(function* (
         schedule: Schedule,
         byItself: boolean,
-        begin: (id: ThreadId) => Effect.Effect<void, Rejected> = (id) =>
-          threads.sendTurn(
-            ...([id, schedule.message, [], 'later', undefined, undefined] as const),
-            schedule.finishes ? { worksApart: true } : undefined,
-          ),
+        begin: (id: ThreadId) => Effect.Effect<void, Rejected> = (id) => send(schedule, id),
       ) {
         const { account, id } = yield* threads.createThread(schedule.projectId, { aside: 'schedule' })
         yield* noteStart(schedule.id, id, byItself)
@@ -237,6 +269,46 @@ export class Schedules extends Context.Service<
         )
       }, Effect.uninterruptible)
 
+      /** By account, when to look at its plan again, for which a process may have to start. */
+      const nextLook = new Map<AccountId, number>()
+      /** Starts one for what is left of an account's week. The next one has to wait until it is done, and see what is left. */
+      const startLeftOver = Effect.fnUntraced(
+        function* (account: AccountId, waiting: ReadonlyArray<Planned>) {
+          const now = yield* Clock.currentTimeMillis
+          // None of those that had their run lately can go before the week is over.
+          if (now < (nextLook.get(account) ?? 0) || waiting.every(({ since }) => leftOverFrom(since, now + DAY) > now))
+            return
+          const { threads: chats } = Option.getOrThrow(yield* Stream.runHead(threads.workspace))
+          if (chats.some((chat) => chat.account === account && works(chat))) return
+          const limits = yield* threads.usage(account).pipe(
+            Effect.timeout('10 seconds'),
+            Effect.orElseSucceed(() => null),
+          )
+          const week = limits && weekOf(limits, null, now)
+          const from = week?.resetsAt ? week.resetsAt - DAY : Number.MAX_VALUE
+          nextLook.set(account, limits === null || from <= now ? now + QUARTER : Math.min(from, now + DAY))
+          const left = 100 - (week?.percent ?? 100)
+          if (!week?.resetsAt || from > now || left < LEAST_LEFT || limitReached(limits ?? [], now)?.model === null)
+            return
+          const { resetsAt } = week
+          const id = waiting.find(({ since }) => leftOverFrom(since, resetsAt) <= now)?.id
+          const taken =
+            id &&
+            (yield* Effect.gen(function* () {
+              // Reading the plan took a while.
+              const schedule = find(id)
+              if (!schedule?.on || schedule.when._tag !== 'LeftOver' || schedule.account !== account) return null
+              yield* write({ ...schedule, since: now })
+              return schedule
+            }).pipe(changing.withPermit))
+          if (!taken) return
+          const text = `${STARTED_BECAUSE}${Math.round(left)}% of the week was left. It resets ${momentOf(resetsAt)}.`
+          const why = { id: ItemId.make(randomUUID()), status: 'completed', content: { _tag: 'Notice', text } } as const
+          yield* start(taken, true, (id) => Effect.andThen(threads.putItem(id, why), send(taken, id)))
+        },
+        Effect.catchCause((cause) => Effect.logError('nothing could start for what is left over', cause)),
+      )
+
       const isSteady = makeSteady()
       const runDue = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
@@ -245,6 +317,9 @@ export class Schedules extends Context.Service<
         // Those of a deleted project are gone.
         yield* reload
         for (const { id } of SubscriptionRef.getUnsafe(all)) yield* runOne(id, now)
+        const waiting = SubscriptionRef.getUnsafe(all).filter(({ on, when }) => on && when._tag === 'LeftOver')
+        for (const [account, those] of Map.groupBy(waiting, ({ account }) => account))
+          yield* startLeftOver(account, those)
       }).pipe(Effect.catchCause((cause) => Effect.logError('schedules could not run', cause)))
       // Often, because a timer for the exact moment would be late after the computer slept.
       yield* Effect.forkScoped(Effect.repeat(runDue, Repeat.spaced('20 seconds')))
@@ -259,8 +334,11 @@ export class Schedules extends Context.Service<
           const isSameTime = current !== undefined && isSame(current.when, schedule.when)
           // One that is due but waits, say as the Mac has just woken, can still be corrected.
           const isKept = isSameTime && current.on && schedule.on
-          const since = isKept ? current.since : yield* Clock.currentTimeMillis
-          if (schedule.on && nextRun(schedule.when, since) === null)
+          const isLeftOver = schedule.when._tag === 'LeftOver'
+          // Once a week, also when it was off meanwhile.
+          const since =
+            isKept || (isLeftOver && isSameTime) ? current.since : isLeftOver ? 0 : yield* Clock.currentTimeMillis
+          if (schedule.on && !isLeftOver && nextRun(schedule.when, since) === null)
             return yield* new Rejected({ message: 'That time has passed. Choose a later one.' })
           // Another time may be for later today, and one for a single date has no other day to run on.
           const ranFor = isSameTime && schedule.when._tag === 'Weekly' ? current.ranFor : null

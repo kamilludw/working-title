@@ -13,6 +13,7 @@ import {
 import { mayGoOnAlone, waitsOf } from '../../shared/limits.ts'
 import { isUnseenNotice } from '../../shared/memoryIndex.ts'
 import type { Rejected } from '../../shared/rejected.ts'
+import { STARTED_BECAUSE } from '../../shared/schedule.ts'
 import { HELD_BACK } from '../Driver.ts'
 import { compareRequest, verdictIn } from '../draft/prompt.ts'
 import { makeWriter } from '../draft/write.ts'
@@ -39,8 +40,8 @@ const isOnlyReport = (items: Items, known: Items) =>
     if (content._tag === 'Notice') {
       // Why it failed is compared itself.
       if (status === 'failed') return false
-      // It names a number, which each run can change.
-      if (isUnseenNotice(content.text)) return false
+      // These name numbers, which each run can change.
+      if (isUnseenNotice(content.text) || content.text.startsWith(STARTED_BECAUSE)) return false
       if (content.news || content.text.startsWith(HELD_BACK)) return true
       // Such as a connector that needs a sign-in, which every run says.
       return !known.some((item) => item.content._tag === 'Notice' && item.content.text === content.text)

@@ -71,6 +71,28 @@ test('a schedule from before Claude finished alone does so once the user chooses
   db.close()
 })
 
+test('a schedule waits for plan that is left over, and its line says from when', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Schedules')
+  await page.getByRole('button', { name: 'Add schedule' }).click()
+  await page.getByRole('textbox', { name: 'Name' }).fill('Dead code')
+  await page.getByLabel('First message').fill('look')
+  await page.getByLabel('Repeat').selectOption('When plan is left over')
+  await expect(page.getByRole('button', { name: 'Fri', exact: true })).toBeHidden()
+  await expect(page.getByText('Once a week, in the last 24 hours')).toBeVisible()
+  await page.getByLabel('Agent', { exact: true }).selectOption('Codex')
+  await page.getByRole('button', { name: 'Save' }).click()
+  const row = page.getByRole('listitem').filter({ hasText: 'Dead code' })
+  await expect(row).toContainText(/if 30% is left, from (\w{3} )?\d\d:\d\d/)
+
+  await row.getByRole('button', { name: 'Change Dead code' }).click()
+  await expect(page.getByLabel('Repeat')).toHaveValue('leftOver')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await row.getByRole('switch').click()
+  await expect(row).toContainText('Off')
+})
+
 test('see what the last run of a schedule came to, and open it', async ({ hearthside }) => {
   const openProject = () => hearthside.page.getByRole('button', { name: 'shop', exact: true }).click()
   await openProject()
