@@ -4,7 +4,9 @@ import { basename, join } from 'node:path'
 import { Effect } from 'effect'
 import { type Project, SCRATCH } from '../../shared/domain.ts'
 import { replaceFile } from '../context/sharedDocs.ts'
-import { type RemoteConfig, readRemotes, repoIn } from '../github/branch.ts'
+import { Exec } from '../Exec.ts'
+import { tryGit } from '../git/git.ts'
+import { repoIn } from '../github/branch.ts'
 
 /** Names that many projects have, and that this Mac's list of words lacks. */
 const COMMON = new Set(
@@ -39,13 +41,33 @@ export const namesOf = (home: string, places: ReadonlyArray<Place>, words: strin
     .map((line) => `${line.join('\t')}\n`)
     .join('')
 
+/** Where git goes for the project, also when its settings have a short form of the address. */
+const addressOf = (cwd: string) =>
+  tryGit(['remote', '-v'], { cwd }).pipe(
+    // A folder that is gone, or on a disk that isn't there, still has a name.
+    Effect.orElseSucceed(() => ({ stdout: '' })),
+    Effect.map(({ stdout }) => {
+      const remotes = [...stdout.matchAll(/^(.+)\t(.+) \(fetch\)/gm)]
+      return (remotes.find(([, name]) => name === 'origin') ?? remotes[0])?.[2] ?? ''
+    }),
+  )
+/** What SSH's settings mean by a host, such as `github-work` for a second account. `gh` asks the same way. */
+const realHost = Effect.fnUntraced(function* (host: string, cwd: string) {
+  const exec = yield* Exec
+  const { stdout } = yield* Effect.orElseSucceed(exec.run('ssh', ['-G', '--', host], { cwd, timeout: 5_000 }), () => ({
+    stdout: '',
+  }))
+  const real = /^hostname (.+)$/m.exec(stdout)?.[1] ?? host
+  // Its door for networks that block the usual one.
+  return real === 'ssh.github.com' ? 'github.com' : real
+})
 const placeOf = Effect.fnUntraced(function* ({ path }: Pick<Project, 'path'>) {
-  // A folder that is gone, or on a disk that isn't there, still has a name.
-  const config = yield* Effect.orElseSucceed(readRemotes(path), (): RemoteConfig => new Map())
-  const url = config.get('remote.origin.url') ?? [...config].find(([key]) => /^remote\..+\.url$/s.test(key))?.[1] ?? ''
+  const url = yield* addressOf(path)
   const [, host] = /^(?:\w+:\/\/)?(?:[^/@]*@)?([^/:@]+)[:/]/.exec(url) ?? []
   const repo = repoIn(url)
-  return { folder: path, repo: host && repo ? `${host}/${repo}` : null } satisfies Place
+  if (!host || !repo) return { folder: path, repo: null } satisfies Place
+  const isSsh = url.startsWith('ssh://') || !url.includes('://')
+  return { folder: path, repo: `${isSsh && host !== 'github.com' ? yield* realHost(host, path) : host}/${repo}` }
 })
 /** Writes the names of the user's projects next to the script. */
 export const writeNames = (folder: string, projects: Effect.Effect<ReadonlyArray<Project>>) =>

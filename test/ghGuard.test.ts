@@ -322,26 +322,68 @@ exit 3
 })
 
 describe('the names to look for', () => {
+  /** What is written for projects with these addresses, with a stand-in for `ssh` that has only `aliases`. */
+  const written = Effect.fnUntraced(function* (
+    remotes: Readonly<Record<string, string | null>>,
+    aliases: Readonly<Record<string, string>> = {},
+  ) {
+    const cases = Object.entries(aliases).map(([alias, host]) => `'-G -- ${alias}') echo 'hostname ${host}' ;;`)
+    writeFileSync(
+      join(dir, 'real/ssh'),
+      `#!/bin/bash\necho "$*" >> '${dir}/ssh'\necho 'user git'\ncase "$*" in ${cases.join(' ')} *) echo "hostname $3" ;; esac\n`,
+    )
+    chmodSync(join(dir, 'real/ssh'), 0o755)
+    const paths = Object.entries(remotes).map(([name, url]) => {
+      const path = join(dir, name)
+      if (url !== null)
+        for (const args of [
+          ['init', '-q', path],
+          ['-C', path, 'config', 'url.git@github-work:.insteadOf', 'work:'],
+          ['-C', path, 'remote', 'add', 'upstream', 'https://github.com/other/thing.git'],
+          ['-C', path, 'remote', 'add', 'origin', url],
+        ])
+          spawnSync('git', args)
+      return path
+    })
+    const env = { ...process.env, PATH: `${join(dir, 'real')}:${process.env.PATH}` } as Env
+    const projects = paths.map((path) => ({ id: ProjectId.make(path), name: 'x', path, allowed: [] }))
+    yield* writeNames(dir, Effect.succeed(projects)).pipe(
+      Effect.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(env))))),
+    )
+    return readFileSync(join(dir, 'names'), 'utf8').split('\n').slice(1, -1)
+  })
   it.live('has those of the other projects when the folder of one is gone', () =>
     Effect.gen(function* () {
-      const repo = join(dir, 'acme-billing')
-      mkdirSync(repo)
-      for (const args of [
-        ['init', '-q'],
-        ['remote', 'add', 'origin', `git@${PRIVATE.replace('/', ':')}.git`],
+      const names = yield* written({ 'unplugged-disk': null, 'acme-billing': `git@${PRIVATE.replace('/', ':')}.git` })
+      assert.deepStrictEqual(names, [
+        'project\tunplugged-disk\t',
+        `project\tacme/acme-billing\t${PRIVATE}`,
+        `project\tacme-billing\t${PRIVATE}`,
       ])
-        spawnSync('git', args, { cwd: repo })
-      const paths = [join(dir, 'unplugged-disk'), repo]
-      const projects = paths.map((path) => ({ id: ProjectId.make(path), name: 'x', path, allowed: [] }))
-      yield* writeNames(dir, Effect.succeed(projects))
-      const names = ['unplugged-disk\t', `acme/acme-billing\t${PRIVATE}`, `acme-billing\t${PRIVATE}`]
-      assert.strictEqual(
-        readFileSync(join(dir, 'names'), 'utf8'),
-        [`home\t${homedir()}\t`, ...names.map((name) => `project\t${name}`), ''].join('\n'),
+      assert.include(readFileSync(join(dir, 'names'), 'utf8'), `home\t${homedir()}\t\n`)
+      assert.isFalse(existsSync(join(dir, 'ssh')))
+    }),
+  )
+
+  it.live('has the real host for one of SSH’s settings, so a public project stays no secret', () =>
+    Effect.gen(function* () {
+      const names = yield* written(
+        {
+          one: 'git@github.com-work:me/open-tools.git',
+          two: 'ssh://git@github-work/me/open-tools',
+          three: 'work:me/open-tools.git',
+          four: 'ssh://git@ssh.github.com:443/me/open-tools.git',
+          five: 'git@git.acme.dev:me/open-tools.git',
+          six: 'https://github-work/me/open-tools.git',
+        },
+        { 'github.com-work': 'github.com', 'github-work': 'ssh.github.com' },
       )
-    }).pipe(
-      Effect.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
-    ),
+      const hosts = names.filter((line) => line.includes('\tme/')).map((line) => line.split('\t')[2]?.split('/')[0])
+      assert.deepStrictEqual(hosts, [...Array(4).fill('github.com'), 'git.acme.dev', 'github-work'])
+      // Those at GitHub.
+      writeFileSync(join(dir, 'app/names'), names.slice(0, 8).join('\n'))
+      isSent('gh issue create --title "Same crash as in open-tools"')
+    }),
   )
 
   it('has a name alone only when it can’t mean anything else', () => {
