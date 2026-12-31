@@ -241,6 +241,39 @@ describe('a schedule that only tells what is new', () => {
     }),
   )
   run(
+    'tells of a run that set something aside, and keeps it until the user has seen that',
+    Effect.gen(function* () {
+      const { agent, app, folder, inArchive, newest, read, shown, until, wanted } = yield* play
+      const change = (sql: string) => {
+        const db = new DatabaseSync(join(folder, '..', 'data.db'))
+        db.exec(sql)
+        db.close()
+      }
+      yield* app().schedules.save(wanted)
+      yield* until('2026-12-23T08:01')
+      yield* read(yield* newest)
+      agent.answer = Effect.sync(() => {
+        change(`INSERT INTO set_aside (threadId, title, text)
+          SELECT id, 'a bug', 'a.ts:1' FROM threads ORDER BY rowid DESC LIMIT 1`)
+        return 'news: no\nblind: no'
+      })
+      yield* until('2026-12-23T09:01')
+      assert.deepStrictEqual(app().told(), [FINE, FINE])
+      assert.deepStrictEqual([yield* shown, yield* inArchive], [['unread'], 1])
+
+      yield* read(yield* newest)
+      agent.answer = null
+      agent.next = { says: BROKEN }
+      yield* until('2026-12-23T10:01')
+      assert.deepStrictEqual([yield* shown, yield* inArchive], [['unread', 'read'], 1])
+      change('UPDATE set_aside SET isShown = 1')
+      yield* read(yield* newest)
+      agent.next = { says: FINE }
+      yield* until('2026-12-23T11:01')
+      assert.deepStrictEqual([yield* shown, yield* inArchive], [['unread'], 3])
+    }),
+  )
+  run(
     'tells of news, and puts away the earlier report once it is read, but none with a message of the user’s',
     Effect.gen(function* () {
       const { agent, app, chats, newest, read, shown, until, wanted } = yield* play

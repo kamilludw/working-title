@@ -97,7 +97,8 @@ export const makeNews = Effect.fnUntraced(function* ({
       return true
     // It goes with its chat.
     const tied = yield* Effect.orDie(
-      sql`SELECT 1 FROM follow_ups WHERE threadId = ${id} UNION SELECT 1 FROM lookouts WHERE threadId = ${id}`,
+      sql`SELECT 1 FROM follow_ups WHERE threadId = ${id} UNION SELECT 1 FROM lookouts WHERE threadId = ${id}
+        UNION SELECT 1 FROM set_aside WHERE threadId = ${id} AND NOT isShown`,
     )
     if (tied.length > 0 || (yield* threads.isNeeded(id))) return true
     const items = yield* itemsOf(id)
