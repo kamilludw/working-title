@@ -95,8 +95,9 @@ export const sourceOf = (
   const rest = decimals === undefined ? '' : `.${decimals}`
   const forms = [...new Set([`${whole}${rest}`, `${groups.join(',')}${rest}`])]
   const isIn = (text: string) => forms.some((form) => text.includes(form))
+  // Also the start of a longer one with commas, as a row of values looks the same.
   const asWritten = new RegExp(
-    `(?<![\\d.])${groups.join('[,_]?')}${decimals === undefined ? '(?:\\.0+)?' : `\\.${decimals}0*`}(?!\\.?\\d|,\\d{3}(?!\\d))`,
+    `(?<![\\d.])${groups.join('[,_]?')}${decimals === undefined ? '(?:\\.0+)?' : `\\.${decimals}0*`}(?!\\.?\\d)`,
   )
 
   if (!items.some(({ id }) => id === answer)) return null

@@ -111,6 +111,12 @@ describe('where a number comes from', () => {
     const report = item('sub', { _tag: 'Subagent', name: 'a', prompt: '', steps: [], result: '1,873 visits' })
     expect(find([report, ran('print', '1873')], '1873')).toBeNull()
   })
+  it('is not in a row of values that the agent wrote', () => {
+    for (const row of ['mon,1873,204', '[1873,204]', '1873,204,33']) {
+      const write = item('write', { _tag: 'FileChange', changes: [{ path: 'a.csv', kind: 'add', diff: `+${row}` }] })
+      expect(find([write, ran('print', row, 'cat a.csv')], '1873'), row).toBeNull()
+    }
+  })
   it('is not in what is still running, or after the answer', () => {
     expect(find([{ ...ran('a', '1873'), status: 'running' }], '1873')).toBeNull()
     expect(sourceOf([answer, ran('a', '1873')], answer.id, decode('1873'), [])).toBeNull()
