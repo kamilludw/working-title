@@ -100,9 +100,14 @@ export const placeOfLines = (comment: Omit<ReviewComment, 'id' | 'text'>, prefix
 
 /** An agent takes only so much on the side, and a line of a built file can be all of it. */
 const MAX_LINE = 200
+/** Whether a text has a `placeOfLines` as a whole: `a.ts:4` is also in `src/a.ts:4`, `a.ts:41` and `a.ts:4-9`. */
+const names = (text: string, place: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}_./@-])${RegExp.escape(place)}(?!\\d|-\\d| \\((?:removed|in [\\da-f]{7})\\))`, 'u').test(
+    text,
+  )
 /** A question with the lines that it names, by their `placeOfLines`. */
 export const withLines = (question: string, lines: Readonly<Record<string, string>>) => {
-  const named = Object.entries(lines).filter(([place]) => question.includes(place))
+  const named = Object.entries(lines).filter(([place]) => names(question, place))
   const quotes = named.map(([place, quote]) => {
     const cut = cutQuote(quote).map((it) => (it.length > MAX_LINE ? `${it.slice(0, MAX_LINE).toWellFormed()}…` : it))
     return [`${place}:`, ...cut.map((it) => `> ${it}`)].join('\n')

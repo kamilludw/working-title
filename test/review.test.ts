@@ -168,6 +168,22 @@ describe('a question about lines of a diff', () => {
     expect(withLines('c.js:1 why?', lines).length).toBeLessThan(300)
     expect(withLines('And now?', lines)).toBe('And now?')
   })
+  it('has only those that it names as a whole', () => {
+    const places = [
+      'a.ts:4',
+      'a.ts:41',
+      'a.ts:4-9',
+      'a.ts:4 (removed)',
+      'a.ts:4 (in abcdef0)',
+      'src/a.ts:4',
+      '../a.ts:4',
+    ]
+    const lines = Object.fromEntries(places.map((place) => [place, 'code']))
+    for (const place of places) expect(withLines(`${place} why?`, lines)).toBe(`${place} why?\n\n${place}:\n> code`)
+    expect(withLines('a.ts:42 why?', lines)).toBe('a.ts:42 why?')
+    expect(withLines('Is (a.ts:4) like a.ts:41?', lines).match(/^.*:$/gm)).toEqual(['a.ts:4:', 'a.ts:41:'])
+    expect(withLines('Why a.ts:4, and not before? See a.ts:4.', lines)).toMatch(/^a\.ts:4:$/m)
+  })
 })
 
 describe('what a reviewer is told that the user asked for', () => {
