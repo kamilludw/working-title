@@ -101,6 +101,7 @@ export const statusAtom = Atom.family((accountId: AccountId) => Backend.query('A
 export const usageAtom = Atom.family((accountId: AccountId) =>
   Backend.query('AccountUsage', { accountId }).pipe(Atom.keepAlive),
 )
+export const savedResetsAtom = Atom.family((accountId: AccountId) => Backend.query('ReadSavedResets', { accountId }))
 export const healthAtom = Backend.query('ReadHealth', undefined)
 export const dailyUsageAtom = Backend.query('ReadUsage', undefined)
 export const threadUsageAtom = Atom.family((threadId: ThreadId) => Backend.query('ReadThreadUsage', { threadId }))

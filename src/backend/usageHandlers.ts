@@ -2,6 +2,7 @@ import { Clock, Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { AccountUse, DayUse, USAGE_DAYS, UsageRpc } from '../shared/rpc/usage.ts'
 import { lastDays } from '../shared/usage.ts'
+import { makeSavedReset } from './savedReset.ts'
 import { Threads } from './Threads.ts'
 
 const decodeDays = Schema.decodeUnknownEffect(Schema.Array(DayUse))
@@ -10,6 +11,7 @@ const decodeAccounts = Schema.decodeUnknownEffect(Schema.Array(AccountUse))
 export const usageHandlers = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const threads = yield* Threads
+  const savedReset = yield* makeSavedReset
   const sums = sql.literal('sum(input) AS input, sum(cached) AS cached, sum(output) AS output, sum(cost) AS cost')
   return UsageRpc.of({
     ReadUsage: Effect.fnUntraced(function* () {
@@ -23,5 +25,7 @@ export const usageHandlers = Effect.gen(function* () {
         GROUP BY account, provider ORDER BY min(at)`.pipe(Effect.flatMap(decodeAccounts), Effect.orDie),
     WatchContextParts: ({ threadId }) => threads.contextParts(threadId),
     ContinueAfterLimit: ({ threadId }) => threads.continueAfterLimit(threadId),
+    ReadSavedResets: ({ accountId }) => savedReset.read(accountId),
+    UseSavedReset: ({ threadId }) => savedReset.use(threadId),
   })
 })

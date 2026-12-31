@@ -124,6 +124,14 @@ export interface PlanUse {
   readonly limits: ReadonlyArray<UsageLimit>
   /** False unless the agent is sure, if it can tell, that the plan may be used, whatever the limits say. */
   readonly allowed: boolean
+  /**
+   * Resets that the account has saved, at least one. `first`: the one that ends first, if the agent tells more than how
+   * many there are.
+   */
+  readonly resets?: {
+    readonly count: number
+    readonly first: { readonly id: string; readonly until: number | null } | null
+  }
 }
 
 /** What stopped a turn but is no reason not to go on, now or later. */

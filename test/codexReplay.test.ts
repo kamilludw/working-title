@@ -20,7 +20,7 @@ import { listModels } from '../src/backend/codex/models.ts'
 import { readStatus } from '../src/backend/codex/signIn.ts'
 import { listSkills, refusedSkills } from '../src/backend/codex/skills.ts'
 import { itemId, translateNotification, translateRequest } from '../src/backend/codex/translate.ts'
-import { readUsage } from '../src/backend/codex/usage.ts'
+import { readUsage, useReset } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { missingFrom, ProviderError, type Session } from '../src/backend/Driver.ts'
 import { makeLogger } from '../src/backend/log.ts'
@@ -1581,6 +1581,49 @@ describe('Codex edge cases', () => {
         const { server } = yield* scripted({ 'account/rateLimits/read': { ...limits, ordinaryUsageAllowed: said } })
         assert.strictEqual((yield* readUsage(server)).allowed, said === true)
       }
+    }),
+  )
+
+  it.effect('tells of saved resets, first the one that ends first, and uses one', () =>
+    Effect.gen(function* () {
+      const limits = { rateLimits: { primary: { usedPercent: 100 } } }
+      const credit = (id: string, expiresAt: number | null, rest: object = {}) => ({
+        ...{ id, resetType: 'codexRateLimits', status: 'available', grantedAt: 1, title: null, description: null },
+        ...{ expiresAt, ...rest },
+      })
+      const spent = credit('spent', 1, { status: 'redeemed' })
+      const credits = [
+        credit('never', null),
+        credit('late', 9),
+        credit('soon', 5),
+        spent,
+        credit('odd', 1, { resetType: 'x' }),
+      ]
+      for (const [saved, resets] of [
+        [
+          { availableCount: 3, credits },
+          { count: 3, first: { id: 'soon', until: 5000 } },
+        ],
+        [
+          { availableCount: 2, credits: null },
+          { count: 2, first: null },
+        ],
+        [{ availableCount: 0, credits: [] }, undefined],
+        [null, undefined],
+      ] as const) {
+        const { server } = yield* scripted({ 'account/rateLimits/read': { ...limits, rateLimitResetCredits: saved } })
+        assert.deepStrictEqual((yield* readUsage(server)).resets, resets)
+      }
+      const consume = 'account/rateLimitResetCredit/consume'
+      const { requests, server } = yield* scripted({ [consume]: { outcome: 'alreadyRedeemed' } })
+      assert.strictEqual(yield* useReset(server, { key: 'k', creditId: 'soon' }), 'alreadyRedeemed')
+      yield* useReset(server, { key: 'k', creditId: null })
+      assert.deepStrictEqual(
+        requests(consume).map(({ params }) => params),
+        [{ idempotencyKey: 'k', creditId: 'soon' }, { idempotencyKey: 'k' }],
+      )
+      const { server: newer } = yield* scripted({ [consume]: { outcome: 'later' } })
+      assert.include((yield* Effect.flip(useReset(newer, { key: 'k', creditId: null }))).message, 'can’t read')
     }),
   )
 

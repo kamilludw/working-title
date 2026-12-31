@@ -725,6 +725,19 @@ ipcMain.handle('confirm-git', async (event, question: GitQuestion) => {
   return response === 0
 })
 
+ipcMain.handle('confirm-reset', async (event) => {
+  if (!isOurs(event) || !window) return false
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: 'Use the saved reset now?',
+    detail: 'This can’t be undone, and it moves your next reset.',
+    buttons: ['Use It', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
 ipcMain.handle('confirm-merge', async (event, merge: Parameters<Bridge['confirmMerge']>[0]) => {
   if (!isOurs(event) || !window) return false
   const { auto, into, notInIt, number, title } = merge

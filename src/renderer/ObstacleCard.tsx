@@ -1,5 +1,7 @@
-import { useAtomSet, useAtomValue } from '@effect/atom-react'
-import { AsyncResult } from 'effect/reactivity'
+import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Effect } from 'effect'
+import { AsyncResult, Atom } from 'effect/reactivity'
+import { useState } from 'react'
 import {
   type Account,
   accountLabel,
@@ -10,8 +12,10 @@ import {
   withoutExtras,
 } from '../shared/domain.ts'
 import { continuesAt, FEW_HOURS, limitReached, resumesAt, waitsOf } from '../shared/limits.ts'
-import { BUSY, limitText, momentOf, OFFLINE, signedOutText } from '../shared/obstacleText.ts'
-import { preferencesAtom, statusAtom, usageAtom, workspaceAtom } from './backend.ts'
+import { BUSY, limitText, momentOf, OFFLINE, savedText, signedOutText } from '../shared/obstacleText.ts'
+import type { UsedReset } from '../shared/rpc/usage.ts'
+import { preferencesAtom, savedResetsAtom, statusAtom, usageAtom, workspaceAtom } from './backend.ts'
+import { useCall } from './call.ts'
 import { nowAtom } from './now.ts'
 import { once } from './once.ts'
 import { OwnSignIn } from './Settings.tsx'
@@ -74,6 +78,37 @@ const OwnSignInAgain = ({ id }: Pick<Account, 'id'>) => {
   return command ? <OwnSignIn command={command} /> : null
 }
 
+const RESULTS: Record<Exclude<UsedReset, 'goesOn'>, string> = {
+  nothingToReset: 'Codex found nothing to reset, so the saved one is still there.',
+  noCredit: 'There is no saved reset left.',
+  noEffect: 'The reset was used, but the limit is still reached.',
+}
+const noResetsAtom = Atom.make(AsyncResult.success(null))
+
+/** A reset that the user has kept for a limit like this one. Nothing uses it but they. */
+const useSavedReset = ({ account, id: threadId, provider }: Thread, isStopped: boolean) => {
+  const atom = isStopped && provider === 'codex' ? savedResetsAtom(account) : noResetsAtom
+  const answer = useAtomValue(atom)
+  const refresh = useAtomRefresh(atom)
+  const call = useCall()
+  const [result, setResult] = useState<string | null>(null)
+  const [isBusy, setBusy] = useState(false)
+  const saved = AsyncResult.isSuccess(answer) ? answer.value : null
+  const use = async () => {
+    if (!(await window.bridge.confirmReset())) return
+    setBusy(true)
+    setResult(null)
+    await call((client) =>
+      Effect.tap(client('UseSavedReset', { threadId }), (used) =>
+        Effect.sync(() => setResult(used === 'goesOn' ? null : RESULTS[used])),
+      ),
+    )
+    setBusy(false)
+    refresh()
+  }
+  return { text: [result, saved && savedText(saved)].filter(Boolean).join(' '), use: saved && use, isBusy }
+}
+
 /** Why the last turn stopped, and the ways to go on. */
 export const ObstacleCard = (props: {
   readonly obstacle: Obstacle
@@ -98,6 +133,7 @@ export const ObstacleCard = (props: {
   // Whether it goes on by itself was decided when the limit stopped it, so neither time nor another choice changes that.
   const waitsForUser =
     resetsAt !== null && !isOver && resumesAt(thread) === undefined && waits !== 'off' && !props.goesOn
+  const reset = useSavedReset(thread, obstacle._tag === 'Limit' && !isOver)
   const goOn = <GoOnButton obstacle={obstacle} thread={thread} onGoOn={props.onGoOn} onWait={props.onWait} />
   if (obstacle._tag === 'CutOff') return goOn
   if (obstacle._tag === 'Busy' || obstacle._tag === 'Offline')
@@ -136,12 +172,22 @@ export const ObstacleCard = (props: {
               : 'This chat waits for you.'}
           </span>
         )}
+        {reset.text && (
+          <span className="block" role="status">
+            {reset.text}
+          </span>
+        )}
       </p>
       {signIn === 'own' && <OwnSignInAgain id={thread.account} />}
       <div className="flex flex-wrap gap-2">
         {signIn === 'added' && (
           <button type="button" className={BUTTON} onClick={() => setSettings(thread.provider)}>
             Sign in
+          </button>
+        )}
+        {reset.use && (
+          <button type="button" className={BUTTON} disabled={reset.isBusy} onClick={once(reset.use)}>
+            Use the saved reset
           </button>
         )}
         {/* The queue has a button of its own. */}

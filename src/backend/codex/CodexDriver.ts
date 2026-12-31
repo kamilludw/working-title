@@ -74,7 +74,7 @@ import {
   turnIdOf,
   type Unreadable,
 } from './translate.ts'
-import { readUsage } from './usage.ts'
+import { readUsage, useReset } from './usage.ts'
 
 /** Without text it wanted to use a tool. */
 const Sampled = Schema.Struct({ text: Schema.optionalKey(Schema.NullOr(Schema.String)) })
@@ -959,6 +959,10 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     usage: Effect.fn('CodexDriver.usage')(function* (home) {
       if (findRuntime) return { limits: [], allowed: true }
       return yield* readUsage(yield* RcMap.get(servers, accountKey(home)))
+    }, Effect.scoped),
+    useReset: Effect.fn('CodexDriver.useReset')(function* (attempt, home) {
+      if (findRuntime) return 'noCredit'
+      return yield* useReset(yield* RcMap.get(servers, accountKey(home)), attempt)
     }, Effect.scoped),
     // Not on a running server: that one would keep the login it started with.
     signIn: (home, codes) =>

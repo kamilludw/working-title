@@ -36,6 +36,12 @@ export const sleptText = ({ from, until }: { readonly from: number; readonly unt
 }
 
 /** For what an agent set itself. */
+/** What an account has to end a limit with. */
+export const savedText = ({ count, until }: { readonly count: number; readonly until: number | null }) => {
+  const end = until === null ? '' : `, ${count === 1 ? '' : 'the first '}until ${momentOf(until)}`
+  return `You have ${count} saved reset${count === 1 ? '' : 's'}${end}.`
+}
+
 export const wakesText = ({ at }: Timer) => (at === null ? 'Wakes itself later' : `Wakes itself at ${momentOf(at)}`)
 
 /** For what an agent left running. */

@@ -15,6 +15,10 @@ export const AccountUse = Schema.Struct({ account: AccountId, provider: Provider
 
 export const USAGE_DAYS = 30
 
+/** What came of using a saved reset. Only with `noEffect` it is gone for nothing. */
+export const UsedReset = Schema.Literals(['goesOn', 'nothingToReset', 'noCredit', 'noEffect'])
+export type UsedReset = typeof UsedReset.Type
+
 export const UsageRpc = RpcGroup.make(
   /** The last `USAGE_DAYS` days. */
   Rpc.make('ReadUsage', { success: Schema.Array(DayUse) }),
@@ -29,4 +33,12 @@ export const UsageRpc = RpcGroup.make(
   }),
   /** Lets a thread go on by itself once the limit that stopped it is over. Taking the message from its queue cancels. */
   Rpc.make('ContinueAfterLimit', { payload: { threadId: ThreadId }, error: Rejected }),
+  /** Resets of its limits that an account has saved. `until`: when the first of them ends, if that is known. */
+  Rpc.make('ReadSavedResets', {
+    payload: { accountId: AccountId },
+    success: Schema.NullOr(Schema.Struct({ count: Schema.Number, until: Schema.NullOr(Schema.Number) })),
+    error: Rejected,
+  }),
+  /** Can't be undone, so only after the user has confirmed it. */
+  Rpc.make('UseSavedReset', { payload: { threadId: ThreadId }, success: UsedReset, error: Rejected }),
 )

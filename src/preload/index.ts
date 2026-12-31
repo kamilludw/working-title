@@ -97,6 +97,7 @@ const bridge = {
   /** A dropped stash can't be brought back. */
   confirmDropStash: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-drop-stash', name),
   /** Asks before git does something that others would notice, or that is hard to take back. */
+  confirmReset: (): Promise<boolean> => ipcRenderer.invoke('confirm-reset'),
   confirmGit: (question: GitQuestion): Promise<boolean> => ipcRenderer.invoke('confirm-git', question),
   /** `into` is a branch. `auto`: once GitHub allows it. */
   confirmMerge: (merge: {

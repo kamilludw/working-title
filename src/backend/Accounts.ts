@@ -12,7 +12,7 @@ import {
 } from '../shared/domain.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
-import { Drivers, type Home, type ProviderError } from './Driver.ts'
+import { Drivers, type Home, type ProviderError, type ResetAttempt, type ResetOutcome } from './Driver.ts'
 import { Store } from './Store.ts'
 
 const rejected = (error: ProviderError) => new Rejected({ message: error.message })
@@ -33,6 +33,7 @@ export class Accounts extends Context.Service<
     readonly rename: (id: AccountId, name: string) => Effect.Effect<void, Rejected>
     readonly status: (id: AccountId) => Effect.Effect<AccountStatus, Rejected>
     readonly usage: (id: AccountId) => Effect.Effect<PlanUse, Rejected>
+    readonly useReset: (id: AccountId, attempt: ResetAttempt) => Effect.Effect<ResetOutcome, Rejected>
     /** Nothing happens before the stream runs. Another sign-in has to wait until the scope closes. */
     readonly signIn: (id: AccountId) => Effect.Effect<Stream.Stream<SignInStep, Rejected>, Rejected, Scope.Scope>
     readonly submitCode: (id: AccountId, code: string) => Effect.Effect<void, Rejected>
@@ -84,6 +85,11 @@ export class Accounts extends Context.Service<
           usage: Effect.fn('Accounts.usage')(function* (id) {
             const account = yield* find(id)
             return yield* Effect.mapError(drivers[account.provider].usage(yield* home(account)), rejected)
+          }),
+          useReset: Effect.fn('Accounts.useReset')(function* (id, attempt) {
+            const account = yield* find(id)
+            const { useReset } = drivers[account.provider]
+            return useReset ? yield* Effect.mapError(useReset(attempt, yield* home(account)), rejected) : 'noCredit'
           }),
 
           add: Effect.fn('Accounts.add')(function* (provider) {

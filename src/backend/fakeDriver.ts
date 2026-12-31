@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -46,7 +46,7 @@ import {
  * which model wrote it, and two answers to one question say the same unless there is a `differs`; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent; while there is a file `~/still-reading`, a search says that it reads them. With a file `~/no-local-models` there are none on this computer, with
  * `~/another-local-model` there are two, with `~/no-guesses` Claude's own settings have turned guesses off, with
- * `~/signed-out` the user's own logins are gone, with `~/no-agent` no agent starts, and Claude's models are only told once
+ * `~/signed-out` the user's own logins are gone, with `~/saved-reset` (`reset 1`, `noEffect 2`) Codex's week is used up, with `~/no-agent` no agent starts, and Claude's models are only told once
  * `~/slow-models` is gone, those of others once `~/slow-local-models` or `~/slow-codex-models` is.
  */
 const HOUR = 3_600_000
@@ -61,6 +61,8 @@ const untilGoOn = Effect.sleep('50 millis').pipe(
   Effect.repeat({ until: () => existsSync(goOn) }),
   Effect.andThen(Effect.promise(() => rm(goOn))),
 )
+/** What using a saved reset of Codex does, and how many there are, like `reset 1`. While it is there the week is used up. */
+const savedReset = join(homedir(), 'saved-reset')
 const loginOf = (home: string) => join(home, 'login')
 const isSignedIn = (home: Home) =>
   home === null ? !existsSync(join(homedir(), 'signed-out')) : home.endsWith('local') || existsSync(loginOf(home))
@@ -192,6 +194,15 @@ const driver = (provider: Provider): ProviderDriver => ({
   usage: (home) => {
     if (provider === 'local') return Effect.succeed({ limits: [], allowed: true })
     if (!isSignedIn(home)) return new ProviderError({ message: 'Not signed in.' })
+    if (home === null && provider === 'codex' && existsSync(savedReset)) {
+      const [, count] = readFileSync(savedReset, 'utf8').split(' ')
+      const first = { id: 'saved', until: Date.now() + 74 * HOUR }
+      return Effect.succeed({
+        limits: [{ period: 'Week', model: null, percent: 100, resetsAt: Date.now() + 26 * HOUR }],
+        allowed: false,
+        ...(Number(count) > 0 && { resets: { count: Number(count), first } }),
+      })
+    }
     if (home !== null || provider === 'codex')
       return Effect.succeed({
         limits: [{ period: 'Week', model: null, percent: 12, resetsAt: Date.now() + 26 * HOUR }],
@@ -206,6 +217,13 @@ const driver = (provider: Provider): ProviderDriver => ({
     ]
     return Effect.succeed({ limits, allowed: true })
   },
+  useReset: () =>
+    Effect.sync(() => {
+      const [outcome = '', count] = readFileSync(savedReset, 'utf8').split(' ')
+      if (outcome === 'reset') rmSync(savedReset)
+      if (outcome === 'noEffect') writeFileSync(savedReset, `noEffect ${Number(count) - 1}`)
+      return outcome === 'nothingToReset' || outcome === 'noCredit' ? outcome : 'reset'
+    }),
   startAlone: ({ cwd, env: extra }) =>
     Effect.gen(function* () {
       const scope = yield* Effect.scope

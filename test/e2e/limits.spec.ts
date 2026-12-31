@@ -1,4 +1,4 @@
-import { renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
@@ -400,6 +400,42 @@ test('go on from the overview, also with a chat that was only looked at', async 
   await expect(chat('limit 3600').getByRole('button', { name: /^Continue/ })).toBeHidden()
   await expect(inSidebar('limit 3600')).toContainText('Goes on at')
   await expect(chat('wait two').getByRole('button', { name: 'Go on: wait two' })).toBeVisible()
+})
+
+test('use a saved reset of Codex at its limit, but only after a second click', async ({ hearthside }) => {
+  const { page } = hearthside
+  const saved = join(hearthside.home, 'saved-reset')
+  const use = page.getByRole('button', { name: 'Use the saved reset' })
+  await hearthside.send('limit 3600')
+  await expect(card(page)).toBeVisible()
+  // Claude has none.
+  await expect(use).toBeHidden()
+  const codex = card(page).getByRole('button', { name: 'Continue with Codex' })
+  await expect(codex).toBeVisible()
+  writeFileSync(saved, 'noEffect 2')
+  // Which gets the same message, and stops too.
+  await codex.click()
+  await expect(card(page)).toContainText(/You have 2 saved resets, the first until .*\d\d:\d\d\./)
+  await hearthside.answer(1)
+  await use.click()
+  await hearthside.asked()
+  await expect(use).toBeEnabled()
+  expect(readFileSync(saved, 'utf8')).toBe('noEffect 2')
+
+  await hearthside.answer(0)
+  await use.click()
+  await expect(card(page)).toContainText(
+    'The reset was used, but the limit is still reached. You have 1 saved reset, until',
+  )
+  await expect(card(page)).toBeVisible()
+  writeFileSync(saved, 'reset 1')
+  await use.click()
+  await expect(hearthside.transcript()).toContainText('Echo: Go on where you stopped.')
+  await expect(card(page)).toBeHidden()
+
+  await hearthside.send('limit 3600 again.txt')
+  await expect(card(page)).toBeVisible()
+  await expect(use).toBeHidden()
 })
 
 test('go on together with all chats that one crash cut off', async ({ hearthside }) => {

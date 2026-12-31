@@ -341,6 +341,8 @@ export interface ProviderDriver {
   readonly status: (home: Home) => Effect.Effect<AccountStatus, ProviderError>
   /** Without limits when the account has no plan with any. Costs nothing, but may have to start the agent. */
   readonly usage: (home: Home) => Effect.Effect<PlanUse, ProviderError>
+  /** Uses a reset that the account has saved, for good. When it fails, nobody knows whether it did. */
+  readonly useReset?: (attempt: ResetAttempt, home: Home) => Effect.Effect<ResetOutcome, ProviderError>
   /**
    * Runs the agent's own sign-in, which opens the browser, until the agent is done with it. Never with the user's own
    * home: Codex starts by signing out. `codes` are what the browser may tell the user to paste.
@@ -348,6 +350,13 @@ export interface ProviderDriver {
   readonly signIn: (home: string, codes: Stream.Stream<string>) => Stream.Stream<SignInStep, ProviderError>
   readonly signOut: (home: string) => Effect.Effect<void, ProviderError>
 }
+
+/** The same `key` never uses a second one. `creditId`: null lets the agent pick. */
+export const ResetAttempt = Schema.Struct({ key: Schema.String, creditId: Schema.NullOr(Schema.String) })
+export type ResetAttempt = typeof ResetAttempt.Type
+/** `alreadyRedeemed`: an earlier try with this key did it. */
+export const ResetOutcome = Schema.Literals(['reset', 'alreadyRedeemed', 'nothingToReset', 'noCredit'])
+export type ResetOutcome = typeof ResetOutcome.Type
 
 export class Drivers extends Context.Service<Drivers, Readonly<Record<Provider, ProviderDriver>>>()(
   'hearthside/backend/Drivers',
