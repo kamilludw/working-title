@@ -92,6 +92,13 @@ export const readConversation = Effect.fnUntraced(function* (server: AppServer, 
     .pipe(Effect.mapError(() => gone))
   const cwd = placeOf(thread.cwd, places)
   if (cwd === null) return yield* gone
+  const { isPart, items } = yield* readItems(server, id)
+  return { cwd, title: titleOf(thread), items: shorten(items, PROVIDER_NAMES.codex, isPart) }
+})
+const gone = new ProviderError({ message: 'Codex no longer has this conversation.' })
+
+/** The newest items of a conversation. */
+export const readItems = Effect.fnUntraced(function* (server: AppServer, id: ConversationId) {
   let items: ReadonlyArray<Item> = []
   let cursor: string | null = null
   do {
@@ -103,9 +110,8 @@ export const readConversation = Effect.fnUntraced(function* (server: AppServer, 
     items = [...each(Turn, page.data).reverse().flatMap(itemsOf), ...items]
     cursor = page.nextCursor ?? null
   } while (cursor !== null && items.length < MOST_ITEMS)
-  return { cwd, title: titleOf(thread), items: shorten(items, PROVIDER_NAMES.codex, cursor !== null) }
+  return { items, isPart: cursor !== null }
 })
-const gone = new ProviderError({ message: 'Codex no longer has this conversation.' })
 
 /**
  * Copies a conversation, which another Codex may be busy with: all of it, or what came before a turn. Gives the name of

@@ -12,13 +12,13 @@ import { useAppCommands } from './commands.ts'
 import { best } from './fuzzy.ts'
 import { Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
-import { openedAtom, openedProjectAtom, revealChatAtom } from './ui.ts'
+import { openedAtom, openedProjectAtom, revealChatAtom, targetAtom } from './ui.ts'
 
 /** How many the project page shows. */
 const FEW = 5
 const LINK = 'rounded text-muted hover:text-text disabled:opacity-50 disabled:hover:text-muted'
 
-interface Kept extends Conversation {
+export interface Kept extends Conversation {
   readonly account: Account
 }
 
@@ -59,7 +59,7 @@ const CLOSED: State = { _tag: 'Closed' }
 const stateAtom = Atom.make<State>(CLOSED).pipe(Atom.keepAlive)
 
 /** The folder it was in, and whose it is when that isn't clear from the icon. */
-const detailOf = ({ account, cwd, removed }: Kept, project: Project, accounts: ReadonlyArray<Account>) => {
+export const detailOf = ({ account, cwd, removed }: Kept, project: Project, accounts: ReadonlyArray<Account>) => {
   const label = accountLabel(account, accounts)
   const folder = cwd.split('/').at(-1)
   return [
@@ -71,20 +71,25 @@ const detailOf = ({ account, cwd, removed }: Kept, project: Project, accounts: R
     .join(' · ')
 }
 
-const useBringIn = (projectId: ProjectId | undefined) => {
+/** What it was found by: all that was typed, and the words of that which were said there. */
+interface Sought {
+  readonly query: string
+  readonly words: ReadonlyArray<string>
+}
+export const useBringIn = () => {
   const call = useCall()
   const registry = useContext(RegistryContext)
   const setState = useAtomSet(stateAtom)
-  return async ({ account, id, title }: Kept) => {
-    if (projectId === undefined) return
+  return async (projectId: ProjectId, { account, id, title }: Kept, sought?: Sought) => {
     setState({ _tag: 'Bringing', title })
     const mayOpen = askToOpen(() => registry.get(openedAtom))
     await call((client) =>
-      client('BringIn', { projectId, accountId: account.id, id }).pipe(
-        Effect.tap(({ id: threadId }) =>
+      client('BringIn', { projectId, accountId: account.id, id, words: sought?.words ?? [] }).pipe(
+        Effect.tap(({ itemId, thread: { id: threadId } }) =>
           // Or nothing would say that it is there.
           mayOpen()
             ? Effect.sync(() => {
+                registry.set(targetAtom, itemId && sought ? { threadId, itemId, query: sought.query } : null)
                 registry.set(openedAtom, threadId)
                 registry.set(revealChatAtom, undefined)
               })
@@ -129,7 +134,7 @@ const Chooser = (props: {
 export const BringIn = (props: { readonly onOpen: () => void }) => {
   const project = useAtomValue(openedProjectAtom)
   const [state, setState] = useAtom(stateAtom)
-  const bringIn = useBringIn(state._tag === 'Choosing' ? state.project.id : undefined)
+  const bringIn = useBringIn()
   useAppCommands(
     project
       ? [
@@ -155,7 +160,7 @@ export const BringIn = (props: { readonly onOpen: () => void }) => {
       project={state.project}
       onChoose={(conversation) => {
         props.onOpen()
-        void bringIn(conversation)
+        void bringIn(state.project.id, conversation)
       }}
       onClose={() => setState((now) => (now._tag === 'Choosing' ? CLOSED : now))}
     />
@@ -165,7 +170,7 @@ export const BringIn = (props: { readonly onOpen: () => void }) => {
 const Conversations = ({ project }: { readonly project: Project }) => {
   const { accounts, conversations, isLoading, problems } = useAtomValue(keptAtom(project.id))
   const [state, setState] = useAtom(stateAtom)
-  const bringIn = useBringIn(project.id)
+  const bringIn = useBringIn()
   return (
     <>
       <ul>
@@ -176,7 +181,7 @@ const Conversations = ({ project }: { readonly project: Project }) => {
               disabled={state._tag === 'Bringing'}
               title={`Bring in “${one.title}”`}
               className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded px-2 py-0.5 text-left hover:bg-panel disabled:opacity-50"
-              onClick={() => void bringIn(one)}
+              onClick={() => void bringIn(project.id, one)}
             >
               <ProviderIcon provider={one.account.provider} />
               <span className="truncate">{one.title}</span>

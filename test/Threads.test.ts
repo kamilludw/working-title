@@ -185,6 +185,7 @@ const setup = Effect.gen(function* () {
       }),
     skills: (cwd) => Effect.succeed([`${name}skill`, ...installed].map((name) => ({ name, description: cwd }))),
     draft: () => Effect.succeed(''),
+    search: () => Stream.empty,
     conversations: () => Effect.succeed([]),
     adopt: () => new ProviderError({ message: 'none' }),
     copyUpTo: ({ message, providerThreadId, reply }, cwd) =>

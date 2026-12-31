@@ -161,6 +161,12 @@ export const preferencesAtom = Backend.runtime
   .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchPreferences', undefined)))))
   .pipe(Atom.keepAlive)
 export const searchAtom = Atom.family((query: string) => Backend.query('SearchChats', { query }))
+/** Not kept: what is brought in is no longer among these, and who types on doesn't wait for the words before. */
+export const elsewhereAtom = Atom.family((query: string) =>
+  Backend.runtime
+    .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('SearchElsewhere', { query })))))
+    .pipe(Atom.setIdleTTL(0)),
+)
 
 export type Call<A = unknown> = (client: Backend['Service']) => Effect.Effect<A, { readonly message: string }>
 

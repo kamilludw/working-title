@@ -16,6 +16,7 @@ import { ApprovalId, type Item, ItemId } from '../../shared/domain.ts'
 import { reported } from '../../shared/findings.ts'
 import { ConversationId } from '../../shared/rpc/bringIn.ts'
 import { type Places, placeOf } from '../bringIn/places.ts'
+import { allSaid } from '../bringIn/said.ts'
 import { shorten } from '../bringIn/shorten.ts'
 import type { Adopted, Cut, Kept } from '../Driver.ts'
 import { makeConversation, proposalOf } from './translate.ts'
@@ -40,6 +41,15 @@ export const listConversations = async (): Promise<ReadonlyArray<Kept>> => {
     }),
   )
   return [...kept.values()].toSorted((a, b) => b.at - a.at)
+}
+
+/** What was said in one, for as far as it can be read. */
+export const hear = async (id: ConversationId) => {
+  try {
+    return allSaid(itemsOf(await getSessionMessages(id)))
+  } catch {
+    return []
+  }
 }
 
 /** Copies a conversation, which another Claude may be busy with, and tells what is in the copy. Null when it is gone. */

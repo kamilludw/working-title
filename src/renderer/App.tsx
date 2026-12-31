@@ -557,6 +557,7 @@ export const App = () => {
             setCompared(null)
             showChat(threadId)
           }}
+          onBringIn={() => setSettings(null)}
           onClose={() => setSearching(false)}
         />
       )}

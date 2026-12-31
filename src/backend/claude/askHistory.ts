@@ -2,6 +2,7 @@ import { Worker } from 'node:worker_threads'
 import { Effect } from 'effect'
 import type { ConversationId } from '../../shared/rpc/bringIn.ts'
 import type { Places } from '../bringIn/places.ts'
+import type { Said } from '../bringIn/said.ts'
 import { type Adopted, type Cut, type Kept, ProviderError } from '../Driver.ts'
 import type { Env } from '../LoginEnv.ts'
 
@@ -9,6 +10,8 @@ export type Question =
   | { readonly _tag: 'List' }
   | { readonly _tag: 'Adopt'; readonly places: Places; readonly id: ConversationId }
   | { readonly _tag: 'Copy'; readonly cut: Cut }
+  /** Answers once for each, in this order. */
+  | { readonly _tag: 'Hear'; readonly ids: ReadonlyArray<ConversationId> }
 
 /** The build has it beside the backend, under the same name. */
 const WORKER = new URL(import.meta.url.endsWith('.ts') ? 'historyWorker.ts' : 'historyWorker.js', import.meta.url)
@@ -44,3 +47,32 @@ export const copyUpTo = (cut: Cut, env: Env) =>
   Effect.flatMap(askHistory<string | null>({ _tag: 'Copy', cut }, env), (copy) =>
     copy === null ? new ProviderError({ message: 'There is nothing before this message.' }) : Effect.succeed(copy),
   )
+
+const PATIENCE = 60_000
+
+/** Tells what was said in each, one after another. Gives how many it got through before one was too much for it. */
+export const hear = (
+  ids: ReadonlyArray<ConversationId>,
+  env: Env,
+  tell: (id: ConversationId, said: ReadonlyArray<Said>) => void,
+) =>
+  Effect.callback<number>((resume) => {
+    const worker = new Worker(WORKER, { workerData: { _tag: 'Hear', ids } satisfies Question, env })
+    let count = 0
+    const end = () => resume(Effect.succeed(count))
+    let patience = setTimeout(end, PATIENCE)
+    worker.on('message', (said: ReadonlyArray<Said>) => {
+      clearTimeout(patience)
+      const id = ids[count++]
+      if (id !== undefined) tell(id, said)
+      if (count === ids.length) end()
+      else patience = setTimeout(end, PATIENCE)
+    })
+    // One that is too big for its memory ends it.
+    worker.once('error', end)
+    worker.once('exit', end)
+    return Effect.promise(() => {
+      clearTimeout(patience)
+      return worker.terminate()
+    })
+  })

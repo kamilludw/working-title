@@ -23,6 +23,7 @@ import { refusal, refusedBy } from '../shared/neverRun.ts'
 import type { Workflow } from '../shared/workflow.ts'
 import { APP_SERVER, type AppAccess } from './appTools/access.ts'
 import { placeOf } from './bringIn/places.ts'
+import { allSaid, hear } from './bringIn/said.ts'
 import {
   Drivers,
   type Home,
@@ -40,7 +41,7 @@ import {
  * what the message was sent with, `write name` writes itself to a file (`write name asks` ends with a question that has replies), `toil 61 name` does too and takes that many minutes (`toil 61 name serving` leaves a server running, `toil 61 name limit` ends at a limit, `toil 61 name done` with nothing left), `ask after 60` asks after so many, `outside /path` to one anywhere, as a change (`outside /path unseen` as a subagent, which has no step in the chat), `force-push main` says that a command did so to a branch, `git restore docs/` runs just that, `say text` replies with only that, `guess commit this` guesses that the user writes that next (`guess commit this asks` after a question that has replies, `guess commit this writes` after it wrote a file), `grow 90` writes a reply of so many paragraphs, one after another (`grow 90 more` 20 further ones once there is a `~/go-on`; with `run`, `ask`, `fail` or `end` it runs a command, asks to, fails or just ends then, with `again` it writes as many as another item, and `leave` leaves something running, whose Stop wakes it), `print text` runs a command that prints that and is for making the report, `think text` thinks that until there is a `~/go-on` and then replies (`rethink text` after ten commands), `enter /path` goes to work in another folder (`enter /path name` makes a file there with a command), `elsewhere /path name` makes one with five commands in another repo (`elsewhere /path name serving` leaves a dev server running, `elsewhere /path name hold` ends once there is a `~/go-on`), `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one (`wake a limit` runs into the plan's limit then, `wake a limit 2026-12-31T09:30` into one that resets at that time), `serve` leaves a dev server running (`serve and print` one that prints a line, and another once there is a `~/go-on`), `test-run` runs a command that does the same and is over after another `~/go-on`, `timer 60` sets one for in so many minutes, `forward 2` puts the app's clock forward by so many, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, or at a time like `2026-12-31T09:30` (`limit` alone doesn't say when, `limit 60 name` makes a file first), `busy` into a service that is, `offline` into one that can’t be reached, `expired` into a login that no longer works, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back (`remind 180 look` in so many minutes), `watch 120 cat left` has the app run that script every so many minutes (`watch 2026-12-31T09:30 cat left` once more then), `recall words` looks for them in earlier chats and reads the first, `retry` waits for one, `nearly` uses up most of the plan (`nearly 100` all of it, until there is a file `~/plan-reset`). `todo write a, busy, hello` does the first of these, and the next each time that the app keeps it going, until nothing is left. Asked to fix a check, it adds a line to `fixes.txt`, or runs the project’s `on-fix.sh`; asked about files that are gone, it runs `on-gone.sh`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. Asked on the side, it
  * echoes too, never answers what ends with `for ever`, and needs a tool for `in the file`. Asked what a reply left out, it says what is in the project's `left-out.txt`, half a minute later when that begins with `later`. A draft says
  * which model wrote it, and two answers to one question say the same unless there is a `differs`; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
- * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer, with
+ * file `HEARTHSIDE_CONVERSATIONS`, by agent; while there is a file `~/still-reading`, a search says that it reads them. With a file `~/no-local-models` there are none on this computer, with
  * `~/another-local-model` there are two, with `~/no-guesses` Claude's own settings have turned guesses off, with
  * `~/signed-out` the user's own logins are gone, with `~/no-agent` no agent starts, and Claude's models are only told once
  * `~/slow-models` is gone, those of others once `~/slow-local-models` or `~/slow-codex-models` is.
@@ -60,10 +61,25 @@ const untilGoOn = Effect.sleep('50 millis').pipe(
 const loginOf = (home: string) => join(home, 'login')
 const isSignedIn = (home: Home) =>
   home === null ? !existsSync(join(homedir(), 'signed-out')) : home.endsWith('local') || existsSync(loginOf(home))
+/** `said` are the replies, if not just the one. */
+type Conversation = Kept & { readonly said?: ReadonlyArray<string> }
+const itemsOf = ({ at, said = ['Answered in a terminal.'], title }: Conversation): ReadonlyArray<Item> => {
+  const item = (name: string, content: ItemContent): Item => ({
+    id: ItemId.make(name),
+    status: 'completed',
+    content,
+    at,
+  })
+  return [
+    item('asked', { _tag: 'UserMessage', text: title }),
+    item('looked', { _tag: 'Command', command: 'ls', output: 'README.md' }),
+    ...said.map((text, nth) => item(`answered ${nth}`, { _tag: 'AgentMessage', text })),
+  ]
+}
 const keptBy = (provider: Provider) => {
   const file = process.env.HEARTHSIDE_CONVERSATIONS
   if (file === undefined) return []
-  const all: Partial<Record<Provider, ReadonlyArray<Kept>>> = JSON.parse(readFileSync(file, 'utf8'))
+  const all: Partial<Record<Provider, ReadonlyArray<Conversation>>> = JSON.parse(readFileSync(file, 'utf8'))
   return all[provider] ?? []
 }
 const partsAt = (turn: number) => [
@@ -82,24 +98,26 @@ const driver = (provider: Provider): ProviderDriver => ({
     process.env.HEARTHSIDE_CONVERSATIONS && !isSignedIn(home)
       ? new ProviderError({ message: 'Not signed in.' })
       : Effect.sync(() => keptBy(provider)),
+  search: (words, among) => {
+    const said = new Map(keptBy(provider).map((one) => [one.id, allSaid(itemsOf(one))]))
+    return Stream.fromEffectSchedule(
+      Effect.sync(() => ({
+        found: among.flatMap(({ id, names }) => {
+          const heard = hear(said.get(id) ?? [], names, words)
+          return heard ? [{ ...heard, id }] : []
+        }),
+        cut: false,
+        reading: existsSync(join(homedir(), 'still-reading')),
+      })),
+      Schedule.spaced('100 millis'),
+    ).pipe(Stream.takeUntil(({ reading }) => !reading))
+  },
   adopt: (id, places) =>
     Effect.suspend(() => {
       const kept = keptBy(provider).find((other) => other.id === id)
       const cwd = kept ? placeOf(kept.cwd, places) : null
       if (!kept || cwd === null) return new ProviderError({ message: 'It is gone.' })
-      const { at, title } = kept
-      const item = (name: string, content: ItemContent): Item => ({
-        id: ItemId.make(name),
-        status: 'completed',
-        content,
-        at,
-      })
-      const items = [
-        item('asked', { _tag: 'UserMessage', text: title }),
-        item('looked', { _tag: 'Command', command: 'ls', output: 'README.md' }),
-        item('answered', { _tag: 'AgentMessage', text: 'Answered in a terminal.' }),
-      ]
-      return Effect.succeed({ providerThreadId: `copy of ${id}`, cwd, title, items })
+      return Effect.succeed({ providerThreadId: `copy of ${id}`, cwd, title: kept.title, items: itemsOf(kept) })
     }),
   copyUpTo: ({ message, providerThreadId }) => Effect.succeed(`${providerThreadId} before ${message}`),
   status: (home) =>

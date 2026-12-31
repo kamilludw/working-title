@@ -1,15 +1,18 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import type { Question } from './askHistory.ts'
-import { adopt, copyUpTo, listConversations } from './history.ts'
+import { adopt, copyUpTo, hear, listConversations } from './history.ts'
 
-const answer = (question: Question) => {
+const tell = (answer: unknown) => parentPort?.postMessage(answer)
+const answer = async (question: Question) => {
   switch (question._tag) {
     case 'List':
-      return listConversations()
+      return tell(await listConversations())
     case 'Adopt':
-      return adopt(question.id, question.places)
+      return tell(await adopt(question.id, question.places))
     case 'Copy':
-      return copyUpTo(question.cut)
+      return tell(await copyUpTo(question.cut))
+    case 'Hear':
+      for (const id of question.ids) tell(await hear(id))
   }
 }
-parentPort?.postMessage(await answer(workerData))
+await answer(workerData)

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Locator } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -156,4 +156,62 @@ test('a second press on a conversation still opens it', async ({ hearthside }) =
     await page.keyboard.down('Enter')
     await page.keyboard.up('Enter')
   })
+})
+
+test('the search of all chats finds one, and opens it at the words', async ({ hearthside }) => {
+  const kept = (number: number, title: string, said: ReadonlyArray<string> = []) => ({
+    ...{ id: uuid(number), title, cwd: hearthside.project, at: Date.now() - number * HOUR, said },
+  })
+  const later = Array.from({ length: 30 }, (_, at) => `Later ${at}\n\n`.repeat(5))
+  await withConversations(hearthside, {
+    claude: [kept(1, 'Upload worker times out', ['Looking.', 'So the retry limit is 5 now.', ...later])],
+    codex: [kept(2, 'Fix the flaky upload', ['I set the retry limit in queue.ts.'])],
+  })
+  const { page } = hearthside
+  const reading = join(hearthside.home, 'still-reading')
+  writeFileSync(reading, '')
+  await hearthside.send('what was the retry limit?')
+  await expect(hearthside.transcript()).toContainText('Echo: what was')
+
+  const search = page.getByRole('dialog', { name: 'Search all chats' })
+  const options = search.getByRole('option')
+  const look = async (words: string) => {
+    await page.keyboard.press('Meta+Shift+k')
+    await page.keyboard.type(words)
+  }
+  await look('retry limit')
+  await expect(options).toHaveCount(3)
+  await expect(search.getByRole('status')).toHaveText('Conversations from elsewhere are still being read.')
+  rmSync(reading)
+  await expect(search.getByRole('status')).toBeHidden()
+  await expect(search.getByText('Not brought in yet')).toBeVisible()
+  await expect(options.nth(0)).toContainText('what was the retry limit?')
+  await expect(options.nth(1)).toContainText(/Upload worker times out shop.*So the retry limit is 5 now/)
+  await expect(options.nth(2)).toContainText('Fix the flaky upload')
+
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: 'Upload worker times out' })).toBeVisible()
+  await expect(hearthside.transcript().getByText('So the retry limit is 5 now.')).toBeInViewport()
+  await expect(hearthside.transcript().getByText('Later 29').first()).not.toBeInViewport()
+
+  // Now it is a chat like any other.
+  await look('retry limit is 5')
+  await expect(options).toHaveCount(1)
+  await expect(search.getByText('Not brought in yet')).toBeHidden()
+  await page.keyboard.press('Escape')
+  // What only a command has isn't found.
+  await look('README.md')
+  await expect(search.getByRole('status')).toHaveText('Nothing found.')
+  await page.keyboard.press('Escape')
+  // Nor does it seem as if there were nothing when an agent can't tell.
+  writeFileSync(join(hearthside.home, 'signed-out'), '')
+  await hearthside.app.close()
+  await hearthside.launch({ HEARTHSIDE_CONVERSATIONS: join(hearthside.home, 'conversations.json') })
+  await expect(hearthside.page.getByRole('heading', { level: 1 })).toBeVisible()
+  await hearthside.page.keyboard.press('Meta+Shift+k')
+  await hearthside.page.keyboard.type('flaky')
+  await expect(hearthside.page.getByRole('dialog').getByRole('status')).toHaveText(
+    'Nothing found. Codex and Claude could not be asked.',
+  )
 })

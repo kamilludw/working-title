@@ -70,6 +70,7 @@ import { endOfOutput } from './longOutput.ts'
 import { flagSettings, listModels } from './models.ts'
 import { hasGuessesOff } from './ownGuesses.ts'
 import { type Launcher, makeLauncher } from './process.ts'
+import { makeSearch } from './search.ts'
 import { writeShell } from './shell.ts'
 import { answerIn, besideTurn, type SideReply } from './sideQuestion.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
@@ -814,6 +815,7 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
       return yield* writeDraft(options, yield* makeLauncher, request)
     }, Effect.scoped)
     const orSignIn = (home: Home) => tellSignIn(CLAUDE, login, home)
+    const search = yield* makeSearch()
     return {
       start: (config) =>
         start(config).pipe(orNotRead(login, shellAnswer), orSignIn(config.home), Effect.provideContext(services)),
@@ -829,6 +831,8 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
           return yield* withSignIn(CLAUDE, login, home, { ...status, ...(noGuesses && { noGuesses }) })
         }).pipe(Effect.provideContext(services)),
       conversations: (home) => Effect.flatMap(login, (env) => History.listConversations(envOf(env, home))),
+      search: (words, among, home) =>
+        Stream.unwrap(Effect.map(login, (env) => search(words, among, home ?? '', envOf(env, home)))),
       adopt: (id, places, home) => Effect.flatMap(login, (env) => History.adopt(id, places, envOf(env, home))),
       copyUpTo: (cut, _cwd, home) => Effect.flatMap(login, (env) => History.copyUpTo(cut, envOf(env, home))),
       signIn: (home, codes) =>

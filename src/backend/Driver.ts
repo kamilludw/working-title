@@ -246,6 +246,25 @@ export interface DraftRequest {
 /** A conversation as an agent tells of it. */
 export type Kept = Omit<Conversation, 'removed'>
 
+/** One of those to look in. */
+export interface Sought extends Pick<Kept, 'at' | 'id'> {
+  /** Its title and its project's name. They count too. */
+  readonly names: string
+}
+/** What was said in a conversation that has some of the words, and which. Nothing when only its names have them. */
+export interface Heard {
+  readonly text: string
+  readonly words: ReadonlyArray<string>
+}
+export interface Found {
+  /** In the order in which they were given. */
+  readonly found: ReadonlyArray<Heard & { readonly id: ConversationId }>
+  /** Whether there may be others that nobody looked for. */
+  readonly cut: boolean
+  /** Whether some are still being read. */
+  readonly reading: boolean
+}
+
 /** The agent's copy of a conversation that began outside the app. */
 export interface Adopted {
   readonly providerThreadId: string
@@ -283,6 +302,15 @@ export interface ProviderDriver {
   readonly draft: (request: DraftRequest, home: Home) => Effect.Effect<string, ProviderError>
   /** What the agent kept of conversations that began outside the app, in any folder, newest first. */
   readonly conversations: (home: Home) => Effect.Effect<ReadonlyArray<Kept>, ProviderError>
+  /**
+   * Which of those, newest first, have every word in what was said or in their names. Tells again as it reads more.
+   * Without words it only gets ready.
+   */
+  readonly search: (
+    words: ReadonlyArray<string>,
+    among: ReadonlyArray<Sought>,
+    home: Home,
+  ) => Stream.Stream<Found, ProviderError>
   /** Copies one of those to go on with, if it is from these places. The original stays as it is, and may be in use. */
   readonly adopt: (id: ConversationId, places: Places, home: Home) => Effect.Effect<Adopted, ProviderError>
   /** Copies what came before a cut, and gives the agent's id for the copy. Another chat may be busy with the original. */

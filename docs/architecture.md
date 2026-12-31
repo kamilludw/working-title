@@ -37,7 +37,7 @@ flowchart LR
 - Codex: the user's `codex app-server`, JSON-RPC over stdio.
 - Version check before the first start (`src/backend/locate.ts`). Too old → the user is told what to update.
 - Each driver decodes the provider's payloads at its edge; the rest sees only `ProviderEvent`.
-- `conversations` and `adopt` bring in what an agent began elsewhere: the first lists what it kept for a project's folders, the second copies one and gives its transcript, made by the same translation as live messages (`claude/history.ts`, in a worker thread, and `codex/history.ts`).
+- `conversations` and `adopt` bring in what an agent began elsewhere: the first lists what it kept for a project's folders, the second copies one and gives its transcript, made by the same translation as live messages (`claude/history.ts`, in a worker thread, and `codex/history.ts`). `search` looks for words in what was said there (ADR 410).
 - `src/backend/fakeDriver.ts` stands in for all of them in UI and thread tests.
 
 ## IPC

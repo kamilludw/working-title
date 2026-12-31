@@ -15,11 +15,14 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Layer, Queue, Stream } from 'effect'
 import { bringInHandlers } from '../src/backend/bringIn/handlers.ts'
 import { placeOf } from '../src/backend/bringIn/places.ts'
+import { allSaid, hear, placeOfWords } from '../src/backend/bringIn/said.ts'
 import { shorten } from '../src/backend/bringIn/shorten.ts'
 import { listConversations as askForConversations } from '../src/backend/claude/askHistory.ts'
 import * as Claude from '../src/backend/claude/history.ts'
+import { makeSearch } from '../src/backend/claude/search.ts'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
 import * as Codex from '../src/backend/codex/history.ts'
+import * as CodexSearch from '../src/backend/codex/search.ts'
 import type { ProviderError } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
@@ -260,6 +263,86 @@ describe('Claude', () => {
     60_000,
   )
 
+  const sought = (number: number, at: number, names = 'A title\nshop') => ({ id: uuid(number), at, names })
+  const last = <A, E>(stream: Stream.Stream<A, E>) => Effect.map(Stream.runCollect(stream), (all) => all.at(-1))
+
+  it.live(
+    'finds what was said, also beside files that nobody can read',
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* folder
+        write(dir, dir, 1, [
+          user('Fix the flaky upload'),
+          claude(text('So the retry limit is 5 now.'), bash('t1', 'grep zebra')),
+          result('t1', 'zebra'),
+          user('Thanks'),
+          claude(text('Done.')),
+        ])
+        writeFileSync(write(dir, dir, 2, [user('retry')]), 'retry, but no JSON\n{"type":\n\0\0')
+        // Somebody is just writing it.
+        const half = write(dir, dir, 3, [user('A retry too'), claude(text('Yes'))])
+        writeFileSync(half, readFileSync(half, 'utf8').slice(0, -40))
+        write(dir, dir, 4, [
+          user('retry before'),
+          { type: 'system', subtype: 'compact_boundary', parentUuid: null, content: '', compactMetadata: {} },
+          user('A summary with retry', { isCompactSummary: true }),
+          claude(text('Later')),
+        ])
+        write(dir, dir, 6, [
+          user('A big one'),
+          ...Array.from({ length: 300 }, (_, at) => [
+            claude(bash(`t${at}`, 'cat')),
+            result(`t${at}`, 'x'.repeat(200_000)),
+          ]).flat(),
+          claude(text('The last retry')),
+        ])
+        const env = { PATH: process.env.PATH ?? '', HOME: dir, CLAUDE_CONFIG_DIR: dir }
+        const search = yield* makeSearch()
+        // The fifth is gone since.
+        const among = [1, 2, 3, 4, 5, 6].map((number) => sought(number, 1))
+        const find = (...words: ReadonlyArray<string>) =>
+          Effect.map(last(search(words, among, dir, env)), (it) => it?.found ?? assert.fail())
+        assert.deepStrictEqual(yield* find('retry'), [
+          { id: uuid(1), text: 'So the retry limit is 5 now.', words: ['retry'] },
+          { id: uuid(3), text: 'A retry too', words: ['retry'] },
+          { id: uuid(6), text: 'The last retry', words: ['retry'] },
+        ])
+        assert.deepStrictEqual(yield* find('zebra'), [])
+        assert.deepStrictEqual(yield* find(dir), [])
+      }),
+    120_000,
+  )
+
+  it.live('reads again only what changed, and skips what is too much for it', () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      const said = (text: string) => [{ text, plain: text }]
+      const search = yield* makeSearch((ids, _, tell) =>
+        Effect.sync(() => {
+          asked.push(ids)
+          for (const [nth, id] of ids.entries()) {
+            if (id === uuid(2)) return nth
+            tell(id, said(`retry ${asked.length}`))
+          }
+          return ids.length
+        }),
+      )
+      const find = (...among: ReadonlyArray<ReturnType<typeof sought>>) =>
+        Effect.map(last(search(['retry'], among, '', {})), (it) => it?.found.map(({ text }) => text))
+      const [one, two, three] = [sought(1, 1), sought(2, 1), sought(3, 1)]
+      assert.deepStrictEqual(yield* find(one, two, three), ['retry 1', 'retry 2'])
+      assert.deepStrictEqual(asked, [[uuid(1), uuid(2), uuid(3)], [uuid(3)]])
+      assert.deepStrictEqual(yield* find(one, two, sought(3, 2)), ['retry 1', 'retry 3'])
+      assert.deepStrictEqual(asked.slice(2), [[uuid(3)]])
+      // Another account has its own.
+      yield* last(search(['retry'], [one], 'other', {}))
+      assert.lengthOf(asked, 4)
+      const broken = yield* makeSearch(() => Effect.succeed(0))
+      const many = [1, 2, 3, 4, 5].map((number) => sought(number, 1))
+      assert.include((yield* Effect.flip(last(broken(['retry'], many, '', {})))).message, 'could not be read')
+    }),
+  )
+
   it.live('says that Claude summarised what came before', () =>
     Effect.gen(function* () {
       const dir = yield* folder
@@ -278,6 +361,41 @@ describe('Claude', () => {
       ])
     }),
   )
+})
+
+describe('looking for words', () => {
+  const item = (name: string, content: Item['content']): Item => ({
+    id: ItemId.make(name),
+    status: 'completed',
+    content,
+  })
+  const items = [
+    item('a', { _tag: 'UserMessage', text: 'The retry\nlimit is wrong in the café' }),
+    item('b', { _tag: 'AgentMessage', text: 'The limit is 5 now' }),
+    item('c', { _tag: 'Command', command: 'grep retry', output: 'retry zebra' }),
+    item('d', { _tag: 'UserMessage', text: '!echo zebra' }),
+    item('e', { _tag: 'AgentMessage', text: 'Nothing more about the limit' }),
+  ]
+  const look = (...words: ReadonlyArray<string>) => hear(allSaid(items), 'Fix the upload\nshop', words)
+
+  it('takes what has most of them, and the newest of those', () => {
+    assert.deepStrictEqual(look('limit'), { text: 'Nothing more about the limit', words: ['limit'] })
+    assert.deepStrictEqual(look('LIMIT', 'cafe')?.words, ['LIMIT', 'cafe'])
+    // One of quotation marks, over the end of a line.
+    assert.deepStrictEqual(look('retry limit')?.words, ['retry limit'])
+  })
+  it('needs each of them, where the names count', () => {
+    assert.isNull(look('limit', 'elephant'))
+    assert.deepStrictEqual(look('limit', 'upload')?.words, ['limit'])
+    assert.deepStrictEqual(look('shop', 'upload'), { text: '', words: [] })
+  })
+  it('finds nothing that only a command has', () => assert.isNull(look('zebra')))
+  it('opens where all of what was found is, or nowhere', () => {
+    assert.strictEqual(placeOfWords(items, ['limit']), 'e')
+    assert.strictEqual(placeOfWords(items, ['retry', 'limit']), 'a')
+    assert.isNull(placeOfWords(items, ['limit', 'left out']))
+    assert.isNull(placeOfWords(items, []))
+  })
 })
 
 describe('Codex', () => {
@@ -380,6 +498,54 @@ describe('Codex', () => {
       assert.isFalse(sent.some(({ method }) => method === 'thread/fork'))
     }),
   )
+
+  it.effect('finds what was said, and not the folder’s path', () =>
+    Effect.gen(function* () {
+      const occurrence = (turnId: string, itemId: string, snippet: string) => ({ turnId, itemId, snippet })
+      const texts: Record<string, ReadonlyArray<ReturnType<typeof occurrence>>> = {
+        [uuid(1)]: [
+          occurrence('1', 'a', 'Retry it'),
+          occurrence('2', 'a', 'The retry limit is 5'),
+          occurrence('3', 'a', 'No limit'),
+        ],
+        [uuid(2)]: [],
+      }
+      const said = (id: string, text: string) => ({ type: 'userMessage', id, content: [{ type: 'text', text }] })
+      const { sent, server } = yield* scripted({
+        'thread/search': () => ({
+          data: [1, 2, 3, 4, 9].map((number) => ({ thread: { id: uuid(number) }, snippet: '' })),
+          nextCursor: null,
+        }),
+        'thread/searchOccurrences': ({ searchTerm, threadId }) =>
+          texts[String(threadId)]
+            ? {
+                data: texts[String(threadId)]?.filter(({ snippet }) =>
+                  snippet.toLowerCase().includes(String(searchTerm)),
+                ),
+                nextCursor: null,
+              }
+            : new Error('thread/searchOccurrences is not supported yet'),
+        'thread/turns/list': ({ threadId }) =>
+          threadId === uuid(4)
+            ? new Error('broken')
+            : { data: [{ id: '1', startedAt: 5, items: [said('a', 'An old retry limit')] }], nextCursor: null },
+      })
+      const among = [1, 2, 3, 4, 5].map((number) => ({ id: uuid(number), at: 1, names: 'A title\nshop' }))
+      const find = (...words: ReadonlyArray<string>) => CodexSearch.searchConversations(server, words, among)
+      const { cut, found } = yield* find('retry', 'limit')
+      assert.isFalse(cut)
+      assert.deepStrictEqual(found, [
+        { id: uuid(1), text: 'The retry limit is 5', words: ['retry', 'limit'] },
+        { id: uuid(3), text: 'An old retry limit', words: ['retry', 'limit'] },
+      ])
+      // One of those is the newest.
+      assert.deepStrictEqual((yield* find('limit')).found[0]?.text, 'No limit')
+      assert.deepStrictEqual((yield* find('shop', 'title')).found.length, 5)
+      // Each word by itself.
+      const asked = sent.flatMap(({ method, params }) => (method === 'thread/search' ? [params.searchTerm] : []))
+      assert.deepStrictEqual(asked.slice(0, 2), ['retry', 'limit'])
+    }),
+  )
 })
 
 const [CLAUDE, CODEX] = [AccountId.make('claude'), AccountId.make('codex')]
@@ -425,7 +591,9 @@ it.live(
       )
       yield* Effect.gen(function* () {
         const threads = yield* Threads
-        const { BringIn, ListConversations } = yield* bringInHandlers
+        const { BringIn: bringIn, ListConversations, SearchElsewhere } = yield* bringInHandlers
+        const BringIn = (of: Omit<Parameters<typeof bringIn>[0], 'words'>) =>
+          Effect.map(bringIn({ ...of, words: [] }), ({ thread }) => thread)
         const { id: innerId } = yield* threads.addProject(inner)
         const old = join(shop, 'old')
         mkdirSync(old)
@@ -449,7 +617,33 @@ it.live(
           [uuid(1), uuid(6)],
         )
 
-        const chat = yield* BringIn({ ...of, id: uuid(1) })
+        const search = (query: string) =>
+          Stream.runCollect(SearchElsewhere({ query })).pipe(
+            Effect.map((all) => all.at(-1) ?? assert.fail()),
+            Effect.map(({ hits, ...rest }) => ({
+              ...rest,
+              ids: hits.map(({ conversation }) => conversation.id),
+              hits,
+            })),
+          )
+        const said = yield* search('terminal')
+        // Those of every project and account, the newest first, and once.
+        assert.sameMembers(said.ids.slice(0, 2), [uuid(1), uuid(4)])
+        assert.sameMembers(said.ids.slice(2), [uuid(2), uuid(5), uuid(6)])
+        assert.deepInclude(said, { cut: false, reading: false, failed: [] })
+        const { hits: byName } = yield* search('one inside')
+        assert.deepStrictEqual(byName, [
+          {
+            ...{ projectId: innerId, accountId: CLAUDE, snippet: 'One inside this one', words: ['one', 'inside'] },
+            conversation: { id: uuid(6), title: 'One inside this one', cwd: inner, at: 0, removed: false },
+          },
+        ])
+        assert.deepStrictEqual((yield* search('terminal elephant')).ids, [])
+        assert.deepStrictEqual((yield* search('')).ids, [])
+
+        const { itemId, thread: chat } = yield* bringIn({ ...of, id: uuid(1), words: ['terminal'] })
+        assert.strictEqual(itemId, 'answered 0')
+        assert.notInclude((yield* search('terminal')).ids, uuid(1))
         assert.deepInclude(chat, {
           ...{
             projectId,

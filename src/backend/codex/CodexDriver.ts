@@ -50,6 +50,7 @@ import { catalogOf, type Runtime } from './localModels.ts'
 import { effortOf, listModels, turnSettings } from './models.ts'
 import { commandAhead, hookArgs, refuse, trustedHooks } from './neverRun.ts'
 import { makeRunning } from './running.ts'
+import { searchConversations } from './search.ts'
 import { sidePrompt } from './sideQuestion.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
 import { listSkills, messageInput, refusedSkills, withoutRepos } from './skills.ts'
@@ -915,6 +916,14 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       if (findRuntime) return []
       return yield* listConversations(yield* RcMap.get(servers, accountKey(home)))
     }, Effect.scoped),
+    search: (words, among, home) => {
+      if (findRuntime || words.length === 0) return Stream.empty
+      return Stream.fromEffect(
+        Effect.scoped(
+          Effect.flatMap(RcMap.get(servers, accountKey(home)), (server) => searchConversations(server, words, among)),
+        ),
+      )
+    },
     adopt: Effect.fn('CodexDriver.adopt')(function* (id, places, home) {
       const kept = yield* readConversation(yield* RcMap.get(servers, accountKey(home)), id, places)
       return { ...kept, providerThreadId: yield* copyOf(id, kept.cwd, home) }
