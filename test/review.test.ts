@@ -12,7 +12,7 @@ import {
 import { askedFor, askToReviewAgain, askToReviewChanges, lastReviewIn, reminderOf } from '../src/shared/asks.ts'
 import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
 import { GO_ON } from '../src/shared/limits.ts'
-import { clearedBy } from '../src/shared/transcript.ts'
+import { clearedBy, STOPPED } from '../src/shared/transcript.ts'
 
 const comment = (value: Partial<ReviewComment>): ReviewComment => ({
   id: 'x',
@@ -298,24 +298,60 @@ describe('a review that goes on', () => {
     content: { _tag: 'UserMessage', text },
     ...changes,
   })
+  const reply = (content: ItemContent = { _tag: 'AgentMessage', text: 'Fine.' }, status: ItemStatus = 'completed') => ({
+    ...said('', { status }),
+    content,
+  })
   const [from, to] = ['1'.repeat(40), '2'.repeat(40)]
   const again = askToReviewAgain({ from, to, size: SMALL }, '', [])
 
   it('begins at the last request, or at the second snapshot that it names', () => {
-    const [first, question] = [said('Look at this'), said('What do you mean?')]
+    const [first, answer, question] = [said('Look at this'), reply(), said('What do you mean?')]
     expect(lastReviewIn([])).toBeNull()
-    expect(lastReviewIn([first, question])).toEqual({
-      ...{ start: { _tag: 'Message', id: first.id }, at: first.at, later: [question] },
+    expect(lastReviewIn([first, answer, question])).toEqual({
+      ...{ start: { _tag: 'Message', id: first.id }, at: first.at, later: [answer, question] },
     })
     const next = said(again)
-    expect(lastReviewIn([first, next, question])?.start).toEqual({ _tag: 'Snapshot', commit: '2'.repeat(12) })
+    expect(lastReviewIn([first, answer, next, answer, question])?.start).toEqual({
+      _tag: 'Snapshot',
+      commit: '2'.repeat(12),
+    })
     // Only what it asks for counts, not what the user said in the other chat.
     const all = said(askToReviewChanges('main', SMALL, null, 'See `git diff 1111111 2222222`'))
-    expect(lastReviewIn([first, next, all, question])?.start).toEqual({ _tag: 'Message', id: all.id })
+    expect(lastReviewIn([first, answer, next, answer, all, answer, question])?.start).toEqual({
+      _tag: 'Message',
+      id: all.id,
+    })
     // One that didn't arrive, and what the agent no longer knows.
-    expect(lastReviewIn([first, said(again, { status: 'failed' })])?.start).toEqual({ _tag: 'Message', id: first.id })
+    const unsent = said(again, { status: 'failed' })
+    expect(lastReviewIn([first, answer, unsent])?.start).toEqual({ _tag: 'Message', id: first.id })
     const cleared: Item = { ...said(''), content: { _tag: 'Notice', text: clearedBy('codex') } }
-    expect(lastReviewIn([first, next, cleared])).toBeNull()
+    expect(lastReviewIn([first, answer, next, answer, cleared])).toBeNull()
+  })
+  it('begins at the last request that came to something', () => {
+    const [first, next, other] = [said('Look at this'), said(again), said('What is a snapshot?')]
+    const begun = reply({ _tag: 'AgentMessage', text: 'I’ll read the diff.' })
+    const stopped = reply({ _tag: 'Notice', text: STOPPED })
+    const failed = reply({ _tag: 'Notice', text: 'Usage limit reached' }, 'failed')
+    const cut = reply({ _tag: 'Command', command: 'git diff', output: '' } as ItemContent, 'interrupted')
+    const goOn = said(GO_ON.text)
+    const startOf = (...items: ReadonlyArray<Item>) => lastReviewIn(items)?.start
+    const [atFirst, atNext] = [
+      { _tag: 'Message', id: first.id },
+      { _tag: 'Snapshot', commit: '2'.repeat(12) },
+    ]
+    for (const end of [[stopped], [begun, stopped], [begun, failed], [begun, cut], []]) {
+      expect(lastReviewIn([first, ...end])).toBeNull()
+      // An answer to something else is no review.
+      expect(startOf(first, reply(), next, ...end, other, reply())).toEqual(atFirst)
+    }
+    expect(startOf(first, begun, failed, goOn, reply())).toEqual(atFirst)
+    // Findings are, whatever came in between.
+    const block = reply({ _tag: 'AgentMessage', text: 'Fine.\n```findings\n[]\n```' })
+    for (const found of [block, reply({ _tag: 'Findings', findings: [] })]) {
+      expect(startOf(first, reply(), next, begun, stopped, other, found)).toEqual(atNext)
+      expect(startOf(first, reply(), next, found, stopped)).toEqual(atNext)
+    }
   })
   it('names the two snapshots, what was asked for since then, and what was dismissed', () => {
     expect(again).toMatch(

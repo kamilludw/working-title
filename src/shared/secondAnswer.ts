@@ -25,6 +25,20 @@ const isCutOff = (items: ReadonlyArray<Item>) =>
         status === 'interrupted' || (content._tag === 'Notice' && (status === 'failed' || content.text === STOPPED)),
     )
 
+/** What came of the message at `start`, with itself. What the app sent later, such as news of a pull request, has its own. */
+const turnAt = (items: ReadonlyArray<Item>, start: number) => {
+  const end = items.findIndex(
+    (item, at) => at > start && beginsTurn(item) && item.content._tag === 'UserMessage' && !isGoingOn(item.content),
+  )
+  return items.slice(start, end < 0 ? undefined : end)
+}
+
+/** Whether the agent answered the message at `start`, and was done with it. */
+export const isAnswered = (items: ReadonlyArray<Item>, start: number) => {
+  const since = turnAt(items, start)
+  return saidLast(since) !== null && !isCutOff(since)
+}
+
 /** Null when nothing was answered, or files were changed: those are for a review. */
 export const answeredLast = (items: ReadonlyArray<Item>): Answered | null => {
   const start = items.findLastIndex(
@@ -32,11 +46,7 @@ export const answeredLast = (items: ReadonlyArray<Item>): Answered | null => {
   )
   const first = items[start]
   if (!first) return null
-  // What the app sent later, such as news of a pull request, has an answer of its own.
-  const end = items.findIndex(
-    (item, at) => at > start && beginsTurn(item) && item.content._tag === 'UserMessage' && !isGoingOn(item.content),
-  )
-  const since = items.slice(start, end < 0 ? undefined : end)
+  const since = turnAt(items, start)
   const answer = saidLast(since)
   if (
     answer === null ||

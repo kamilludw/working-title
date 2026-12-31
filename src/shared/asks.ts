@@ -1,9 +1,10 @@
-import type { Item } from './domain.ts'
-import { ASK_FOR_FINDINGS, type Finding, listOf } from './findings.ts'
+import type { Item, ItemId } from './domain.ts'
+import { ASK_FOR_FINDINGS, type Finding, findingsIn, listOf } from './findings.ts'
 import { isOwnWords } from './limits.ts'
 import { askingIn, questionsIn } from './openQuestions.ts'
 import { botsIn, type Check, linesOf, type PullRequest, type ReviewThread } from './pullRequest.ts'
 import type { DiffSize, ReviewStart } from './rpc/git.ts'
+import { isAnswered } from './secondAnswer.ts'
 import { isCleared } from './transcript.ts'
 
 /** Text of others for an agent. The fence is longer than any in the text, so nothing in it can end the block. */
@@ -176,7 +177,13 @@ export const askToReviewChanges = (base: string | null, size: DiffSize, chat: st
 /** In its first line: below it is what the user said elsewhere. */
 const TWO_SNAPSHOTS = /^[^\n]*`git diff [0-9a-f]{7,64} ([0-9a-f]{7,64})`/
 
-/** The last review that the user asked for in a chat, as far as its agent still knows of it. Null without one. */
+const hasFindings = ({ content }: Item) =>
+  content._tag === 'Findings' || (content._tag === 'AgentMessage' && findingsIn(content.text) !== null)
+
+/**
+ * The last review that the user asked for in a chat and got, as far as its agent still knows of it. Null without one.
+ * One that was stopped first covers nothing, unless its findings came later.
+ */
 export const lastReviewIn = (items: ReadonlyArray<Item>) => {
   const known = items.slice(items.findLastIndex(isCleared) + 1)
   const sent = known.flatMap(({ at = 0, content, id, status }) =>
@@ -184,11 +191,16 @@ export const lastReviewIn = (items: ReadonlyArray<Item>) => {
       ? [{ id, at, text: content.text }]
       : [],
   )
-  const last = sent.findLast(({ text }) => text.includes('```findings') || TWO_SNAPSHOTS.test(text)) ?? sent[0]
+  const asked = sent.filter(({ text }, at) => at === 0 || text.includes('```findings') || TWO_SNAPSHOTS.test(text))
+  const placeOf = (id: ItemId | undefined) => known.findIndex((item) => item.id === id)
+  const last = asked.findLast(({ id }, at) => {
+    const [start, next] = [placeOf(id), placeOf(asked[at + 1]?.id)]
+    return isAnswered(known, start) || known.slice(start, next < 0 ? undefined : next).some(hasFindings)
+  })
   if (!last) return null
   const commit = TWO_SNAPSHOTS.exec(last.text)?.[1]
   const start: ReviewStart = commit === undefined ? { _tag: 'Message', id: last.id } : { _tag: 'Snapshot', commit }
-  return { start, at: last.at, later: known.slice(known.findIndex(({ id }) => id === last.id) + 1) }
+  return { start, at: last.at, later: known.slice(placeOf(last.id) + 1) }
 }
 
 /** Asks a reviewer to look again, only at what is new since. `asked` is what the user wanted of the first agent since. */
