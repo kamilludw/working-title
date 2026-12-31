@@ -2,7 +2,7 @@ import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext, useEffect, useRef, useState } from 'react'
-import { type ThreadId, withoutExtras } from '../shared/domain.ts'
+import { type ProjectId, type ThreadId, withoutExtras } from '../shared/domain.ts'
 import type { SetAside } from '../shared/rpc/setAside.ts'
 import { BRANCH_PATTERN, suggestBranch } from '../shared/ticket.ts'
 import { setAsideAtom, workspaceAtom } from './backend.ts'
@@ -54,7 +54,7 @@ const BUTTON = 'rounded border border-line px-3 py-1 hover:bg-line/60'
 
 const Row = (props: {
   readonly aside: SetAside
-  /** Null when its project is gone. */
+  /** Null without a project for it. */
   readonly onStart: (() => Promise<boolean>) | null
   readonly onDrop: () => void
 }) => {
@@ -122,7 +122,7 @@ const SetAsideDialog = ({ shown }: { readonly shown: Shown }) => {
   // Not a start by the ⏎ that opened this.
   useEffect(() => last.current?.focus(), [])
   if (!thread) return null
-  const start = async ({ projectId, text, title }: SetAside) => {
+  const start = async (projectId: ProjectId, { text, title }: SetAside) => {
     const { account: accountId, permission, settings } = thread
     const isStarted = await call((client) =>
       Effect.gen(function* () {
@@ -168,14 +168,17 @@ const SetAsideDialog = ({ shown }: { readonly shown: Shown }) => {
       <div className="space-y-4 p-4">
         <h2 className="truncate font-semibold">Set aside in “{thread.title}”</h2>
         <ul className="max-h-[50vh] space-y-2 overflow-y-auto empty:hidden">
-          {all.map((aside) => (
-            <Row
-              key={aside.title}
-              aside={aside}
-              onStart={projects.some(({ id }) => id === aside.projectId) ? () => start(aside) : null}
-              onDrop={() => drop(aside)}
-            />
-          ))}
+          {all.map((aside) => {
+            const project = projects.find(({ id }) => id === aside.projectId)
+            return (
+              <Row
+                key={aside.title}
+                aside={aside}
+                onStart={project ? () => start(project.id, aside) : null}
+                onDrop={() => drop(aside)}
+              />
+            )
+          })}
         </ul>
         <div className="flex justify-end gap-2">
           <button ref={next ? undefined : last} type="button" className={BUTTON} onClick={close}>

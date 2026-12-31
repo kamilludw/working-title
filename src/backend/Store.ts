@@ -573,7 +573,7 @@ const MIGRATIONS = {
   '0119_set_aside': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`CREATE TABLE set_aside (
-      threadId TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE, projectId TEXT NOT NULL,
+      threadId TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE, projectId TEXT,
       title TEXT NOT NULL, text TEXT NOT NULL, isShown INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (threadId, title)
     )`
   }),

@@ -1,8 +1,8 @@
 import { realpath, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { Effect } from 'effect'
-import type { Item, ItemId } from '../shared/domain.ts'
+import type { Item, ItemId, Project } from '../shared/domain.ts'
 import { isInside } from './files/paths.ts'
 import { tryGit } from './git/git.ts'
 import { gitDirOf, sharedGitDir, topOf } from './worktrees/head.ts'
@@ -61,6 +61,28 @@ const passing = () =>
   Promise.all(
     [tmpdir(), '/tmp', ...['.claude', '.codex', '.agents'].map((name) => join(homedir(), name))].map(existing),
   )
+
+/** The repo that a checkout belongs to: itself, unless it is a worktree. */
+const mainOf = async (checkout: string) => {
+  const shared = await sharedGitDir(await gitDirOf(checkout))
+  return shared !== null && basename(shared) === '.git' ? dirname(shared) : checkout
+}
+
+/**
+ * The project that a file is in, which may be gone or yet to be written. `own`: the chat's, which it is too when the path
+ * leads nowhere. Null for a repo that is no project.
+ */
+export const projectOf = async (path: string, own: Project, projects: ReadonlyArray<Project>) => {
+  const at = await existing(path)
+  const top = await topOf(at)
+  const repo = await mainOf(top).catch(() => null)
+  if (repo !== null && repo === (await mainOf(await topOf(own.path)).catch(() => null))) return own
+  const inMain = join(repo ?? top, relative(top, at))
+  const [closest] = projects
+    .filter((project) => isInside(project.path, inMain))
+    .toSorted((a, b) => b.path.length - a.path.length)
+  return closest ?? (repo === null ? own : null)
+}
 
 const isRepo = (folder: string) =>
   stat(join(folder, '.git')).then(
@@ -124,7 +146,5 @@ export const findWork = Effect.fnUntraced(function* (items: ReadonlyArray<Item>,
   const most = mostlyIn(seen, own)
   if (!most || !(yield* Effect.promise(() => isRepo(most.repo))) || !(yield* isWritten(most.repo, most.since)))
     return null
-  const shared = yield* Effect.promise(async () => sharedGitDir(await gitDirOf(most.repo)))
-  const repo = shared !== null && basename(shared) === '.git' ? dirname(shared) : most.repo
-  return { folder: most.repo, repo } satisfies WorkPlace
+  return { folder: most.repo, repo: yield* Effect.promise(() => mainOf(most.repo)) } satisfies WorkPlace
 })

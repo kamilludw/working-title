@@ -5,8 +5,8 @@ import { ProjectId, ThreadId } from '../domain.ts'
 /** Something beside its task that an agent leaves to the user, in words that make sense without the chat. */
 export const SetAside = Schema.Struct({
   threadId: ThreadId,
-  /** The chat's as it was written: the chat may have moved since. */
-  projectId: ProjectId,
+  /** Where it was seen, whatever project the chat is in. Null when the app had none there. */
+  projectId: Schema.NullOr(ProjectId),
   /** No other one of the chat has it. */
   title: Schema.String,
   text: Schema.String,

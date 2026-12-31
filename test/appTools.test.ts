@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,6 +31,7 @@ import {
   AccountId,
   type Answer,
   type Errand,
+  ProjectId,
   type Provider,
   ThreadId,
   type ThreadState,
@@ -646,6 +648,60 @@ describe('the tools of the app', () => {
         yield* threads.deleteThread(id)
       }).pipe(Effect.provide(layerOn(dir)))
       assert.deepStrictEqual(yield* Effect.provide(listed, layerOn(dir)), [])
+    }).pipe(Effect.scoped),
+  )
+
+  effectIt.live('sets a thing aside for the project that its file is in', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd, stdio: 'ignore' })
+      const repo = (name: string) => {
+        const path = join(dir, name)
+        mkdirSync(join(path, 'src'), { recursive: true })
+        git(path, 'init', '-qb', 'main')
+        git(path, 'commit', '-q', '--allow-empty', '-m', 'First')
+        return path
+      }
+      const [shop, till, other] = [repo('shop'), repo('till'), repo('other')]
+      const [part, tree] = [repo('shop/vendor/part'), join(dir, 'till-beep')]
+      git(till, 'worktree', 'add', '-q', '-b', 'beep', tree)
+      mkdirSync(join(dir, 'notes'))
+      mkdirSync(join(till, 'web'))
+      yield* Effect.gen(function* () {
+        const [asides, threads] = [yield* SetAsides, yield* Threads]
+        const [inShop, inTill, inWeb, inNotes] = [
+          yield* threads.addProject(shop),
+          yield* threads.addProject(till),
+          yield* threads.addProject(join(till, 'web')),
+          yield* threads.addProject(join(dir, 'notes')),
+        ]
+        const placed = Effect.fnUntraced(function* (chatIn: string, path?: string) {
+          const { id } = yield* threads.createThread(ProjectId.make(chatIn))
+          const access = yield* (yield* AppTools).admit(id, 'codex', true)
+          if (!access) return assert.fail('no tools')
+          const input = { title: 'a', text: 'b', path }
+          const said = yield* Effect.promise((signal) => fakeDriver.callTool(access, 'set_aside', input, signal))
+          assert.match(said, /^Set aside/)
+          const all = Option.getOrThrow(yield* Stream.runHead(asides.all))
+          return all.find(({ threadId }) => threadId === id)?.projectId
+        })
+        assert.strictEqual(yield* placed(inShop.id), inShop.id)
+        assert.strictEqual(yield* placed(inShop.id, 'src/pay.ts'), inShop.id)
+        assert.strictEqual(yield* placed(inShop.id, join(part, 'a.ts')), inShop.id)
+        // The file needn't be there.
+        assert.strictEqual(yield* placed(inShop.id, join(till, 'test/beep.test.ts')), inTill.id)
+        assert.strictEqual(yield* placed(inShop.id, '../till/src/beep.ts'), inTill.id)
+        assert.strictEqual(yield* placed(inShop.id, join(tree, 'src/beep.ts')), inTill.id)
+        assert.strictEqual(yield* placed(inShop.id, join(till, 'web/a.ts')), inWeb.id)
+        assert.strictEqual(yield* placed(inShop.id, join(dir, 'notes/a.md')), inNotes.id)
+        // One repo for both, so the chat's own will do.
+        assert.strictEqual(yield* placed(inWeb.id, join(till, 'src/beep.ts')), inWeb.id)
+        // The app has no project there.
+        assert.isNull(yield* placed(inShop.id, join(other, 'src/a.ts')))
+        // It names no place.
+        assert.strictEqual(yield* placed(inShop.id, '/src/pay.ts'), inShop.id)
+      }).pipe(Effect.provide(layerOn(dir)))
     }).pipe(Effect.scoped),
   )
 

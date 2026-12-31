@@ -186,6 +186,36 @@ test('an entry starts where it was seen, also once the chat has moved to another
   await expect(dialog(hearthside).getByRole('button', { name: 'Start' })).toBeHidden()
 })
 
+test('an entry about the other repo starts there, also from the turn that took the chat along', async ({
+  hearthside,
+}) => {
+  const { app, page, project } = hearthside
+  const till = join(dirname(project), 'till')
+  mkdirSync(till)
+  const git = (...args: ReadonlyArray<string>) =>
+    execFileSync('git', ['-c', 'user.name=Kim', '-c', 'user.email=kim@example.com', ...args], { cwd: till })
+  git('init', '-qb', 'main')
+  git('commit', '-q', '--allow-empty', '-m', 'First')
+  // By itself a chat only goes to a project.
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  }, till)
+  await page.getByRole('button', { name: 'Add project' }).click()
+  await expect(hearthside.sidebar().getByRole('button', { name: 'till', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'New chat in shop' }).click()
+  await page.getByLabel('Permissions').selectOption('Full access')
+  await hearthside.send(`elsewhere ${till} beep.ts notice`)
+  await expect(page.getByRole('region', { name: 'Where the work is' })).toContainText('Moved to till')
+  await command(hearthside, 'archive this')
+  const row = dialog(hearthside).getByRole('listitem').filter({ hasText: 'See beep.ts' })
+  await row.getByRole('button', { name: 'Start' }).click()
+  await expect(row).toContainText('Started')
+  const made = (branches: string) => branches.match(/see-beep\S*/g) ?? []
+  await expect
+    .poll(() => ({ shop: made(hearthside.git('branch')), till: made(`${git('branch')}`) }))
+    .toEqual({ shop: [], till: ['see-beep-ts'] })
+})
+
 test('merging a fork and keeping one of several show what the others set aside', async ({ hearthside }) => {
   const { page } = hearthside
   const box = page.getByLabel('Message', { exact: true })
