@@ -39,6 +39,15 @@ export const linesIn = (message: string): ReadonlyArray<{ readonly line: string;
   return lines.length < 2 ? null : lines
 }
 
+/** The message with the line of a list that the agent was at last. Null once that is done, or for anything else. */
+export const openLineIn = (items: ReadonlyArray<Item>) => {
+  const asked = items.findLast(
+    (item) => beginsTurn(item) && item.content._tag === 'UserMessage' && !isGoingOn(item.content),
+  )
+  if (asked?.content._tag !== 'UserMessage' || !asked.content.list || asked.content.list.done) return null
+  return { item: asked, content: asked.content, list: asked.content.list }
+}
+
 export type LineMark = 'done' | 'running' | 'failed'
 /** The lines that went to the agent, in order, and how many there are with those that wait. */
 export interface ListNow {

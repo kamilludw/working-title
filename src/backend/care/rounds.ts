@@ -150,7 +150,7 @@ export const minding = (going: Going, used: UsageLimit | null, { account, settin
 /**
  * What to do about a chat that is kept going, while its agent does nothing. `isEmpty`: the last turn was a round that got
  * nowhere. `failed`: it failed, also when the state only tells of an open question. `isQueued`: a message of the user's
- * is next.
+ * is next, or going on with one.
  */
 export const nextRound = (
   before: Going,

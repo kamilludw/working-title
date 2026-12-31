@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { Clock, Effect, Option, Schedule, Semaphore, Stream, Struct } from 'effect'
 import { type Item, ItemId, isActive, queuesForCheck, type Thread, type ThreadId } from '../../shared/domain.ts'
 import { NIGHT } from '../../shared/keepGoing.ts'
-import { besideSignIn } from '../../shared/limits.ts'
+import { besideSignIn, GO_ON, unsentIn } from '../../shared/limits.ts'
 import { momentOf, usedText } from '../../shared/obstacleText.ts'
+import { openLineIn } from '../../shared/oneByOne.ts'
 import type { Rejected } from '../../shared/rejected.ts'
 import { makeSteady } from '../steady.ts'
 import { Threads, type Work } from '../Threads.ts'
@@ -97,10 +98,11 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     })
   })
 
-  /** Whether a message goes rather than a round. */
-  const isQueuedNext = ({ id, projectId, queue }: Thread, items: ReadonlyArray<Item>) => {
+  /** Whose turn it is. The line of a list that failed comes first, as the others may build on it. */
+  const nextIn = ({ id, projectId, queue }: Thread, items: ReadonlyArray<Item>): 'line' | 'queue' | 'round' => {
+    if (openLineIn(items) !== null) return 'line'
     const isChecked = store.of(id).fixingSince !== null && store.commandOf(projectId) !== null
-    return besideSignIn(queue).length > 0 && (!isChecked || mayBuildOn(items))
+    return besideSignIn(queue).length > 0 && (!isChecked || mayBuildOn(items)) ? 'queue' : 'round'
   }
 
   const send = Effect.fnUntraced(function* (id: ThreadId, going: Going) {
@@ -111,9 +113,16 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     yield* store.save(id, { going })
     yield* threads.letGoOn(id)
     const now = yield* Clock.currentTimeMillis
-    yield* isQueuedNext(thread, yield* itemsOf(id))
-      ? threads.sendQueued(id, undefined, true)
-      : threads.sendTurn(id, roundText(going, now), [], 'keepGoing', undefined, going.since)
+    const items = yield* itemsOf(id)
+    const round = (text: string) => threads.sendTurn(id, text, [], 'keepGoing', undefined, going.since)
+    switch (nextIn(thread, items)) {
+      case 'line':
+        return yield* unsentIn(items) ? threads.sendAgain(id) : round(GO_ON.text)
+      case 'queue':
+        return yield* threads.sendQueued(id, undefined, true)
+      case 'round':
+        return yield* round(roundText(going, now))
+    }
   })
 
   /** Does what is next in a chat whose agent does nothing. Whether it only waits, so that this is no end yet. */
@@ -127,7 +136,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
         going.next._tag === 'AfterTurn' &&
         wasShort(items, going.since) &&
         !(yield* hasChanged({ threadId: id, since: round.id }).pipe(Effect.orElseSucceed(() => false)))
-      const isQueued = isQueuedNext(thread, items)
+      const isQueued = nextIn(thread, items) !== 'round'
       const found = nextRound(going, thread, items, isEmpty, now, failed, isQueued)
       if (found._tag === 'Stay') return true
       const step =

@@ -1,12 +1,15 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { vi } from 'vitest'
 import { AccountId, type Approval, askedAt, isResting, type ThreadId, UNSET } from '../src/shared/domain.ts'
+import { GO_ON } from '../src/shared/limits.ts'
+import { listNow } from '../src/shared/oneByOne.ts'
 import { askingIn } from '../src/shared/openQuestions.ts'
 import { pretendingIn } from './agents.ts'
 import { setup, setupWith } from './careSetup.ts'
@@ -417,6 +420,62 @@ describe('a chat that is kept going', () => {
       yield* app.until(Effect.sync(app.told), (all) => all.length === 2)
       yield* app.quit
     }))
+
+  /** What was asked for after the list began, and how far that is. */
+  const lines = Effect.fnUntraced(function* (app: App, id: ThreadId) {
+    const { queue } = yield* app.threads.findThread(id)
+    const items = yield* app.itemsOf(id)
+    const texts = items.flatMap(({ content }) =>
+      content._tag === 'UserMessage' ? [content.text.startsWith('The app sends') ? 'round' : content.text] : [],
+    )
+    return { texts, marks: listNow(items, queue, false)?.begun.map(({ mark }) => mark) }
+  })
+  for (const [text, asked] of [
+    ['- busy\n- write b.txt', ['busy', GO_ON.text, 'write b.txt', 'round']],
+    ['- write b.txt\n- busy', ['write b.txt', 'busy', GO_ON.text, 'round']],
+  ] as const)
+    test(`goes on with the line of a list that failed before anything else: ${asked[0]}`, ({ launch }) =>
+      Effect.gen(function* () {
+        const app = yield* launch
+        const id = yield* app.newThread
+        yield* app.care.KeepGoing({ threadId: id, going: { until: null } })
+        yield* app.threads.sendLines(id, { text, images: [] })
+        yield* app.until(app.state, ({ threads }) => threads[id]?.going?.goesOnBy != null)
+        yield* TestClock.adjust('5 minutes')
+        yield* app.lastly(id, 'Kept going until')
+        assert.deepStrictEqual(yield* lines(app, id), { texts: [...asked], marks: ['done', 'done'] })
+        yield* app.quit
+      }))
+  for (const [status, next] of [
+    ['interrupted', GO_ON.text],
+    ['failed', 'write a.txt'],
+  ] as const)
+    test(`goes on with the line of a list that a quit cut off, or sends one that got lost: ${status}`, ({
+      folder,
+      launch,
+    }) =>
+      Effect.gen(function* () {
+        const app = yield* launch
+        const id = yield* app.newThread
+        yield* app.care.KeepGoing({ threadId: id, going: { until: null } })
+        yield* app.threads.sendLines(id, { text: '- wait\n- write b.txt', images: [] })
+        yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Running')
+        yield* app.quit
+        if (status === 'failed') {
+          const db = new DatabaseSync(join(folder, '..', 'data.db'))
+          db.exec(`UPDATE items SET json = json_set(json, '$.status', 'failed', '$.content.text', 'write a.txt')
+            WHERE json ->> '$.content.text' = 'wait'`)
+          db.close()
+        }
+        const again = yield* launch
+        yield* TestClock.adjust('65 seconds')
+        yield* again.lastly(id, 'Kept going until')
+        assert.deepStrictEqual(yield* lines(again, id), {
+          texts: [status === 'failed' ? 'write a.txt' : 'wait', next, 'write b.txt', 'round'],
+          marks: ['done', 'done'],
+        })
+        yield* again.quit
+      }))
 
   test('is at work until it tries again after trouble, but not until a limit is over', ({ launch }) =>
     Effect.gen(function* () {

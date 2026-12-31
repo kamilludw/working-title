@@ -109,7 +109,7 @@ import {
   stateAtStart,
   unsentIn,
 } from '../shared/limits.ts'
-import { linesIn } from '../shared/oneByOne.ts'
+import { linesIn, openLineIn } from '../shared/oneByOne.ts'
 import { askedLast, askingIn, seenIn } from '../shared/openQuestions.ts'
 import { Rejected } from '../shared/rejected.ts'
 import type { RestorePreview } from '../shared/rpc/undo.ts'
@@ -1536,12 +1536,10 @@ export class Threads extends Context.Service<
 
       /** Marks the line of a list that the agent was at as done. */
       const tickLine = (thread: Live) => {
-        const asked = thread.transcript.items.findLast(
-          (item) => Transcript.beginsTurn(item) && item.content._tag === 'UserMessage' && !isGoingOn(item.content),
-        )
-        if (asked?.content._tag !== 'UserMessage' || !asked.content.list || asked.content.list.done) return Effect.void
-        const list = { ...asked.content.list, done: true as const }
-        return putItem(thread, { ...asked, content: { ...asked.content, list } })
+        const open = openLineIn(thread.transcript.items)
+        if (open === null) return Effect.void
+        const list = { ...open.list, done: true as const }
+        return putItem(thread, { ...open.item, content: { ...open.content, list } })
       }
 
       const noteAsks = (thread: Live, rests = false) =>
