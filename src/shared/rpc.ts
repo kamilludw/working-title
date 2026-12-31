@@ -10,6 +10,7 @@ import {
   Grant,
   HostedProvider,
   ImageId,
+  ItemId,
   Message,
   Permission,
   Place,
@@ -103,6 +104,8 @@ export const BackendRpc = RpcGroup.make(
   Rpc.make('SendLines', { payload: { threadId: ThreadId, message: Message }, error: Rejected }),
   /** The message that never reached the agent, whoever it is from. */
   Rpc.make('SendAgain', { payload: { threadId: ThreadId }, error: Rejected }),
+  /** Goes back from a summary to the conversation from before `itemId`, which hears of what was said since. */
+  Rpc.make('TakeWhole', { payload: { threadId: ThreadId, itemId: ItemId }, error: Rejected }),
   Rpc.make('TellEnded', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('UnqueueMessage', { payload: { threadId: ThreadId, id: QueuedId }, error: Rejected }),
   Rpc.make('StopTask', { payload: { threadId: ThreadId, id: Schema.String }, error: Rejected }),

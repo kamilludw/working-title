@@ -17,6 +17,7 @@ import {
   Provider,
   QueuedMessage,
   Settings,
+  Summary,
   ThreadId,
   TokenUse,
   UNSET,
@@ -41,6 +42,21 @@ const Away = Schema.Struct({
   /** The last item that the agent knows. */
   upTo: ItemId,
 })
+
+/** A copy of the agent's conversation that it made shorter ahead of time. */
+const Short = Schema.Struct({
+  /** The conversation that it is a copy of. */
+  of: Schema.String,
+  providerThreadId: Schema.String,
+  cwd: Schema.String,
+  /** From when on it costs less to go on with this one. */
+  from: Schema.Number,
+  context: Schema.NullOr(ContextFill),
+  sharedSeen: Schema.NullOr(SharedSeen),
+  summary: Schema.NullOr(Summary),
+})
+/** A conversation that such a copy went on from. `item` is where the chat says so. */
+const Whole = Schema.Struct({ ...Away.fields, item: ItemId, account: AccountId, cwd: Schema.String })
 
 /** Where a copied thread can go on from: a conversation of the thread it was copied from. */
 const CopyOf = Schema.Struct({ ...Cut.fields, account: AccountId, cwd: Schema.String })
@@ -94,6 +110,9 @@ const ThreadRow = Schema.Struct({
   upTo: Schema.NullOr(ItemId),
   /** The conversations of the other accounts that the thread had. */
   away: Schema.fromJsonString(Schema.Record(AccountId, Away)),
+  short: Schema.NullOr(Schema.fromJsonString(Short)),
+  /** Oldest first. The user can take each back. */
+  wholes: Schema.fromJsonString(Schema.Array(Whole)),
   /**
    * Until the first turn: before that the user may still pick another agent or folder, which can't go on from there.
    * With a `providerThreadOf` the copy was made, but no agent has begun yet, so it has to be told about the files.
@@ -557,6 +576,11 @@ const MIGRATIONS = {
       text TEXT NOT NULL, isShown INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (threadId, title)
     )`
   }),
+  '0121_shortened': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN short TEXT`
+    yield* sql`ALTER TABLE threads ADD COLUMN wholes TEXT NOT NULL DEFAULT '[]'`
+  }),
 }
 
 /**
@@ -843,6 +867,10 @@ export class Store extends Context.Service<
           sql`UPDATE threads SET providerThreadId = NULL, providerThreadOf = ${formerly(id)}, upTo = NULL
             WHERE providerThreadOf = ${id}`.pipe(
             Effect.andThen(sql`UPDATE threads SET away = json_remove(away, ${`$."${id}"`})`),
+            Effect.andThen(sql`UPDATE threads SET short = NULL WHERE providerThreadOf = ${formerly(id)}`),
+            Effect.andThen(sql`UPDATE threads SET wholes = (
+              SELECT json_group_array(json(value)) FROM json_each(wholes) WHERE value ->> '$.account' <> ${id}
+            ) WHERE wholes <> '[]'`),
             Effect.andThen(sql`UPDATE threads SET copyOf = NULL
               WHERE copyOf ->> '$.account' = ${id} AND providerThreadOf IS NULL`),
             sql.withTransaction,
@@ -979,7 +1007,8 @@ export class Store extends Context.Service<
             // Whole texts only, so not the folders in it.
             Effect.andThen(sql`UPDATE threads SET moves = replace(moves, ${JSON.stringify(from)}, ${JSON.stringify(path)})
               WHERE moves IS NOT NULL`),
-            Effect.andThen(sql`UPDATE threads SET providerThreadId = NULL, context = NULL, upTo = NULL, away = '{}'
+            Effect.andThen(sql`UPDATE threads SET providerThreadId = NULL, context = NULL, upTo = NULL, away = '{}',
+                short = NULL, wholes = '[]'
               WHERE projectId = ${id} AND worktree IS NULL`),
             sql.withTransaction,
             Effect.asVoid,

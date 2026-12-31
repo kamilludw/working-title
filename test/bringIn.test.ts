@@ -17,7 +17,7 @@ import { bringInHandlers } from '../src/backend/bringIn/handlers.ts'
 import { placeOf } from '../src/backend/bringIn/places.ts'
 import { allSaid, hear, placeOfWords } from '../src/backend/bringIn/said.ts'
 import { shorten } from '../src/backend/bringIn/shorten.ts'
-import { listConversations as askForConversations } from '../src/backend/claude/askHistory.ts'
+import { listConversations as askForConversations, forget } from '../src/backend/claude/askHistory.ts'
 import * as Claude from '../src/backend/claude/history.ts'
 import { makeSearch } from '../src/backend/claude/search.ts'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
@@ -212,6 +212,19 @@ describe('Claude', () => {
         'UserMessage completed In a worktree that is gone',
         'AgentMessage completed Yes.',
       ])
+    }),
+  )
+
+  it.live('deletes only the conversation that it is told to', () =>
+    Effect.gen(function* () {
+      const home = yield* folder
+      const [copy, whole] = [1, 2].map((number) => write(home, '/shop', number, [user('hello')]))
+      const env = { PATH: process.env.PATH ?? '', HOME: home, CLAUDE_CONFIG_DIR: home }
+      yield* forget(uuid(1), env)
+      assert.deepStrictEqual(
+        [copy, whole].map((file) => existsSync(file ?? '')),
+        [false, true],
+      )
     }),
   )
 

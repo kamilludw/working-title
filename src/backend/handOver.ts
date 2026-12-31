@@ -66,11 +66,15 @@ const NOT_OF_A_TURN: ReadonlyArray<Item['content']['_tag']> = [
  * leaves a notice after that message, or after one before it that failed.
  */
 export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cwd: string): ThreadRow['copyOf'] => {
-  const { copyOf, providerThreadId, providerThreadOf, upTo } = row
+  const { copyOf, providerThreadId, providerThreadOf, upTo, wholes } = row
   // What came since, such as a merged fork, it has yet to hear.
   if (upTo !== null && itemsAfter(items, upTo).some(({ id }) => id === items[at]?.id)) return null
   const [message, ...after] = items.slice(at)
-  const own = providerThreadId && providerThreadOf && { providerThreadId, account: providerThreadOf, cwd }
+  // The line that says so comes after the first message that the summary got.
+  const whole = wholes.find(({ item }) => items.findIndex(({ id }) => id === item) > at + 1)
+  const own = whole
+    ? { providerThreadId: whole.providerThreadId, account: whole.account, cwd: whole.cwd }
+    : providerThreadId && providerThreadOf && { providerThreadId, account: providerThreadOf, cwd }
   // A copy that was sent nothing has none of its own yet.
   const from = providerThreadOf === null ? copyOf : own
   if (!from || from.cwd !== cwd) return null

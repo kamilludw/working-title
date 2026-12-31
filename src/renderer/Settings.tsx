@@ -368,6 +368,28 @@ const noGuessesAtom = Atom.make((get) =>
   ),
 )
 
+const Shortening = ({ call }: { readonly call: (request: Call) => Promise<boolean> }) => {
+  const preferences = useAtomValue(preferencesAtom)
+  return (
+    <div className="pt-4">
+      <div className="w-fit">
+        <Switch
+          label="Summarise long chats while you are away"
+          checked={AsyncResult.isSuccess(preferences) && preferences.value.shortening.on}
+          disabled={!AsyncResult.isSuccess(preferences)}
+          onChange={(on) => void call((client) => client('SetPreferences', { changes: { shortening: { on } } }))}
+        />
+      </div>
+      <About>
+        Claude reads a chat again at a tenth of the cost for an hour, and after that in full. With this on, a copy of a
+        chat over 200,000 tokens is summarised after 50 quiet minutes, which counts towards your plan. If you come back
+        after the hour, the chat goes on from the summary, which leaves out details. It says so there, and one click
+        takes the whole conversation back.
+      </About>
+    </div>
+  )
+}
+
 const Guesses = ({ call, count }: { readonly count: number; readonly call: (request: Call) => Promise<boolean> }) => {
   const preferences = useAtomValue(preferencesAtom)
   const off = useAtomValue(noGuessesAtom)
@@ -441,6 +463,7 @@ const Accounts = (props: {
         You choose between two accounts where you choose the model of a chat.
       </About>
       {provider === 'claude' && <Guesses count={accounts.length} call={call} />}
+      {provider === 'claude' && <Shortening call={call} />}
     </div>
   )
 }

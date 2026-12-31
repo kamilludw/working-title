@@ -19,6 +19,9 @@ export type LimitPreferences = typeof LimitPreferences.Type
 /** `on`: Claude may guess what the user writes next, at a small request after each turn. */
 export const GuessPreferences = Schema.Struct({ on: Schema.Boolean })
 
+/** `on`: a copy of a long Claude chat is summarised while that is cheap, in case the user comes back later. */
+export const ShorteningPreferences = Schema.Struct({ on: Schema.Boolean })
+
 /** The keys that aren't the standard ones, by command. Null for none. */
 export const ShortcutPreferences = Schema.Struct({
   changed: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
@@ -30,6 +33,7 @@ export const Preferences = Schema.Struct({
   updating: UpdatingPreferences,
   limits: LimitPreferences,
   guesses: GuessPreferences,
+  shortening: ShorteningPreferences,
   shortcuts: ShortcutPreferences,
 })
 export type Preferences = typeof Preferences.Type
@@ -38,6 +42,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   updating: { rebase: [] },
   limits: { goOn: false, always: false },
   guesses: { on: true },
+  shortening: { on: false },
   shortcuts: { changed: {} },
 }
 

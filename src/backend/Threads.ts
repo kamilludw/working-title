@@ -122,7 +122,16 @@ import { AppTools } from './appTools/access.ts'
 import { within } from './awakeTime.ts'
 import { foldersOf, isStillRule, missingRules } from './commandRules.ts'
 import { sentBy } from './connectors.ts'
-import { CLEAR, Drivers, isClearing, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
+import {
+  CLEAR,
+  COMPACT,
+  Drivers,
+  isClearing,
+  ProviderError,
+  type ProviderEvent,
+  type Session,
+  type SessionConfig,
+} from './Driver.ts'
 import { Exec } from './Exec.ts'
 import {
   copyCheckpoints,
@@ -158,6 +167,7 @@ import { answeredItem, lineFor, openItem, refusedItem } from './questions.ts'
 import { quoted } from './quoted.ts'
 import { holdBack, type Offer, takeReplies, withoutReplies } from './replies.ts'
 import { type Moves, Store, type ThreadRow, whyFailed } from './Store.ts'
+import { goOnShort, shortIn, takeWhole } from './shortened.ts'
 import { titleFrom } from './title.ts'
 import { findWork, mayBeElsewhere, type WorkPlace } from './workElsewhere.ts'
 import { mayHideRepo } from './worktrees/head.ts'
@@ -210,7 +220,7 @@ const realOf = (path: string) => Effect.promise(() => realpath(path).catch(() =>
  * For a thread that works in another folder from now on: its conversation stays behind. Whose that was still counts, as
  * a plan limit or being cut off is about the account.
  */
-const ELSEWHERE = { providerThreadId: null, context: null, upTo: null, away: {} }
+const ELSEWHERE = { providerThreadId: null, context: null, upTo: null, away: {}, short: null, wholes: [] }
 /** For the window, while a check decides. A question stays open meanwhile. */
 const unsettled = (checking: true | 'queue' | 'resting', thread: Pick<Live, 'handed' | 'row' | 'transcript'>) => {
   // It goes on without a reply.
@@ -388,6 +398,8 @@ interface Live {
     /** Whether its last message had nobody there. The user can be back before that turn ends. */
     wasAlone: boolean
   } | null
+  /** The agent that shortens a copy of its conversation. */
+  shortening: Scope.Closeable | null
   /** Null once something ends it. */
   turn: Turn | null
   /** What the app itself asks the user for the agent. Null when the turn ends first. */
@@ -463,6 +475,7 @@ const forWindow = <Row extends Partial<ThreadRow>>({
   copyOf: ____,
   asks: _____,
   isReview: ______,
+  short: _______,
   moves,
   ...row
 }: Row) => ({
@@ -472,6 +485,7 @@ const forWindow = <Row extends Partial<ThreadRow>>({
   ...(row.away && {
     away: Object.fromEntries(Object.entries(row.away).map(([account, { upTo }]) => [account, { upTo }])),
   }),
+  ...(row.wholes && { wholes: row.wholes.map(({ account, item }) => ({ account, item })) }),
 })
 
 /** How long a message may wait for the copy of the files. Only tests have more of it, as they run on a busy Mac. */
@@ -741,6 +755,10 @@ export class Threads extends Context.Service<
      */
     readonly tellRan: (id: ThreadId, message: Message, haltsBefore: number) => Effect.Effect<void, Rejected>
     readonly unqueueMessage: (id: ThreadId, message: QueuedId) => Effect.Effect<void, Rejected>
+    /** Has the agent make a copy of its conversation shorter, for later. The conversation stays as it is. */
+    readonly shorten: (id: ThreadId) => Effect.Effect<void, Rejected>
+    /** Takes the conversation back that a chat had until it went on from a summary, as the item says. */
+    readonly takeWhole: (id: ThreadId, line: ItemId) => Effect.Effect<void, Rejected>
     /**
      * Sends the first queued message. The others follow. `by` when it isn't the user who sends it. `isPast`: not the
      * line that waits for a sign-in.
@@ -1152,6 +1170,7 @@ export class Threads extends Context.Service<
           seq: 0,
           events: yield* PubSub.unbounded<{ readonly seq: number; readonly event: ThreadEvent }>(),
           session: null,
+          shortening: null,
           turn: null,
           asking: new Map(),
           stopRequested: false,
@@ -1354,10 +1373,11 @@ export class Threads extends Context.Service<
        * begins what the chat says if that ends anything.
        */
       const drop = (thread: Live, how: string) => {
-        const { session } = thread
-        thread.session = null
-        if (!session) return Effect.void
-        return Effect.andThen(Effect.forkIn(Scope.close(session.scope, Exit.void), scope), loseLeft(thread, how))
+        const { session, shortening } = thread
+        thread.session = thread.shortening = null
+        const end = (of: Scope.Closeable) => Effect.forkIn(Scope.close(of, Exit.void), scope)
+        const alone = shortening ? Effect.asVoid(end(shortening)) : Effect.void
+        return session ? alone.pipe(Effect.andThen(end(session.scope)), Effect.andThen(loseLeft(thread, how))) : alone
       }
 
       const tellFinished = ({ row }: Live, since: ItemId | null, ended: Finished['ended']) =>
@@ -2055,12 +2075,60 @@ export class Threads extends Context.Service<
         })
       }
 
+      // A reviewer writes nothing, not even what every other agent may.
+      const grantsOf = ({ transcript }: Live) =>
+        isAskedToReview(transcript.items) ? [] : SubscriptionRef.getUnsafe(workspace).grants
+      /** A scope for an agent of a thread's own, which the next one waits for the end of. */
+      const roomFor = Effect.fnUntraced(function* ({ row: { account, id }, scope }: Live) {
+        const sessionScope = yield* Scope.fork(scope)
+        const session = { thread: id, account, stopped: yield* Deferred.make<void>() }
+        sessions.add(session)
+        // The first one added runs last.
+        yield* Scope.addFinalizer(
+          sessionScope,
+          Effect.suspend(() => {
+            sessions.delete(session)
+            return Deferred.succeed(session.stopped, undefined)
+          }),
+        )
+        return sessionScope
+      })
+      const startAgent = Effect.fnUntraced(function* (
+        thread: Live,
+        sessionScope: Scope.Closeable,
+        how: Pick<SessionConfig, 'cwd' | 'grants' | 'isFromElsewhere' | 'resume' | 'whose'>,
+      ) {
+        const { cwd, whose } = how
+        const { account: owner, id, isReview, permission, projectId, title } = thread.row
+        const account = yield* accounts.find(owner)
+        return yield* drivers[account.provider]
+          .start({
+            ...how,
+            home: yield* accounts.home(account),
+            permission,
+            neverRules: Effect.map(store.neverRules, (all) =>
+              // Of where the chat is by then: its agent may go on while it moves.
+              all.filter((rule) => rule.projectId === null || rule.projectId === thread.row.projectId),
+            ),
+            where: Effect.suspend(() => folderOf({ projectId: thread.row.projectId, threadId: id })).pipe(
+              Effect.orElseSucceed(() => cwd),
+            ),
+            aroundCommand: (command) => (mayThrowAway(command) ? watchLoss(thread, command) : Effect.succeed(null)),
+            reminder: Effect.sync(() => reminderOf(thread.transcript.items)),
+            env: { ...(yield* ports.envOf(projectId, cwd)), HEARTHSIDE_CHAT: id },
+            title,
+            tools: yield* tools
+              .admit(id, account.provider, whose !== 'strange' && !isReview && projectId !== SCRATCH)
+              .pipe(Scope.provide(sessionScope)),
+          })
+          .pipe(Scope.provide(sessionScope))
+      })
+
       /** Null when the turn is called off first. */
       const connect = Effect.fnUntraced(function* (thread: Live, turn: Turn, before: Whose, memoryDir: string) {
         const orCalledOff = <A, E>(wait: Effect.Effect<A, E>) =>
           Effect.raceFirst(wait, Effect.as(Deferred.await(turn.calledOff), null))
-        // A reviewer writes nothing, not even what every other agent may.
-        const grants = isAskedToReview(thread.transcript.items) ? [] : SubscriptionRef.getUnsafe(workspace).grants
+        const grants = grantsOf(thread)
         const { moves, projectId, permission, provider, providerThreadId, providerThreadOf } = thread.row
         const cwd = yield* folderOf({ projectId, threadId: thread.row.id })
         const port = yield* ports.portOf(projectId, cwd)
@@ -2091,53 +2159,19 @@ export class Threads extends Context.Service<
           if (owner === thread.row.id) yield* orCalledOff(Deferred.await(stopped))
         if (yield* Deferred.isDone(turn.calledOff)) return null
         const account = yield* accounts.find(thread.row.account)
-        const home = yield* accounts.home(account)
-        const sessionScope = yield* Scope.fork(thread.scope)
-        const session = { thread: thread.row.id, account: account.id, stopped: yield* Deferred.make<void>() }
-        sessions.add(session)
-        // The first one added runs last.
-        yield* Scope.addFinalizer(
-          sessionScope,
-          Effect.suspend(() => {
-            sessions.delete(session)
-            return Deferred.succeed(session.stopped, undefined)
-          }),
-        )
+        const sessionScope = yield* roomFor(thread)
         // Somebody else's branch may have been checked out while the last agent ended.
         const whose = moreCareful(before, yield* Effect.provideService(whoseCode(cwd, before), Exec, exec))
-        const starting = yield* drivers[account.provider]
-          .start({
-            cwd,
-            whose,
-            home,
-            permission,
-            grants,
-            neverRules: Effect.map(store.neverRules, (all) =>
-              // Of where the chat is by then: its agent may go on while it moves.
-              all.filter((rule) => rule.projectId === null || rule.projectId === thread.row.projectId),
-            ),
-            where: Effect.suspend(() => folderOf({ projectId: thread.row.projectId, threadId: thread.row.id })).pipe(
-              Effect.orElseSucceed(() => cwd),
-            ),
-            aroundCommand: (command) => (mayThrowAway(command) ? watchLoss(thread, command) : Effect.succeed(null)),
-            reminder: Effect.sync(() => reminderOf(thread.transcript.items)),
-            env: { ...(yield* ports.envOf(projectId, cwd)), HEARTHSIDE_CHAT: thread.row.id },
-            resume: account.id === providerThreadOf ? providerThreadId : null,
-            isFromElsewhere: moves?.isConversationLeft === true,
-            title: thread.row.title,
-            tools: yield* tools
-              .admit(
-                thread.row.id,
-                account.provider,
-                whose !== 'strange' && !thread.row.isReview && projectId !== SCRATCH,
-              )
-              .pipe(Scope.provide(sessionScope)),
-          })
-          .pipe(
-            Scope.provide(sessionScope),
-            Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
-            Effect.forkChild,
-          )
+        const starting = yield* startAgent(thread, sessionScope, {
+          cwd,
+          whose,
+          grants,
+          resume: account.id === providerThreadOf ? providerThreadId : null,
+          isFromElsewhere: moves?.isConversationLeft === true,
+        }).pipe(
+          Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
+          Effect.forkChild,
+        )
         const api = yield* orCalledOff(Fiber.join(starting))
         if (api === null) {
           // It may take seconds to go, or have got ready just now.
@@ -2199,6 +2233,78 @@ export class Threads extends Context.Service<
           Effect.forkIn(sessionScope),
         )
         return api
+      })
+
+      /** Deletes a copy that was made for nothing. */
+      const forgetCopy = (thread: Live, copy: string) =>
+        Effect.gen(function* () {
+          const { account: chosen, providerThreadOf } = thread.row
+          const account = yield* accounts.find(ownerOf(providerThreadOf ?? chosen))
+          yield* drivers[account.provider].forget?.(copy, yield* accounts.home(account)) ?? Effect.void
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning('a copy of a conversation stays', cause)),
+          Effect.forkIn(scope),
+        )
+      /** Before a message: with the shortened copy once the whole conversation is no longer cheap to read. */
+      const goOn = Effect.fnUntraced(function* (thread: Live, text: string) {
+        if (thread.shortening) yield* drop(thread, '')
+        const { short } = thread.row
+        if (short === null) return
+        const line = ItemId.make(randomUUID())
+        const now = yield* Clock.currentTimeMillis
+        const next = isClearing(text) ? null : goOnShort(thread.row, thread.transcript.items, line, now)
+        if (next === null) {
+          yield* saveRow(thread, { short: null })
+          return yield* forgetCopy(thread, short.providerThreadId)
+        }
+        yield* drop(thread, 'Going on from a summary ended')
+        yield* update(thread, next.patch)
+        yield* putItem(thread, { id: line, status: 'completed', content: next.notice })
+      })
+
+      const shorten = Effect.fn('Threads.shorten')(function* (id: ThreadId) {
+        const thread = yield* open(id)
+        const { account, moves, projectId, providerThreadId, settings, short } = thread.row
+        const isBusy = isActive(stateOf(id)) || thread.session !== null || thread.shortening !== null
+        if (isBusy || held.has(account) || providerThreadId === null || short?.of === providerThreadId) return
+        // The whole one has to be found again where the copy was made.
+        if (moves?.isConversationLeft) return
+        const cwd = yield* folderOf({ projectId, threadId: id })
+        const whose = yield* Effect.provideService(whoseCode(cwd), Exec, exec)
+        const own = yield* roomFor(thread)
+        thread.shortening = own
+        let copy: string | null = null
+        // Once its agent has stopped, which writes to it until then.
+        yield* Scope.addFinalizer(
+          own,
+          Effect.suspend(() => (copy === null ? Effect.void : forgetCopy(thread, copy))),
+        )
+        const shortening = Effect.gen(function* () {
+          // With all that the chat's own agent gets, or Claude would read it anew.
+          const api = yield* startAgent(thread, own, {
+            ...{ cwd, whose, grants: grantsOf(thread) },
+            ...{ resume: providerThreadId, isFromElsewhere: true },
+          })
+          copy = api.providerThreadId
+          yield* api.sendTurn(`/${COMPACT.name}`, settings, [])
+          const events = yield* api.events.pipe(
+            Stream.takeUntil(({ _tag }) => _tag === 'TurnEnded'),
+            Stream.runCollect,
+          )
+          const made = shortIn(thread.row, events, { cwd, providerThreadId: api.providerThreadId })
+          if (made === null) return yield* new ProviderError({ message: 'It has no summary.' })
+          yield* Effect.suspend(() => {
+            // Another turn may have begun, which the copy doesn't have.
+            if (thread.shortening !== own) return Effect.void
+            copy = null
+            return saveRow(thread, { short: made })
+          })
+        }).pipe(
+          Effect.timeout('10 minutes'),
+          Effect.catchCause((cause) => Effect.logWarning('no copy of a chat was shortened', cause)),
+        )
+        yield* Effect.flatMap(Effect.forkIn(shortening, own), Fiber.await)
+        if (thread.shortening === own) yield* drop(thread, '')
       })
 
       /** Has the agent of a copied thread copy its conversation too. Without one the thread is handed over. */
@@ -2281,6 +2387,7 @@ export class Threads extends Context.Service<
           const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: thread.row.id })
           if (yield* clears(thread, sent.text, cwd)) return yield* clear(thread, sent, turn, cwd)
           const { images: added, text } = sent
+          yield* goOn(thread, sent.text)
           const { copyOf, providerThreadOf: before } = thread.row
           const taken = takeUp(thread.row, thread.transcript.items)
           if (taken) yield* update(thread, taken)
@@ -2646,6 +2753,8 @@ export class Threads extends Context.Service<
             | 'context'
             | 'upTo'
             | 'away'
+            | 'short'
+            | 'wholes'
           >
         >,
       ) =>
@@ -2727,12 +2836,14 @@ export class Threads extends Context.Service<
         const gone = { providerThreadId: null, providerThreadOf: formerly(id), upTo: null }
         const without = <A>({ [id]: _, ...others }: Readonly<Record<AccountId, A>>) => others
         for (const thread of live.values()) {
-          const { away, copyOf, providerThreadOf } = thread.row
+          const { away, copyOf, providerThreadOf, short, wholes } = thread.row
           thread.row = {
             ...thread.row,
             ...(providerThreadOf === id && gone),
             ...(copyOf?.account === id && providerThreadOf === null && { copyOf: null }),
             away: without(away),
+            short: providerThreadOf === id ? null : short,
+            wholes: wholes.filter(({ account }) => account !== id),
           }
         }
         yield* SubscriptionRef.update(workspace, (w) => ({
@@ -2741,6 +2852,7 @@ export class Threads extends Context.Service<
             ...t,
             ...(t.providerThreadOf === id && { providerThreadOf: formerly(id) }),
             away: without(t.away),
+            wholes: (t.wholes ?? []).filter(({ account }) => account !== id),
           })),
         }))
       }, opening.withPermit)
@@ -2988,6 +3100,8 @@ export class Threads extends Context.Service<
             sharedSeen: null,
             upTo: null,
             copyOf: null,
+            short: null,
+            wholes: [],
             asks: null,
             moves: null,
             isReview: aside === 'review',
@@ -3131,6 +3245,8 @@ export class Threads extends Context.Service<
             moves: { ...fromHere(null, items), never: row.moves?.never ?? [] },
             upTo: null,
             away: {},
+            short: null,
+            wholes: [],
             queue: [],
             planning: false,
             pinned: false,
@@ -3310,6 +3426,8 @@ export class Threads extends Context.Service<
               sharedSeen: null,
               upTo: null,
               copyOf: null,
+              short: null,
+              wholes: [],
               asks,
               moves: null,
               isReview: false,
@@ -3392,7 +3510,7 @@ export class Threads extends Context.Service<
               threads: w.threads.map((thread) => ({
                 ...thread,
                 moveLine: relocated(thread.moveLine),
-                ...(!stays(thread) && { context: null, away: {} }),
+                ...(!stays(thread) && { context: null, away: {}, wholes: [] }),
               })),
             }))
           },
@@ -3571,6 +3689,23 @@ export class Threads extends Context.Service<
         setPermission: Effect.fn('Threads.setPermission')(function* (id, permission) {
           yield* change(yield* open(id), { permission })
         }),
+
+        shorten,
+        takeWhole: Effect.fn('Threads.takeWhole')(function* (id, line) {
+          const thread = yield* open(id)
+          const { moves, projectId, short } = thread.row
+          const taken = takeWhole(thread.row, line)
+          if (taken === null) return yield* new Rejected({ message: 'That conversation is with another account.' })
+          const isElsewhere = taken.cwd !== (yield* folderOf({ projectId, threadId: id }))
+          if (isActive(stateOf(id))) return yield* new Rejected({ message: 'This chat is still working.' })
+          yield* drop(thread, 'Going back to the whole conversation ended')
+          if (short) yield* forgetCopy(thread, short.providerThreadId)
+          const isMoved = isElsewhere || moves?.isConversationLeft
+          yield* change(thread, {
+            ...taken.patch,
+            ...(isMoved && { moves: { ...NO_MOVES, ...moves, isConversationLeft: isElsewhere } }),
+          })
+        }, Effect.uninterruptible),
 
         moveThread: Effect.fn('Threads.moveThread')(function* (id, worktree) {
           const thread = yield* open(id)

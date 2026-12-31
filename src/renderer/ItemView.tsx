@@ -66,6 +66,26 @@ const STATUS: Record<ItemStatus, string | null> = {
 /** The steps that wait for the user's permission. */
 export const AskedContext = createContext<ReadonlyArray<ItemId>>([])
 
+/** Goes back to what the agent knew before the chat went on from a summary, if this item says that it did. */
+const TakeWhole = (props: { readonly threadId: ThreadId; readonly itemId: ItemId; readonly working: boolean }) => {
+  const { itemId, threadId, working } = props
+  const call = useCall()
+  const { threads } = AsyncResult.getOrElse(useAtomValue(workspaceAtom), () => ({ threads: [] }))
+  const thread = threads.find(({ id }) => id === threadId)
+  if (!thread?.wholes?.some(({ account, item }) => item === itemId && account === thread.account)) return null
+  return (
+    <button
+      type="button"
+      data-repeated
+      disabled={working}
+      className={`${BUTTON} my-1 disabled:opacity-40`}
+      onClick={() => void call((client) => client('TakeWhole', { threadId, itemId }))}
+    >
+      Use the whole conversation
+    </button>
+  )
+}
+
 /** One line that opens. What is in it only exists while it is open: a long chat has megabytes of output. */
 const Details = (props: {
   readonly summary: ReactNode
@@ -678,14 +698,19 @@ const ItemView = ({
     case 'Notice': {
       if (content.summary)
         return (
-          <Details {...details} summary={<span className="flex-1 text-muted">{content.text}</span>}>
-            {content.summary.keptLast && (
-              <p data-repeated className="text-muted">
-                Claude also keeps the last messages before this, word for word.
-              </p>
-            )}
-            <Prose keepsLines text={content.summary.text} />
-          </Details>
+          <div className="flex flex-wrap items-start gap-2">
+            <div className="min-w-0 flex-1 basis-60">
+              <Details {...details} summary={<span className="flex-1 text-muted">{content.text}</span>}>
+                {content.summary.keptLast && (
+                  <p data-repeated className="text-muted">
+                    Claude also keeps the last messages before this, word for word.
+                  </p>
+                )}
+                <Prose keepsLines text={content.summary.text} />
+              </Details>
+            </div>
+            <TakeWhole threadId={threadId} itemId={item.id} working={working} />
+          </div>
         )
       const text = (
         <p className={`whitespace-pre-wrap ${status === 'failed' && !content.obstacle ? 'text-bad' : 'text-muted'}`}>

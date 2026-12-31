@@ -196,7 +196,7 @@ describe('what the user is asked to allow', () => {
 })
 
 describe('what a copy of a chat can go on from', () => {
-  const row = { providerThreadId: 'own', providerThreadOf: 'claude', upTo: null } as ThreadRow
+  const row = { providerThreadId: 'own', providerThreadOf: 'claude', upTo: null, wholes: [] } as unknown as ThreadRow
   const joined = { from: 'codex', to: 'claude', since: null } as const
   const itemsOf = (...sent: ReadonlyArray<readonly [Item['status'], isBack?: boolean]>): ReadonlyArray<Item> =>
     sent.flatMap(([status, isBack], at): ReadonlyArray<Item> => {
@@ -214,6 +214,15 @@ describe('what a copy of a chat can go on from', () => {
   it('is no conversation that was told what came before only with that message', () => {
     const items = itemsOf(['completed'], ['failed', true], ['failed'], ['completed'], ['completed'])
     expect(['0', '1', '2', '3', '4'].map((id) => isCopied(items, id))).toEqual([false, false, false, false, true])
+  })
+  it('is the whole conversation up to where the chat went on from a summary', () => {
+    const [first, last] = itemsOf(['completed'], ['completed'])
+    if (!first || !last) return expect.fail()
+    const line: Item = { ...first, id: ItemId.make('line'), content: { _tag: 'Notice', text: 'Goes on.' } }
+    const whole = { item: line.id, account: AccountId.make('claude'), cwd: '/', providerThreadId: 'whole' }
+    const short = { ...row, wholes: [{ ...whole, sharedSeen: null, context: null, upTo: first.id }] }
+    const from = (at: number) => cutAt(short, [first, last, line], at, '/')?.providerThreadId
+    expect([from(0), from(1)]).toEqual(['whole', 'own'])
   })
   it('begins with the first item whose id names the turn of the agent', () => {
     const [message] = itemsOf(['completed'])

@@ -200,6 +200,8 @@ export const TAKES_OVER = 'takes over. It gets the messages above, but not all t
 export const STARTS_ANEW = 'starts anew. It gets the messages above, but not all that commands and tools returned.'
 /** The same for one that comes back to a conversation of its own. */
 export const GOES_ON = 'goes on. It gets what was done meanwhile, but not all that commands and tools returned.'
+/** The start of the one after which its agent only knows a summary of what was before. */
+export const FROM_SUMMARY = 'Goes on from a summary'
 /** The end of such a notice before it said more than that. It starts with the agent's name. */
 export const TOOK_OVER = 'takes over. It gets the messages above, but not what commands and tools returned.'
 /** What the notice at the end of a fork starts with. */
@@ -453,6 +455,9 @@ const openingFor = (earlier: ReadonlyArray<Item>, { from, since, to }: Joined) =
   const did = earlier.filter(({ content }) => !NOT_BY_AGENT.includes(content._tag))
   const all = new Set(did.map(({ id }) => agents.get(id) ?? null))
   const others = [...all].flatMap((agent) => (agent === null || agent === to ? [] : [PROVIDER_NAMES[agent]]))
+  const isShortened = earlier.some(({ content }) => content._tag === 'Notice' && content.text.startsWith(FROM_SUMMARY))
+  if (since !== null && isShortened && earlier.every(({ content }) => joinedIn(content) === null))
+    return 'You went on with this chat from a summary of it, and don’t remember that:'
   if (since !== null)
     return `While you were away, ${all.has(null) || others.length === 0 ? 'another agent' : others.join(' and ')} went on with this chat:`
   const who = [

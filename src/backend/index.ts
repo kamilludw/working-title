@@ -52,6 +52,7 @@ import { readProjectContext } from './projectContext.ts'
 import { reportHandlers } from './report.ts'
 import { Schedules } from './Schedules.ts'
 import { SetAsides } from './SetAsides.ts'
+import { Shortening } from './Shortening.ts'
 import { hadNoRoom, Store, whyFailed } from './Store.ts'
 import { scratchHandlers } from './scratch.ts'
 import { layer as sleeps } from './sleeps.ts'
@@ -183,6 +184,7 @@ const handlers = BackendRpc.toLayer(
       UnqueueMessage: ({ threadId, id }) => threads.unqueueMessage(threadId, id),
       StopTask: ({ threadId, id }) => threads.stopTask(threadId, id),
       AskSide: ({ earlier, question, threadId }) => threads.askSide(threadId, question, earlier),
+      TakeWhole: ({ threadId, itemId }) => threads.takeWhole(threadId, itemId),
       SendQueued: ({ threadId }) => threads.sendQueued(threadId),
       // Finding the thread first keeps anything else out of the paths.
       AddImage: ({ threadId, base64 }) => Effect.andThen(threads.findThread(threadId), images.add(threadId, base64)),
@@ -235,6 +237,7 @@ const runtime = ManagedRuntime.make(
     handlers,
     Announcements.layer(process.parentPort),
     Continuations,
+    Shortening,
     agentTools,
     sleeps,
     DailyBackup(join(dataDir, 'data.db')),

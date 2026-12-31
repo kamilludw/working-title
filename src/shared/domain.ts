@@ -389,6 +389,8 @@ export const Thread = Schema.Struct({
   providerThreadOf: Schema.NullOr(AccountId),
   /** The other accounts with a conversation of this thread to go back to, and the last item that each knows. */
   away: Schema.Record(AccountId, Schema.Struct({ upTo: ItemId })),
+  /** The items that say that it goes on from a summary, each with whose whole conversation can be taken back there. */
+  wholes: Schema.optionalKey(Schema.Array(Schema.Struct({ item: ItemId, account: AccountId }))),
   settings: Settings,
   permission: Permission,
   /** Whether the agent only makes a plan for now, and changes nothing. */

@@ -17,6 +17,7 @@ import { Lookouts } from '../src/backend/Lookouts.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Schedules } from '../src/backend/Schedules.ts'
 import { SetAsides } from '../src/backend/SetAsides.ts'
+import { Shortening } from '../src/backend/Shortening.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads, UndoPatience } from '../src/backend/Threads.ts'
 import { Watch } from '../src/backend/Watch.ts'
@@ -53,6 +54,7 @@ export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending,
         Announcements.layer(main).pipe(
           Layer.provide(FollowUps.layer),
           Layer.provide(Continuations),
+          Layer.provide(Shortening),
           Layer.provideMerge(Schedules.layer),
           Layer.provideMerge(
             hasTools ? agentTools.pipe(Layer.provide([FollowUps.layer, Lookouts.layer, SetAsides.layer])) : Layer.empty,

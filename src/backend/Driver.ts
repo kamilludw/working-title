@@ -338,6 +338,8 @@ export interface ProviderDriver {
   readonly adopt: (id: ConversationId, places: Places, home: Home) => Effect.Effect<Adopted, ProviderError>
   /** Copies what came before a cut, and gives the agent's id for the copy. Another chat may be busy with the original. */
   readonly copyUpTo: (cut: Cut, cwd: string, home: Home) => Effect.Effect<string, ProviderError>
+  /** Deletes a conversation that the app itself began. */
+  readonly forget?: (providerThreadId: string, home: Home) => Effect.Effect<void, ProviderError>
   readonly status: (home: Home) => Effect.Effect<AccountStatus, ProviderError>
   /** Without limits when the account has no plan with any. Costs nothing, but may have to start the agent. */
   readonly usage: (home: Home) => Effect.Effect<PlanUse, ProviderError>
