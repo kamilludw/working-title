@@ -66,9 +66,11 @@ const NOT_OF_A_TURN: ReadonlyArray<Item['content']['_tag']> = [
  * leaves a notice after that message, or after one before it that failed.
  */
 export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cwd: string): ThreadRow['copyOf'] => {
-  const { copyOf, providerThreadId, providerThreadOf, upTo, wholes } = row
+  const { copyOf, moves, providerThreadId, providerThreadOf, upTo, wholes } = row
   // What came since, such as a merged fork, it has yet to hear.
   if (upTo !== null && itemsAfter(items, upTo).some(({ id }) => id === items[at]?.id)) return null
+  // That the chat went to this project it heard with its next message.
+  if (moves && moves.left.length > 0 && items.findIndex(({ id }) => id === moves.since) >= at - 1) return null
   const [message, ...after] = items.slice(at)
   // The line that says so comes after the first message that the summary got.
   const whole = wholes.find(({ item }) => items.findIndex(({ id }) => id === item) > at + 1)
