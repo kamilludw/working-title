@@ -124,7 +124,8 @@ export const saidIn = (fork: ThreadId, items: ReadonlyArray<Item>): ReadonlyArra
         return [{ ...item, content: rest }]
       }
       case 'UserMessage': {
-        const { upTo: _, ...rest } = content
+        // How far a list is says the fork.
+        const { list: _, upTo: __, ...rest } = content
         return [{ ...item, content: rest }]
       }
       default:

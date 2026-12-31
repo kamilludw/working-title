@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { type Item, ItemId, QueuedId, type QueuedMessage } from '../src/shared/domain.ts'
+import { saidIn } from '../src/backend/handOver.ts'
+import { type Item, ItemId, QueuedId, type QueuedMessage, ThreadId } from '../src/shared/domain.ts'
 import { linesIn, listNow } from '../src/shared/oneByOne.ts'
 
 const texts = (text: string) => linesIn(text)?.map(({ text }) => text) ?? null
@@ -78,6 +79,11 @@ describe('how far a list is', () => {
     // It goes on with the line, by itself or by a click.
     expect(marks([...items, user('Go on where you stopped.')], [waits(2)], true)).toEqual(['done', 'running', 'of 3'])
     expect(marks([...items, user('b', part(1, true))], [waits(2)], false)).toEqual(['done', 'done', 'of 3'])
+  })
+  it('is not said in a chat that its fork is merged into', () => {
+    const merged = saidIn(ThreadId.make('fork'), [user('a', part(0, true)), user('b', part(1))])
+    expect(listNow(merged, [], false)).toBeNull()
+    expect(marks(merged, [waits(0, 'own'), waits(1, 'own')], false)).toEqual(['of 2'])
   })
   it('is there before its first line goes', () => {
     expect(marks([user('a')], [waits(0), waits(1)], true)).toEqual(['of 2'])
