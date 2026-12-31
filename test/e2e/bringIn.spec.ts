@@ -294,7 +294,8 @@ test('bring in several at once with the keyboard, one of which is gone', async (
 })
 
 test('one that went on elsewhere is offered again, and becomes a second chat', async ({ hearthside }) => {
-  const one = (at: number) => ({ claude: [{ id: uuid(1), title: 'Paint it blue', cwd: hearthside.project, at }] })
+  const title = `Paint it blue ${'and then some more of it '.repeat(6).trim()}`
+  const one = (at: number) => ({ claude: [{ id: uuid(1), title, cwd: hearthside.project, at }] })
   await withConversations(hearthside, one(Date.now() - HOUR))
   const { page } = hearthside
   const chats = hearthside.sidebar().getByRole('button', { name: 'Claude Paint it blue' })
@@ -303,8 +304,8 @@ test('one that went on elsewhere is offered again, and becomes a second chat', a
     await page.getByRole('button', { name: 'Show conversations' }).click()
   }
   await show()
-  await page.getByTitle('Bring in “Paint it blue”').click()
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Paint it blue')
+  await page.getByTitle('Bring in “Paint it blue').click()
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Paint it blue')
   await hearthside.send('said here')
   await expect(hearthside.transcript()).toContainText('Resumed echo: said here')
   await show()
@@ -315,8 +316,17 @@ test('one that went on elsewhere is offered again, and becomes a second chat', a
   // The list is kept for a moment.
   await page.waitForTimeout(1_000)
   await show()
-  const again = page.getByTitle('Bring in “Paint it blue”')
-  await expect(again).toContainText('went on since')
+  const again = page.getByTitle('Bring in “Paint it blue')
+  // Next to a title that would fill the row.
+  const isWhole = (row: Locator) =>
+    row.getByText('went on since').evaluate((it) => it.clientWidth > 60 && it.scrollWidth <= it.clientWidth)
+  await expect.poll(() => isWhole(again)).toBe(true)
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('bring in')
+  await page.keyboard.press('Enter')
+  const option = page.getByRole('dialog', { name: 'Bring in a conversation' }).getByRole('option')
+  await expect.poll(() => isWhole(option)).toBe(true)
+  await page.keyboard.press('Escape')
   await again.click()
   await expect(chats).toHaveCount(2)
   await expect(hearthside.transcript()).not.toContainText('said here')

@@ -5,7 +5,7 @@ import { accountLabel, type ItemId, type ThreadId } from '../shared/domain.ts'
 import type { Hits } from '../shared/rpc/attention.ts'
 import type { Distants } from '../shared/rpc/bringIn.ts'
 import { isLong, placesOf, wordsIn } from '../shared/search.ts'
-import { detailOf, useBringIn } from './BringIn.tsx'
+import { asideOf, detailOf, useBringIn } from './BringIn.tsx'
 import { elsewhereAtom, searchAtom, workspaceAtom } from './backend.ts'
 import { Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -124,7 +124,7 @@ export const ChatSearch = (props: {
             detail: [project.name, detailOf(one, project, accounts)].filter(Boolean).join(' · '),
             icon: <ProviderIcon provider={account.provider} />,
             below: snippet && <Marked query={query} text={snippet} />,
-            aside: when(one.at),
+            aside: asideOf(one, when(one.at)),
             group: 'Not brought in yet',
             run: () => {
               props.onBringIn()

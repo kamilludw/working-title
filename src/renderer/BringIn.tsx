@@ -60,22 +60,20 @@ const CLOSED: State = { _tag: 'Closed' }
 const stateAtom = Atom.make<State>(CLOSED).pipe(Atom.keepAlive)
 
 /** The folder it was in, and whose it is when that isn't clear from the icon. */
-export const detailOf = (
-  { account, cwd, removed, wentOn }: Kept,
-  project: Project,
-  accounts: ReadonlyArray<Account>,
-) => {
+export const detailOf = ({ account, cwd, removed }: Kept, project: Project, accounts: ReadonlyArray<Account>) => {
   const label = accountLabel(account, accounts)
   const folder = cwd.split('/').at(-1)
   return [
     folder !== project.path.split('/').at(-1) && folder,
     removed && 'removed',
-    wentOn && 'went on since',
     label.includes('·') && account.name,
   ]
     .filter(Boolean)
     .join(' · ')
 }
+
+/** Why one that is here already is offered again. Not in the detail, for which a long title leaves no room. */
+export const asideOf = ({ wentOn }: Kept, when: string) => (wentOn ? `went on since · ${when}` : when)
 
 /** What it was found by: all that was typed, and the words of that which were said there. */
 interface Sought {
@@ -159,7 +157,7 @@ const Chooser = (props: {
           title: one.title,
           detail: detailOf(one, project, accounts),
           icon: <ProviderIcon provider={one.account.provider} />,
-          aside: age(one.at),
+          aside: asideOf(one, age(one.at)),
           run: () => props.onChoose([one]),
         }))
       }
@@ -236,7 +234,7 @@ const Conversations = ({ project }: { readonly project: Project }) => {
               <span className="truncate">{one.title}</span>
               <span className="min-w-0 flex-1 truncate text-muted">{detailOf(one, project, accounts)}</span>
               <time dateTime={new Date(one.at).toISOString()} title={dateOf(one.at)} className="shrink-0 text-muted">
-                {age(one.at)}
+                {asideOf(one, age(one.at))}
               </time>
             </button>
           </li>
