@@ -142,6 +142,36 @@ EOF`
       assert.deepStrictEqual(yield* tables(app, id), [[{ label: '3 pens', before: '1,26 €', now: '1,25 €' }]])
     }))
 
+  test('say what went wrong, however it was thrown', (_, app) =>
+    Effect.gen(function* () {
+      const id = yield* chat(app)
+      const thrown = [
+        "throw Object.assign(new Error('no rate for FR'), { name: 'NoRate', stack: 'NoRate: no rate for FR\\n    at x.js:1:1' })",
+        "throw 'no rate'",
+        'throw new Error()',
+        "Promise.reject('no rate')",
+        "throw new TypeError('no rate')",
+      ]
+      const cases = thrown.map((code, at) => `if (n === ${at}) { ${code} }`).join('\n')
+      const examples = thrown.map((_, at) => ({ label: `${at}`, command: `${SUM} ${at}` }))
+      yield* work(
+        app,
+        id,
+        show(examples, { write: { 'packages/tax/index.js': `exports.total = (n) => { ${cases} }` } }),
+      )
+      const [rows] = yield* tables(app, id)
+      assert.deepStrictEqual(
+        rows?.map(({ now }) => now),
+        [
+          'NoRate: no rate for FR',
+          'no rate',
+          'Error',
+          'UnhandledPromiseRejection: "no rate".',
+          'TypeError: no rate',
+        ].map((fails) => ({ fails })),
+      )
+    }))
+
   test('run only after the yes without Full access', (_, app) =>
     Effect.gen(function* () {
       const id = yield* chat(app, 'edit')

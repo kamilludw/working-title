@@ -49,9 +49,16 @@ ${closed && closed.but.length > 0 ? `(allow file-read-data process-exec* ${withi
 (deny file-read* (regex #"/\\.env(rc|\\.[^/]*)?$"))`
 
 /** The line that says what went wrong, of all that a program prints then. */
+const linesIn = (text: string) => text.split('\n').flatMap((line) => (/[\p{L}\p{N}]/u.test(line) ? [line.trim()] : []))
+/** What Node says of anything thrown: below the mark under its place, and with its own version last. */
+const THROWN = /^\s*\^+\s*$([\s\S]*)^Node\.js v\d/m
+/** Node says this at length before the reason. */
+const UNCAUGHT = /^(UnhandledPromiseRejection: ).* with the reason /
+
 const complaintIn = (text: string) => {
-  const lines = text.split('\n').flatMap((line) => (/[\p{L}\p{N}]/u.test(line) ? [line.trim()] : []))
-  return lines.find((line) => /^(Uncaught )?[\w.]*(Error|Exception)\b.*:/.test(line)) ?? lines.at(-1)
+  const lines = linesIn(text)
+  const named = lines.find((line) => /^(Uncaught )?[\w.]*(Error|Exception)\b.*:/.test(line))
+  return named ?? linesIn(THROWN.exec(text)?.[1] ?? '')[0]?.replace(UNCAUGHT, '$1') ?? lines.at(-1)
 }
 
 const judged = (text: string): Ran => {
