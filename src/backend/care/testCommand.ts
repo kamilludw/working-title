@@ -5,15 +5,15 @@ import { commandsIn } from '../../shared/shellLine.ts'
 /** What runs all tests by itself. With anything after it, it may run only some. */
 const ALL =
   /^(?:(?:npm|pnpm|yarn|bun)(?: run)? test|p?npm t|(?:npx|bunx|pnpm(?: exec)?|yarn) (?:vitest run|jest|mocha)|(?:(?:npx|pnpm) )?turbo(?: run)? test|node --test|cargo test|go test \.\/\.\.\.|(?:(?:uv|poetry) run )?(?:python3? -m )?pytest|(?:make|just) test)$/
-/** `commandsIn` leaves these out, but the tests may need them. */
-const SETS = /(?:^|[\s;&|(])(?:export\s|env\s|\w+=)/
+/** `commandsIn` leaves these out, but the tests may need them, or be only those that a `…` names. */
+const SETS = /(?:^|[\s;&|(])(?:export\s|env\s|\w+=)|`/
 
 /** The command with which a line ran all tests of `folder`. Null when that isn't certain. */
 export const wholeTests = (line: string, folder: string) => {
   if (SETS.test(line)) return null
-  const commands = commandsIn(line)
-    // Where its output went.
-    .map((command) => command.replace(/\s*>.*$/, '').replace(/\s+/g, ' '))
+  const commands = commandsIn(line.replace(/\d*>&\d/g, ' '))
+    // Where its output went. What follows that is an argument again.
+    .map((command) => command.replace(/\s*>\s*\S*/g, '').replace(/\s+/g, ' '))
     .filter((command) => command !== `cd ${folder}`)
   const [command, ...others] = commands.filter((it) => it.startsWith('cd ') || !reads(it))
   return command !== undefined && others.length === 0 && ALL.test(command) ? command : null
