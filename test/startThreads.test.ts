@@ -93,7 +93,7 @@ const launch = Effect.fnUntraced(function* (dir: string) {
   return yield* Effect.gen(function* () {
     const threads = yield* Threads
     const scope = yield* Scope.fork(yield* Effect.scope)
-    const worktrees = yield* worktreeHandlers.pipe(Scope.provide(scope))
+    const worktrees = yield* worktreeHandlers(join(dir, 'packages')).pipe(Scope.provide(scope))
     const start = yield* startHandlers(worktrees.CreateWorktree, worktrees.MoveThread)
     const all = threads.workspace.pipe(
       Stream.runHead,
@@ -701,6 +701,51 @@ describe('worktrees', () => {
       yield* threads.deleteThread(other)
       const pid = pidIn(begun)
       yield* eventually(() => !isAlive(pid))
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('begin with the npm packages of the last one, until the project has another setup or is deleted', () =>
+    Effect.gen(function* () {
+      const { dir, git, shop, threads, until, worktrees } = yield* setup
+      const npm = [
+        `echo "$*" >> '${dir}/asked'`,
+        'case "$*" in *dry-run*) exit;; esac',
+        'mkdir -p node_modules/left && touch node_modules/left/index.js',
+        `echo '{"packages":{"node_modules/left":{"version":"1.0.0"}}}' > node_modules/.package-lock.json`,
+      ]
+      writeFileSync(join(dir, 'bin/npm'), `#!/bin/sh\n${npm.join('\n')}\n`, { mode: 0o755 })
+      writeFileSync(join(shop, 'package.json'), '{}')
+      writeFileSync(join(shop, 'package-lock.json'), '{}')
+      git(shop, 'add', '.')
+      git(shop, 'commit', '-qm', 'Packages')
+      const { id: projectId } = yield* threads.addProject(shop)
+      const make = Effect.fnUntraced(function* (branch: string) {
+        const { id } = yield* threads.createThread(projectId)
+        yield* worktrees.CreateWorktree({ threadId: id, branch })
+        yield* until(id, ({ worktree }) => worktree !== null)
+        yield* eventually(() => existsSync(join(`${shop}-${branch}`, 'done')))
+      })
+      const asked = () => readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n')
+      const kept = join(dir, 'packages', projectId)
+      yield* worktrees.SetSetup({ projectId, command: 'npm ci && touch done' })
+      yield* make('one')
+      yield* eventually(() => existsSync(join(kept, 'kept')))
+      yield* make('two')
+      const [first, check, install] = asked()
+      assert.strictEqual(first, 'ci')
+      assert.include(check, '--dry-run')
+      assert.include(install, 'install')
+      assert.lengthOf(asked(), 3)
+      yield* worktrees.SetSetup({ projectId, command: 'touch done' })
+      yield* eventually(() => !existsSync(kept))
+
+      yield* worktrees.SetSetup({ projectId, command: 'npm ci && touch done' })
+      yield* make('three')
+      yield* eventually(() => existsSync(join(kept, 'kept')))
+      for (const { id } of (yield* threads.workspace.pipe(Stream.runHead, Effect.map(Option.getOrThrow))).threads)
+        yield* threads.deleteThread(id)
+      yield* threads.deleteProject(projectId)
+      yield* eventually(() => !existsSync(kept))
     }).pipe(Effect.scoped),
   )
 

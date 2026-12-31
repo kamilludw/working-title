@@ -1,5 +1,6 @@
 import { Cache, Effect, Exit, Fiber, Option, Schedule, Semaphore, Stream, SubscriptionRef } from 'effect'
 import type { Project, ProjectId, ThreadId, Workspace, Worktree } from '../../shared/domain.ts'
+import { npmCiIn } from '../../shared/npmCi.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import {
   type Folders,
@@ -23,6 +24,7 @@ import { Threads } from '../Threads.ts'
 import { readHead } from './head.ts'
 import { copyIncluded } from './include.ts'
 import { Ports } from './Ports.ts'
+import { makePackages } from './packages.ts'
 import * as Repo from './repo.ts'
 import { makeClockCheck, whyStays } from './unwatched.ts'
 
@@ -44,8 +46,8 @@ const foldersOf = ({ projects, threads }: Workspace) => [
 const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other)
 const whenDifferent = <A, E, R>(stream: Stream.Stream<A, E, R>) => Stream.changesWith(stream, same)
 
-/** Everything about worktrees that the window can ask for. */
-export const worktreeHandlers = Effect.gen(function* () {
+/** Everything about worktrees that the window can ask for. `kept`: the folder for the npm packages of each project. */
+export const worktreeHandlers = Effect.fnUntraced(function* (kept: string) {
   const threads = yield* Threads
   const store = yield* Store
   const login = yield* LoginEnv
@@ -68,6 +70,7 @@ export const worktreeHandlers = Effect.gen(function* () {
   const reserved = new Set<string>()
   const measuring = yield* Semaphore.make(2)
   const run = Effect.provideService(Exec, exec)
+  const packages = makePackages(kept)
   const gitHub = makeGitHub()
 
   const workspace = threads.workspace.pipe(
@@ -132,17 +135,22 @@ export const worktreeHandlers = Effect.gen(function* () {
       return (yield* Repo.readCodeOf(cwd)) !== own && (yield* Repo.seemsStrange(cwd))
     })
     if (yield* isTheirs) return THEIRS
-    const chosen = yield* folderEnv(cwd)
-    if (yield* isTheirs) return THEIRS
-    // The user's own command line, so it needs their shell.
-    const { code, stderr, stdout } = yield* run(env.SHELL ?? '/bin/zsh', ['-c', command], {
-      cwd,
-      env: { ...chosen, ...(yield* ports.envOf(projectId, cwd)) },
-      timeout: SETUP_TIMEOUT,
+    const chosen = { ...(yield* folderEnv(cwd)), ...(yield* ports.envOf(projectId, cwd)) }
+    const theirs = new Rejected({ message: THEIRS })
+    const shell = Effect.fnUntraced(function* (line: string) {
+      if (yield* isTheirs) return yield* theirs
+      // The user's own command line, so it needs their shell.
+      return yield* run(env.SHELL ?? '/bin/zsh', ['-c', line], { cwd, env: chosen, timeout: SETUP_TIMEOUT })
     })
-    return code === 0
-      ? null
-      : `The setup command failed (${code}).\n${`${stdout}\n${stderr}`.trim().slice(-MAX_OUTPUT)}`
+    return yield* packages.setUp(command, cwd, projectId, shell).pipe(
+      Effect.map(({ code, stderr, stdout }) =>
+        code === 0 ? null : `The setup command failed (${code}).\n${`${stdout}\n${stderr}`.trim().slice(-MAX_OUTPUT)}`,
+      ),
+      Effect.catchIf(
+        (error) => error === theirs,
+        () => Effect.succeed(THEIRS),
+      ),
+    )
   })
 
   /** Gives a thread the folder that `add` makes for `branch`. Only one to `equip` gets the ignored files and the setup. */
@@ -223,6 +231,13 @@ export const worktreeHandlers = Effect.gen(function* () {
       ),
     )
   })
+
+  yield* threads.workspace.pipe(
+    Stream.map(({ projects }) => projects.map(({ id }) => id)),
+    whenDifferent,
+    Stream.runForEach(packages.keepOnly),
+    Effect.forkScoped,
+  )
 
   const checkClock = makeClockCheck()
   const isClockRight = Effect.sync(() => checkClock(Date.now(), performance.now()))
@@ -439,6 +454,7 @@ export const worktreeHandlers = Effect.gen(function* () {
     SetSetup: Effect.fnUntraced(function* ({ projectId, command }) {
       yield* threads.findProject(projectId)
       yield* store.setSetup(projectId, command.trim() || null)
+      if (npmCiIn(command) === null) yield* Effect.forkIn(packages.forget(projectId), scope)
     }),
     WatchPorts: () => ports.changes,
     SetPorts: Effect.fnUntraced(function* ({ on, projectId }) {

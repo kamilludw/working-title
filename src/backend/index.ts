@@ -107,7 +107,7 @@ const handlers = BackendRpc.toLayer(
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const exec = yield* Exec
     const login = yield* LoginEnv
-    const worktrees = yield* worktreeHandlers
+    const worktrees = yield* worktreeHandlers(join(dataDir, 'packages'))
     const nameChat = yield* makeNamer
     const terminals = yield* terminalHandlers
     return {

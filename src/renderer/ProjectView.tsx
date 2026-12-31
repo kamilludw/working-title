@@ -13,6 +13,7 @@ import {
   UNSET,
 } from '../shared/domain.ts'
 import { count } from '../shared/markdown.ts'
+import { npmCiIn } from '../shared/npmCi.ts'
 import { About } from './About.tsx'
 import { Elsewhere } from './BringIn.tsx'
 import { catalogsAtom, claudeNotesAtom, memoryAtom, modelsAtom, projectContextAtom } from './backend.ts'
@@ -32,7 +33,7 @@ import { Templates, useHasTemplates } from './Templates.tsx'
 import { TicketAddress, useHasTickets } from './TicketLink.tsx'
 import { ChooseFolder } from './WherePicker.tsx'
 import { BranchPattern, SetupCommand, useHasBranchPattern, useHasSetup, WorktreeList } from './WorktreeList.tsx'
-import { headAtom } from './worktrees.ts'
+import { headAtom, setupAtom } from './worktrees.ts'
 
 /** Rows that can hold nothing, in the order of the page. */
 type Optional =
@@ -123,6 +124,7 @@ export const ProjectView = (props: {
   const catalogs = useAtomValue(catalogsAtom(project.id))
   const context = useAtomValue(projectContextAtom(project.id))
   const head = useAtomValue(headAtom(project.path))
+  const setup = AsyncResult.getOrElse(useAtomValue(setupAtom(project.id)), () => null)
   const registry = useContext(RegistryContext)
   const isGone = head?._tag === 'Gone'
   // What could not be read meanwhile.
@@ -247,7 +249,9 @@ export const ProjectView = (props: {
                 <Row
                   optional
                   name="Setup"
-                  about="Runs once in every worktree that Hearthside makes, so that it is ready to work in. Not for code from a fork."
+                  about={`Runs once in every worktree that Hearthside makes, so that it is ready to work in. Not for code from a fork.${
+                    setup !== null && npmCiIn(setup) ? ' npm ci only fetches what changed since the last one.' : ''
+                  }`}
                 >
                   <SetupCommand projectId={project.id} />
                 </Row>
