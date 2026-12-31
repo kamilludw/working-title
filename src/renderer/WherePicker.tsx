@@ -104,8 +104,12 @@ const PickBranch = (props: {
   )
 }
 
-/** Null for what a chat starts from by itself: the files before its message, or else the default branch. */
-type OnCreate = (branch: string, base: string | null) => Promise<boolean>
+/** As in `CreateWorktree`. */
+type OnCreate = (wanted: {
+  readonly branch: string
+  readonly base?: string
+  readonly from?: ThreadId
+}) => Promise<boolean>
 const hasStartAtom = Atom.family((threadId: ThreadId) =>
   Backend.runtime.atom(Backend.use((client) => client('HasStart', { threadId }))),
 )
@@ -139,7 +143,7 @@ const NewWorktree = (props: {
     event.preventDefault()
     if (busy || name.trim() === '') return
     setBusy(true)
-    await props.onCreate(name, isNew ? base : null)
+    await props.onCreate({ branch: name, ...(isNew && (base === null ? { from: id } : { base })) })
     setBusy(false)
   }
   if (picking)
@@ -341,7 +345,7 @@ export const WherePicker = ({
       ),
     )
   }
-  const create = async (wanted: { readonly branch: string; readonly base?: string; readonly from?: ThreadId }) => {
+  const create: OnCreate = async (wanted) => {
     const started = await onChange((client) => client('CreateWorktree', { threadId: thread.id, ...wanted }))
     if (started) close()
     return started
@@ -354,7 +358,7 @@ export const WherePicker = ({
         close()
         void onChange((client) => client('MoveThread', { threadId: thread.id, path }))
       }}
-      onCreate={(branch, base) => create({ branch, ...(base === null ? { from: thread.id } : { base }) })}
+      onCreate={create}
     />
   ) : (
     <>
@@ -363,9 +367,7 @@ export const WherePicker = ({
         <span className="block">{labelOf(head)}</span>
       </p>
       <Item icon="plus" name="New chat here" onPick={newChat} />
-      {open && head?._tag !== 'Gone' && (
-        <GoOn thread={thread} onCreate={(branch) => create({ branch, from: thread.id })} />
-      )}
+      {open && head?._tag !== 'Gone' && <GoOn thread={thread} onCreate={create} />}
       <Item
         icon="folder"
         name="Open the folder"

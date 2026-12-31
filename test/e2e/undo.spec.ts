@@ -62,6 +62,25 @@ test('a new chat from a message can start from the files before it', async ({ he
   expect([existsSync(join(folder, 'attempt.txt')), existsSync(join(project, 'attempt.txt'))]).toEqual([false, true])
 })
 
+test('a new chat from a message can work in a branch that exists', async ({ hearthside }) => {
+  const { page, project } = hearthside
+  hearthside.git('branch', 'feature-x')
+  await hearthside.send('write attempt.txt')
+  await expect(hearthside.transcript()).toContainText('Wrote it.')
+  await page.getByRole('button', { name: 'New chat from here' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/· fork$/)
+  await page.getByRole('button', { name: /^Works in/ }).click()
+  const menu = page.getByRole('dialog', { name: 'Where to work' })
+  await menu.getByRole('button', { name: 'New worktree…' }).click()
+  const from = menu.getByRole('button', { name: /^From / })
+  await expect(from).toHaveText('From the files before your message')
+  await page.getByLabel('Branch', { exact: true }).fill('feature-x')
+  await expect(from).toBeHidden()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: /^Works in/ })).toHaveText('feature-x')
+  expect(existsSync(join(dirname(project), 'shop-feature-x'))).toBe(true)
+})
+
 test('a new chat after an undo says what was tried, unless something was typed', async ({ hearthside }) => {
   const { page } = hearthside
   const message = page.getByLabel('Message', { exact: true })
