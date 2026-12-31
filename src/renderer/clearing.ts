@@ -132,5 +132,5 @@ export const lately = ({ cleared }: Clearing, now: number) => cleared.filter(({ 
 
 export const clearingKey = (id: ProjectId) => `clearing-${id}`
 /** Keys that have a chat's id, but nothing that the user wrote. */
-const NO_TEXT = /^(seen|reviewed)-/
+const NO_TEXT = /^(seen|reviewed|findings)-/
 export const isTextOf = (id: ThreadId, key: string) => key.includes(id) && !NO_TEXT.test(key)

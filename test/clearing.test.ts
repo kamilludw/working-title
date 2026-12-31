@@ -120,7 +120,8 @@ describe('a merged worktree', () => {
 it('knows by its key what the user wrote in a chat', () => {
   for (const key of ['draft-t1', 'set-aside-t1', 'review-t1', 'commit-p/t1', 'pr-p/t1/main', 'answers-t1'])
     expect(isTextOf(id('t1'), key), key).toBe(true)
-  for (const key of ['draft-t2', 'seen-t1', 'reviewed-t1']) expect(isTextOf(id('t1'), key), key).toBe(false)
+  for (const key of ['draft-t2', 'seen-t1', 'reviewed-t1', 'findings-t1 item'])
+    expect(isTextOf(id('t1'), key), key).toBe(false)
 })
 
 it('is due once a day, and waits a day when the clock may have been set', () => {
