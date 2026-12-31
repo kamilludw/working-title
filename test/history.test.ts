@@ -10,7 +10,7 @@ import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
 import { makeBlameReader } from '../src/backend/git/blame.ts'
 import { makeDiffReader } from '../src/backend/git/diff.ts'
-import { gitHubUrl, listCommits, listStashes, PAGE, readCommit } from '../src/backend/git/history.ts'
+import { findCommits, gitHubUrl, listCommits, listStashes, PAGE, readCommit } from '../src/backend/git/history.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { age } from '../src/renderer/ages.ts'
 import { placeBlame } from '../src/renderer/files/blame.ts'
@@ -67,6 +67,25 @@ const files = ({ groups }: CommitDetails) =>
   groups.map((group) => group.files.map(({ from, path, status }) => [status, from, path].filter(Boolean).join(' ')))
 
 describe('commits', () => {
+  test('are found by their hashes, without a word on those that are not there', ({ commit, git, root }) =>
+    Effect.gen(function* () {
+      const first = commit('First', { 'a.ts': 'a' })
+      commit('Second: keep  two spaces')
+      const second = git('rev-parse', 'HEAD')
+      const [file, folder] = [git('rev-parse', 'HEAD:a.ts'), git('rev-parse', 'HEAD^{tree}')]
+      const asked = [second.slice(0, 7), 'abcdef0', '0123456789'.repeat(4), file, folder, first]
+      const found = yield* findCommits(root, asked)
+      assert.deepStrictEqual(
+        found.map(({ commit, subject }) => [commit, subject]),
+        [
+          [second, 'Second: keep  two spaces'],
+          [first, 'First'],
+        ],
+      )
+      assert.isAbove(found[0]?.at ?? 0, Date.now() - 60_000)
+      assert.deepStrictEqual(yield* findCommits(root, []), [])
+      assert.deepStrictEqual(yield* findCommits(root, ['abcdef0']), [])
+    }))
   test('are listed with their refs, and what no remote has', ({ commit, folder, git, list }) =>
     Effect.gen(function* () {
       commit('First')

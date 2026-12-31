@@ -3,10 +3,12 @@ import Markdown, { type Components } from 'react-markdown'
 import { Boundary } from './Boundary.tsx'
 import { blocksOf } from './blocks.ts'
 import { CodeBlock } from './CodeBlock.tsx'
+import { CommitLink, CommitsContext } from './CommitLink.tsx'
 import { Diagram } from './Diagram.tsx'
 import { Formula } from './Formula.tsx'
 import { FileLink, InLink } from './files/FileLink.tsx'
 import { FORMULA } from './formulas.ts'
+import { linkCommits } from './linkCommits.ts'
 import { markFigures } from './markFigures.ts'
 import { hasLongParagraph, lateAddresses, mended, type Plugins, pluginsFor } from './parsing.ts'
 import { RunLink } from './RunLink.tsx'
@@ -40,7 +42,14 @@ const Address = ({ children, href }: { readonly children: ReactNode; readonly hr
 /** Everything but a picture in the address itself, which can be megabytes: `Address` knows what may be opened. */
 const addressOf = (url: string) => (/^data:/i.test(url) ? '' : url.replace(/^file:\/\/(?:localhost)?(?=\/)/i, ''))
 const components: Components = {
-  a: ({ children, href = '' }) => <Address href={href}>{children ?? href}</Address>,
+  a: ({ children, href = '', node }) => {
+    const commit = node?.properties.dataCommit
+    return commit === undefined ? (
+      <Address href={href}>{children ?? href}</Address>
+    ) : (
+      <CommitLink commit={String(commit)}>{children}</CommitLink>
+    )
+  },
   // Only code in a line: `pre` draws the blocks.
   code: ({ children }) =>
     typeof children !== 'string' ? (
@@ -91,12 +100,14 @@ export const Prose = (props: {
   readonly plugins?: Plugins
 }) => {
   const address = useTicketAddress()
+  const commits = useContext(CommitsContext)
   const all = useMemo(
     () => [
       ...pluginsFor({ keepsLines: props.keepsLines === true, plugins: props.plugins, ticketAddress: address }),
+      ...(commits.length > 0 ? [[linkCommits, commits] as [typeof linkCommits, typeof commits]] : []),
       ...(props.marksFigures ? [markFigures] : []),
     ],
-    [props.keepsLines, props.marksFigures, props.plugins, address],
+    [props.keepsLines, props.marksFigures, props.plugins, address, commits],
   )
   const forLong = useMemo(() => [...all, lateAddresses], [all])
   // Other plugins may need the whole text, and that one doesn't grow.

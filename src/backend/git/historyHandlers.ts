@@ -10,7 +10,7 @@ import { findRoot, requireRoot } from './changes.ts'
 import { makeCommittedReader } from './committed.ts'
 import { fileIn } from './diff.ts'
 import { unhurried } from './handlers.ts'
-import { listCommits, listStashes, readCommit } from './history.ts'
+import { findCommits, listCommits, listStashes, readCommit } from './history.ts'
 import { findWriters } from './writers.ts'
 
 /** What answers `HistoryRpc`. */
@@ -50,6 +50,8 @@ export const historyHandlers = Effect.gen(function* () {
       Effect.flatMap(find(place), ({ root }) => readCommit(root, commit, isStash)).pipe(
         Effect.provideContext(services),
       ),
+    FindCommits: ({ hashes, place }: { readonly place: Place; readonly hashes: ReadonlyArray<string> }) =>
+      Effect.flatMap(find(place), ({ root }) => findCommits(root, hashes)).pipe(Effect.provideContext(services)),
     FindWriters: ({ commit, place }: { readonly place: Place; readonly commit: Commit }) =>
       Effect.flatMap(find(place), ({ root }) => findWriters(place.projectId, root, commit)).pipe(
         Effect.provideContext(services),

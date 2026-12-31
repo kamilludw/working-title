@@ -101,6 +101,27 @@ test('a window that stays open overnight knows that it is another day', async ({
   await expect(shown).toContainText('3 d')
 })
 
+test('go from a hash in a reply to its commit', async ({ hearthside }) => {
+  const { page } = hearthside
+  let hash = ''
+  // One in thirty starts with digits only, which could be a date.
+  for (let at = 0; !/^(?=.{0,6}\d)(?=.{0,6}[a-f])/.test(hash); at++)
+    hash = commit(hearthside, 'Keep empty rows in the import', { 'src/import.ts': `export const rows = ${at}\n` })
+  const short = hash.slice(0, 7)
+  await hearthside.send(`Fixed in ${short} and \`${short}\`, not in 1a2b3c4 or \`git show ${short}\``)
+  const links = hearthside.transcript().getByRole('button', { name: short, exact: true })
+  await expect(links).toHaveCount(2)
+  await expect(links.first()).toHaveAttribute('title', /^Keep empty rows in the import, /)
+  await expect(hearthside.transcript().getByRole('button', { name: '1a2b3c4' })).toHaveCount(0)
+  await links.first().press('Enter')
+  const shown = changes(hearthside).getByRole('article', { name: 'Commit' })
+  await expect(shown.getByRole('heading', { name: 'Keep empty rows in the import' })).toBeVisible()
+  // In the place of the list, from which another one can be opened.
+  await links.last().click()
+  await expect(shown).toBeVisible()
+  await expect(page.getByRole('alert')).toBeHidden()
+})
+
 test('go from a commit to the chat that wrote it', async ({ hearthside }) => {
   const line = 'export const toCents = (euros: number) => Math.round(euros * 100)'
   await hearthside.compare('Fix the prices')

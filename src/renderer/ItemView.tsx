@@ -28,6 +28,7 @@ import { AgentText, BUTTON, FindingsCard } from './AgentText.tsx'
 import { timeOf } from './ages.ts'
 import { transcriptAtom } from './backend.ts'
 import { CodeBlock } from './CodeBlock.tsx'
+import { WithCommits } from './CommitLink.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
 import { FileDiff } from './Diff.tsx'
@@ -602,7 +603,9 @@ const ItemView = ({
         <Said item={item} reply={{ text: readable(content.text), from: threadId }}>
           <ReplyContext value={threadId}>
             <Sourced threadId={threadId} answer={item.id}>
-              <AgentText threadId={threadId} itemId={item.id} status={status} text={content.text} />
+              <WithCommits text={content.text} status={status}>
+                <AgentText threadId={threadId} itemId={item.id} status={status} text={content.text} />
+              </WithCommits>
             </Sourced>
           </ReplyContext>
         </Said>
@@ -630,7 +633,9 @@ const ItemView = ({
         <section aria-label="Proposed plan" className="rounded-lg border border-line px-4 py-3">
           <Said item={item} reply={{ text: content.text, from: threadId }}>
             <Sourced threadId={threadId} answer={item.id}>
-              <Prose keepsLines marksFigures text={content.text} />
+              <WithCommits text={content.text} status={status}>
+                <Prose keepsLines marksFigures text={content.text} />
+              </WithCommits>
             </Sourced>
           </Said>
         </section>

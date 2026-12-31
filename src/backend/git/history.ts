@@ -1,6 +1,6 @@
 import { Effect } from 'effect'
 import { Commit } from '../../shared/rpc/git.ts'
-import type { CommitDetails, LoggedCommit, Ref, Stash } from '../../shared/rpc/history.ts'
+import type { CommitDetails, LoggedCommit, NamedCommit, Ref, Stash } from '../../shared/rpc/history.ts'
 import { readCommitted } from './changes.ts'
 import { git, tryGit } from './git.ts'
 
@@ -47,6 +47,17 @@ export const parseLog = (output: string): ReadonlyArray<Omit<LoggedCommit, 'unpu
   }
   return commits
 }
+
+export const findCommits = Effect.fnUntraced(function* (root: string, hashes: ReadonlyArray<string>) {
+  // Without any, git shows the newest one.
+  if (hashes.length === 0) return []
+  const how = ['--no-walk=unsorted', '--ignore-missing', '--no-show-signature', '--format=%H %at %s']
+  const output = yield* git(['log', ...how, '--stdin'], { cwd: root, input: `${hashes.join('\n')}\n` })
+  return output.split('\n').flatMap((line): ReadonlyArray<NamedCommit> => {
+    const [, hash, at, subject = ''] = /^([0-9a-f]{40,64}) (\d+) (.*)$/.exec(line) ?? []
+    return hash === undefined ? [] : [{ commit: Commit.make(hash), at: Number(at) * 1000, subject }]
+  })
+})
 
 /** By name, the one new branches go to first. */
 const readRemotes = (root: string) =>

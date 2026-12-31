@@ -27,6 +27,10 @@ export const LoggedCommit = Schema.Struct({
 })
 export type LoggedCommit = typeof LoggedCommit.Type
 
+/** A commit that a text names. */
+export const NamedCommit = Schema.Struct({ commit: Commit, at: about.at, subject: Schema.String })
+export type NamedCommit = typeof NamedCommit.Type
+
 export const CommitDetails = Schema.Struct({
   ...about,
   email: Schema.String,
@@ -76,6 +80,13 @@ export const HistoryRpc = RpcGroup.make(
   Rpc.make('ReadCommit', {
     payload: { place: Place, commit: Commit, isStash: Schema.Boolean },
     success: CommitDetails,
+    error: Rejected,
+  }),
+  /** The commits whose hashes start with these. Those that aren't in the repo are left out. */
+  Rpc.make('FindCommits', {
+    // Git takes options where these go.
+    payload: { place: Place, hashes: Schema.Array(Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,40}$/))) },
+    success: Schema.Array(NamedCommit),
     error: Rejected,
   }),
   /** The chats of the project that wrote a commit, at most three, as far as their changes tell. */
