@@ -471,6 +471,8 @@ test('keep the open chat marked as unread over a restart', async ({ hearthside }
   await expect(hearthside.transcript()).toContainText('Echo: one')
   await hearthside.page.keyboard.press('Meta+k')
   await hearthside.page.keyboard.type('as unread')
+  // Not offered before the turn has ended, a moment after its last word.
+  await expect(hearthside.page.getByRole('option', { name: 'Mark this chat as unread' })).toBeVisible()
   await hearthside.page.keyboard.press('Enter')
   await expect(row(hearthside, 'one')).toContainText('Unread')
   await hearthside.restart()
@@ -492,6 +494,7 @@ test('mark a chat as unread, to come back to it', async ({ hearthside }) => {
     if (title !== 'one') await hearthside.newThread()
     await hearthside.send(title)
     await expect(hearthside.transcript()).toContainText(`Echo: ${title}`)
+    await expect(row(hearthside, title)).not.toContainText('Working')
   }
   const label = 'Mark as Unread'
   expect(await choose(hearthside, 'one', label)).toEqual([
