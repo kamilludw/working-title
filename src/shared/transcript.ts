@@ -125,7 +125,8 @@ export const checkIn = (items: ReadonlyArray<Item>) => {
 
 /**
  * Of the newest check, when it failed: `at` which moment the same command last passed, and the `next` message, whose
- * files are those that it passed on, with what the user changed by hand since. Null without one.
+ * files are those that it passed on, with what the user changed by hand since. Null without one, also when an agent that
+ * woke by itself, or an undo, may have changed them before that message.
  */
 export const lastPass = (items: ReadonlyArray<Item>) => {
   const end = items.findLastIndex(({ content }) => content._tag === 'Check')
@@ -135,8 +136,15 @@ export const lastPass = (items: ReadonlyArray<Item>) => {
   const start = items.findLastIndex(
     ({ content, status }) => content._tag === 'Check' && content.command === command && status === 'completed',
   )
-  const [at, next] = [items[start]?.at, items.slice(start + 1, end).find(beginsTurn)]
-  return at === undefined || !next ? null : { check: check.id, at, next: next.id }
+  const next = items
+    .slice(start + 1, end)
+    .find(
+      (item) =>
+        beginsTurn(item) ||
+        /^(FileChange|Command|Subagent|Workflow|Check|FilesRestored|Merged)$/.test(item.content._tag),
+    )
+  const at = items[start]?.at
+  return at === undefined || !next || !beginsTurn(next) ? null : { check: check.id, at, next: next.id }
 }
 
 /** The notice since the newest message that a pull request has news, which waits for the user. */

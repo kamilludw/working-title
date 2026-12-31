@@ -28,6 +28,18 @@ describe('when a failed check last passed', () => {
     expect(lastPass([passed, said({ during: true }), message, failed])?.next).toBe(message.id)
     expect(lastPass([passed, said({ during: true }), failed])).toBeNull()
   })
+  it('is not told when the files may have changed before that message', () => {
+    // An agent that woke by itself, or the user, who put older files back.
+    for (const between of [
+      item({ _tag: 'FileChange', changes: [] }),
+      item({ _tag: 'Command', command: 'sed -i s/a/b/ a.ts', output: '' }),
+      item({ _tag: 'FilesRestored', to: 'x', changes: [] }),
+      check('failed'),
+    ])
+      expect([between.content._tag, lastPass([passed, between, message, failed])]).toEqual([between.content._tag, null])
+    expect(lastPass([passed, item({ _tag: 'AgentMessage', text: 'Done' }), message, failed])?.next).toBe(message.id)
+    expect(lastPass([passed, message, item({ _tag: 'FileChange', changes: [] }), failed])?.next).toBe(message.id)
+  })
   it('is told only of the newest check, and of the same command', () => {
     expect(lastPass([passed, message, failed, said(), check('completed')])).toBeNull()
     expect(lastPass([passed, message, failed, said(), check('running')])).toBeNull()
