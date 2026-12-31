@@ -572,12 +572,14 @@ const SubagentFacts = (props: { readonly model: string | undefined; readonly sin
 const ItemView = ({
   item,
   late,
+  looked,
   revealed,
   threadId,
   working,
 }: {
   readonly item: Item
   readonly late: boolean
+  readonly looked: number
   readonly revealed: boolean
   readonly threadId: ThreadId
   readonly working: boolean
@@ -638,7 +640,7 @@ const ItemView = ({
       )
     case 'AgentMessage':
       return (
-        <MaybeShort threadId={threadId} itemId={item.id} text={content.text} revealed={revealed}>
+        <MaybeShort threadId={threadId} itemId={item.id} text={content.text} looked={revealed ? looked : null}>
           {(text) => (
             <Said item={item} reply={{ text: readable(text), from: threadId }}>
               <ReplyContext value={threadId}>
@@ -905,6 +907,7 @@ export const RowView = memo(
   ({
     keep,
     late,
+    looked,
     revealed,
     row: { items },
     threadId,
@@ -917,6 +920,8 @@ export const RowView = memo(
     readonly late: boolean
     /** The item in it that has to be in sight, also when it is folded away. */
     readonly revealed: string | null
+    /** Goes up with each search that leads there, also to the same item. */
+    readonly looked: number
     /** Told of the element of each item. */
     readonly keep: RefCallback<HTMLElement>
   }) => {
@@ -937,7 +942,14 @@ export const RowView = memo(
     }
     const views = items.map((item) => (
       <div key={item.id} ref={keep} data-item={item.id}>
-        <ItemView item={item} threadId={threadId} revealed={revealed === item.id} working={working} late={late} />
+        <ItemView
+          item={item}
+          threadId={threadId}
+          revealed={revealed === item.id}
+          looked={looked}
+          working={working}
+          late={late}
+        />
       </div>
     ))
     return (
@@ -962,6 +974,7 @@ export const RowView = memo(
   },
   (before, now) =>
     before.revealed === now.revealed &&
+    before.looked === now.looked &&
     before.working === now.working &&
     before.late === now.late &&
     before.row.items.length === now.row.items.length &&

@@ -63,3 +63,32 @@ test('a search brings back all of it, and an agent without an answer leaves it',
   await expect(log.locator('[data-item]').last()).toContainText('It ends without numbers.')
   await expect(log.locator('[data-item]').last().getByRole('status')).toHaveCount(0)
 })
+
+test('each new match brings back what was cut, also in the answer that has the last one', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  await hearthside.send(`say ${ANSWER}`)
+  const reply = log.locator('[data-item]').last()
+  await expect(reply.getByRole('heading', { name: 'Result' })).toBeVisible()
+  const find = page.getByRole('textbox', { name: 'Find in chat' })
+  await page.keyboard.press('Meta+f')
+  await page.keyboard.type('Nobody knows')
+  // The first is in what was sent.
+  await expect(page.getByText('2 of 2', { exact: true })).toBeVisible()
+  await shorten(hearthside)
+  await expect(reply).not.toContainText('Then it was fast.')
+  await find.fill('it was')
+  await expect(page.getByText('4 of 4', { exact: true })).toBeVisible()
+  await expect(reply).toContainText('Then it was fast.')
+  await shorten(hearthside)
+  await expect(reply).not.toContainText('Then it was fast.')
+  await find.press('Enter')
+  await expect(page.getByText('3 of 4', { exact: true })).toBeVisible()
+  await expect(reply).toContainText('Then it was fast.')
+  // Ending the search is no search.
+  await shorten(hearthside)
+  await expect(reply).not.toContainText('Then it was fast.')
+  await find.press('Escape')
+  await expect(find).toBeHidden()
+  await expect(reply).not.toContainText('Then it was fast.')
+})

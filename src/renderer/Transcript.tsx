@@ -110,13 +110,14 @@ const LazyRow = (props: {
   readonly row: Row
   readonly threadId: ThreadId
   readonly revealed: string | null
+  readonly looked: number
   readonly eager: boolean
   readonly working: boolean
   readonly late: boolean
   readonly whenNear: WhenNear
   readonly keep: RefCallback<HTMLElement>
 }) => {
-  const { late, revealed, row, threadId, whenNear, working } = props
+  const { late, looked, revealed, row, threadId, whenNear, working } = props
   const [near, setNear] = useState(props.eager)
   const element = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -127,7 +128,15 @@ const LazyRow = (props: {
   return (
     <div ref={element} data-key={row.key} style={near ? undefined : { height: heightOf(row) }}>
       {near && (
-        <RowView row={row} threadId={threadId} revealed={revealed} working={working} late={late} keep={props.keep} />
+        <RowView
+          row={row}
+          threadId={threadId}
+          revealed={revealed}
+          looked={looked}
+          working={working}
+          late={late}
+          keep={props.keep}
+        />
       )}
     </div>
   )
@@ -421,6 +430,9 @@ export const Transcript = ({
   const [at, setAt] = useState(0)
   /** What a search in all chats led to. It counts as the match until the user looks for more, whatever comes before it. */
   const [led, setLed] = useState<Match | null>(null)
+  /** How often the user looked for something or went to another match. */
+  const [looks, setLooks] = useState(0)
+  const countLook = () => setLooks((looks) => looks + 1)
   /** Changes when the user asks for the field again. */
   const [asked, setAsked] = useState(0)
   /** The message of the user's that was gone to last. `top` is where that led to: near the end it isn't at the top edge. */
@@ -434,6 +446,7 @@ export const Transcript = ({
     clearTimeout(typing.current)
     const next = finderFor(query)
     setFinder(next)
+    countLook()
     // The newest: that is where the user mostly is.
     setAt(Math.max(0, next.lookIn(items).count - 1))
   }
@@ -451,6 +464,7 @@ export const Transcript = ({
           const index = items.findIndex(({ id }) => id === led.item)
           setAt(finder.lookIn(items.slice(0, Math.max(0, index))).count + led.nth)
           setLed(null)
+          countLook()
         }
         // What a search in all chats led here for, if it did.
         setQuery((query) => query ?? finder.query)
@@ -493,6 +507,7 @@ export const Transcript = ({
       const item = items.find(({ id }) => id === target.itemId)
       const term = item ? termFor(item, target.query) : null
       setQuery(null)
+      countLook()
       setFinder(finderFor(term ?? ''))
       setLed(
         item && term !== null
@@ -572,7 +587,7 @@ export const Transcript = ({
       clearTimeout(timer)
       unmark()
     }
-  }, [match?.item, match?.nth, finder, isFinding])
+  }, [match?.item, match?.nth, finder, isFinding, looks])
 
   return (
     <div className="@container relative flex min-h-0 flex-1 flex-col">
@@ -593,7 +608,10 @@ export const Transcript = ({
           }}
           onStep={(step) => {
             if (query !== finder.query) lookFor(query)
-            else setAt((at + step + found.count) % found.count)
+            else {
+              countLook()
+              setAt((at + step + found.count) % found.count)
+            }
           }}
           onClose={() => {
             setQuery(null)
@@ -639,6 +657,7 @@ export const Transcript = ({
                             ? shown.itemId
                             : null
                       }
+                      looked={at === rowOfMatch ? looks : 0}
                       whenNear={whenNear}
                       keep={keep}
                       working={working}

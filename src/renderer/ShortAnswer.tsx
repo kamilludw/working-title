@@ -57,23 +57,26 @@ export const useShortenLast = (threadId: ThreadId, items: ReadonlyArray<Item>) =
   return isLong && cut === WHOLE ? run : null
 }
 
-/** An answer as it is, or cut short with a line below that says so. A search that leads into it brings all of it back. */
+/**
+ * An answer as it is, or cut short with a line below that says so. A search that leads into it brings all of it back.
+ * `looked`: how many did, null while none does.
+ */
 export const MaybeShort = (props: {
   readonly threadId: ThreadId
   readonly itemId: ItemId
   readonly text: string
-  readonly revealed: boolean
+  readonly looked: number | null
   readonly children: (text: string) => ReactNode
 }) => {
-  const { itemId, revealed, text, threadId } = props
+  const { itemId, looked, text, threadId } = props
   const { cut, run, showAll } = useCutShort(threadId, itemId, text)
   const stay = useContext(StayContext)
   // Not in an effect: what is looked for has to be there before the transcript looks for it.
-  const [wasRevealed, setWasRevealed] = useState(false)
+  const [before, setBefore] = useState<number | null>(null)
   const [opened, setOpened] = useState<Cut | null>(null)
-  if (revealed !== wasRevealed) {
-    setWasRevealed(revealed)
-    if (revealed) setOpened(cut)
+  if (looked !== before) {
+    setBefore(looked)
+    if (looked !== null && looked > (before ?? -1)) setOpened(cut)
   }
   useEffect(() => {
     if (opened) showAll()
