@@ -326,10 +326,10 @@ test('reply to a chat in its notification, with the window closed', async ({ hea
 })
 
 test('choose what to hear about', async ({ hearthside }) => {
-  const switches = () => hearthside.page.getByRole('switch')
+  const switches = () => hearthside.page.getByRole('region', { name: 'Notifications' }).getByRole('switch')
   const open = async () => {
     await hearthside.page.getByRole('button', { name: 'Settings', exact: true }).click()
-    await hearthside.page.getByRole('button', { name: 'Notifications' }).click()
+    await hearthside.page.getByRole('button', { name: 'General', exact: true }).click()
   }
   const states = () => switches().evaluateAll((all) => all.map((input) => (input as HTMLInputElement).checked))
   await open()
@@ -359,8 +359,8 @@ test('see in the settings that macOS refuses notifications', async ({ hearthside
     }, event)
   await hearthside.send('hello')
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('button', { name: 'Notifications' }).click()
-  await expect(page.getByRole('switch')).toHaveCount(3)
+  await page.getByRole('button', { name: 'General', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Notifications' }).getByRole('switch')).toHaveCount(3)
   await expect(refused).toBeHidden()
   await page.getByRole('button', { name: 'Back' }).click()
   await leaveWindow(page)
@@ -368,7 +368,7 @@ test('see in the settings that macOS refuses notifications', async ({ hearthside
   await expect.poll(async () => (await notifications(hearthside)).length).toBeGreaterThan(0)
   await last('failed')
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('button', { name: 'Notifications' }).click()
+  await page.getByRole('button', { name: 'General', exact: true }).click()
   await expect(refused).toBeVisible()
   await last('show')
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))

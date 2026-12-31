@@ -180,7 +180,7 @@ test('the focus stays where it is in Settings', async ({ hearthside }) => {
   await page.keyboard.press('Space')
   await expect(memory).not.toBeChecked()
 
-  await section('Notifications').click()
+  await section('General').click()
   const sound = page.getByRole('switch', { name: 'Sound' })
   const before = await sound.isChecked()
   await sound.press('Space')

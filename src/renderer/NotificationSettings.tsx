@@ -38,11 +38,9 @@ export const NotificationSettings = ({ call }: { readonly call: (request: Call) 
     setSaving(false)
   }
   return (
-    <div>
-      <p className="pb-2 text-muted">
-        What macOS notifies you of. Only about chats that you aren’t looking at. It also tells you when Hearthside stops
-        working.
-      </p>
+    <section aria-label="Notifications">
+      <h2 className="font-semibold">Notifications</h2>
+      <p className="pb-2 text-muted">Only about chats that you aren’t looking at, and when Hearthside stops working.</p>
       {refused && (
         <p className="pb-2 text-warn">
           macOS didn’t show the last one. Allow Hearthside in System Settings → Notifications.
@@ -63,6 +61,6 @@ export const NotificationSettings = ({ call }: { readonly call: (request: Call) 
           </div>
         ))}
       </div>
-    </div>
+    </section>
   )
 }

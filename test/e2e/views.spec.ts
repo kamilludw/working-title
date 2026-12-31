@@ -352,7 +352,7 @@ test('a message that can’t be drawn stays as text, and leaves the rest of the 
     await expect(said.filter({ hasText: '>> deep quote' })).toBeVisible()
     await expect(said.filter({ hasText: '- - deep list' })).toBeVisible()
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
-    await page.getByRole('button', { name: 'Appearance' }).click()
+    await page.getByRole('button', { name: 'General', exact: true }).click()
     await expect(page.getByRole('radio', { name: 'Dark' })).toBeAttached()
     await page.keyboard.press('Meta+[')
     await expect(page.getByLabel('Message', { exact: true })).toBeVisible()

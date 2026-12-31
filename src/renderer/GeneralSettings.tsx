@@ -1,10 +1,12 @@
 import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useState } from 'react'
+import { THEMES, type Theme } from '../shared/appearance.ts'
 import { type General, QUICK_ASK_KEYS } from '../shared/general.ts'
 import { type Waits, waitsOf } from '../shared/limits.ts'
 import { About } from './About.tsx'
 import { type Call, preferencesAtom } from './backend.ts'
+import { NotificationSettings } from './NotificationSettings.tsx'
 import { Segments, Switch } from './Switch.tsx'
 
 const WAITS: ReadonlyArray<{ readonly id: Waits; readonly name: string }> = [
@@ -12,6 +14,8 @@ const WAITS: ReadonlyArray<{ readonly id: Waits; readonly name: string }> = [
   { id: 'hours', name: 'Within 12 hours' },
   { id: 'always', name: 'Always' },
 ]
+
+const THEME_NAMES: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' }
 
 export const GeneralSettings = ({ call }: { readonly call: (request: Call) => Promise<boolean> }) => {
   const preferences = useAtomValue(preferencesAtom)
@@ -24,7 +28,7 @@ export const GeneralSettings = ({ call }: { readonly call: (request: Call) => Pr
     return () => window.removeEventListener('focus', read)
   }, [])
   if (!general) return null
-  const { openAtLogin, quickAsk, stayAwake } = general
+  const { openAtLogin, quickAsk, stayAwake, theme } = general
   return (
     <div className="space-y-4">
       <div>
@@ -44,6 +48,21 @@ export const GeneralSettings = ({ call }: { readonly call: (request: Call) => Pr
           Opens a small window over any app, to ask an agent something. Also in the menu bar. If another app uses the
           same shortcut, choose another one.
         </About>
+      </div>
+      <div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span>Theme</span>
+          <Segments
+            label="Theme"
+            options={THEMES.map((id) => ({ id, name: THEME_NAMES[id] }))}
+            value={theme}
+            disabled={false}
+            onChange={(id) =>
+              void window.bridge.setTheme(THEMES.find((known) => known === id) ?? 'system').then(setGeneral)
+            }
+          />
+        </div>
+        <About>System follows macOS. For the size of everything press ⌘+, ⌘− or ⌘0.</About>
       </div>
       <div>
         <div className="w-fit">
@@ -96,6 +115,7 @@ export const GeneralSettings = ({ call }: { readonly call: (request: Call) => Pr
           <p className="pt-1 text-warn">Allow it in System Settings → General → Login Items.</p>
         )}
       </div>
+      <NotificationSettings call={call} />
     </div>
   )
 }

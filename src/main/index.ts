@@ -28,7 +28,7 @@ import {
 } from 'electron'
 import type { DesktopReply, DesktopRequest } from '../backend/Desktop.ts'
 import type { Bridge, Removal, RemovedWorktree } from '../preload/index.ts'
-import type { Appearance } from '../shared/appearance.ts'
+import { THEMES } from '../shared/appearance.ts'
 import { VERSION } from '../shared/build.ts'
 import { type Shortcuts, shortcutsWith } from '../shared/commands.ts'
 import type { ThreadId } from '../shared/domain.ts'
@@ -320,7 +320,7 @@ const quickAsk = makeQuickAsk({
   showWindow: () => showWindow(),
   openThread: (id) => showPage('open-thread', id),
   isQuitting: () => quitting,
-  zoom: () => windowState.appearance().zoom,
+  zoom: windowState.size,
   log: (line) => appendToLog(LOG_FILE, line),
 })
 
@@ -766,11 +766,6 @@ ipcMain.handle('confirm-stop', async (event, program: string) => {
   return response === 0
 })
 
-ipcMain.handle('appearance', (event) => (isOurs(event) ? windowState.appearance() : null))
-ipcMain.handle('set-appearance', (event, appearance: Appearance) => {
-  if (isOurs(event) && window) windowState.setAppearance(window, appearance)
-})
-
 ipcMain.handle('restart-backend', (event) => {
   if (isOurs(event)) restartBackend()
 })
@@ -782,6 +777,7 @@ const general = (): General => {
   const { openAtLogin, status } = app.getLoginItemSettings()
   return {
     quickAsk: quickAsk.shortcut(),
+    theme: windowState.theme(),
     stayAwake: windowState.stayAwake(),
     // Otherwise it would be Electron itself that opens.
     openAtLogin: !app.isPackaged ? null : status === 'requires-approval' ? 'needsApproval' : openAtLogin ? 'on' : 'off',
@@ -794,6 +790,11 @@ ipcMain.handle('set-quick-ask', (event, wanted: unknown) => {
   const keys = QUICK_ASK_KEYS.find((known) => known === wanted) ?? null
   quickAsk.setShortcut(keys)
   windowState.setQuickAsk(keys)
+  return general()
+})
+ipcMain.handle('set-theme', (event, wanted: unknown) => {
+  if (!isOurs(event)) return null
+  windowState.setTheme(THEMES.find((known) => known === wanted) ?? 'system')
   return general()
 })
 ipcMain.handle('set-stay-awake', (event, on: boolean) => {

@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { GitQuestion } from '../main/gitQuestions.ts'
 import type { FileAction, FileMenuOf } from '../main/index.ts'
-import type { Appearance } from '../shared/appearance.ts'
+import type { Theme } from '../shared/appearance.ts'
 import type { Shortcuts } from '../shared/commands.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import type { General, QuickAskKeys } from '../shared/general.ts'
@@ -110,13 +110,12 @@ const bridge = {
   }): Promise<boolean> => ipcRenderer.invoke('confirm-merge', merge),
   /** Asks before a program that still runs in a terminal is stopped. */
   confirmStop: (program: string): Promise<boolean> => ipcRenderer.invoke('confirm-stop', program),
-  appearance: (): Promise<Appearance> => ipcRenderer.invoke('appearance'),
-  setAppearance: (appearance: Appearance): Promise<void> => ipcRenderer.invoke('set-appearance', appearance),
   /** Whether macOS refused to show the last notification. */
   areNotificationsRefused: (): Promise<boolean> => ipcRenderer.invoke('notifications-refused'),
   /** Null in Quick ask's window, as these are the settings of the main one. */
   general: (): Promise<General | null> => ipcRenderer.invoke('general'),
   setQuickAsk: (keys: QuickAskKeys | null): Promise<General | null> => ipcRenderer.invoke('set-quick-ask', keys),
+  setTheme: (theme: Theme): Promise<General | null> => ipcRenderer.invoke('set-theme', theme),
   setStayAwake: (on: boolean): Promise<General | null> => ipcRenderer.invoke('set-stay-awake', on),
   setOpenAtLogin: (on: boolean): Promise<General | null> => ipcRenderer.invoke('set-open-at-login', on),
   /** What Quick ask's window can do besides asking the backend. */

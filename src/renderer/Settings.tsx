@@ -5,7 +5,6 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'rea
 import type { Shortcuts } from '../shared/commands.ts'
 import { type Account, AccountId, type Grant, type HostedProvider, type Provider } from '../shared/domain.ts'
 import { About } from './About.tsx'
-import { AppearanceSettings } from './AppearanceSettings.tsx'
 import { dayMomentOf } from './amounts.ts'
 import { type Call, preferencesAtom, signInAtom, statusAtom, usageAtom, workspaceAtom } from './backend.ts'
 import { CopyButton } from './CopyButton.tsx'
@@ -13,7 +12,6 @@ import { messageOf } from './call.ts'
 import { GeneralSettings } from './GeneralSettings.tsx'
 import { HealthPage } from './HealthPage.tsx'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
-import { NotificationSettings } from './NotificationSettings.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SharedContext } from './SharedContext.tsx'
@@ -222,16 +220,7 @@ const AccountRow = (props: {
 
 /** One of the sections in the sidebar. */
 export type SettingsSection =
-  | Provider
-  | 'general'
-  | 'health'
-  | 'usage'
-  | 'permissions'
-  | 'context'
-  | 'templates'
-  | 'notifications'
-  | 'appearance'
-  | 'shortcuts'
+  Provider | 'general' | 'health' | 'usage' | 'permissions' | 'context' | 'templates' | 'shortcuts'
 
 const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
   [
@@ -246,8 +235,6 @@ const OTHERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: 
   { section: 'permissions', name: 'Permissions', icon: 'shield' },
   { section: 'context', name: 'Shared context', icon: 'files' },
   { section: 'templates', name: 'Templates', icon: 'bookmark' },
-  { section: 'notifications', name: 'Notifications', icon: 'bell' },
-  { section: 'appearance', name: 'Appearance', icon: 'contrast' },
   { section: 'shortcuts', name: 'Shortcuts', icon: 'keyboard' },
   { section: 'health', name: 'Health', icon: 'pulse' },
 ]
@@ -545,10 +532,6 @@ export const Settings = (props: {
             <UsagePage />
           ) : section === 'permissions' ? (
             <Permissions grants={props.grants} call={props.call} />
-          ) : section === 'notifications' ? (
-            <NotificationSettings call={props.call} />
-          ) : section === 'appearance' ? (
-            <AppearanceSettings />
           ) : section === 'shortcuts' ? (
             <ShortcutSettings shortcuts={props.shortcuts} call={props.call} />
           ) : (

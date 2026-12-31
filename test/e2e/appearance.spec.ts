@@ -10,16 +10,22 @@ test('choose a theme and a size, which stay, like the place of the window', asyn
     // Playwright makes every page light.
     await hearthside.page.emulateMedia({ colorScheme: null })
     await hearthside.page.getByRole('button', { name: 'Settings', exact: true }).click()
-    await hearthside.page.getByRole('button', { name: 'Appearance' }).click()
+    await hearthside.page.getByRole('button', { name: 'General', exact: true }).click()
   }
   await open()
   const choose = (name: string) => hearthside.page.getByRole('radio', { name }).locator('..').click()
+  const view = (item: string) =>
+    hearthside.app.evaluate(({ Menu }, item) => {
+      const view = Menu.getApplicationMenu()?.items.find(({ label }) => label === 'View')
+      view?.submenu?.items.find(({ label }) => label === item)?.click()
+    }, item)
   await choose('Light')
   await expect.poll(background).toBe('rgb(255, 255, 255)')
+  await view('Zoom In')
+  await expect.poll(zoom).toBeCloseTo(1.1)
   await choose('Dark')
   await expect.poll(background).toBe('rgb(27, 27, 29)')
-  await choose('110%')
-  await expect.poll(zoom).toBeCloseTo(1.1)
+  expect(await zoom()).toBeCloseTo(1.1)
   const place = { x: 120, y: 90, width: 900, height: 640 }
   await hearthside.app.evaluate(({ BrowserWindow }, place) => BrowserWindow.getAllWindows()[0]?.setBounds(place), place)
   await expect.poll(() => JSON.parse(readFileSync(`${hearthside.home}/data/window.json`, 'utf8')).bounds).toEqual(place)
@@ -29,17 +35,11 @@ test('choose a theme and a size, which stay, like the place of the window', asyn
   await expect.poll(background).toBe('rgb(27, 27, 29)')
   await expect.poll(zoom).toBeCloseTo(1.1)
   expect(await bounds()).toEqual(place)
-  // The menu works too, and Settings follows.
-  const view = (item: string) =>
-    hearthside.app.evaluate(({ Menu }, item) => {
-      const view = Menu.getApplicationMenu()?.items.find(({ label }) => label === 'View')
-      view?.submenu?.items.find(({ label }) => label === item)?.click()
-    }, item)
   await view('Actual Size')
-  await expect(hearthside.page.getByRole('radio', { name: '100%' })).toBeChecked()
-  for (const size of ['110%', '125%']) {
+  await expect.poll(zoom).toBe(1)
+  for (const size of [1.1, 1.25]) {
     await view('Zoom In')
-    await expect(hearthside.page.getByRole('radio', { name: size })).toBeChecked()
+    await expect.poll(zoom).toBeCloseTo(size)
   }
 })
 
@@ -79,6 +79,15 @@ test('in full screen, where macOS hides the window’s buttons, nothing leaves r
   await expect(header).toHaveCSS('padding-left', '84px')
 })
 
+test('all of General is in sight in a new window', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'General', exact: true }).click()
+  await expect(page.getByRole('switch', { name: 'Sound' })).toBeInViewport({ ratio: 1 })
+  const scroller = page.getByRole('region', { name: 'General', exact: true }).locator('header + div')
+  expect(await scroller.evaluate(({ clientHeight, scrollHeight }) => scrollHeight - clientHeight)).toBe(0)
+})
+
 test('settings stay in place when a page of them gets a scroll bar', async ({ hearthside }) => {
   const { app, page } = hearthside
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -93,7 +102,7 @@ test('settings stay in place when a page of them gets a scroll bar', async ({ he
         return { left, width, scrolls: element.scrollHeight > element.clientHeight }
       })
     }
-    const [short, long] = [await inside('Notifications'), await inside('Shortcuts')]
+    const [short, long] = [await inside('Permissions'), await inside('Shortcuts')]
     expect([short.scrolls, long.scrolls]).toEqual([false, true])
     expect(long.left).toBe(short.left)
     expect(long.width).toBe(short.width)
@@ -111,9 +120,8 @@ test('no page of the settings is wider than a narrow window with large text', as
   await expect.poll(() => page.evaluate(() => innerWidth)).toBe(512)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   for (const [section, shows] of [
-    ['General', 'Quick ask'],
+    ['General', 'Notifications'],
     ['Usage', 'Last 30 days, in this app'],
-    ['Appearance', 'Size'],
   ] as const) {
     await page.getByRole('button', { name: section, exact: true }).click()
     const region = page.getByRole('region', { name: section, exact: true })

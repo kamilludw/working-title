@@ -22,14 +22,11 @@ const PATHS = {
   check: 'M3 8.5l3.2 3.2L13 4.8',
   /** Lines, with who wrote them on the left. */
   blame: 'M3.5 3.2a1.3 1.3 0 100 2.6 1.3 1.3 0 000-2.6zM1.5 11.5V10a2 2 0 014 0v1.5M8.5 4.5h6M8.5 8h6M8.5 11.5h6',
-  bell: 'M4 11.5V7a4 4 0 018 0v4.5l1 1H3zM6.8 14.3h2.4',
   alert: 'M8 1.8a6.2 6.2 0 100 12.4A6.2 6.2 0 008 1.8zM8 4.8v3.8M8 11v.1',
   /** Points right. Turn it with `rotate-90` for down. */
   chevron: 'M6 3.5L10.5 8 6 12.5',
   circle: 'M8 4.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z',
   close: 'M4 4l8 8M12 4l-8 8',
-  /** Half filled in. */
-  contrast: 'M8 2a6 6 0 100 12A6 6 0 008 2zM8 2v12M10 2.4v11.2M12 3.5v9',
   /** </> */
   code: 'M5 4.5L1.5 8 5 11.5M11 4.5L14.5 8 11 11.5M9.2 3L6.8 13',
   /** Side by side. */

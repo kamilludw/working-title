@@ -1,10 +1,13 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, type BrowserWindow, nativeTheme, type Rectangle, screen } from 'electron'
-import { type Appearance, nextZoom, smallestHeight, THEMES } from '../shared/appearance.ts'
+import { nextZoom, smallestHeight, THEMES, type Theme } from '../shared/appearance.ts'
 import { QUICK_ASK_KEYS, type QuickAskKeys } from '../shared/general.ts'
 
-interface State extends Appearance {
+interface State {
+  readonly theme: Theme
+  /** 1 is the normal size. An older build may have left one that isn't in `ZOOMS`. */
+  readonly zoom: number
   readonly bounds: Rectangle | null
   readonly maximised: boolean
   /** The other two are then those of the window that ⌃⌘F leads back to. */
@@ -106,11 +109,11 @@ export const makeWindowState = () => {
         fit(window, state.zoom)
       })
     },
-    appearance: (): Appearance => ({ theme: state.theme, zoom: state.zoom }),
-    setAppearance: (window: BrowserWindow, { theme, zoom }: Appearance) => {
+    size: () => state.zoom,
+    theme: () => state.theme,
+    setTheme: (theme: Theme) => {
       nativeTheme.themeSource = theme
       change({ theme })
-      setZoom(window, zoom)
     },
     /** The shortcut for quick ask. Kept here because it has to work without the backend. */
     quickAsk: () => state.quickAsk,
