@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { type Item, type Thread, UsageLimit } from '../../shared/domain.ts'
+import { AccountId, type Item, Settings, type Thread, UsageLimit } from '../../shared/domain.ts'
 import { continuesAt, isAhead, isNearlyUsedUp } from '../../shared/limits.ts'
 import { agentsIn } from '../../shared/workflow.ts'
 
@@ -44,7 +44,11 @@ export const Going = Schema.Struct({
       /** Little was left when the user switched it on, so they want that used. */
       Schema.TaggedStruct('Spends', {}),
       /** The round that puts things in order has begun. */
-      Schema.TaggedStruct('Last', { used: UsageLimit }),
+      Schema.TaggedStruct('Last', {
+        used: UsageLimit,
+        /** Whose week that is. Not there from an older build. */
+        of: Schema.optionalKey(Schema.Struct({ account: AccountId, model: Settings.fields.model })),
+      }),
     ]),
   ),
 })
@@ -123,15 +127,24 @@ export const firstNext = (state: Thread['state'], now: number): Going['next'] =>
   return resetsAt !== null && continuesAt(resetsAt) > now ? { _tag: 'AfterTurn' } : { _tag: 'At', at: now }
 }
 
+type Whose = Pick<Thread, 'account' | 'settings'>
+/** After a switch the week that ran out is no longer the one that the chat uses. */
+const afterSwitch = (going: Going, { account, settings }: Whose): Going => {
+  const of = going.week?._tag === 'Last' ? going.week.of : undefined
+  const isOther = of !== undefined && (of.account !== account || of.model !== settings.model)
+  return isOther ? { ...going, week: { _tag: 'Spares' } } : going
+}
+
 /**
  * What to do about the week by how much of it is used now, when the user switches it on and before each round. `used` is
  * null when nobody can tell, or when it soon starts anew.
  */
-export const minding = (going: Going, used: UsageLimit | null): Going => {
+export const minding = (going: Going, used: UsageLimit | null, { account, settings }: Whose): Going => {
   if (used === null) return going
   if (!isNearlyUsedUp(used)) return { ...going, week: { _tag: 'Spares' } }
   if (going.week === undefined) return { ...going, week: { _tag: 'Spends' } }
-  return going.week._tag === 'Spares' ? { ...going, week: { _tag: 'Last', used } } : going
+  if (going.week._tag !== 'Spares') return going
+  return { ...going, week: { _tag: 'Last', used, of: { account, model: settings.model } } }
 }
 
 /**
@@ -140,14 +153,15 @@ export const minding = (going: Going, used: UsageLimit | null): Going => {
  * is next.
  */
 export const nextRound = (
-  going: Going,
-  { background, state, timer }: Pick<Thread, 'background' | 'state' | 'timer'>,
+  before: Going,
+  { background, state, timer, ...whose }: Whose & Pick<Thread, 'background' | 'state' | 'timer'>,
   items: ReadonlyArray<Item>,
   isEmpty: boolean,
   now: number,
   failed = false,
   isQueued = false,
 ): Step => {
+  const going = afterSwitch(before, whose)
   const { next } = going
   const hasFailed = failed || state._tag === 'Failed'
   const send: Step = { _tag: 'Send', going: { ...going, next: { _tag: 'AfterTurn' } } }

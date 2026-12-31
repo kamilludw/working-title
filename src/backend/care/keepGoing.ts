@@ -75,10 +75,13 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
   /** Looks how much is left as the user switches it on, which mustn't wait for that. */
   const noteWeek = (id: ThreadId) =>
     Effect.gen(function* () {
-      const used = yield* usedBy(yield* threads.findThread(id), yield* Clock.currentTimeMillis)
+      const thread = yield* threads.findThread(id)
+      const used = yield* usedBy(thread, yield* Clock.currentTimeMillis)
       yield* Effect.suspend(() => {
         const going = goingOf(id)
-        return used && going && going.week === undefined ? store.save(id, { going: minding(going, used) }) : Effect.void
+        return used && going && going.week === undefined
+          ? store.save(id, { going: minding(going, used, thread) })
+          : Effect.void
       }).pipe(acting.withPermit)
     }).pipe(Effect.ignore)
 
@@ -128,7 +131,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
       if (found._tag === 'Stay') return true
       const step =
         found._tag === 'Send' && !isQueued
-          ? { ...found, going: minding(found.going, yield* usedBy(thread, now)) }
+          ? { ...found, going: minding(found.going, yield* usedBy(thread, now), thread) }
           : found
       const after = yield* Effect.gen(function* () {
         // Finding out took a while.

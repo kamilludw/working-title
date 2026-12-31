@@ -1,12 +1,14 @@
 import { assert, describe, it } from '@effect/vitest'
 import { type Going, minding, nextRound, roundsIn, wasShort } from '../src/backend/care/rounds.ts'
 import {
+  AccountId,
   type Errand,
   type Item,
   type ItemContent,
   ItemId,
   type Thread,
   type ThreadState,
+  UNSET,
 } from '../src/shared/domain.ts'
 import { keepGoingIn } from '../src/shared/keepGoing.ts'
 
@@ -136,7 +138,9 @@ const going = (rest: Partial<Going> = {}): Going => ({
   next: { _tag: 'AfterTurn' },
   ...rest,
 })
-const idle = (rest: Partial<Pick<Thread, 'background' | 'state' | 'timer'>> = {}) => ({
+const mine = { account: AccountId.make('claude'), settings: UNSET }
+const idle = (rest: Partial<Pick<Thread, 'account' | 'background' | 'settings' | 'state' | 'timer'>> = {}) => ({
+  ...mine,
   background: [],
   timer: null,
   state: { _tag: 'Idle' } as ThreadState,
@@ -213,16 +217,16 @@ describe('the next round', () => {
   it('is the last above 90% of the week, unless that was so from the start', () => {
     const used = (percent: number) => ({ period: 'Week', model: null, percent, resetsAt: 50 * HOUR })
     const spares = going({ week: { _tag: 'Spares' } })
-    assert.deepStrictEqual(minding(going(), used(90)), spares)
-    assert.deepStrictEqual(minding(spares, used(90)), spares)
-    const last = going({ week: { _tag: 'Last', used: used(91) } })
-    assert.deepStrictEqual(minding(spares, used(91)), last)
-    assert.deepStrictEqual(minding(last, used(92)), last)
+    assert.deepStrictEqual(minding(going(), used(90), mine), spares)
+    assert.deepStrictEqual(minding(spares, used(90), mine), spares)
+    const last = going({ week: { _tag: 'Last', used: used(91), of: { account: mine.account, model: null } } })
+    assert.deepStrictEqual(minding(spares, used(91), mine), last)
+    assert.deepStrictEqual(minding(last, used(92), mine), last)
     const spends = going({ week: { _tag: 'Spends' } })
-    for (const before of [going(), spends]) assert.deepStrictEqual(minding(before, used(91)), spends)
-    for (const before of [going(), spares, last]) assert.strictEqual(minding(before, null), before)
+    for (const before of [going(), spends]) assert.deepStrictEqual(minding(before, used(91), mine), spends)
+    for (const before of [going(), spares, last]) assert.strictEqual(minding(before, null, mine), before)
     // Its week began anew.
-    assert.deepStrictEqual(minding(spends, used(2)), spares)
+    assert.deepStrictEqual(minding(spends, used(2), mine), spares)
   })
   it('is none after the last, but a message still goes', () => {
     const week = { _tag: 'Last', used: { period: 'Week', model: null, percent: 91, resetsAt: null } } as const
@@ -235,6 +239,13 @@ describe('the next round', () => {
     assert.deepStrictEqual(queued, { _tag: 'Send', going: going({ week }) })
     // It never came to its end.
     assert.strictEqual(step(HOUR, { week, chat: stoppedBy({ _tag: 'Busy' }) })._tag, 'Wait')
+  })
+  it('goes on after the last with another account or model, as that week is not the one that ran out', () => {
+    const used = { period: 'Week', model: 'Opus', percent: 91, resetsAt: null }
+    const week = { _tag: 'Last', used, of: { account: mine.account, model: null } } as const
+    assert.deepStrictEqual(step(HOUR, { week }), { _tag: 'End', why: 'week' })
+    for (const chat of [idle({ account: AccountId.make('codex') }), idle({ settings: { ...UNSET, model: 'sonnet' } })])
+      assert.deepStrictEqual(step(HOUR, { week, chat }), { _tag: 'Send', going: going({ week: { _tag: 'Spares' } }) })
   })
   it('doesn’t come after any other failure', () => {
     for (const chat of [stoppedBy({ _tag: 'SignedOut' }), idle({ state: { _tag: 'Failed', reason: 'x' } })])
