@@ -103,6 +103,49 @@ describe('a chat that looks after its pull request', () => {
   )
 
   it.live(
+    'says once that a check takes far too long, and asks GitHub how long it usually takes only then',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        const running = (minutes: number, sha = 'a') =>
+          rawPullRequest({
+            headRefOid: sha.repeat(40),
+            commits: checksOf([
+              checkRun('e2e', null, { startedAt: new Date(Date.now() - minutes * 60_000).toISOString() }),
+            ]),
+          })
+        const asked = () => gitHub.calls().filter(({ input }) => input.includes('states: MERGED')).length
+        const took9 = checksOf([checkRun('e2e', 'SUCCESS', { completedAt: '2026-12-23T15:09:00Z' })])
+        gitHub.set({ pullRequests: [running(3)], merged: [took9, took9, took9] })
+        const { care, lastly, newThread, quit, story, until } = yield* launch
+        const id = yield* newThread
+        const look = Effect.gen(function* () {
+          const before = looksOf(gitHub)
+          yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+          yield* until(
+            Effect.sync(() => looksOf(gitHub)),
+            (looks) => looks > before,
+          )
+          yield* Effect.promise(() => setTimeout(500))
+        })
+        yield* look
+        assert.strictEqual(asked(), 0)
+        const line = 'Pull request #12: CI / e2e has run for 21 min, usually 9. It may hang.'
+        gitHub.set({ pullRequests: [running(21)] })
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* lastly(id, line)
+        yield* look
+        assert.deepStrictEqual(yield* story(id), [line])
+        gitHub.set({ pullRequests: [running(21, 'b')] })
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* until(story(id), (all) => all.length === 2)
+        assert.strictEqual(asked(), 1)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'hears nothing more of a check that the user sent it, but of the next one',
     () =>
       Effect.gen(function* () {

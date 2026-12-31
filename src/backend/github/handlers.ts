@@ -6,6 +6,7 @@ import {
   type PullRequestAction,
   type PullRequestAnswer,
   type ReviewThread,
+  runsLong,
 } from '../../shared/pullRequest.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { BranchPullRequests } from '../../shared/rpc/overview.ts'
@@ -49,6 +50,12 @@ const fullName = ({ name, owner }: Repo) => `${owner}/${name}`.toLowerCase()
  * all. It can get another name there while its remotes stay.
  */
 const repos = new Map<string, { readonly repo: Repo; readonly until: number }>()
+
+/** By repo, for all as well. In milliseconds. */
+const usuals = new Map<string, { readonly usual: Q.Usual; readonly until: number }>()
+const USUAL_IS_GOOD_FOR = 60 * 60_000
+/** Nobody misses it, so GitHub isn't bothered with every look. */
+const AFTER_FAILURE = 10 * 60_000
 
 export const makeGitHub = () => {
   const repoOf = Effect.fnUntraced(function* (cwd: string, config: RemoteConfig) {
@@ -100,10 +107,29 @@ export const makeGitHub = () => {
     return { nodes, pageInfo }
   })
 
+  /** How long checks usually take here. Only asked once one of these runs for long. */
+  const usualFor = Effect.fnUntraced(function* (repo: Repo, checks: ReadonlyArray<Q.RawCheck>, cwd: string) {
+    const now = yield* Clock.currentTimeMillis
+    // A commit status never says how long it took, and one can wait for days.
+    const runs = checks.filter(({ __typename }) => __typename === 'CheckRun')
+    if (!Q.toChecks(runs).some((check) => runsLong(check, now))) return undefined
+    const { name, owner } = repo
+    const key = `${repo.host}/${fullName(repo)}`
+    const known = usuals.get(key)
+    if (known && now < known.until) return known.usual
+    const { goodFor, usual } = yield* graphql(Q.Merged)(repo, Q.MERGED, { owner, name }, { cwd }).pipe(
+      Effect.map((merged) => ({ usual: Q.usualIn(merged), goodFor: USUAL_IS_GOOD_FOR })),
+      Effect.orElseSucceed(() => ({ usual: new Map<string, number>(), goodFor: AFTER_FAILURE })),
+    )
+    usuals.set(key, { usual, until: now + goodFor })
+    return usual
+  })
+
   /** What the first answer about a pull request has no room for. */
   const readRest = Effect.fnUntraced(function* (repo: Repo, raw: Q.RawPullRequest, cwd: string) {
     const checks = yield* allChecks(repo, raw, cwd)
-    if (raw.state !== 'OPEN') return { raw, checks }
+    if (raw.state !== 'OPEN') return { raw, checks, usual: undefined }
+    const usual = yield* usualFor(repo, checks, cwd)
     const { id, reviews } = raw
     const reviewThreads = yield* withEarlier(raw.reviewThreads, (before) =>
       Effect.map(
@@ -116,7 +142,7 @@ export const makeGitHub = () => {
       (yield* withEarlier(reviews, (before) =>
         Effect.map(graphql(Q.MoreReviews)(repo, Q.MORE_REVIEWS, { id, before }, { cwd }), ({ node }) => node.reviews),
       ))
-    return { raw: { ...raw, reviewThreads, reviews: allReviews }, checks }
+    return { raw: { ...raw, reviewThreads, reviews: allReviews }, checks, usual }
   })
 
   /** Whether a pull request comes from the branch, and not from one with the same name in another fork. */
@@ -168,8 +194,8 @@ export const makeGitHub = () => {
     if (number !== null) {
       const { repository } = yield* graphql(Q.ByNumber)(repo, Q.BY_NUMBER, { owner, name, number }, { cwd })
       if (!repository.pullRequest) return yield* new Rejected({ message: `There is no pull request #${number}.` })
-      const { checks, raw } = yield* readRest(repo, repository.pullRequest, cwd)
-      const pullRequest = Q.toPullRequest(raw, checks, repository, isFrom(here, raw))
+      const { checks, raw, usual } = yield* readRest(repo, repository.pullRequest, cwd)
+      const pullRequest = Q.toPullRequest(raw, checks, repository, isFrom(here, raw), usual)
       return { _tag: 'Found', pullRequest, branch: branch?.name ?? null }
     }
     if (branch === null) return { _tag: 'NoBranch', branch: null }
@@ -182,8 +208,8 @@ export const makeGitHub = () => {
     // The branch can have had others before.
     const raw = own.find((one) => one?.state === 'OPEN') ?? own[0]
     const found = Effect.fnUntraced(function* (first: Q.RawPullRequest) {
-      const { checks, raw } = yield* readRest(repo, first, cwd)
-      const pullRequest = Q.toPullRequest(raw, checks, repository, here !== null)
+      const { checks, raw, usual } = yield* readRest(repo, first, cwd)
+      const pullRequest = Q.toPullRequest(raw, checks, repository, here !== null, usual)
       return { _tag: 'Found', pullRequest, branch: branch.name } as const
     })
     if (raw && (raw.state === 'OPEN' || !(yield* wentOn(repo, raw, branch, cwd)))) return yield* found(raw)

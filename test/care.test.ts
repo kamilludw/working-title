@@ -191,6 +191,13 @@ const threadWith = (...comments: ReadonlyArray<readonly [keyof typeof BY, string
   },
 })
 const now = Date.parse('2026-12-23T15:02:00Z')
+const slowFor = (seen: ReadonlyArray<string>, ...minutes: ReadonlyArray<number>) => {
+  const runs = minutes.map((ran, at) =>
+    checkRun(`e2e${at}`, null, { startedAt: new Date(now - ran * 60_000).toISOString() }),
+  )
+  const pullRequest = pullRequestOf({ commits: checksOf(runs) })
+  return stepFor({ ...pullRequest, checks: pullRequest.checks.map((it) => ({ ...it, usual: 9 * 60_000 })) }, seen)
+}
 const stepFor = (
   pullRequest: PullRequest,
   seen: ReadonlyArray<string> = [],
@@ -520,6 +527,19 @@ describe('looking after a pull request', () => {
     assert.strictEqual(stepFor(at('2026-12-23T14:51:00Z'))._tag, 'Ask')
   })
 
+  it('says once for each commit that a check takes far too long', () => {
+    assert.deepStrictEqual(slowFor([], 21, 17, 4), {
+      _tag: 'Warn',
+      text: 'CI / e2e0 has run for 21 min, usually 9. It may hang.',
+      keys: [`${'a'.repeat(40)} slow CI / e2e0`],
+    })
+    assert.deepStrictEqual(slowFor([`${'a'.repeat(40)} slow CI / e2e0`], 21, 17), { _tag: 'Wait' })
+    const both = slowFor([], 21, 60)
+    assert(both._tag === 'Warn')
+    assert.match(both.text, /e2e0 has run for 21 min, usually 9\. CI \/ e2e1 has run for 60 min.* They may hang\.$/)
+    const other = slowFor([`${'b'.repeat(40)} slow CI / e2e0`], 21)
+    assert.strictEqual(other._tag, 'Warn')
+  })
   it('passes on plain comments of the team that the user has not answered', () => {
     const said = (...comments: ReadonlyArray<readonly [keyof typeof BY, string]>) =>
       pullRequestOf({

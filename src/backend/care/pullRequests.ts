@@ -121,6 +121,10 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
         yield* threads.tell(id, `${name}: ${step.text}${missing === null ? '' : ` ${missing}.`}`)
         return true
       }
+      case 'Warn':
+        yield* remember(...step.keys)
+        yield* threads.tell(id, `${name}: ${step.text}`)
+        return true
       case 'GiveUp':
         yield* switchOff
         yield* threads.tell(id, `${name} is no longer looked after: ${MESSAGES} messages, and it still isn’t done.`)

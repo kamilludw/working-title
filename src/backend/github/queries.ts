@@ -47,6 +47,15 @@ const PULL_REQUEST = `fragment All on PullRequest {
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { ${CONTEXTS} } } } } }
 }`
 
+/** Without an order GitHub gives the oldest. */
+export const MERGED = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 5, states: MERGED, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes {
+      commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { ${CONTEXTS} } } } } }
+    } }
+  }
+}`
+
 const REPO = `defaultBranchRef { name } pullRequestTemplates { body } viewerPermission
   mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod`
 
@@ -338,6 +347,8 @@ export const MoreThreads = Struct({ node: Struct({ reviewThreads: RawThreads }) 
 export const MoreReviews = Struct({ node: Struct({ reviews: RawReviews }) })
 export const MoreChecks = Struct({ node: Struct({ commits: Commits }) })
 
+export const Merged = Struct({ repository: Struct({ pullRequests: nodes(Struct({ commits: Commits })) }) })
+
 const RawSummary = Struct({
   number: Int,
   title: Text,
@@ -478,8 +489,8 @@ const toCheck = (raw: RawCheck): Check => {
   }
 }
 
-/** The newest of each, by name. GitHub also lists those that were run again since. */
-export const toChecks = (raw: ReadonlyArray<RawCheck>): ReadonlyArray<Check> => {
+/** The newest of each, by event and name. GitHub also lists those that were run again since. */
+const newestOf = (raw: ReadonlyArray<RawCheck>): ReadonlyMap<string, Check> => {
   const newest = new Map<string, Check>()
   // One that waits for its turn has no start yet.
   const start = ({ startedAt }: Check) => startedAt ?? Number.POSITIVE_INFINITY
@@ -491,7 +502,34 @@ export const toChecks = (raw: ReadonlyArray<RawCheck>): ReadonlyArray<Check> => 
     const known = newest.get(key)
     if (!known || start(check) >= start(known)) newest.set(key, check)
   }
-  return [...newest.values()].sort((a, b) => a.name.localeCompare(b.name))
+  return newest
+}
+/** How long checks usually take, by event and name, in milliseconds. */
+export type Usual = ReadonlyMap<string, number>
+export const toChecks = (raw: ReadonlyArray<RawCheck>, usual?: Usual): ReadonlyArray<Check> =>
+  [...newestOf(raw)]
+    .map(([key, check]): Check => {
+      const time = check.state === 'running' ? usual?.get(key) : undefined
+      return time === undefined ? check : { ...check, usual: time }
+    })
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+/** Fewer say too little. */
+const FEWEST_RUNS = 3
+/** The median of those that passed. A commit status doesn't say when it ended. */
+export const usualIn = ({ repository }: typeof Merged.Type): Usual => {
+  const passed = present(repository.pullRequests).flatMap(({ commits }) =>
+    [...newestOf(checksIn(commits).checks)].flatMap(([key, { completedAt, startedAt, state }]) =>
+      state !== 'passed' || startedAt === null || completedAt === null ? [] : [{ key, took: completedAt - startedAt }],
+    ),
+  )
+  return new Map(
+    [...Map.groupBy(passed, ({ key }) => key)].flatMap(([key, runs]): ReadonlyArray<readonly [string, number]> => {
+      const times = runs.map(({ took }) => took).sort((a, b) => a - b)
+      const [low, high] = [times[Math.ceil(times.length / 2) - 1], times[Math.floor(times.length / 2)]]
+      return times.length < FEWEST_RUNS || low === undefined || high === undefined ? [] : [[key, (low + high) / 2]]
+    }),
+  )
 }
 
 const mergeabilityOf = (raw: RawPullRequest): PullRequest['mergeability'] => {
@@ -592,6 +630,7 @@ export const toPullRequest = (
   checks: ReadonlyArray<RawCheck>,
   repo: RawRepo,
   isHere: boolean,
+  usual?: Usual,
 ): PullRequest => {
   const comments = present(raw.comments)
   const threads = present(raw.reviewThreads)
@@ -615,7 +654,7 @@ export const toPullRequest = (
     review: reviewOf(raw),
     reviewers: reviewersOf(raw),
     labels: present(raw.labels).map(({ name }) => name),
-    checks: toChecks(checks),
+    checks: toChecks(checks, usual),
     threads: threads.filter(({ isResolved }) => !isResolved).map(toThread),
     resolved: threads.filter(({ isResolved }) => isResolved).map(toThread),
     comments: [

@@ -11,10 +11,10 @@ import { endOfFailure } from '../src/backend/github/failedLog.ts'
 import { problemOf, tryGh } from '../src/backend/github/gh.ts'
 import { makeGitHub } from '../src/backend/github/handlers.ts'
 import { readPullRequestDiff } from '../src/backend/github/lineComments.ts'
-import { type RawCheck, toChecks } from '../src/backend/github/queries.ts'
+import { type RawCheck, toChecks, usualIn } from '../src/backend/github/queries.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { ProjectId } from '../src/shared/domain.ts'
-import type { PullRequestAction } from '../src/shared/pullRequest.ts'
+import { type PullRequestAction, runsTooLong } from '../src/shared/pullRequest.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 import { checkRun, checksOf, commitOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
 
@@ -122,6 +122,47 @@ describe('checks', () => {
       ],
     )
     assert.isNull(checks.at(-1)?.url)
+  })
+
+  it('says how long one usually takes, by those that passed in pull requests merged last', () => {
+    const start = Date.parse('2026-12-23T15:00:00Z')
+    const after = (minutes: number) => new Date(start + minutes * 60_000).toISOString()
+    const merged = (...minutes: ReadonlyArray<number | null>) =>
+      ({
+        repository: {
+          pullRequests: {
+            nodes: minutes.map((took) => ({
+              commits: checksOf([
+                took === null
+                  ? checkRun('e2e', 'FAILURE', { completedAt: after(1) })
+                  : checkRun('e2e', 'SUCCESS', { completedAt: after(took) }),
+                {
+                  __typename: 'StatusContext',
+                  context: 'deploy',
+                  state: 'SUCCESS',
+                  targetUrl: null,
+                  createdAt: after(0),
+                },
+              ]),
+            })),
+          },
+        },
+      }) as unknown as Parameters<typeof usualIn>[0]
+    const isTooLong = (ran: number, ...runs: ReadonlyArray<number | null>) => {
+      const raw = [checkRun('e2e', null), { ...checkRun('e2e', null), name: 'new' }]
+      const [e2e, other] = toChecks(raw as unknown as ReadonlyArray<RawCheck>, usualIn(merged(...runs)))
+      assert(e2e && other)
+      assert.isUndefined(other.usual)
+      return runsTooLong(e2e, start + ran * 60_000)
+    }
+    assert.isTrue(isTooLong(21, 9, 30, 8, null, 9))
+    assert.isFalse(isTooLong(17, 9, 30, 8, null, 9))
+    // The middle of two.
+    assert.isTrue(isTooLong(21, 8, 10, 1, 40))
+    assert.isFalse(isTooLong(17, 8, 10, 1, 40))
+    assert.isFalse(isTooLong(21, 9, 9, null), 'two known runs')
+    assert.isFalse(isTooLong(5.5, 1, 1, 1), 'not five minutes more')
+    assert.isTrue(isTooLong(6.5, 1, 1, 1))
   })
 })
 

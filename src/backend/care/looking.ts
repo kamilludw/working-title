@@ -10,7 +10,7 @@ import {
 } from '../../shared/asks.ts'
 import type { Item } from '../../shared/domain.ts'
 import { asShown } from '../../shared/hiddenText.ts'
-import type { Check, Comment, PullRequest, ReviewThread } from '../../shared/pullRequest.ts'
+import { type Check, type Comment, type PullRequest, type ReviewThread, runsTooLong } from '../../shared/pullRequest.ts'
 import { isCleared } from '../../shared/transcript.ts'
 
 /** How many messages an agent gets about a pull request before the user says something. */
@@ -43,6 +43,8 @@ export type Step =
   | { readonly _tag: 'Ask'; readonly news: News; readonly keys: ReadonlyArray<string> }
   /** What the user hears about it, whose `keys` do the same. */
   | { readonly _tag: 'Tell'; readonly text: string; readonly keys: ReadonlyArray<string> }
+  /** The same about something that isn't over. */
+  | { readonly _tag: 'Warn'; readonly text: string; readonly keys: ReadonlyArray<string> }
   | { readonly _tag: 'GiveUp' }
   | { readonly _tag: 'Over'; readonly state: 'merged' | 'closed' }
 
@@ -184,6 +186,19 @@ const goodNews = (pullRequest: PullRequest, seen: ReadonlySet<string>): Step => 
   }
 }
 
+const minutes = (time: number) => Math.max(1, Math.floor(time / 60_000))
+/** What to tell the user of checks that may hang, once for each commit. */
+const slowNews = (pullRequest: PullRequest, seen: ReadonlySet<string>, now: number): Step | null => {
+  const key = ({ name }: Check) => keyOf(pullRequest, `slow ${name}`)
+  const slow = pullRequest.checks.filter((check) => runsTooLong(check, now)).filter((check) => !seen.has(key(check)))
+  if (slow.length === 0) return null
+  const lines = slow.map(
+    ({ name, startedAt, usual }) => `${name} has run for ${minutes(now - startedAt)} min, usually ${minutes(usual)}.`,
+  )
+  const text = [...lines, slow.length === 1 ? 'It may hang.' : 'They may hang.'].join(' ')
+  return { _tag: 'Warn', text, keys: slow.map(key) }
+}
+
 /**
  * What to do about a pull request whose chat is idle. `sent` counts the messages since the user last said something,
  * and `since` is when the user asked to look after it. `bots` are those whose comments the agent may have.
@@ -216,7 +231,7 @@ export const nextStep = (
   // Anything else goes at once, and takes them along.
   if (byBots.length === keys.length && byBots.some(({ at }) => care.now - at < QUIET)) return { _tag: 'Wait' }
   if (keys.length > 0) return isSpent ? { _tag: 'GiveUp' } : { _tag: 'Ask', news, keys }
-  return goodNews(pullRequest, seen)
+  return slowNews(pullRequest, seen, care.now) ?? goodNews(pullRequest, seen)
 }
 
 /** One message about all of it. `logs` has the end of the log of a check, by its id, where there is one. */

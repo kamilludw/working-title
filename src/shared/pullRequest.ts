@@ -26,8 +26,20 @@ export const Check = Schema.Struct({
   isFixable: Schema.Boolean,
   /** Null when something else than GitHub Actions ran it: then there is no log, and no running it again. */
   action: Schema.NullOr(Schema.Struct({ jobId: Schema.Int, runId: Schema.Int })),
+  /** How long it usually takes, in milliseconds. Only once it runs for long, and where that is known. */
+  usual: Schema.optionalKey(Schema.Number),
 })
 export type Check = typeof Check.Type
+const FIVE_MINUTES = 5 * 60_000
+/** Whether it runs for so long that it is worth knowing how long it usually takes. */
+export const runsLong = ({ startedAt, state }: Check, now: number) =>
+  state === 'running' && startedAt !== null && now - startedAt > FIVE_MINUTES
+/** Whether it runs for so long that it may hang. */
+export const runsTooLong = (check: Check, now: number): check is Check & { startedAt: number; usual: number } => {
+  const { startedAt, usual } = check
+  if (!runsLong(check, now) || startedAt === null || usual === undefined) return false
+  return now - startedAt > Math.max(2 * usual, usual + FIVE_MINUTES)
+}
 
 export const Comment = Schema.Struct({
   id: Schema.String,

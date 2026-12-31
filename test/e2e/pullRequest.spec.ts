@@ -168,6 +168,17 @@ test('a new pull request ends with what the examples of the chat give, once each
   await shot('pull-request-table')
 })
 
+test('a check that takes far too long says how long it usually takes', async ({ gitHub, hearthside }) => {
+  const startedAt = new Date(Date.now() - 21 * 60_000).toISOString()
+  const commits = checksOf([checkRun('e2e', null, { startedAt }), checkRun('unit', null, { startedAt })])
+  const merged = checksOf([checkRun('e2e', 'SUCCESS', { completedAt: '2026-12-23T15:09:30Z' })])
+  gitHub.set({ pullRequests: [rawPullRequest({ commits })], merged: [merged, merged, merged] })
+  await hearthside.panel('Pull request')
+  const checks = panelOf(hearthside).getByRole('listitem')
+  await expect(checks.filter({ hasText: 'CI / e2e' })).toHaveText(/for 21m \d+s, usually 9m$/)
+  await expect(checks.filter({ hasText: 'CI / unit' })).toHaveText(/for 21m \d+s$/)
+})
+
 test('create a pull request from the branch, as a draft', async ({ gitHub, hearthside }) => {
   gitHub.set({ template: '## Why\n' })
   await hearthside.panel('Pull request')

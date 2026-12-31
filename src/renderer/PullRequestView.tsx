@@ -14,6 +14,7 @@ import {
   type PullRequest,
   type PullRequestAction,
   type ReviewThread,
+  runsTooLong,
 } from '../shared/pullRequest.ts'
 import { askForFocus } from './areas.ts'
 import { useUndisturbed } from './branches.ts'
@@ -141,6 +142,8 @@ const AskButton = (props: { readonly label: string; readonly name: string; reado
   )
 }
 
+/** `9m`, or `40s`. */
+const usually = (time: number) => (time < 60_000 ? duration(time) : duration(time).replace(/m \d+s$/, 'm'))
 const CheckRow = (props: { readonly check: Check; readonly fix: (() => Promise<boolean>) | null }) => {
   const { completedAt, name, startedAt, state, url } = props.check
   const { className, icon } = CHECK[state]
@@ -167,7 +170,7 @@ const CheckRow = (props: { readonly check: Check; readonly fix: (() => Promise<b
           : state === 'running'
             ? startedAt === null
               ? 'waiting'
-              : `for ${duration(Date.now() - startedAt)}`
+              : `for ${duration(Date.now() - startedAt)}${runsTooLong(props.check, Date.now()) ? `, usually ${usually(props.check.usual)}` : ''}`
             : took !== null && duration(took)}
       </span>
       {props.fix && <AskButton label="Fix" name={`Fix ${name}`} ask={props.fix} />}

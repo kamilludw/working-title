@@ -144,6 +144,8 @@ export interface GitHubState {
   /** What `gh pr merge` says instead of merging. */
   readonly noMerge?: string | null
   readonly moreChecks?: ReturnType<typeof checksOf>
+  /** The checks of those that were merged last, the newest first. */
+  readonly merged?: ReadonlyArray<ReturnType<typeof checksOf>>
   readonly login?: string
   readonly workedOn?: Record<'opened' | 'merged' | 'reviewed', ReadonlyArray<unknown>>
   /** How many more of those there are than GitHub gives at once. */
@@ -364,6 +366,10 @@ const main = (
         },
       })
     if (query.includes('node(id:')) return say({ data: { node: { commits: state.moreChecks } } })
+    if (query.includes('states: MERGED')) {
+      const nodes = (state.merged ?? []).map((commits: unknown) => ({ commits }))
+      return say({ data: { repository: { pullRequests: { nodes } } } })
+    }
     const found = state.pullRequests.filter((one: { headRefName: string }) => one.headRefName === variables.branch)
     const asked = state.pullRequests.find((one: { number: number }) => one.number === variables.number)
     const branch = variables.base?.replace('refs/heads/', '')
