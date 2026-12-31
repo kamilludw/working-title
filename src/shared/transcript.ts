@@ -1,3 +1,4 @@
+import { didText } from './did.ts'
 import {
   type AccountId,
   type Approval,
@@ -43,6 +44,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
       return { ...content, output: clip(content.output + delta) }
     case 'FileChange':
     case 'Sent':
+    case 'Did':
     case 'ThrownAway':
     case 'FilesRestored':
     case 'Merged':
@@ -265,6 +267,8 @@ const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArr
       return `${agent} ran a workflow${outcome}: ${content.name}, ${progressOf(content, status)}${content.error ? `\nIts script broke: ${content.error}` : ''}`
     case 'Sent':
       return `${agent} gave others: ${labelOf(content)}\n${[content.title, content.text, content.url].filter(Boolean).join('\n')}`
+    case 'Did':
+      return content.step === undefined ? `For ${agent}, ${didText(content)}` : null
     case 'ThrownAway':
       return `${thrownAwayText(content)}. With: ${content.command}`
     case 'FilesRestored':

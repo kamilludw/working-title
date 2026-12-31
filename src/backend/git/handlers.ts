@@ -1,6 +1,6 @@
 import { Effect, Latch, Option, Queue, Stream } from 'effect'
-import { type Item, isActive, type Place, type ThreadId } from '../../shared/domain.ts'
-import { isGoingOn } from '../../shared/limits.ts'
+import { type Asked, asking } from '../../shared/asked.ts'
+import { isActive, type Place, type ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { FileStyle, FileVersion } from '../../shared/rpc/files.ts'
 import type { DiffOf, QuickAction } from '../../shared/rpc/git.ts'
@@ -9,7 +9,7 @@ import type { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
 import { runAction } from './actions.ts'
-import { type Asked, findRoot, readChanges, requireRoot } from './changes.ts'
+import { findRoot, readChanges, requireRoot } from './changes.ts'
 import { readConflict, saveConflict } from './conflicts.ts'
 import { makeDiffReader, makeVersionsReader } from './diff.ts'
 import { inTurn, listen } from './turns.ts'
@@ -64,19 +64,6 @@ export const wantedBase =
       }),
     )
 
-/** Not one that is still on its way, as nothing is kept for it yet. */
-const heardIn = ({ content, status }: Item) =>
-  content._tag === 'UserMessage' && !content.during && status !== 'running' ? content : null
-/** With one more message. What the app sends so that the agent mends what came of the last one is in none. */
-const asking = (turns: Asked, item: Item): Asked => {
-  const message = heardIn(item)
-  if (!message || turns.some((ids) => ids.includes(item.id))) return turns
-  const [last, ...older] = turns
-  if (last && isGoingOn(message)) return [[...last, item.id], ...older]
-  return message.by === undefined || message.by === 'followUp' ? [[item.id], ...turns] : turns
-}
-/** The message with what a chat's agent was asked for last. */
-export const requestIn = (items: ReadonlyArray<Item>) => items.reduce(asking, [])[0]?.[0] ?? null
 /** The messages that asked a chat's agent for something new, newest first, and again with every next one. */
 export const askedIn = (threads: Pick<Threads['Service'], 'watch'>, id: ThreadId) =>
   threads.watch(id).pipe(

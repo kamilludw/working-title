@@ -1,7 +1,8 @@
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect } from 'effect'
-import type { ItemId, ThreadId } from '../../shared/domain.ts'
+import type { Asked } from '../../shared/asked.ts'
+import type { ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import {
   type ChangedFile,
@@ -213,11 +214,6 @@ export const readCommitted = Effect.fnUntraced(function* (
   return { comparison, ...cut(yield* readGroup(root, comparison, yield* ownIndex(root))) } satisfies ChangedGroup
 }, Effect.scoped)
 
-/**
- * The messages that asked for something new, newest first, each with those that only made the agent go on with it. These
- * count when nothing was kept for the first in this folder, as when the agent went to a worktree of its own after it.
- */
-export type Asked = ReadonlyArray<ReadonlyArray<ItemId>>
 /** What changed since a chat's newest message, or since one before it when that was only a question. */
 interface Turn {
   readonly thread: ThreadId

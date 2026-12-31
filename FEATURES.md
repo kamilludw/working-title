@@ -163,6 +163,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Commits | From one in History: revert, new branch, or reset the branch to it and keep the changes. One of another branch, found by its hash in the branch menu, can be cherry-picked | Fix the order of things where you see it | Asks before taking pushed commits off |
 | Squash | Mark the last commits that aren't pushed, and make one of them with a message you can edit | A tidy branch before the review | Keeps the oldest one's author, and what you staged. Your message stays while you look elsewhere, until you squash or cancel |
 | Undo | Takes back the last branch delete, discarded lines, force push, or step that moved the branch, such as an amend, update, merge or rebase | Try without fear | Only while the branch is still where that left it. A whole discarded file doesn't come back, unless it was new: then it is in the Trash |
+| What no diff shows | A line above the changes, of the chat or its last turn: force pushes, what was deleted on the server, tags, a push to another branch, files written outside the folder or ignored by git, how many texts others got. A click leads to the step | Nothing important goes unseen | Read from what git prints, also for subagents. No refused push, temporary file, shared memory or plan. What a script or shell command writes isn't known |
 
 ## The app
 

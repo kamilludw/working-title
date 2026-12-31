@@ -26,6 +26,7 @@ import {
   type Repository,
   type Shown,
 } from '../shared/rpc/git.ts'
+import { AlsoLine } from './AlsoLine.tsx'
 import { askToOpen } from './areas.ts'
 import { Boundary, NotShown } from './Boundary.tsx'
 import { BlockedBar, DivergedBar, UndoBar } from './BranchBars.tsx'
@@ -1383,6 +1384,7 @@ const RepositoryView = ({
   readonly setScope: (scope: ChangesScope) => void
 }) => {
   const { base, branch, commit, conflicts, groups, prefix, stopped, upstream } = repository
+  const folder = useAtomValue(folderAtom(place))
   const { busy, run } = useSlowAction(place)
   const [picked, setPicked] = useAtom(shownCommitAtom(place))
   const shown = picked && scope === (picked.isStash ? 'uncommitted' : 'history') ? picked : null
@@ -1488,6 +1490,13 @@ const RepositoryView = ({
           <DivergedBar place={place} repository={repository} />
         </>
       )}
+      {place.threadId && scope !== 'history' && !shown && !conflict && (
+        <AlsoLine
+          threadId={place.threadId}
+          top={prefix === '' ? folder : folder.slice(0, -prefix.length)}
+          isTurn={scope === 'turn'}
+        />
+      )}
       <Boundary of={`${scope} ${shown?.commit} ${conflict?.path}`} instead={(why) => <NotShown why={why} />}>
         {conflict && (
           <ConflictView
@@ -1559,6 +1568,7 @@ export const ChangesPanel = ({ place }: { readonly place: Place }) => {
       )}
       {known?._tag === 'NoRepository' && (
         <>
+          {place.threadId && <AlsoLine threadId={place.threadId} top={folder} isTurn={scope === 'turn'} />}
           <p className="p-5 text-muted">Not a git repository</p>
           {tour && <TourHere place={place} tour={tour} prefix="" scope={scope} />}
           {place.threadId && <ReviewBar place={place} threadId={place.threadId} prefix="" scope={scope} />}

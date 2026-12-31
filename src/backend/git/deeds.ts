@@ -1,0 +1,43 @@
+import { tmpdir } from 'node:os'
+import { relative, resolve } from 'node:path'
+import { Effect } from 'effect'
+import type { Wrote } from '../../shared/did.ts'
+import { realOf } from '../claude/held.ts'
+import type { EndedCall, WrittenFile } from '../Driver.ts'
+import { isInside } from '../files/paths.ts'
+import { memories } from '../SharedContext.ts'
+import { readHead, topOf } from '../worktrees/head.ts'
+import { tryGit } from './git.ts'
+import { pushedBy } from './pushed.ts'
+
+/** Of files that an agent wrote, those that no diff of the repo at `folder` shows. Not what is there only for a while. */
+const notInDiff = Effect.fnUntraced(function* (folder: string, written: ReadonlyArray<WrittenFile>) {
+  const { files, passing, top } = yield* Effect.promise(async () => ({
+    files: await Promise.all(
+      written.map(async (file) => ({ ...file, path: await realOf(resolve(folder, file.path)) })),
+    ),
+    passing: await Promise.all([tmpdir(), '/tmp', memories()].map(realOf)),
+    top: await topOf(await realOf(folder)),
+  }))
+  // Git takes none at all when one is outside.
+  const inside = files.flatMap(({ path }) => (isInside(top, path) ? [relative(top, path)] : []))
+  const input = inside.map((path) => `${path}\0`).join('')
+  const said = inside.length === 0 ? null : yield* tryGit(['check-ignore', '-z', '--stdin'], { cwd: top, input })
+  const ignored = new Set(said?.stdout.split('\0'))
+  return files.flatMap((file): ReadonlyArray<Wrote> => {
+    const own = relative(top, file.path)
+    if (isInside(top, file.path))
+      return ignored.has(own) || own.startsWith('.git/') ? [{ _tag: 'Wrote', ...file, ignored: true }] : []
+    return passing.some((folder) => isInside(folder, file.path)) ? [] : [{ _tag: 'Wrote', ...file }]
+  })
+})
+
+/** What a call did that the changes of a chat in `folder` don't show. */
+export const deedsOf = Effect.fnUntraced(function* (folder: string, call: Exclude<EndedCall, { _tag: 'Tool' }>) {
+  if (call._tag === 'Edit') return yield* notInDiff(folder, call.files)
+  const pushes = pushedBy(call.line, call.output)
+  if (pushes.length === 0) return pushes
+  const head = yield* readHead(yield* Effect.promise(() => topOf(folder)))
+  // The panel says of that branch how far the server has it.
+  return pushes.filter(({ how, ref }) => how !== 'branch' || head._tag !== 'Branch' || ref !== head.name)
+})

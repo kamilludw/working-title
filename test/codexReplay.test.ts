@@ -128,6 +128,7 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^codex-.*-turns/.test
           'CallEnded',
           'Command completed from-command',
           'FileChange running',
+          'CallEnded',
           'FileChange completed',
           'AgentMessage running',
           'AgentMessage completed Reply to run and edit',
@@ -1184,8 +1185,8 @@ describe('Codex edge cases', () => {
       assert.deepStrictEqual(shown().at(-1), { id: ItemId.make('one'), status: 'completed', content: subagent })
       const calls = () => events.flatMap((event) => (event._tag === 'CallEnded' ? [event.call] : []))
       assert.deepStrictEqual(
-        calls().map(({ output }) => output),
-        [''],
+        calls().map((call) => call._tag === 'Command' && [call.line, call.output, call.step]),
+        [['wc -w a.md', '', null]],
       )
       const slack = { type: 'mcpToolCall', id: 's', server: 'slack', tool: 'slack_send_message' }
       const input = { channel_id: 'C', message: 'Hi' }
@@ -1198,6 +1199,21 @@ describe('Codex edge cases', () => {
       yield* of('one', 'item/completed', item({ ...slack, status: 'completed', arguments: input, result }))
       yield* settle
       assert.deepStrictEqual(calls().slice(1), [{ _tag: 'Tool', tool: 'slack_send_message', input, output: 'ok' }])
+      const changes = [
+        { path: '/r/a', kind: { type: 'add' }, diff: 'x\nMoved to: b' },
+        { path: '/r/b', kind: { type: 'delete' }, diff: '' },
+        { path: '/r/c', kind: { type: 'update', move_path: '/r/d' }, diff: '@@ -1 +1 @@\n-c\n+d\n\n\nMoved to: /r/d' },
+      ]
+      yield* of('one', 'item/completed', item({ type: 'fileChange', id: 'f', status: 'failed', changes }))
+      yield* of('one', 'item/completed', item({ type: 'fileChange', id: 'f', status: 'completed', changes }))
+      yield* settle
+      const files = [
+        { path: '/r/a' },
+        { path: '/r/b', deleted: true as const },
+        { path: '/r/c', deleted: true as const },
+        { path: '/r/d' },
+      ]
+      assert.deepStrictEqual(calls().slice(2), [{ _tag: 'Edit', files, step: null }])
 
       // More work for it later, which didn't take as long as it was idle.
       const again = Date.now()

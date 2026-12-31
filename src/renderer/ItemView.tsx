@@ -1,6 +1,7 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { createContext, type MouseEvent, memo, type ReactNode, type RefCallback, useContext, useMemo } from 'react'
 import { flushSync } from 'react-dom'
+import { didText } from '../shared/did.ts'
 import {
   changeLine,
   type ImageId,
@@ -16,7 +17,7 @@ import { readable } from '../shared/findings.ts'
 import { commandsIn } from '../shared/neverRun.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { newestLine, printed } from '../shared/printed.ts'
-import { firstWords, kindOf, labelOf, type Sent } from '../shared/sent.ts'
+import { capital, firstWords, kindOf, labelOf, type Sent } from '../shared/sent.ts'
 import { isWaiting, numbered, thrownAwayText } from '../shared/transcript.ts'
 import { progressOf } from '../shared/workflow.ts'
 import { AgentText, FindingsCard } from './AgentText.tsx'
@@ -510,6 +511,12 @@ const ItemView = ({
       return <p className="text-muted">{sleptText(content)}</p>
     case 'Sent':
       return <SentView id={item.id} sent={content} revealed={revealed} />
+    case 'Did':
+      return (
+        <p className="wrap-anywhere text-muted">
+          <ShortPaths>{capital(didText(content))}</ShortPaths>
+        </p>
+      )
     case 'ThrownAway':
       return (
         <div className="flex flex-wrap items-center gap-1 text-muted">

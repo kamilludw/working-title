@@ -1,7 +1,9 @@
+import { isInStep } from '../shared/did.ts'
 import { type Item, type ItemId, type ItemStatus, lineInstead } from '../shared/domain.ts'
 import { isLookBack } from '../shared/earlierChats.ts'
 import { type Sent, wroteOf } from '../shared/sent.ts'
 import { beginsTurn } from '../shared/transcript.ts'
+import { alsoIn, alsoText } from './also.ts'
 
 /** What the transcript shows as one thing: an item, or several commands, tools and thoughts in a row. */
 export interface Row {
@@ -12,25 +14,27 @@ export interface Row {
 
 const isSilent = ({ content }: Item) =>
   ((content._tag === 'Reasoning' || content._tag === 'AgentMessage') && content.text === '') ||
-  (content._tag === 'Plan' && content.steps.length === 0)
+  (content._tag === 'Plan' && content.steps.length === 0) ||
+  (content._tag === 'Did' && isInStep(content))
 /** Whatever went wrong or still runs stays in sight. */
 const isFoldable = ({ content, status }: Item) =>
   status === 'completed' && ['Command', 'Tool', 'Reasoning'].includes(content._tag)
 
 /** What can come after the last words of a turn, and be of it. */
-const TOLD_LATER: ReadonlyArray<Item['content']['_tag']> = ['LeftOut', 'Sent']
+const TOLD_LATER: ReadonlyArray<Item['content']['_tag']> = ['LeftOut', 'Sent', 'Did']
+const isGiven = ({ content }: Item) => content._tag === 'Sent' || content._tag === 'Did'
 
 export const toRows = (items: ReadonlyArray<Item>): ReadonlyArray<Row> => {
   const rows: Array<{ readonly key: string; readonly items: [Item, ...Array<Item>] }> = []
   for (const item of items) {
     if (isSilent(item)) continue
     const last = rows.at(-1)
-    if (item.content._tag === 'Sent') {
+    if (isGiven(item)) {
       // Steps between two of them go above, so that they are one line.
       const between = last && isFoldable(last.items[0]) ? last : null
       const at = rows.length - (between ? 2 : 1)
       const before = rows[at]
-      if (before?.items[0].content._tag === 'Sent') {
+      if (before && isGiven(before.items[0])) {
         before.items.push(item)
         if (!between) continue
         rows.pop()
@@ -150,6 +154,8 @@ export const summaryOf = (items: ReadonlyArray<Item>) => {
       case 'Sent':
         sent.push(content)
         break
+      case 'Did':
+        break
       case 'Subagent':
         subagents++
         break
@@ -176,6 +182,12 @@ export const summaryOf = (items: ReadonlyArray<Item>) => {
     looks > 0 && 'looked in earlier chats',
     others > 0 && `used ${count(others, 'tool', 'tools')}`,
     subagents > 0 && `started ${count(subagents, 'subagent', 'subagents')}`,
+    alsoText(
+      alsoIn(
+        items.filter(({ content }) => content._tag === 'Did'),
+        '',
+      ),
+    ),
     wroteOf(sent),
   ]
     .filter(Boolean)

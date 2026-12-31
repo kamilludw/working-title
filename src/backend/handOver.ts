@@ -45,6 +45,7 @@ const NOT_OF_A_TURN: ReadonlyArray<Item['content']['_tag']> = [
   'Notice',
   'Check',
   'Sent',
+  'Did',
   'ThrownAway',
   'FilesRestored',
   'Merged',
@@ -89,9 +90,10 @@ export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cw
 export const saidIn = (fork: ThreadId, items: ReadonlyArray<Item>): ReadonlyArray<Item> => {
   // How the fork's own agent came is said by the line above all this.
   const first = items.findIndex(({ content }) => joinedIn(content) !== null)
+  // Two agents can give the same id.
+  const idIn = (id: ItemId) => ItemId.make(`${fork}/${id}`)
   return items.flatMap((item, at): ReadonlyArray<Item> => {
-    // Two agents can give the same id.
-    const id = ItemId.make(`${fork}/${item.id}`)
+    const id = idIn(item.id)
     const { content } = item
     switch (content._tag) {
       case 'Check':
@@ -103,6 +105,10 @@ export const saidIn = (fork: ThreadId, items: ReadonlyArray<Item>): ReadonlyArra
         return at > first && content.joined
           ? [{ ...item, id, content: { _tag: 'Notice', text: content.text, joined: content.joined } }]
           : []
+      case 'Did': {
+        const { deed, step } = content
+        return [{ ...item, id, content: { _tag: 'Did', deed, ...(step && { step: idIn(step) }) } }]
+      }
       // The copy for undo is of the fork's folder.
       case 'Merged':
         return [{ ...item, id, content: { ...content, changes: [] } }]

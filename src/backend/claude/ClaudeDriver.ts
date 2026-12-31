@@ -20,7 +20,7 @@ import { ChildProcessSpawner } from 'effect/process'
 import {
   type ApprovalId,
   type ContextFill,
-  type ItemId,
+  ItemId,
   isRefusal,
   isRewritten,
   type Timer,
@@ -51,6 +51,7 @@ import {
   type Session,
 } from '../Driver.ts'
 import { Exec } from '../Exec.ts'
+import { isInside } from '../files/paths.ts'
 import { imageTypeOf } from '../Images.ts'
 import { agentEnv, type Env, type EnvChange, FolderEnv, LoginEnv, ShellAnswer } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
@@ -146,13 +147,20 @@ const messageFrom = (
 const afterPath = (text: string) => (/^\s*\//.test(text) ? ['(This begins with a path, not a command.)'] : [])
 
 /** What only a hook tells of a workflow's agents. Of a tool that failed, nothing reached anybody. */
+const EDITS = /^(Edit|Write|NotebookEdit)$/
 const callIn = (told: PostToolUseHookInput | PostToolUseFailureHookInput): EndedCall | null => {
   const answer = told.hook_event_name === 'PostToolUse' ? told.tool_response : null
+  const step = told.agent_id === undefined ? ItemId.make(told.tool_use_id) : null
+  const { command = '', file_path, notebook_path = file_path } = Object(told.tool_input)
   if (told.tool_name === 'Bash') {
     const { stderr = '', stdout = '' } = Object(answer)
     const output = told.hook_event_name === 'PostToolUse' ? `${stdout}\n${stderr}` : told.error
-    return { _tag: 'Command', output, since: Date.now() - (told.duration_ms ?? 0) }
+    return { _tag: 'Command', line: String(command), output, since: Date.now() - (told.duration_ms ?? 0), step }
   }
+  if (EDITS.test(told.tool_name))
+    return answer === null || typeof notebook_path !== 'string'
+      ? null
+      : { _tag: 'Edit', files: [{ path: notebook_path }], step }
   const tool = partsIn(told.tool_name)?.tool
   if (tool === undefined || answer === null) return null
   const blocks = Array.isArray(answer) ? answer.map((block) => Object(block).text ?? '') : [answer]
@@ -248,12 +256,14 @@ export const openSession = Effect.fnUntraced(function* (
   /** Calls whose message the user changed on the card. Claude has to hear of that, or it says that its own was sent. */
   const rewritten = new Set<string>()
   const onCalled = {
-    matcher: '^(Bash|mcp__.*)$',
+    matcher: '^(Bash|Edit|Write|NotebookEdit|mcp__.*)$',
     hooks: [
       async (told: HookInput) => {
         if (told.hook_event_name !== 'PostToolUse' && told.hook_event_name !== 'PostToolUseFailure') return {}
         const call = callIn(told)
-        if (call) emit([{ _tag: 'CallEnded', call }])
+        // Its plans are its own.
+        const isPlan = call?._tag === 'Edit' && call.files.some(({ path }) => isInside(plansDir, path))
+        if (call && !isPlan) emit([{ _tag: 'CallEnded', call }])
         if (!rewritten.delete(told.tool_use_id)) return {}
         emit(conversation.given(told.tool_use_id, told.tool_input))
         return tellRewritten(told, claudesMessageIn(told.tool_name, told.tool_input)?.text ?? '')

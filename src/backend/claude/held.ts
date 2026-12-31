@@ -138,7 +138,7 @@ const writesOnGitHub = (args: Words) => {
 }
 
 /** The command of git, what follows it, and the folder it works in. Null when it can be anything. */
-const inGit = (args: Words, at: string | null) => {
+export const inGit = (args: Words, at: string | null) => {
   let folder = at
   let index = 0
   for (; isOption(args[index] ?? ''); index++) {
@@ -398,7 +398,8 @@ const losesFrom = ([program = '', ...args]: Words, at: string | null): ReadonlyA
   return ['.', ...named].map((word) => placeOf(word, git.folder)).map((place) => place && join(place, '*'))
 }
 
-const realOf = (path: string): Promise<string> =>
+/** Also of what is no longer there. */
+export const realOf = (path: string): Promise<string> =>
   realpath(path).catch(() =>
     dirname(path) === path ? path : realOf(dirname(path)).then((up) => join(up, basename(path))),
   )

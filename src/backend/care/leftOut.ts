@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { Effect } from 'effect'
+import { requestIn } from '../../shared/asked.ts'
 import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
 import type { Rejected } from '../../shared/rejected.ts'
-import { requestIn } from '../git/handlers.ts'
 import type { Threads, Work } from '../Threads.ts'
 import { saysDone } from './rounds.ts'
 

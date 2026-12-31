@@ -13,7 +13,7 @@ import {
 } from '../../shared/domain.ts'
 import { SUMMARISED } from '../../shared/transcript.ts'
 import { messageIn } from '../connectors.ts'
-import type { EndedCall, ProviderEvent, ShellCommand } from '../Driver.ts'
+import type { EndedCall, ProviderEvent, ShellCommand, WrittenFile } from '../Driver.ts'
 import { judged } from '../hiddenFailure.ts'
 import { saysOf } from '../legible.ts'
 import { signInNotice } from '../SharedContext.ts'
@@ -379,14 +379,28 @@ export const MCP_STATUS = 'mcpServer/startupStatus/updated'
 /** Part of its error when an MCP server needs a sign-in. */
 export const SIGNED_OUT = 'not logged in'
 
-/** A command that ran, or a connector's tool that went well, once it is over. */
-export const endedCall = (params: unknown): EndedCall | null => {
-  const item = Option.getOrNull(Schema.decodeUnknownOption(ItemEvent)(params))?.item
-  if (item?.type === 'commandExecution' && item.status !== 'declined') {
+/** Where a file went, at the end of its diff. */
+const MOVED = /\nMoved to: (.+)\s*$/
+/** A command that ran, or an edit or a connector's tool that went well, once it is over. */
+export const endedCall = (params: unknown, isSubagent: boolean): EndedCall | null => {
+  const event = Option.getOrNull(Schema.decodeUnknownOption(ItemEvent)(params))
+  if (!event) return null
+  const { item, turnId } = event
+  const step = isSubagent ? null : itemId(turnId, item.id)
+  if (item.type === 'commandExecution' && item.status !== 'declined') {
     const took = typeof item.durationMs === 'number' ? item.durationMs : 0
-    return { _tag: 'Command', output: item.aggregatedOutput ?? '', since: Date.now() - took }
+    const line = bare(item.command)
+    return { _tag: 'Command', line, output: item.aggregatedOutput ?? '', since: Date.now() - took, step }
   }
-  if (item?.type !== 'mcpToolCall' || item.status !== 'completed' || item.error) return null
+  if (item.type === 'fileChange' && item.status === 'completed') {
+    const files = item.changes.flatMap(({ diff, kind, path }): ReadonlyArray<WrittenFile> => {
+      const to = kind.type === 'update' ? MOVED.exec(diff)?.[1] : undefined
+      if (to !== undefined) return [{ path, deleted: true }, { path: to }]
+      return [{ path, ...(kind.type === 'delete' && { deleted: true }) }]
+    })
+    return { _tag: 'Edit', files, step }
+  }
+  if (item.type !== 'mcpToolCall' || item.status !== 'completed' || item.error) return null
   return { _tag: 'Tool', tool: item.tool, input: item.arguments, output: blocksToText(item.result?.content ?? []) }
 }
 

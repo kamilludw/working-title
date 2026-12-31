@@ -1,3 +1,4 @@
+import { didText, isInStep } from './did.ts'
 import {
   changeLine,
   type FileChange,
@@ -151,6 +152,8 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
     }
     case 'Sent':
       return did(`${labelOf(content)}: ${code(firstWords(content))}`, quote(content.text), content.url ?? '')
+    case 'Did':
+      return agent(isInStep(content) ? '' : code(shorten(didText(content))))
     case 'ThrownAway':
       return agent(quote(thrownAwayText(content)))
     case 'FilesRestored':

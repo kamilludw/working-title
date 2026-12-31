@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { ItemContent, ItemStatus } from '../../src/shared/domain.ts'
+import { type ItemContent, ItemId, type ItemStatus } from '../../src/shared/domain.ts'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const line = (hearthside: Hearthside, name: string | RegExp) =>
@@ -248,4 +248,24 @@ test('what others got stays in sight, is found by its address, and leaves the la
   })
   await log.getByRole('button', { name: 'Open: Comment on shop#412' }).click()
   await expect.poll(() => hearthside.app.evaluate(() => (globalThis as { opened?: string }).opened)).toBe(comment)
+})
+
+test('what the changes name of finished work opens the line that it is folded in', async ({ hearthside }) => {
+  const [path, step] = ['/Users/me/.zshrc', ItemId.make('stored-2')]
+  await store(hearthside, [
+    asked('Set it up'),
+    failed('make a'),
+    [{ _tag: 'FileChange', changes: [{ path, kind: 'update', diff: '+alias shop' }] }],
+    [{ _tag: 'Did', deed: { _tag: 'Wrote', path }, step }],
+    failed('make b'),
+    said('Done.'),
+    asked('Thanks'),
+    said('Good.'),
+  ])
+  await hearthside.panel('Changes')
+  const change = hearthside.transcript().getByText(`Changed ${path}`)
+  await expect(line(hearthside, 'Ran 2 commands, changed 1 file')).toBeVisible()
+  await expect(change).toBeHidden()
+  await hearthside.page.getByRole('button', { name: '~/.zshrc', exact: true }).click()
+  await expect(change).toBeInViewport()
 })

@@ -108,7 +108,9 @@ export const repoRoot = (cwd: string) =>
     catch: unreadable,
   })
 
-export const memoryDirOf = (root: string) => join(homedir(), '.agents/memory', memoryKey(root))
+/** With the memory of every project. */
+export const memories = () => join(homedir(), '.agents/memory')
+export const memoryDirOf = (root: string) => join(memories(), memoryKey(root))
 
 /** The folder with the memory of a project, created when missing. */
 export const findMemory = Effect.fnUntraced(function* (cwd: string) {

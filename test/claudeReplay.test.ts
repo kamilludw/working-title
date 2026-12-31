@@ -1366,13 +1366,27 @@ describe('Claude edge cases', () => {
         })
         const failed = { hook_event_name: 'PostToolUseFailure' }
         const before = Date.now()
-        yield* over({ agent_id: 'a', duration_ms: 60_000, tool_response: { stdout: 'one', stderr: 'two' } })
-        yield* over({ ...failed, error: 'Exit code 1\nthree' }, 'hook_4')
+        const make = { tool_input: { command: 'make' } }
+        yield* over({ ...make, agent_id: 'a', duration_ms: 60_000, tool_response: { stdout: 'one', stderr: 'two' } })
+        yield* over({ ...make, ...failed, error: 'Exit code 1\nthree' }, 'hook_4')
         yield* over({ ...failed, tool_name: 'mcp__slack__slack_send_message', error: 'no' }, 'hook_4')
         const calls = events.flatMap((event) => (event._tag === 'CallEnded' ? [event.call] : []))
+        const file = (file_path: string) => ({ tool_name: 'Write', tool_input: { file_path }, tool_response: {} })
+        yield* over({ ...file('/r/a.ts'), agent_id: 'a' })
+        yield* over({ ...file('/r/no.ts'), ...failed, error: 'no' }, 'hook_4')
+        yield* over(file(join(homedir(), '.claude/plans/a plan.md')))
+        yield* over({ tool_name: 'NotebookEdit', tool_input: { notebook_path: '/r/a.ipynb' }, tool_response: {} })
+        const told = events.flatMap((event) => (event._tag === 'CallEnded' ? [event.call] : []))
+        assert.deepStrictEqual(told.slice(2), [
+          { _tag: 'Edit', files: [{ path: '/r/a.ts' }], step: null },
+          { _tag: 'Edit', files: [{ path: '/r/a.ipynb' }], step: ItemId.make('x') },
+        ])
         assert.deepStrictEqual(
-          calls.map((call) => call.output),
-          ['one\ntwo', 'Exit code 1\nthree'],
+          calls.map((call) => call._tag === 'Command' && [call.line, call.output, call.step]),
+          [
+            ['make', 'one\ntwo', null],
+            ['make', 'Exit code 1\nthree', 'x'],
+          ],
         )
         const [first] = calls
         assert.approximately(first?._tag === 'Command' ? first.since : 0, before - 60_000, 2_000)

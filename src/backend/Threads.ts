@@ -22,6 +22,7 @@ import {
   SubscriptionRef,
 } from 'effect'
 import { reminderOf } from '../shared/asks.ts'
+import { saysAlready } from '../shared/did.ts'
 import {
   type Account,
   AccountId,
@@ -118,6 +119,7 @@ import {
   restoreCheckpoint,
   saveCheckpoint,
 } from './git/checkpoints.ts'
+import { deedsOf } from './git/deeds.ts'
 import { mergeFork } from './git/forks.ts'
 import { keepLost, lostSince, mayThrowAway, seeUncommitted } from './git/thrownAway.ts'
 import { findWritten, unseen } from './github/written.ts'
@@ -1728,10 +1730,18 @@ export class Threads extends Context.Service<
               const sent = sentBy(call.tool, call.input, call.output, yield* store.ticketAddress(thread.row.projectId))
               return sent && (yield* addItem(thread, sent))
             }
-            // Without an answer from GitHub nobody knows what arrived.
-            const written = Effect.orElseSucceed(findWritten(call.output, call.since), () => [])
             const show = Effect.fnUntraced(function* () {
-              for (const it of yield* written) {
+              const { id: threadId, projectId } = thread.row
+              const deeds = folderOf({ projectId, threadId }).pipe(Effect.flatMap((folder) => deedsOf(folder, call)))
+              for (const deed of yield* Effect.orElseSucceed(deeds, () => [])) {
+                const { items } = thread.transcript
+                const turn = items.slice(items.findLastIndex(Transcript.beginsTurn) + 1)
+                if (!saysAlready(turn, deed))
+                  yield* addItem(thread, { _tag: 'Did', deed, ...(call.step && { step: call.step }) })
+              }
+              if (call._tag === 'Edit') return
+              // Without an answer from GitHub nobody knows what arrived.
+              for (const it of yield* Effect.orElseSucceed(findWritten(call.output, call.since), () => [])) {
                 const sent = unseen(thread.transcript.items, it)
                 if (sent) yield* addItem(thread, sent)
               }

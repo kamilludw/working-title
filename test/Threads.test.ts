@@ -15,7 +15,7 @@ import {
   truncateSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
@@ -892,7 +892,13 @@ describe('Threads', () => {
         return { data: { viewer: { login: 'me' }, ...Object.fromEntries(issues) } }
       }
       const url = 'https://github.com/acme/shop/issues'
-      const call = { _tag: 'Command', output: `${url}/1\n${url}/2\n${url}/3\n`, since } as const
+      const call = {
+        _tag: 'Command',
+        output: `${url}/1\n${url}/2\n${url}/3\n`,
+        since,
+        line: 'make',
+        step: null,
+      } as const
       const titles = Effect.map(snapshot(threads, id), ({ items }) =>
         items.flatMap(({ content }) => (content._tag === 'Sent' ? [content.title] : [])),
       )
@@ -903,6 +909,37 @@ describe('Threads', () => {
       yield* emit({ _tag: 'CallEnded', call: { ...call, output: `${url}/3` } })
       yield* Effect.sleep('200 millis')
       assert.lengthOf(yield* titles, 3)
+    }),
+  )
+
+  it.live('keeps what was pushed and written elsewhere, with its step, once a turn', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const step = ItemId.make('step')
+      const path = join(homedir(), 'no such folder/a.ts')
+      const edit = { _tag: 'Edit', files: [{ path }, { path: 'a.ts' }], step } as const
+      const output = 'To github.com:acme/shop.git\n * [new tag]         v1 -> v1'
+      yield* emit({ _tag: 'CallEnded', call: { ...edit, step: null } })
+      yield* Effect.sleep('200 millis')
+      yield* emit({ _tag: 'CallEnded', call: edit })
+      yield* emit({
+        _tag: 'CallEnded',
+        call: { _tag: 'Command', line: 'git push --tags', output, since: Date.now(), step },
+      })
+      yield* Effect.sleep('300 millis')
+      const { items } = yield* snapshot(threads, id)
+      assert.deepStrictEqual(
+        items.flatMap(({ content }) => (content._tag === 'Did' ? [content] : [])),
+        [
+          { _tag: 'Did', deed: { _tag: 'Wrote', path } },
+          { _tag: 'Did', deed: { _tag: 'Pushed', how: 'tag', ref: 'v1' }, step },
+        ],
+      )
     }),
   )
 

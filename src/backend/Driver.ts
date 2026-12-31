@@ -62,9 +62,23 @@ export interface ShellCommand {
   readonly cwd: string | null
 }
 
-/** What a command printed, or what a connector's tool was given and answered. */
+export interface WrittenFile {
+  readonly path: string
+  readonly deleted?: true
+}
+/**
+ * What a command printed, which files an edit wrote, or what a connector's tool was given and answered. `step`: the item
+ * of the chat that did it, null for a subagent's or a workflow's.
+ */
 export type EndedCall =
-  | { readonly _tag: 'Command'; readonly output: string; readonly since: number }
+  | {
+      readonly _tag: 'Command'
+      readonly line: string
+      readonly output: string
+      readonly since: number
+      readonly step: ItemId | null
+    }
+  | { readonly _tag: 'Edit'; readonly files: ReadonlyArray<WrittenFile>; readonly step: ItemId | null }
   | { readonly _tag: 'Tool'; readonly tool: string; readonly input: unknown; readonly output: string }
 
 export type ProviderEvent =
@@ -91,7 +105,7 @@ export type ProviderEvent =
       /** What its output doesn't tell. */
       readonly said: string
     }
-  /** It may have written to other people. Also told of those of subagents and workflows, which have no step of their own. */
+  /** It may have written to other people, or elsewhere. Also told of those of subagents and workflows, which have no step of their own. */
   | { readonly _tag: 'CallEnded'; readonly call: EndedCall }
   /** The files in the folder that are no longer as they were when a command began, whoever changed them. */
   | {

@@ -1,3 +1,4 @@
+import { didText, isInStep } from '../shared/did.ts'
 import { type Item, type ItemId, lineInstead } from '../shared/domain.ts'
 import { type Finding, findingsIn, placeOf } from '../shared/findings.ts'
 import { sleptText } from '../shared/obstacleText.ts'
@@ -52,6 +53,8 @@ const textOf = ({ content, status }: Item): string => {
       return sleptText(content)
     case 'Sent':
       return [content.on, content.title, content.text, content.url].filter(Boolean).join('\n')
+    case 'Did':
+      return isInStep(content) ? '' : didText(content)
     case 'ThrownAway':
       return thrownAwayText(content)
     case 'FilesRestored':

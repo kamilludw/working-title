@@ -577,7 +577,7 @@ export const openSession = Effect.fnUntraced(function* (
               Effect.sync(() => (message.subagent ? [] : halfBefore(message.method, message.params))),
               // Before a subagent's are cut to a line.
               Effect.sync(() => {
-                const call = message.method === 'item/completed' ? endedCall(message.params) : null
+                const call = message.method === 'item/completed' ? endedCall(message.params, !!message.subagent) : null
                 return call && ({ _tag: 'CallEnded', call } as const)
               }),
               translate(message),

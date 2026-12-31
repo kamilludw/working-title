@@ -45,7 +45,7 @@ const isOnlyReport = (items: Items, known: Items) =>
     if (content._tag === 'AgentMessage') return content.asks !== undefined || content.replies !== undefined
     if (content._tag === 'FileChange') return status === 'completed'
     if (content._tag === 'Check') return status !== 'completed'
-    return ['Answers', 'Proposal', 'Sent', 'ThrownAway'].includes(content._tag)
+    return ['Answers', 'Proposal', 'Sent', 'Did', 'ThrownAway'].includes(content._tag)
   })
 
 /** The first message is the schedule's, though it counts as the user's elsewhere. */

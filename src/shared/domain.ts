@@ -516,6 +516,18 @@ export const Joined = Schema.Struct({
 })
 export type Joined = typeof Joined.Type
 
+const Deed = Schema.Union([
+  /** On the server. `branch`: another than the one that was checked out. */
+  Schema.TaggedStruct('Pushed', { how: Schema.Literals(['forced', 'deleted', 'tag', 'branch']), ref: Schema.String }),
+  /** By its whole path, outside the checkout, or in it where git ignores it. */
+  Schema.TaggedStruct('Wrote', {
+    path: Schema.String,
+    ignored: Schema.optionalKey(Schema.Literal(true)),
+    deleted: Schema.optionalKey(Schema.Literal(true)),
+  }),
+])
+export type Deed = typeof Deed.Type
+
 export const ItemContent = Schema.Union([
   Schema.TaggedStruct('UserMessage', {
     text: Schema.String,
@@ -618,6 +630,8 @@ export const ItemContent = Schema.Union([
     text: Schema.String,
     url: Schema.optionalKey(Schema.String),
   }),
+  /** What an agent did that no diff shows. `step` did it. A subagent's or a workflow's isn't in the chat. */
+  Schema.TaggedStruct('Did', { deed: Deed, step: Schema.optionalKey(ItemId) }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {
     to: Schema.NullOr(Schema.String),
