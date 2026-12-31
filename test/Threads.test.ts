@@ -95,6 +95,8 @@ const setup = Effect.gen(function* () {
     (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
   )
   const calls: Array<string> = []
+  /** Who was asked how full the plan is. Apart from `calls`, as each message of the user asks. */
+  const readings: Array<string> = []
   const sentWith: Array<Settings> = []
   /** Of each message, whether the agent was told that the user sent it. */
   const own: Array<boolean> = []
@@ -202,7 +204,7 @@ const setup = Effect.gen(function* () {
       }),
     usage: (home) =>
       Effect.sync(() => {
-        calls.push(`${name}${folderOf(home)}usage`)
+        readings.push(`${name}${folderOf(home)}usage`)
         return { limits: [], allowed: true }
       }),
     start: ({ aroundCommand, env, grants, home, permission, reminder, resume, whose }) =>
@@ -362,6 +364,7 @@ const setup = Effect.gen(function* () {
     copying,
     tools,
     installed,
+    readings,
     ready,
     reminders,
     around,
@@ -473,7 +476,7 @@ const withoutWork = (db: DatabaseSync) =>
 
 /** The same for migration 44, and 75 to 77 and 81. */
 const withoutRules = (db: DatabaseSync) =>
-  db.exec(`DROP TABLE never_rules; DROP TABLE lookouts; DROP TABLE second_answers; DROP TABLE reviewers; DROP TABLE seen_pull_requests; ALTER TABLE threads DROP COLUMN reviewOf; ALTER TABLE threads DROP COLUMN moves;
+  db.exec(`DROP TABLE runs; DROP TABLE never_rules; DROP TABLE lookouts; DROP TABLE second_answers; DROP TABLE reviewers; DROP TABLE seen_pull_requests; ALTER TABLE threads DROP COLUMN reviewOf; ALTER TABLE threads DROP COLUMN moves;
     ALTER TABLE projects DROP COLUMN bots; ALTER TABLE projects DROP COLUMN checkOffers`)
 
 describe('Threads', () => {
@@ -5033,13 +5036,12 @@ describe('going back', () => {
 describe('Accounts', () => {
   it.live('asks the agent that ran last on the account for its usage, and starts one only when that can’t tell', () =>
     Effect.gen(function* () {
-      const { calls, dir, emit, launch, plan, ready } = yield* setup
+      const { dir, emit, launch, plan, readings, ready } = yield* setup
       yield* Deferred.succeed(ready, undefined)
       const { threads } = yield* launch
-      const asked = () => calls.filter((call) => call.endsWith('usage'))
       assert.deepStrictEqual(yield* threads.usage(CLAUDE), [])
-      assert.deepStrictEqual(asked(), ['claude usage'])
-      calls.length = 0
+      assert.deepStrictEqual(readings, ['claude usage'])
+      readings.length = 0
 
       const limit = { period: 'Week', model: null, percent: 12, resetsAt: null }
       let answer: Effect.Effect<PlanUse, ProviderError> = Effect.succeed({ limits: [limit], allowed: true })
@@ -5049,13 +5051,13 @@ describe('Accounts', () => {
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')
       assert.deepStrictEqual(yield* threads.usage(CLAUDE), [limit])
-      assert.deepStrictEqual(asked(), [])
+      assert.deepStrictEqual(readings, [])
       // Not one of another account.
       assert.deepStrictEqual(yield* threads.usage(CODEX), [])
-      assert.deepStrictEqual(asked(), ['usage'])
+      assert.deepStrictEqual(readings, ['usage'])
       answer = Effect.fail(new ProviderError({ message: 'no' }))
       assert.deepStrictEqual(yield* threads.usage(CLAUDE), [])
-      assert.deepStrictEqual(asked(), ['usage', 'claude usage'])
+      assert.deepStrictEqual(readings, ['usage', 'claude usage'])
       answer = Effect.succeed({ limits: [limit], allowed: true })
 
       // The one that used it last, as only that one is sure to know.

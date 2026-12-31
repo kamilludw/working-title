@@ -2432,6 +2432,17 @@ export class Threads extends Context.Service<
       })
 
       /** For a thread that is `Starting`. */
+      /** For the agent, which may be asked what a run took. After the start, so that its own agent can tell. */
+      const noteRun = (thread: Live, at: number) =>
+        Effect.gen(function* () {
+          // One that never started took nothing, and reading may have to start an agent.
+          if (!thread.session) return
+          const { limits } = yield* Effect.timeout(usageOf(thread.row.account, thread), '10 seconds')
+          yield* store.noteRun(thread.row.id, at, limits)
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logDebug('nobody knows how full the plan was when a run began', cause)),
+        )
+
       const beginTurn = Effect.fnUntraced(function* (
         thread: Live,
         message: Message,
@@ -2490,7 +2501,11 @@ export class Threads extends Context.Service<
             at === undefined || (signIn !== undefined && nobody !== null && !missed && now - at <= LATE),
         )
         if (queue.length < thread.row.queue.length) yield* update(thread, { queue })
-        yield* Effect.forkIn(startTurn(thread, message, turn, by), thread.scope)
+        const starting = startTurn(thread, message, turn, by)
+        // To go on, also on the user's click, belongs to the run that was stopped.
+        const isRun = by === undefined && !ran && !isGoingOn(message) && thread.row.provider !== 'local'
+        if (isRun) yield* store.beginRun(thread.row.id, { account: thread.row.account, at: now })
+        yield* Effect.forkIn(isRun ? Effect.andThen(starting, noteRun(thread, now)) : starting, thread.scope)
       })
       const beginQueued = (
         thread: Live,

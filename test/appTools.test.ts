@@ -3,7 +3,7 @@ import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, it as effectIt } from '@effect/vitest'
-import { Effect, Layer, Option, Stream } from 'effect'
+import { Effect, Layer, Option, type Scope, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_SERVER, AppTools, pastProxies } from '../src/backend/appTools/access.ts'
 import { agentTools, FOLLOW_UP } from '../src/backend/appTools/followUp.ts'
@@ -28,12 +28,14 @@ import { Threads } from '../src/backend/Threads.ts'
 import {
   AccountId,
   type Answer,
+  type Errand,
   type Provider,
   ThreadId,
   type ThreadState,
   UNSET,
   type UsageLimit,
 } from '../src/shared/domain.ts'
+import { GO_ON } from '../src/shared/limits.ts'
 import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 import { pretending } from './agents.ts'
 
@@ -332,6 +334,27 @@ describe('what is left of the plan', () => {
     ])
     // Then no model is an exception.
     expect(little(limit(93), limit(97, 'Fable'))).toEqual([`Little is left of the week: start nothing big, ${rest}`])
+  })
+  it('tells how full a limit was when the run began, but not what the run took', () => {
+    const run = (...limits: ReadonlyArray<UsageLimit>) => ({ at: at(25, 9, 30), limits })
+    const lines = (limits: ReadonlyArray<UsageLimit>, began: ReturnType<typeof run> | null) =>
+      planText(limits, 'off', now, began).split('\n').slice(1, -1)
+    const week = 'Week: 58% used, resets Mon, 28 Dec 2026, 12:00 (in 2 days).'
+    const others = 'Other chats and apps use the same plan.'
+    expect(lines([limit(58)], run(limit(40)))).toEqual([
+      week,
+      'It was 40% when this run began, Fri, 25 Dec 2026, 09:30.',
+      others,
+    ])
+    // The date can come out a little different each time.
+    expect(lines([limit(58)], run(limit(56, null, 'Week', at(28, 12) + 999)))).toHaveLength(3)
+    expect(lines([limit(58)], run(limit(57)))).toEqual([week])
+    expect(lines([limit(58)], null)).toEqual([week])
+    // It began again in between, or nobody can tell.
+    expect(lines([limit(58)], run(limit(40, null, 'Week', at(25, 12))))).toEqual([week])
+    expect(lines([limit(58, null, 'Week', null)], run(limit(40, null, 'Week', null)))).toEqual(['Week: 58% used.'])
+    // Of another limit it says nothing.
+    expect(lines([limit(58)], run(limit(40, 'Fable'), limit(40, null, '5 hours')))).toEqual([week])
   })
   it('leaves out what isn’t known', () => {
     expect(planText([limit(5, null, 'Week', null)], 'off', now)).toContain('\nWeek: 5% used.\n')
@@ -653,6 +676,68 @@ describe('the tools of the app', () => {
         assert.strictEqual(readings, 1)
       }).pipe(Effect.provide(layerOn(dir, counting)))
     }).pipe(Effect.scoped),
+  )
+
+  effectIt.live(
+    'knows how full the plan was at the user’s last message, also after a round of Keep going and a restart',
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* folder
+        const resetsAt = Date.now() + 48 * 3_600_000
+        let percent = 40
+        const plan = withUsage(() =>
+          Effect.sync(() => ({ limits: [{ period: 'Week', model: null, percent, resetsAt }], allowed: true })),
+        )
+        const during = <A, E, R extends Layer.Success<ReturnType<typeof layerOn>> | Scope.Scope>(
+          work: Effect.Effect<A, E, R>,
+        ) => work.pipe(Effect.provide(layerOn(dir, plan)), Effect.scoped)
+        const ask = Effect.fnUntraced(function* (id: ThreadId) {
+          const access = yield* (yield* AppTools).admit(id, 'claude')
+          if (!access) return assert.fail('no tools')
+          return yield* Effect.promise((signal) => fakeDriver.callTool(access, 'plan_left', {}, signal))
+        })
+        const say = Effect.fnUntraced(function* (id: ThreadId, text: string, by?: Errand) {
+          yield* (yield* Threads).sendTurn(id, text, [], by)
+          yield* until(id, 'Idle')
+        })
+        /** The reading comes beside the turn. */
+        const isKnown = Effect.fnUntraced(function* (id: ThreadId, before: number) {
+          const { runOf } = yield* Store
+          yield* Effect.repeat(Effect.delay(runOf(id), '20 millis'), {
+            until: (run) => run?.limits[0]?.percent === before,
+          })
+        })
+        const id = yield* during(
+          Effect.gen(function* () {
+            const threads = yield* Threads
+            const { id } = yield* threads.createThread((yield* threads.addProject(dir)).id)
+            yield* threads.configureThread(id, CLAUDE, UNSET)
+            yield* say(id, 'hello')
+            yield* isKnown(id, 40)
+            percent = 50
+            yield* say(id, 'on you go', 'keepGoing')
+            yield* say(id, GO_ON.text)
+            return id
+          }),
+        )
+        percent = 58
+        yield* during(
+          Effect.gen(function* () {
+            assert.match(
+              yield* ask(id),
+              /\nWeek: 58% used.*\nIt was 40% when this run began, .*\.\nOther chats and apps/,
+            )
+            yield* (yield* Threads).configureThread(id, AccountId.make('codex'), UNSET)
+            assert.notInclude(yield* ask(id), 'this run began')
+            yield* (yield* Threads).configureThread(id, CLAUDE, UNSET)
+            yield* say(id, 'something else')
+            yield* isKnown(id, 58)
+          }),
+        )
+        percent = 70
+        const answer = yield* during(ask(id))
+        assert.include(answer, 'It was 58% when this run began')
+      }).pipe(Effect.scoped),
   )
 
   effectIt.live('says to go on as before when the plan can’t be read', () =>

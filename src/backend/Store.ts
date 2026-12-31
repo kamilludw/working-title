@@ -20,6 +20,7 @@ import {
   ThreadId,
   TokenUse,
   UNSET,
+  UsageLimit,
   Worked,
   Worktree,
 } from '../shared/domain.ts'
@@ -542,6 +543,13 @@ const MIGRATIONS = {
       number INTEGER NOT NULL, standing TEXT NOT NULL, PRIMARY KEY (projectId, branch)
     )`
   }),
+  '0113_runs': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE runs (
+      threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+      account TEXT NOT NULL, at INTEGER NOT NULL, limits TEXT
+    )`
+  }),
 }
 
 /**
@@ -584,6 +592,13 @@ export const whyFailed = (cause: Cause.Cause<unknown>) => {
 }
 
 /** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */
+const Limits = Schema.fromJsonString(Schema.Array(UsageLimit))
+const encodeLimits = Schema.encodeEffect(Limits)
+/** What the plan of its account looked like when a run began. */
+const Run = Schema.Struct({ account: AccountId, at: Schema.Number, limits: Limits })
+export type Run = typeof Run.Type
+const decodeRuns = Schema.decodeUnknownEffect(Schema.Array(Run))
+
 export class Store extends Context.Service<
   Store,
   {
@@ -655,6 +670,12 @@ export class Store extends Context.Service<
       readonly cut: boolean
       readonly filling: boolean
     }>
+    /** A run begins with the user's message, and ends with their next one. Forgets the one before. */
+    readonly beginRun: (id: ThreadId, run: Pick<Run, 'account' | 'at'>) => Effect.Effect<void>
+    /** How full the plan was then, unless another run has begun since `at`. */
+    readonly noteRun: (id: ThreadId, at: number, limits: ReadonlyArray<UsageLimit>) => Effect.Effect<void>
+    /** Null as well while nobody knows how full the plan was. */
+    readonly runOf: (id: ThreadId) => Effect.Effect<Run | null>
     readonly settings: Effect.Effect<ReadonlyArray<typeof Setting.Type>>
     readonly saveSetting: (key: string, value: string) => Effect.Effect<void>
   }
@@ -985,6 +1006,20 @@ export class Store extends Context.Service<
             Effect.orDie,
           ),
         saveItems,
+        beginRun: (threadId, run) =>
+          sql`INSERT OR REPLACE INTO runs ${sql.insert({ threadId, ...run })}`.pipe(Effect.asVoid, Effect.orDie),
+        noteRun: (id, at, limits) =>
+          encodeLimits(limits).pipe(
+            Effect.flatMap((json) => sql`UPDATE runs SET limits = ${json} WHERE threadId = ${id} AND at = ${at}`),
+            Effect.asVoid,
+            Effect.orDie,
+          ),
+        runOf: (id) =>
+          sql`SELECT account, at, limits FROM runs WHERE threadId = ${id} AND limits IS NOT NULL`.pipe(
+            Effect.flatMap(decodeRuns),
+            Effect.map(([run]) => run ?? null),
+            Effect.orDie,
+          ),
         countTokens: Effect.fnUntraced(
           function* (turn, { conversation, first, total }) {
             const [before] = yield* decodeTotals(
