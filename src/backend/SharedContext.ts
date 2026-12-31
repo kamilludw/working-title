@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, readlink, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readlink, realpath, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { Effect, Option, Schema } from 'effect'
@@ -110,6 +110,9 @@ export const repoRoot = (cwd: string) =>
 export const memories = () => join(homedir(), '.agents/memory')
 export const memoryDirOf = (root: string) => join(memories(), memoryKey(root))
 
+/** Beside a folder that is about to become a link: that link. */
+export const pendingLink = (dir: string) => `${dir}.next`
+
 /** The folder with the memory of a project, created when missing. */
 export const findMemory = Effect.fnUntraced(function* (cwd: string) {
   const dir = memoryDirOf(yield* repoRoot(cwd))
@@ -127,6 +130,8 @@ export const findMemory = Effect.fnUntraced(function* (cwd: string) {
         const to: string | null = await readlink(at).catch(() => null)
         at = to && resolve(await realpath(dirname(at)), to)
       }
+      // The app may have ended while it put a link there.
+      await rename(pendingLink(end), end).catch(notThere)
       await mkdir(end, { recursive: true })
       // The sandbox compares real paths.
       return realpath(dir)

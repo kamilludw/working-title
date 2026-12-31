@@ -119,8 +119,8 @@ export const docAtom = Atom.family((doc: SharedDoc) => Backend.query('ReadDoc', 
 export const memoryAtom = Atom.family((projectId: ProjectId) =>
   Backend.query('ListMemory', { projectId }).pipe(Atom.setIdleTTL(0)),
 )
-export const claudeNotesAtom = Atom.family((projectId: ProjectId) =>
-  Backend.query('CountClaudeNotes', { projectId }).pipe(Atom.setIdleTTL(0)),
+export const claudesMemoryAtom = Atom.family((projectId: ProjectId) =>
+  Backend.query('FindClaudesMemory', { projectId }).pipe(Atom.setIdleTTL(0)),
 )
 export const mcpServersAtom = Backend.query('ListMcpServers', undefined).pipe(Atom.setIdleTTL(0))
 export const sharedSkillsAtom = Backend.query('ListSharedSkills', undefined)

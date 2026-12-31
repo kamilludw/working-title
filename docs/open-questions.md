@@ -10,6 +10,7 @@
 ## To verify (spike)
 - Codex saves memories unprompted (it does when asked: [spike](research/spike.md)).
 - Concurrent `MEMORY.md` writes: tried once, two Claude and two Codex chats within 7 seconds, and nothing was lost. Nothing guards it, though.
+- Claude's own “cloud memory” (texts of 2.1.358): once it moves the notes of a folder to the account, a project that shares that folder (ADR 427) would find it empty. Not tried, as it needs an account; Claude says that it keeps the old copies.
 - Agent SDK 0.3.354 against a `claude` older or newer than 2.1.354, the only one tested.
 - SDK sessions counted as "background" (memory toggle can't re-enable) (unverified).
 - SDK-injected `mcpServers` vs file-config precedence on same name (unverified).

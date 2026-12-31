@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFile, mkdir, readdir, readFile, readlink, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, readlink, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Effect, Semaphore } from 'effect'
@@ -9,8 +9,6 @@ import type { ProjectMemory, SharedDoc, SharedSkill } from '../../shared/rpc/con
 import { readSkill } from '../skillFile.ts'
 
 const INDEX = 'MEMORY.md'
-/** Beside the notes: the names of those deleted here, so that Claude's own copies aren't offered again. */
-export const DELETED = '.deleted'
 export const agentsDir = () => join(homedir(), '.agents')
 /** An empty one is like none: the app makes one itself when it starts. */
 const versionOf = (text: string) => (text === '' ? null : createHash('sha256').update(text).digest('hex'))
@@ -25,7 +23,7 @@ export const attempt = <A>(what: string, run: () => Promise<A>) =>
   })
 
 /** Where to write: behind a link. Null when nothing is there yet. */
-const targetOf = async (path: string) => {
+export const targetOf = async (path: string) => {
   const target = await realpath(path).catch(missing)
   const link = target === null ? await readlink(path).catch(() => null) : null
   if (link !== null)
@@ -123,7 +121,6 @@ export const deleteNote = <R>(
     yield* trash(path)
     const index = join(dir, INDEX)
     yield* attempt('change the index', async () => {
-      await appendFile(join(dir, DELETED), `${file}\n`)
       const before = await readFile(index, 'utf8').catch(missing)
       const after = before && withoutNote(before, file)
       if (after !== null && after !== before) await replaceFile(index, after)
@@ -141,10 +138,14 @@ const field = (text: string, name: string) =>
     .exec(/^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? '')?.[1]
     ?.replace(/^(["'])(.*)\1$/, '$2') ?? ''
 
+/** The names of the notes in a folder with a memory. */
+export const namesIn = async (dir: string) =>
+  (await readdir(dir)).filter((file) => file.endsWith('.md') && file !== INDEX)
+
 /** The memory of a project, the newest note first. */
 export const listMemory = (dir: string) =>
   attempt('read the memory', async (): Promise<ProjectMemory> => {
-    const files = (await readdir(dir)).filter((file) => file.endsWith('.md') && file !== INDEX)
+    const files = await namesIn(dir)
     const notes = await Promise.all(
       files.map(async (file) => {
         const path = join(dir, file)

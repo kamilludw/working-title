@@ -3,10 +3,11 @@ import { Effect, Exit } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useContext, useState } from 'react'
 import type { ProjectId } from '../shared/domain.ts'
+import { count } from '../shared/markdown.ts'
 import { askToTidy, fullness, type IndexSize } from '../shared/memoryIndex.ts'
-import type { MemoryNote, SharedDoc, SharedSkill } from '../shared/rpc/context.ts'
+import type { ClaudesMemory, MemoryNote, SharedDoc, SharedSkill } from '../shared/rpc/context.ts'
 import { About } from './About.tsx'
-import { claudeNotesAtom, docAtom, mcpServersAtom, memoryAtom, send, sharedSkillsAtom } from './backend.ts'
+import { claudesMemoryAtom, docAtom, mcpServersAtom, memoryAtom, send, sharedSkillsAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
 import { DocEditor, editedAtom } from './DocEditor.tsx'
 import { useEditing, useFormDraft } from './formDraft.ts'
@@ -69,23 +70,40 @@ const same = (doc: SharedDoc) => {
 
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
 
-/** Offers the notes Claude took outside this app. */
-const ClaudeNotes = ({ onBrought, projectId }: { readonly onBrought: () => void; readonly projectId: ProjectId }) => {
-  const atom = claudeNotesAtom(projectId)
-  const count = AsyncResult.getOrElse(useAtomValue(atom), () => 0)
+/** Offers to share the notes that Claude takes outside this app. */
+const ClaudesNotes = ({ onUsed, projectId }: { readonly onUsed: () => void; readonly projectId: ProjectId }) => {
+  const atom = claudesMemoryAtom(projectId)
+  const claudes = AsyncResult.getOrElse(useAtomValue(atom), () => null)
   const refresh = useAtomRefresh(atom)
   const call = useCall()
-  if (count === 0) return null
-  const bring = async () => {
-    await call((client) => client('BringClaudeNotes', { projectId }))
+  const [isBusy, setBusy] = useState(false)
+  if (claudes?._tag !== 'Apart') return null
+  const share = async () => {
+    setBusy(true)
+    await call((client) => client('UseClaudesMemory', { projectId }))
+    setBusy(false)
     refresh()
-    onBrought()
+    onUsed()
   }
   return (
-    <button type="button" className="mt-1 rounded border border-line px-2 py-0.5 hover:bg-panel" onClick={bring}>
-      Copy {count} {count === 1 ? 'note' : 'notes'} from Claude’s own memory
+    <button
+      type="button"
+      disabled={isBusy}
+      className="mt-1 rounded border border-line px-2 py-0.5 text-left hover:bg-panel disabled:opacity-50"
+      onClick={share}
+    >
+      Use Claude’s own memory ({count(claudes.notes, 'note')})
     </button>
   )
+}
+
+/** What the text below the notes says once they are Claude's too. */
+export const aboutClaudes = (claudes: ClaudesMemory | null) => {
+  if (claudes?._tag !== 'Used') return ''
+  const { before } = claudes
+  const name = before?.replace(/^.*\/|\.\d+\.old$/g, '')
+  const kept = before && ` The folder used before is ${before}. To go back, put it in place of the link ${name}.`
+  return ` Claude uses it outside this app too.${kept ?? ''}`
 }
 
 /** Has an agent make room in the index: a new chat, with the request in its message box. */
@@ -111,15 +129,15 @@ const TidyUp = ({ index, projectId }: { readonly index: IndexSize; readonly proj
 }
 
 const memoryDoc = (projectId: ProjectId, file: string) => same({ _tag: 'Memory', projectId, file })
-/** Also text that isn't saved yet, and notes of Claude's to copy. */
+/** Also text that isn't saved yet, and notes that Claude takes elsewhere. */
 export const useHasMemory = (projectId: ProjectId) => {
   const typed = useAtomValue(editedAtom(memoryDoc(projectId, 'MEMORY.md')))
   const own = holds(useAtomValue(memoryAtom(projectId)), ({ index, notes }) => index !== null || notes.length > 0)
-  const claudes = useAtomValue(claudeNotesAtom(projectId))
+  const claudes = useAtomValue(claudesMemoryAtom(projectId))
   // Nothing says why those can't be read.
-  const toCopy = !AsyncResult.isFailure(claudes) && holds(claudes, (count) => count > 0)
-  if (typed || own || toCopy) return true
-  return own === null || toCopy === null ? null : false
+  const offered = !AsyncResult.isFailure(claudes) && holds(claudes, (it) => it !== null)
+  if (typed || own || offered) return true
+  return own === null || offered === null ? null : false
 }
 /** What the agents remember about a project. */
 export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) => {
@@ -134,6 +152,11 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
   if (!AsyncResult.isSuccess(result)) return 'Loading…'
   const { index, notes } = result.value
   const warning = index && fullness(index)
+  const reload = () => {
+    for (const { file } of notes) registry.refresh(docAtom(docOf(file)))
+    registry.refresh(docAtom(docOf('MEMORY.md')))
+    refresh()
+  }
   const edit = (file: string) => <DocEditor doc={docOf(file)} label={file} onSaved={refresh} />
   const remove = async ({ changedAt, file }: MemoryNote) => {
     const isGone = await call((client) => client('DeleteMemory', { projectId, file, changedAt }))
@@ -163,7 +186,7 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
         )}
       </ul>
       {warning && <TidyUp projectId={projectId} index={index} />}
-      <ClaudeNotes projectId={projectId} onBrought={refresh} />
+      <ClaudesNotes projectId={projectId} onUsed={reload} />
     </>
   )
 }

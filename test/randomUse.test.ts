@@ -181,6 +181,8 @@ const play = Effect.fnUntraced(
                 check: () => Effect.succeed({ dir: '/memory', seen: {}, news: null }),
                 leave: (_, seen) => Effect.succeed(seen),
                 move: () => Effect.void,
+                dirOf: () => Effect.succeed('/memory'),
+                useClaudes: () => Effect.void,
               }),
             ),
             // No git: there is no undo here, which the chat says.

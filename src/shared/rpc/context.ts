@@ -31,6 +31,14 @@ export const ProjectMemory = Schema.Struct({
 })
 export type ProjectMemory = typeof ProjectMemory.Type
 
+/** What Claude keeps about a project when it runs outside this app. */
+export const ClaudesMemory = Schema.Union([
+  Schema.TaggedStruct('Apart', { notes: Schema.Number }),
+  /** It is the project's memory here too. `before`: where the notes from until then are kept. */
+  Schema.TaggedStruct('Used', { before: Schema.NullOr(Schema.String) }),
+])
+export type ClaudesMemory = typeof ClaudesMemory.Type
+
 export const McpServerInfo = Schema.Struct({
   name: Schema.String,
   /** The command line or address. */
@@ -60,10 +68,14 @@ export const ContextRpc = RpcGroup.make(
     payload: { projectId: ProjectId, file: Schema.String, changedAt: Schema.Number },
     error: Rejected,
   }),
-  /** How many notes Claude has of its own about this project that aren't in the shared memory. */
-  Rpc.make('CountClaudeNotes', { payload: { projectId: ProjectId }, success: Schema.Number, error: Rejected }),
-  /** Copies them. */
-  Rpc.make('BringClaudeNotes', { payload: { projectId: ProjectId }, error: Rejected }),
+  /** Null when Claude has no notes of its own about this project. */
+  Rpc.make('FindClaudesMemory', {
+    payload: { projectId: ProjectId },
+    success: Schema.NullOr(ClaudesMemory),
+    error: Rejected,
+  }),
+  /** Makes it the memory of this project, with the notes from here joined in. */
+  Rpc.make('UseClaudesMemory', { payload: { projectId: ProjectId }, error: Rejected }),
   Rpc.make('ListSharedSkills', { success: Schema.Array(SharedSkill), error: Rejected }),
   Rpc.make('ListMcpServers', { success: Schema.Array(McpServerInfo), error: Rejected }),
   Rpc.make('AddMcpServer', {

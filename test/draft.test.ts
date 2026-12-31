@@ -166,6 +166,8 @@ const setup = Effect.gen(function* () {
           check: () => Effect.succeed({ dir: '/memory', seen: {}, news: null }),
           leave: (_, seen) => Effect.succeed(seen),
           move: () => Effect.void,
+          dirOf: () => Effect.succeed('/memory'),
+          useClaudes: () => Effect.void,
         }),
       ),
       Layer.provideMerge(Images.layer(join(dir, 'images'))),

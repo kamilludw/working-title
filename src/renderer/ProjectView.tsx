@@ -16,7 +16,7 @@ import { count } from '../shared/markdown.ts'
 import { npmCiIn } from '../shared/npmCi.ts'
 import { About } from './About.tsx'
 import { Elsewhere } from './BringIn.tsx'
-import { catalogsAtom, claudeNotesAtom, memoryAtom, modelsAtom, projectContextAtom } from './backend.ts'
+import { catalogsAtom, claudesMemoryAtom, memoryAtom, modelsAtom, projectContextAtom } from './backend.ts'
 import { CheckCommand, useHasCheck } from './Care.tsx'
 import { IconButton } from './Icon.tsx'
 import { usable } from './modelLists.ts'
@@ -27,7 +27,7 @@ import { PanelButtons } from './panels.tsx'
 import { type Holds, nothingYet, withFilled } from './projectRows.ts'
 import { RenameInput } from './RenameInput.tsx'
 import { Schedules, useHasSchedules } from './Schedules.tsx'
-import { MemoryNotes, useHasMemory } from './SharedContext.tsx'
+import { aboutClaudes, MemoryNotes, useHasMemory } from './SharedContext.tsx'
 import { resolve } from './settings.ts'
 import { Templates, useHasTemplates } from './Templates.tsx'
 import { TicketAddress, useHasTickets } from './TicketLink.tsx'
@@ -125,6 +125,7 @@ export const ProjectView = (props: {
   const context = useAtomValue(projectContextAtom(project.id))
   const head = useAtomValue(headAtom(project.path))
   const setup = AsyncResult.getOrElse(useAtomValue(setupAtom(project.id)), () => null)
+  const claudes = AsyncResult.getOrElse(useAtomValue(claudesMemoryAtom(project.id)), () => null)
   const registry = useContext(RegistryContext)
   const isGone = head?._tag === 'Gone'
   // What could not be read meanwhile.
@@ -134,7 +135,7 @@ export const ProjectView = (props: {
       for (const { id } of accounts) registry.refresh(modelsAtom({ projectId: project.id, accountId: id }))
       registry.refresh(projectContextAtom(project.id))
       registry.refresh(memoryAtom(project.id))
-      registry.refresh(claudeNotesAtom(project.id))
+      registry.refresh(claudesMemoryAtom(project.id))
     }
   }, [isGone])
 
@@ -332,7 +333,7 @@ export const ProjectView = (props: {
               <Row
                 optional
                 name="Memory"
-                about="What agents wrote down about this project for later chats. Claude and Codex share it, and you can change it."
+                about={`What agents wrote down about this project for later chats. Claude and Codex share it, and you can change it.${aboutClaudes(claudes)}`}
               >
                 <MemoryNotes projectId={project.id} />
               </Row>

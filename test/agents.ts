@@ -13,6 +13,8 @@ export const pretending = (dir: string, drivers = fakeDriver.layer) =>
       check: () => Effect.succeed({ dir: '/memory', seen: {}, news: null }),
       leave: (_, seen) => Effect.succeed(seen),
       move: () => Effect.void,
+      dirOf: () => Effect.succeed('/memory'),
+      useClaudes: () => Effect.void,
     }),
     Images.layer(join(dir, 'images')),
   ).pipe(Layer.provideMerge(drivers))

@@ -469,6 +469,8 @@ export class Threads extends Context.Service<
      * start new conversations with a hand-over, but for those in a worktree.
      */
     readonly moveProject: (id: ProjectId, path: string) => Effect.Effect<void, Rejected>
+    /** Makes what Claude keeps outside the app the memory of this project. Not while a chat that shares it works. */
+    readonly useClaudesMemory: (id: ProjectId, configDir: string | undefined) => Effect.Effect<void, Rejected>
     /** Agents have to ask again for these commands. */
     readonly disallow: (id: ProjectId, rule: string) => Effect.Effect<void, Rejected>
     /** With its threads. Never touches the files in the folder. */
@@ -742,6 +744,8 @@ export class Threads extends Context.Service<
       const projects = yield* Semaphore.make(1)
       const sweeping = yield* Semaphore.make(1)
       const respelling = yield* Semaphore.make(1)
+      /** Held while the memory of a project becomes another folder. */
+      const switching = yield* Semaphore.make(1)
       const live = new Map<ThreadId, Live>()
       const touched = yield* PubSub.unbounded<ThreadId>()
       const finished = yield* PubSub.unbounded<Finished>()
@@ -2140,6 +2144,8 @@ export class Threads extends Context.Service<
           const { row } = thread
           const isNew = !thread.session && (row.providerThreadId === null || row.providerThreadOf !== row.account)
           const isStrange = yield* Effect.provideService(seemsStrange(cwd, thread.session?.isStrange), Exec, exec)
+          // It is `Starting` by now, so no other switch begins before it ends.
+          yield* switching.withPermit(Effect.void)
           // Before the agent can read it: what changes in between is then told next time, rather than never.
           const {
             dir: memoryDir,
@@ -3084,6 +3090,24 @@ export class Threads extends Context.Service<
             projects: w.projects.map((project) => (project.id === id ? { ...project, name } : project)),
           }))
         }, projects.withPermit),
+
+        useClaudesMemory: Effect.fn('Threads.useClaudesMemory')(
+          function* (id, configDir) {
+            const cwd = yield* folderOf({ projectId: id, threadId: null })
+            const dir = yield* memory.dirOf(cwd)
+            const now = yield* Clock.currentTimeMillis
+            for (const thread of SubscriptionRef.getUnsafe(workspace).threads) {
+              if (!isActive(thread.state) && !isChecking(thread.state) && !isAhead(thread.timer, now)) continue
+              const place = { projectId: thread.projectId, threadId: thread.id }
+              const theirs = yield* Effect.option(Effect.flatMap(folderOf(place), memory.dirOf))
+              if (Option.isSome(theirs) && theirs.value === dir)
+                return yield* new Rejected({ message: 'A chat is still working in this repo.' })
+            }
+            yield* memory.useClaudes(cwd, configDir)
+          },
+          switching.withPermit,
+          Effect.uninterruptible,
+        ),
 
         moveProject: Effect.fn('Threads.moveProject')(
           function* (id, input) {

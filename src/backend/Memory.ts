@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { Context, Effect, Layer } from 'effect'
-import type { Rejected } from '../shared/rejected.ts'
+import { Rejected } from '../shared/rejected.ts'
 import { instructionFiles, textOf } from './codex/claudeMd.ts'
-import { moveMemory } from './context/claudeMemory.ts'
+import { moveMemory, useClaudes } from './context/claudeMemory.ts'
 import { ProviderError } from './Driver.ts'
 import { clipIndex, findMemory, instructionsFile, readInstructions } from './SharedContext.ts'
 import { notThere } from './worktrees/head.ts'
@@ -236,12 +236,18 @@ export class Memory extends Context.Service<
     readonly leave: (cwd: string, seen: Seen) => Effect.Effect<Seen, ProviderError>
     /** Brings the memory along when a project's folder is somewhere else now, or has another name. */
     readonly move: (from: string, to: string) => Effect.Effect<void, Rejected>
+    /** The folder with the memory for `cwd`. */
+    readonly dirOf: (cwd: string) => Effect.Effect<string, Rejected>
+    /** Makes the folder that Claude uses outside the app that of `cwd` too. */
+    readonly useClaudes: (cwd: string, configDir: string | undefined) => Effect.Effect<void, Rejected>
   }
 >()('hearthside/backend/Memory') {
   static readonly layer = Layer.succeed(
     Memory,
     Memory.of({
       move: moveMemory,
+      dirOf: (cwd) => Effect.mapError(findMemory(cwd), ({ message }) => new Rejected({ message })),
+      useClaudes,
       leave: (cwd, seen) => Effect.map(findMemory(cwd), (memory) => afterLeaving(seen, { folder: cwd, memory })),
       check: Effect.fn('Memory.check')(function* (cwd, seen, began, isStrange) {
         const dir = yield* findMemory(cwd)

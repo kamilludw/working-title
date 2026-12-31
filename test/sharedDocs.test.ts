@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -18,11 +19,11 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
-import { bringNotes, claudeMemoryDir, missingClaudeNotes, moveMemory } from '../src/backend/context/claudeMemory.ts'
+import { Effect, Fiber } from 'effect'
+import { claudeMemoryDir, findClaudes, moveMemory, useClaudes } from '../src/backend/context/claudeMemory.ts'
 import { addMcpServer, listMcpServers, removeMcpServer, words } from '../src/backend/context/mcpServers.ts'
 import { deleteNote, listMemory, listSharedSkills, readDoc, saveDoc } from '../src/backend/context/sharedDocs.ts'
-import { findMemory, load, memoryKey } from '../src/backend/SharedContext.ts'
+import { findMemory, load, memoryKey, pendingLink } from '../src/backend/SharedContext.ts'
 import { ProjectId } from '../src/shared/domain.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 
@@ -49,6 +50,16 @@ const home = Effect.acquireRelease(
     read: (path: string) => readFileSync(join(dir, path), 'utf8'),
   })),
 )
+/** A repo with a memory of Claude's own beside ours, both still empty, by their paths from the home folder. */
+const apart = Effect.map(home, (it) => {
+  it.write('shop/.git/HEAD', 'ref: refs/heads/main')
+  const repo = join(it.dir, 'shop')
+  return {
+    ...{ ...it, repo, use: useClaudes(repo, undefined) },
+    claudes: claudeMemoryDir(repo).slice(it.dir.length + 1),
+    ours: `.agents/memory/${memoryKey(repo)}`,
+  }
+})
 const none = new Rejected({ message: 'none' })
 const projectId = ProjectId.make('p')
 
@@ -126,10 +137,7 @@ describe('shared docs', () => {
       const trash = (path: string) => Effect.sync(() => renameSync(path, join(dir, 'trash', basename(path))))
       const remove = (file: string, how: Parameters<typeof deleteNote>[3] = trash) =>
         deleteNote(file, statSync(join(dir, 'memory', file)).mtimeMs, memory, how)
-      const left = () =>
-        readdirSync(join(dir, 'memory'))
-          .filter((file) => file !== '.deleted')
-          .sort()
+      const left = () => readdirSync(join(dir, 'memory')).sort()
       mkdirSync(join(dir, 'trash'))
       for (const file of ['tea.md', 'black tea.md', 'jam.md', 'last.md']) write(`memory/${file}`, file)
       yield* remove('last.md')
@@ -228,101 +236,332 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
-  it.effect('bring in what Claude remembers, without touching what is there', () =>
+  it.effect('become Claude’s own, with those from here joined in and nothing lost', () =>
     Effect.gen(function* () {
-      const { dir, read, write } = yield* home
-      const from = claudeMemoryDir('/Users/me/my.repo')
-      assert.strictEqual(from, join(dir, '.claude/projects/-Users-me-my-repo/memory'))
-      const to = join(dir, 'shared')
-      const theirs = '.claude/projects/-Users-me-my-repo/memory'
-      mkdirSync(to)
-      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), [])
-
-      write(`${theirs}/new.md`, 'new')
-      write(`${theirs}/same.md`, 'theirs')
-      write(`${theirs}/sub/deep.md`, 'deep')
-      write(`${theirs}/MEMORY.md`, '# Memory Index\n\n- [New](new.md) — hook\n- [Same](same.md) — theirs\n')
-      write('shared/same.md', 'ours')
-      write('shared/MEMORY.md', '- [Same](same.md) — ours')
-      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), ['new.md'])
-      yield* bringNotes(from, to)
-      assert.strictEqual(read('shared/new.md'), 'new')
-      assert.strictEqual(read('shared/same.md'), 'ours')
-      assert.strictEqual(read('shared/MEMORY.md'), '- [Same](same.md) — ours\n- [New](new.md) — hook\n')
-      assert.strictEqual(read(`${theirs}/new.md`), 'new')
-      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), [])
-    }).pipe(Effect.scoped),
-  )
-
-  it.effect('never offer a note again that was deleted here', () =>
-    Effect.gen(function* () {
-      const { dir, read, write } = yield* home
-      const [from, to] = [join(dir, 'theirs'), join(dir, 'shared')]
-      const remove = (file: string) =>
-        deleteNote(file, statSync(join(to, file)).mtimeMs, Effect.succeed(to), (path) =>
-          Effect.sync(() => rmSync(path)),
-        )
-      write('shared/MEMORY.md', '')
-      write('theirs/MEMORY.md', '- [Wrong](wrong.md)\n- [Old](old.md)\n')
-      for (const name of ['wrong', 'old']) write(`theirs/${name}.md`, name)
-      yield* bringNotes(from, to)
-      yield* remove('wrong.md')
-      yield* remove('old.md')
-      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), [])
-
-      write('theirs/new.md', 'new')
-      write('theirs/MEMORY.md', '- [Wrong](wrong.md)\n- [New](new.md)\n')
-      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), ['new.md'])
-      yield* bringNotes(from, to)
-      assert.strictEqual(read('shared/MEMORY.md'), '- [New](new.md)\n')
-      assert.isFalse(existsSync(join(to, 'wrong.md')))
-    }).pipe(Effect.scoped),
-  )
-
-  it.effect('never offer a deleted note again after the project moved, or moved back', () =>
-    Effect.gen(function* () {
-      const { dir, write } = yield* home
-      const move = (from: string, to: string) => {
-        renameSync(join(dir, from), join(dir, to))
-        return moveMemory(join(dir, from), join(dir, to))
+      const { claudes, dir, ours, read, repo, use, write } = yield* apart
+      const at = (path: string, text: string, time: number) => {
+        write(path, text)
+        utimesSync(join(dir, path), time, time)
       }
-      const missingIn = Effect.fnUntraced(function* (name: string) {
-        const root = join(dir, name)
-        return yield* missingClaudeNotes(claudeMemoryDir(root), yield* findMemory(root))
-      })
-      // Claude has the same folder for the first two names.
-      write('my_app/.git/HEAD', 'ref: refs/heads/main')
-      const theirs = claudeMemoryDir(join(dir, 'my_app'))
-      write(`${theirs.slice(dir.length + 1)}/wrong.md`, 'wrong')
-      const memory = yield* findMemory(join(dir, 'my_app'))
-      mkdirSync(memory, { recursive: true })
-      yield* bringNotes(theirs, memory)
-      const { mtimeMs } = statSync(join(memory, 'wrong.md'))
-      yield* deleteNote('wrong.md', mtimeMs, Effect.succeed(memory), (path) => Effect.sync(() => rmSync(path)))
-      yield* move('my_app', 'my-app')
-      assert.deepStrictEqual(yield* missingIn('my-app'), [])
-      yield* move('my-app', 'store')
-      yield* move('store', 'my_app')
-      assert.deepStrictEqual(yield* missingIn('my_app'), [])
+      at(`${claudes}/MEMORY.md`, '# Memory Index\n\n- [Tea](tea.md) — theirs\n- [Milk](milk.md)', 1_000)
+      at(`${claudes}/tea.md`, 'old tea', 1_000)
+      at(`${claudes}/milk.md`, 'new milk', 2_000)
+      at(
+        `${ours}/MEMORY.md`,
+        '# Ours\n- [Tea](tea.md) — ours\n- [Black](black%20tea.md)\n\n## Never\n- push to main\n\n## Notes\n- [Milk](milk.md) — ours\n',
+        3_000,
+      )
+      at(`${ours}/tea.md`, 'new tea', 2_000)
+      at(`${ours}/milk.md`, 'old milk', 1_000)
+      at(`${ours}/black tea.md`, 'black', 1_000)
+      assert.deepStrictEqual(yield* findClaudes(repo, undefined), { _tag: 'Apart', notes: 2 })
+      yield* use
+      const memory = yield* findMemory(repo)
+      assert.strictEqual(memory, join(dir, claudes))
+      assert.deepStrictEqual(readdirSync(memory).sort(), [
+        ...['MEMORY.md', 'black tea.md', 'milk.md', 'tea.md', 'tea.md.1000000.old'],
+      ])
+      assert.deepStrictEqual(
+        ['tea.md', 'milk.md', 'tea.md.1000000.old'].map((name) => read(`${claudes}/${name}`)),
+        ['new tea', 'new milk', 'old tea'],
+      )
+      // Its own is as it was, though the other is newer, and a rule keeps what it stands below.
+      assert.strictEqual(
+        read(`${claudes}/MEMORY.md`),
+        '# Memory Index\n\n- [Tea](tea.md) — theirs\n- [Milk](milk.md)\n- [Black](black%20tea.md)\n## Never\n- push to main\n',
+      )
+
+      const found = yield* findClaudes(repo, undefined)
+      const before = found?._tag === 'Used' ? found.before : null
+      assert.match(before ?? '', /^~\/\.agents\/memory\/shop-[0-9a-f]{8}\.\d+\.old$/)
+      const kept = (before ?? '').slice(2)
+      assert.strictEqual(read(`${kept}/tea.md`), 'new tea')
+      assert.strictEqual(read(`${kept}/milk.md`), 'old milk')
+      // A second click does nothing.
+      const all = readdirSync(memory)
+      yield* use
+      assert.deepStrictEqual(readdirSync(memory), all)
+
+      // Saved here, it is there, and the other way round.
+      const doc = { _tag: 'Memory', projectId, file: 'jam.md' } as const
+      yield* saveDoc(doc, { text: 'jam', version: null }, findMemory(repo).pipe(Effect.orDie))
+      assert.strictEqual(read(`${claudes}/jam.md`), 'jam')
+      write(`${claudes}/salt.md`, 'salt')
+      assert.include(
+        (yield* listMemory(memory)).notes.map(({ file }) => file),
+        'salt.md',
+      )
+
+      // Back by hand, as the page says.
+      rmSync(join(dir, ours))
+      renameSync(join(dir, kept), join(dir, ours))
+      assert.strictEqual(yield* findMemory(repo), join(dir, ours))
+      assert.strictEqual(read(`${ours}/milk.md`), 'old milk')
+      assert.strictEqual((yield* findClaudes(repo, undefined))?._tag, 'Apart')
     }).pipe(Effect.scoped),
   )
 
-  it.effect('bring in the rest of what Claude remembers after a note that could not be read', () =>
+  it.effect(
+    'are those that Claude uses: of the main checkout, of a plain folder, or in the folder the shell sets',
+    () =>
+      Effect.gen(function* () {
+        const { dir, write } = yield* home
+        const real = join(dir, 'E\u0301tude.x')
+        mkdirSync(real)
+        symlinkSync(real, join(dir, 'link'))
+        // As Claude 2.1.358 names it: without links, and one sign for a letter with its accent.
+        const name = `${dir.replace(/[^a-zA-Z0-9]/g, '-')}--tude-x`
+        write(`.claude/projects/${name}/memory/a.md`, 'a')
+        write(`conf/projects/${name}/memory/a.md`, 'a')
+        write(`conf/projects/${name}/memory/b.md`, 'b')
+        for (const folder of [real, join(dir, 'link')])
+          assert.deepStrictEqual(yield* findClaudes(folder, undefined), { _tag: 'Apart', notes: 1 })
+        assert.deepStrictEqual(yield* findClaudes(real, join(dir, 'conf')), { _tag: 'Apart', notes: 2 })
+        yield* useClaudes(join(dir, 'link'), join(dir, 'conf'))
+        assert.strictEqual(yield* findMemory(join(dir, 'link')), join(dir, `conf/projects/${name}/memory`))
+
+        const git = (...args: ReadonlyArray<string>) =>
+          execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, stdio: 'pipe' })
+        git('init', '-q', 'shop')
+        git('-C', 'shop', 'commit', '-q', '--no-gpg-sign', '--allow-empty', '-m', 'x')
+        git('-C', 'shop', 'worktree', 'add', '-q', '../tree')
+        const memory = claudeMemoryDir(join(dir, 'shop'))
+        write(`${memory.slice(dir.length + 1)}/a.md`, 'a')
+        // There was nothing before, so nothing is said of it.
+        yield* useClaudes(join(dir, 'tree'), undefined)
+        for (const folder of ['shop', 'tree']) {
+          assert.strictEqual(yield* findMemory(join(dir, folder)), memory)
+          assert.deepStrictEqual(yield* findClaudes(join(dir, folder), undefined), { _tag: 'Used', before: null })
+        }
+        assert.strictEqual(yield* findClaudes(dir, undefined), null)
+      }).pipe(Effect.scoped),
+  )
+
+  it.effect('become Claude’s with links as links, and with capitals as Claude has them', () =>
     Effect.gen(function* () {
-      const { dir, read, write } = yield* home
-      const [from, to] = [join(dir, 'theirs'), join(dir, 'shared')]
-      const lines = ['a', 'b', 'c'].map((name) => `- [${name}](${name}.md) — hook`)
-      write('theirs/MEMORY.md', lines.join('\n'))
-      for (const name of ['a', 'b', 'c']) write(`theirs/${name}.md`, name)
-      write('shared/MEMORY.md', `${lines[2]}\n`)
-      chmodSync(join(from, 'b.md'), 0)
-      yield* Effect.flip(bringNotes(from, to))
-      assert.include(yield* missingClaudeNotes(from, to), 'b.md')
-      chmodSync(join(from, 'b.md'), 0o644)
-      yield* bringNotes(from, to)
-      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), [])
-      assert.sameMembers(read('shared/MEMORY.md').trim().split('\n'), lines)
+      const { claudes, dir, ours, read, repo, use, write } = yield* apart
+      const link = (to: string, path: string) => symlinkSync(to, join(dir, path))
+      const time = (path: string, at: number) => utimesSync(join(dir, path), at, at)
+      write('dot/style.md', 'style')
+      write('dot/theirs.md', 'theirs')
+      time('dot/theirs.md', 1_000)
+      write(`${claudes}/tea.md`, 'old')
+      time(`${claudes}/tea.md`, 1_000)
+      write(`${claudes}/MEMORY.md`, '- [Tea](tea.md)\n')
+      link('../../../../dot/theirs.md', `${claudes}/linked.md`)
+      write(`${ours}/Tea.md`, 'new')
+      write(`${ours}/MEMORY.md`, '- [Tea](Tea.md)\n- [Style](style.md)\n')
+      link('../../../dot/style.md', `${ours}/style.md`)
+      link('Tea.md', `${ours}/same.md`)
+      link('nowhere.md', `${ours}/gone.md`)
+      write(`${ours}/linked.md`, 'newer')
+      yield* use
+      assert.deepStrictEqual(readdirSync(join(dir, claudes)).sort(), [
+        ...['MEMORY.md', 'gone.md', 'linked.md', 'linked.md.1000000.old', 'same.md', 'style.md', 'tea.md'],
+        'tea.md.1000000.old',
+      ])
+      assert.strictEqual(read(`${claudes}/style.md`), 'style')
+      assert.strictEqual(readlinkSync(join(dir, `${claudes}/same.md`)), 'Tea.md')
+      assert.strictEqual(readlinkSync(join(dir, `${claudes}/gone.md`)), 'nowhere.md')
+      assert.strictEqual(read(`${claudes}/tea.md`), 'new')
+      assert.strictEqual(read(`${claudes}/MEMORY.md`), '- [Tea](tea.md)\n- [Style](style.md)\n')
+      // What the link led to is the user's, and is as it was.
+      assert.strictEqual(read(`${claudes}/linked.md`), 'newer')
+      assert.strictEqual(read(`${claudes}/linked.md.1000000.old`), 'theirs')
+      assert.strictEqual(read('dot/theirs.md'), 'theirs')
+      assert.strictEqual((yield* findMemory(repo)).length, join(dir, claudes).length)
     }).pipe(Effect.scoped),
+  )
+
+  it.effect('become Claude’s also when either folder is a link, but never in a circle', () =>
+    Effect.gen(function* () {
+      const { claudes, dir, ours, read, repo, use, write } = yield* apart
+      write('dot/theirs/a.md', 'a')
+      write('dot/ours/b.md', 'b')
+      mkdirSync(dirname(join(dir, claudes)), { recursive: true })
+      symlinkSync(join(dir, 'dot/theirs'), join(dir, claudes))
+      mkdirSync(join(dir, '.agents/memory'), { recursive: true })
+      symlinkSync('../../dot/ours', join(dir, ours))
+
+      const stays = Effect.gen(function* () {
+        assert.strictEqual(yield* findMemory(repo), join(dir, 'dot/ours'))
+        assert.strictEqual((yield* findClaudes(repo, undefined))?._tag, 'Apart')
+      })
+      const circle = join(dir, 'dot/theirs/b.md')
+      symlinkSync('../ours/b.md', circle)
+      assert.strictEqual(
+        (yield* Effect.flip(use)).message,
+        `${circle} is a link to ${join(dir, 'dot/ours/b.md')}. Replace it with a copy, then try again.`,
+      )
+      yield* stays
+      rmSync(circle)
+      yield* use
+      assert.strictEqual(yield* findMemory(repo), join(dir, 'dot/theirs'))
+      assert.strictEqual(read('dot/theirs/b.md'), 'b')
+      // The user's folder is as it was, and the kept name leads there.
+      assert.deepStrictEqual(readdirSync(join(dir, 'dot/ours')), ['b.md'])
+      const found = yield* findClaudes(repo, undefined)
+      assert.strictEqual(read(`${(found?._tag === 'Used' && found.before?.slice(2)) || ''}/b.md`), 'b')
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('come along from Claude’s own when the project moves, and are apart from it again', () =>
+    Effect.gen(function* () {
+      const { claudes, dir, read, repo, use, write } = yield* apart
+      const store = join(dir, 'store')
+      const move = (from: string, to: string) => {
+        renameSync(from, to)
+        return moveMemory(from, to)
+      }
+      write(`${claudes}/a.md`, 'a')
+      write(`${claudes}/MEMORY.md`, '- [A](a.md)\n')
+      // It was elsewhere and came back, so its old names lead to one folder.
+      yield* findMemory(repo)
+      yield* move(repo, store)
+      yield* move(store, repo)
+      write(`${(yield* findMemory(repo)).slice(dir.length + 1)}/b.md`, 'b')
+      yield* use
+      for (const place of [repo, store]) assert.strictEqual(yield* findMemory(place), join(dir, claudes))
+      const found = yield* findClaudes(repo, undefined)
+      assert.strictEqual(read(`${(found?._tag === 'Used' && found.before?.slice(2)) || ''}/b.md`), 'b')
+
+      const third = join(dir, 'third')
+      yield* move(repo, third)
+      const memory = yield* findMemory(third)
+      assert.strictEqual(dirname(memory), join(dir, '.agents/memory'))
+      assert.deepStrictEqual(readdirSync(memory).sort(), ['MEMORY.md', 'a.md', 'b.md'])
+      assert.deepStrictEqual(readdirSync(join(dir, claudes)).sort(), ['MEMORY.md', 'a.md', 'b.md'])
+      assert.strictEqual(yield* findClaudes(third, undefined), null)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('stay as they were when Claude’s folder can’t be written in or a note can’t be read', () =>
+    Effect.gen(function* () {
+      const { claudes, dir, ours, read, repo, use, write } = yield* apart
+      write(`${claudes}/a.md`, 'a')
+      write(`${claudes}/MEMORY.md`, '- [A](a.md)\n')
+      write(`${ours}/b.md`, 'b')
+      write(`${ours}/c.md`, 'c')
+      write(`${ours}/MEMORY.md`, '- [B](b.md)\n- [C](c.md)\n')
+      const refused = Effect.fnUntraced(function* (path: string, mode: number, say: RegExp) {
+        const before = statSync(join(dir, path)).mode & 0o777
+        chmodSync(join(dir, path), mode)
+        const { message } = yield* Effect.flip(use)
+        chmodSync(join(dir, path), before)
+        assert.match(message, say)
+        assert.strictEqual(yield* findMemory(repo), join(dir, ours))
+        assert.deepStrictEqual(readdirSync(join(dir, ours)).sort(), ['MEMORY.md', 'b.md', 'c.md'])
+        assert.strictEqual(read(`${claudes}/a.md`), 'a')
+        assert.isFalse(readdirSync(join(dir, claudes)).some((name) => name.startsWith('.')))
+      })
+      yield* refused(claudes, 0o500, /EACCES/)
+      assert.deepStrictEqual(readdirSync(join(dir, claudes)).sort(), ['MEMORY.md', 'a.md'])
+      yield* refused(`${ours}/c.md`, 0, /c\.md/)
+      yield* refused(`${claudes}/MEMORY.md`, 0o400, /MEMORY\.md/)
+      // Where the link has to go.
+      yield* refused('.agents/memory', 0o500, /EACCES/)
+      // What was done before the failure isn't done twice.
+      yield* use
+      assert.deepStrictEqual(readdirSync(join(dir, claudes)).sort(), ['MEMORY.md', 'a.md', 'b.md', 'c.md'])
+      assert.strictEqual(read(`${claudes}/MEMORY.md`), '- [A](a.md)\n- [B](b.md)\n- [C](c.md)\n')
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('are Claude’s after a quit at any step, or as they were', () =>
+    Effect.gen(function* () {
+      const { claudes, dir, ours, read, repo, use, write } = yield* apart
+      write(`${claudes}/a.md`, 'a')
+      write(`${ours}/b.md`, 'b')
+      // While notes were copied: a half one has a hidden name.
+      write(`${claudes}/.b.md.half`, 'x')
+      // The link was ready, the folder still there.
+      symlinkSync(join(dir, claudes), pendingLink(join(dir, ours)))
+      assert.strictEqual(yield* findMemory(repo), join(dir, ours))
+      // The folder was moved, the link not.
+      renameSync(join(dir, ours), join(dir, `${ours}.1000.old`))
+      write(`${claudes}/b.md`, 'b')
+      assert.strictEqual(yield* findMemory(repo), join(dir, claudes))
+      assert.deepStrictEqual(yield* findClaudes(repo, undefined), {
+        _tag: 'Used',
+        before: `~/.agents/memory/${basename(ours)}.1000.old`,
+      })
+      yield* use
+      assert.deepStrictEqual((yield* listMemory(yield* findMemory(repo))).notes.map(({ file }) => file).sort(), [
+        'a.md',
+        'b.md',
+      ])
+      assert.strictEqual(read(`${ours}.1000.old/b.md`), 'b')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live(
+    'lose nothing that agents write on either side while thousands of notes become Claude’s',
+    () =>
+      Effect.gen(function* () {
+        const { claudes, dir, ours, repo, use, write } = yield* apart
+        const texts = new Set<string>()
+        const put = (path: string, text: string) => {
+          write(path, text)
+          texts.add(text)
+        }
+        write(`${claudes}/MEMORY.md`, '# Theirs\n')
+        write(`${ours}/MEMORY.md`, Array.from({ length: 1_000 }, (_, i) => `- [${i}](topics/${i}.md)\n`).join(''))
+        for (let i = 0; i < 1_000; i++) {
+          put(`${ours}/topics/${i}.md`, `ours ${i}`)
+          if (i % 4 === 0) {
+            put(`${claudes}/topics/${i}.md`, `theirs ${i}`)
+            utimesSync(join(dir, `${claudes}/topics/${i}.md`), 1_000, 1_000)
+          }
+        }
+        const using = yield* Effect.forkChild(use, { startImmediately: true })
+        const written: Array<string> = []
+        let turns = 0
+        while (using.pollUnsafe() === undefined) {
+          // By the old path, which both know.
+          for (const folder of [ours, claudes]) {
+            const text = `meanwhile ${turns++}`
+            // Between the folder and the link there is nothing for a moment.
+            if (!existsSync(join(dir, folder))) continue
+            const note = `${folder}/topics/${(turns * 37) % 1_000}.md`
+            // What an agent writes over is no loss.
+            if (existsSync(join(dir, note))) texts.delete(readFileSync(join(dir, note), 'utf8'))
+            put(note, text)
+            appendFileSync(join(dir, `${folder}/MEMORY.md`), `- ${text}\n`)
+            write(`${folder}/new-${turns}.md`, text)
+            written.push(text)
+          }
+          yield* Effect.sleep('10 millis')
+        }
+        yield* Fiber.join(using)
+        assert.isAbove(turns, 10)
+        const memory = yield* findMemory(repo)
+        assert.strictEqual(memory, join(dir, claudes))
+        const index = readFileSync(join(memory, 'MEMORY.md'), 'utf8').split('\n')
+        assert.strictEqual(index[0], '# Theirs')
+        assert.strictEqual(new Set(index).size, index.length)
+        // Those with a name of their own, and all lines, are where both read them.
+        const notes = readdirSync(memory).filter((name) => name.startsWith('new-'))
+        assert.sameMembers(
+          notes.map((name) => readFileSync(join(memory, name), 'utf8')),
+          written,
+        )
+        assert.sameMembers(
+          index.filter((line) => line.startsWith('- meanwhile')),
+          written.map((text) => `- ${text}`),
+        )
+        const isNote = (path: string) => /\.md(\.\d+\.old)?$/.test(path)
+        const all = [memory, join(dir, '.agents/memory')].flatMap((folder) =>
+          (readdirSync(folder, { recursive: true }) as Array<string>)
+            .filter((path) => isNote(path) && statSync(join(folder, path)).isFile())
+            .map((path) => readFileSync(join(folder, path), 'utf8')),
+        )
+        const found = new Set([...all, ...all.flatMap((text) => text.split('\n'))])
+        assert.deepStrictEqual(
+          [...texts].filter((text) => !found.has(text)),
+          [],
+        )
+      }).pipe(Effect.scoped),
+    60_000,
   )
 
   it.effect('bring the memory along when a project was moved', () =>

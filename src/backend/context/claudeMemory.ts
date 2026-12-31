@@ -1,7 +1,9 @@
-import { constants } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import {
+  access,
   appendFile,
-  copyFile,
+  constants,
+  link as linkFile,
   lstat,
   mkdir,
   readdir,
@@ -9,40 +11,29 @@ import {
   readlink,
   realpath,
   rename,
+  rm,
   stat,
   symlink,
   utimes,
+  writeFile,
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, relative, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import { findMemory, memoryDirOf, repoRoot } from '../SharedContext.ts'
+import type { ClaudesMemory } from '../../shared/rpc/context.ts'
+import { findMemory, memories, memoryDirOf, pendingLink, repoRoot } from '../SharedContext.ts'
 import { notThere } from '../worktrees/head.ts'
-import { attempt, DELETED, missing, replaceFile, saving } from './sharedDocs.ts'
+import { attempt, missing, namesIn, replaceFile, saving, targetOf } from './sharedDocs.ts'
 
 const INDEX = 'MEMORY.md'
 
-/** Where Claude keeps its own memory of a repo when it runs outside this app. */
-export const claudeMemoryDir = (root: string) =>
-  join(homedir(), '.claude/projects', root.replace(/[^a-zA-Z0-9]/g, '-'), 'memory')
-
-const notesIn = async (dir: string) =>
-  ((await readdir(dir, { withFileTypes: true }).catch(missing)) ?? [])
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.md') && entry.name !== INDEX)
-    .map(({ name }) => name)
-
-const deletedIn = async (dir: string) =>
-  ((await readFile(join(dir, DELETED), 'utf8').catch(missing)) ?? '').split('\n').filter(Boolean)
-
-const missingNotes = async (from: string, to: string) => {
-  const known = new Set([...(await notesIn(to)), ...(await deletedIn(to))])
-  return (await notesIn(from)).filter((name) => !known.has(name))
-}
-
-/** Claude's notes that the shared memory has no file for, except those deleted there. */
-export const missingClaudeNotes = (from: string, to: string) =>
-  attempt("read Claude's memory", () => missingNotes(from, to))
+/**
+ * Where Claude keeps its own memory of a repo when it runs outside this app, given the real path. `configDir`: what the
+ * user's shell sets. Seen with 2.1.358; it shortens paths of over 200 characters, for which there is no folder here.
+ */
+export const claudeMemoryDir = (root: string, configDir = join(homedir(), '.claude')) =>
+  join(configDir, 'projects', root.normalize('NFC').replace(/[^a-zA-Z0-9]/g, '-'), 'memory')
 
 const readIndex = async (dir: string) => (await readFile(join(dir, INDEX), 'utf8').catch(missing)) ?? ''
 
@@ -54,19 +45,6 @@ const addLines = async (dir: string, index: string, names: ReadonlyArray<string>
   if (lines.length === 0) return
   await replaceFile(join(dir, INDEX), `${[...(before === '' ? [] : [before]), ...lines].join('\n')}\n`)
 }
-
-/** Copies the missing notes to `to`, with their lines in the index. */
-export const bringNotes = (from: string, to: string) =>
-  attempt('copy the notes', async () => {
-    const names = await missingNotes(from, to)
-    // First, as a note that is missing is brought by the next click, and a line that is missing never.
-    await addLines(to, await readIndex(from), names)
-    // Never over a note an agent writes at this moment.
-    for (const name of names)
-      await copyFile(join(from, name), join(to, name), constants.COPYFILE_EXCL).catch((error) => {
-        if (error.code !== 'EEXIST') throw error
-      })
-  }).pipe(saving.withPermit)
 
 /** By their paths. Not what an older file was kept as, nor what is hidden, such as a file that is being written. */
 const filesIn = async (dir: string) =>
@@ -84,23 +62,55 @@ const readDated = async (path: string, blankCounts = false) => {
   return { text, at: info.mtime, mode: info.mode }
 }
 
-/** Copies a file unless the one that is there is newer. An older one is kept under a name that isn't a note's. */
-const bringNewer = async (from: string, to: string) => {
-  const isNew = (await lstat(to).catch(missing)) === null
+/** `link` as it leads to the same from the other folder. What lies within the old folder comes along itself. */
+const linkFrom = async (link: string, from: string, to: string, old: string) => {
+  const was = resolve(await realpath(dirname(from)), link)
+  return was === resolve(dirname(to), link) || was.startsWith(`${await realpath(old)}${sep}`) ? link : was
+}
+
+/** A name that nothing has, for what is kept. */
+const freeName = async (path: string, at: Date) => {
+  for (let time = at.getTime(); ; time++) {
+    const name = `${path}.${time}.old`
+    if ((await lstat(name).catch(missing)) === null) return name
+  }
+}
+
+/**
+ * Copies a file of the folder `old` unless the one that is there is newer. An older one is kept under a name that isn't
+ * a note's.
+ */
+const bringNewer = async (from: string, to: string, old: string) => {
+  const there = await lstat(to).catch(missing)
+  const isNew = there === null
   const link = isNew ? await readlink(from).catch(() => null) : null
   if (link !== null) {
     await mkdir(dirname(to), { recursive: true })
-    return await symlink(link, to)
+    return await symlink(await linkFrom(link, from, to, old), to)
   }
   // Has no room for a file, which stays in the old folder.
-  if ((await stat(to).catch(missing))?.isDirectory()) return
+  const info = await stat(to).catch(missing)
+  if (info?.isDirectory() || (!isNew && info === null)) return
   // An empty file that isn't a note may say something by being there.
   const [theirs, ours] = await Promise.all([readDated(from, isNew && !from.endsWith('.md')), readDated(to)])
   if (theirs === null || ours?.text.equals(theirs.text) || (ours && ours.at >= theirs.at)) return
-  if (ours) await copyFile(to, `${to}.${ours.at.getTime()}.old`)
-  await replaceFile(to, theirs.text, theirs.mode)
-  // Or else a copy would seem newer than a note that was changed since.
-  await utimes(to, theirs.at, theirs.at)
+  await mkdir(dirname(to), { recursive: true })
+  const next = join(dirname(to), `.${basename(to)}.${randomUUID()}`)
+  try {
+    await writeFile(next, theirs.text, { mode: theirs.mode })
+    // Or else a copy would seem newer than a note that was changed since.
+    await utimes(next, theirs.at, theirs.at)
+    // Moved, not copied, and nothing is replaced: what an agent writes there at this moment is kept too.
+    const kept = there && (await freeName(to, ours?.at ?? there.mtime))
+    if (kept) await rename(to, kept)
+    await linkFile(next, to).catch(async (error) => {
+      if (error.code === 'EEXIST') return
+      if (kept) await rename(kept, to)
+      throw error
+    })
+  } finally {
+    await rm(next, { force: true })
+  }
 }
 
 /** A file where this one has a folder, or a link that leads nowhere: it stays in the old folder. */
@@ -112,14 +122,9 @@ const unlessInTheWay = (error: NodeJS.ErrnoException | Rejected) => {
 /** Joins two memories of one project: it may have been at `to` before. */
 const joinMemory = async (from: string, to: string) => {
   const indexes = await Promise.all([from, to].map(readIndex))
-  for (const name of await filesIn(from)) await bringNewer(join(from, name), join(to, name)).catch(unlessInTheWay)
+  for (const name of await filesIn(from)) await bringNewer(join(from, name), join(to, name), from).catch(unlessInTheWay)
   // Both may have notes that the newer index doesn't know.
   for (const index of indexes) await addLines(to, index, await filesIn(to)).catch(unlessInTheWay)
-  const known = new Set(await deletedIn(to))
-  const deleted = (await deletedIn(from)).filter((name) => !known.has(name))
-  if (deleted.length === 0) return
-  await mkdir(to, { recursive: true })
-  await appendFile(join(to, DELETED), deleted.map((name) => `${name}\n`).join(''))
 }
 
 /**
@@ -127,7 +132,7 @@ const joinMemory = async (from: string, to: string) => {
  * that was started before. The old folder stays under another name. Not when the old repo is still there: it only lost
  * a project to another one, and keeps its own memory.
  */
-const leadTo = (before: string, root: string, to: string) =>
+const leadTo = (before: string, root: string, to: string, bring = joinMemory) =>
   attempt('bring the notes along', async () => {
     const named = memoryDirOf(before)
     const real = await realpath(named).catch(missing)
@@ -136,18 +141,26 @@ const leadTo = (before: string, root: string, to: string) =>
     // A link from an earlier move leads to the folder that the others know. One of the user's own leads elsewhere.
     const isOurs = real !== null && dirname(real) === (await realpath(dirname(named)))
     const from = isOurs ? real : named
-    await joinMemory(from, to)
+    await bring(from, to)
     const still = await realpath(before).catch(notThere)
     // The same one when only its capitals changed.
     if (still !== null && still !== (await realpath(root))) return
-    const kept = `${from}.${Date.now()}.old`
-    const isThere = (await rename(from, kept).catch(missing)) !== null
-    await symlink(to, from).catch(async (error) => {
-      if (isThere) await rename(kept, from)
-      throw error
-    })
+    const kept = await freeName(from, new Date())
+    // Ready before the folder goes: should the app end in between, `findMemory` puts it in place.
+    const next = pendingLink(from)
+    await rm(next, { force: true })
+    await symlink(to, next)
+    try {
+      const isThere = (await rename(from, kept).catch(missing)) !== null
+      await rename(next, from).catch(async (error) => {
+        if (isThere) await rename(kept, from)
+        throw error
+      })
+    } finally {
+      await rm(next, { force: true })
+    }
     // Again, for a note that was written meanwhile.
-    await joinMemory(kept, to)
+    await bring(kept, to)
   }).pipe(saving.withPermit)
 
 /** Where `root` was before `from` became `to`: what both end with didn't change. A submodule's root isn't above it. */
@@ -169,3 +182,118 @@ export const moveMemory = Effect.fnUntraced(
   },
   Effect.mapError(({ message }) => new Rejected({ message })),
 )
+
+/** The notes that a text links to, however it writes their names. */
+const linkedIn = (text: string) =>
+  [...text.matchAll(/\]\((?![a-z]+:)(?:\.\/)?([^)]*\.md)\)/gi)].map(([, to = '']) => {
+    try {
+      return decodeURI(to).toLowerCase()
+    } catch {
+      return to.toLowerCase()
+    }
+  })
+
+/** Whether a line says only which notes there are, all of them known. */
+const isKnown = (line: string, known: ReadonlySet<string>) => {
+  const links = linkedIn(line)
+  return links.length > 0 && links.every((name) => known.has(name))
+}
+
+/**
+ * What an index says that another one doesn't. A heading comes along when something other than a note stands below it:
+ * without “Never”, a rule could say the opposite.
+ */
+const newIn = (index: string, other: string) => {
+  const [lines, known] = [new Set(other.split('\n').map((line) => line.trim())), new Set(linkedIn(other))]
+  return index.split(/^(?=#)/m).flatMap((part) => {
+    const isTitled = part.startsWith('#')
+    const [title = '', ...rest] = isTitled ? part.split('\n') : ['', ...part.split('\n')]
+    const fresh = rest.filter((line) => line.trim() !== '' && !lines.has(line.trim()) && !isKnown(line, known))
+    return isTitled && fresh.some((line) => linkedIn(line).length === 0) ? [title, ...fresh] : fresh
+  })
+}
+
+/** Adds to Claude's index and leaves all that is in it as it is, also what Claude writes at this moment. */
+const addIndex = async (index: string, to: string) => {
+  const path = join(to, INDEX)
+  // Throws for a link that leads nowhere.
+  await targetOf(path)
+  const before = await readIndex(to)
+  const added = before.trim() === '' ? [index.trim()] : newIn(index, before)
+  if (added.join('') === '') return
+  await appendFile(path, `${before === '' || before.endsWith('\n') ? '' : '\n'}${added.join('\n')}\n`)
+}
+
+/** Joins the memory at `from` into Claude's own, whose index stays the first. */
+const joinClaudes = async (from: string, to: string) => {
+  // Some disks tell capitals apart, and Claude's links have its own.
+  const theirs = new Map((await filesIn(to)).map((name) => [name.toLowerCase(), name]))
+  for (const name of await filesIn(from)) {
+    if (name.toLowerCase() === INDEX.toLowerCase()) continue
+    await bringNewer(join(from, name), join(to, theirs.get(name.toLowerCase()) ?? name), from).catch(unlessInTheWay)
+  }
+  // Last, so that it names no note that isn't there.
+  await addIndex(await readIndex(from), to)
+}
+
+/** Once the old folder is a link to Claude's, a link from there into it would lead in a circle. */
+const refuseCircle = async (from: string, to: string) => {
+  const isIn = (path: string, folder: string) => `${path}${sep}`.startsWith(`${folder}${sep}`)
+  if (isIn(from, to) || isIn(to, from))
+    throw new Rejected({ message: `One of these folders is in the other: ${from}, ${to}` })
+  for (const entry of await readdir(to, { withFileTypes: true, recursive: true })) {
+    if (!entry.isSymbolicLink()) continue
+    const path = join(entry.parentPath, entry.name)
+    const target = await realpath(path).catch(() => null)
+    if (target !== null && isIn(target, from))
+      throw new Rejected({ message: `${path} is a link to ${target}. Replace it with a copy, then try again.` })
+  }
+}
+
+/** The newest folder that was replaced by the link to Claude's, unless it was empty. */
+const folderBefore = async (root: string) => {
+  const all = await realpath(memories())
+  let last = join(all, basename(memoryDirOf(root)))
+  // A project that moved here has links to more than one of ours.
+  for (let next = last; dirname(next) === all; next = resolve(all, await readlink(last))) last = next
+  const [newest] = (await readdir(all))
+    .filter((name) => name.startsWith(`${basename(last)}.`) && /^\d+\.old$/.test(name.slice(basename(last).length + 1)))
+    .sort()
+    .toReversed()
+  if (newest === undefined || (await filesIn(join(all, newest))).length === 0) return null
+  return `~/.agents/memory/${newest}`
+}
+
+const foldersOf = Effect.fnUntraced(
+  function* (cwd: string, configDir: string | undefined) {
+    const [root, ours] = yield* Effect.all([repoRoot(cwd), findMemory(cwd)])
+    const claudes = yield* attempt("read Claude's memory", async () =>
+      realpath(claudeMemoryDir(await realpath(root), configDir)).catch(missing),
+    )
+    return { root, ours, claudes }
+  },
+  Effect.mapError(({ message }) => new Rejected({ message })),
+)
+
+/** What Claude has of its own about the project in `cwd`, and whether that is the project's memory here. */
+export const findClaudes = Effect.fnUntraced(function* (cwd: string, configDir: string | undefined) {
+  const { claudes, ours, root } = yield* foldersOf(cwd, configDir)
+  if (claudes === null) return null
+  return yield* attempt("read Claude's memory", async (): Promise<ClaudesMemory | null> => {
+    if (claudes === ours) return { _tag: 'Used', before: await folderBefore(root).catch(() => null) }
+    const notes = await namesIn(claudes)
+    return notes.length === 0 ? null : { _tag: 'Apart', notes: notes.length }
+  })
+})
+
+/** Makes Claude's own folder the memory of the project in `cwd`. The one used until now stays under another name. */
+export const useClaudes = Effect.fnUntraced(function* (cwd: string, configDir: string | undefined) {
+  const { claudes, ours, root } = yield* foldersOf(cwd, configDir)
+  if (claudes === null) return yield* new Rejected({ message: 'Claude has no notes of its own here any more.' })
+  if (claudes === ours) return
+  yield* attempt("use Claude's memory", async () => {
+    await access(claudes, constants.W_OK | constants.X_OK)
+    await refuseCircle(ours, claudes)
+  })
+  yield* leadTo(root, root, claudes, joinClaudes)
+})

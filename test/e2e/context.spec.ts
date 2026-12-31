@@ -188,25 +188,47 @@ test('a long note name ends before the bin in a small window', async ({ hearthsi
   }).toPass()
 })
 
-test('copy the notes Claude took outside the app', async ({ hearthside }) => {
+test('Claude’s own memory becomes that of the project, but not while a chat works', async ({ hearthside }) => {
   const { home, page, project } = hearthside
   const claude = join(home, '.claude/projects', project.replace(/[^a-zA-Z0-9]/g, '-'), 'memory')
   mkdirSync(claude, { recursive: true })
   writeFileSync(join(claude, 'tea.md'), '---\nname: tea\ndescription: How to make it\n---\nBoil water.\n')
-  writeFileSync(join(claude, 'MEMORY.md'), '- [Tea](tea.md) — boil water\n')
+  writeFileSync(join(claude, 'MEMORY.md'), '# Memory\n- [Tea](tea.md) — boil water\n')
+  await hearthside.send('hold')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  const memory = join(home, '.agents/memory')
+  await expect.poll(() => existsSync(memory) && readdirSync(memory).length).toBe(1)
+  const [folder = ''] = readdirSync(memory)
+  writeFileSync(join(memory, folder, 'jam.md'), 'jam')
+  writeFileSync(join(memory, folder, 'MEMORY.md'), '- [Jam](jam.md)\n')
 
   await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
-  const copy = page.getByRole('button', { name: 'Copy 1 note from Claude' })
-  await copy.click()
+  const use = page.getByRole('button', { name: 'Use Claude’s own memory (1 note)' })
+  await use.click()
+  await expect(page.getByText('A chat is still working in this repo.')).toBeVisible()
+  await expect(use).toBeEnabled()
+  expect(readdirSync(memory)).toEqual([folder])
+  hearthside.goOn()
+  await expect(async () => {
+    await use.click({ timeout: 500 })
+    await expect(use).toBeHidden({ timeout: 500 })
+  }).toPass()
   await expect(page.getByRole('button', { name: 'tea How to make it' })).toBeVisible()
-  await expect(copy).toBeHidden()
-  const memory = join(home, '.agents/memory')
-  const [folder = ''] = readdirSync(memory)
-  expect(readFileSync(join(memory, folder, 'MEMORY.md'), 'utf8')).toBe('- [Tea](tea.md) — boil water\n')
-  expect(existsSync(join(claude, 'tea.md'))).toBe(true)
+  await expect(page.getByRole('button', { name: /^jam/ })).toBeVisible()
+  const about = page.getByText('Claude uses it outside this app too.')
+  await expect(about).toContainText(
+    new RegExp(`is ~/\\.agents/memory/${folder}\\.\\d+\\.old\\. To go back, put it in place of the link ${folder}\\.$`),
+  )
+  await page.getByRole('button', { name: /^Index/ }).click()
+  await page.getByLabel('MEMORY.md').fill('# Memory\n- mine\n')
+  await page.getByLabel('MEMORY.md').press('Meta+s')
+  await expect(page.getByRole('button', { name: 'Save' })).toBeHidden()
+  expect(readFileSync(join(claude, 'MEMORY.md'), 'utf8')).toBe('# Memory\n- mine\n')
 })
 
-test('the page says when the index is full, also after a copy, and has an agent tidy it up', async ({ hearthside }) => {
+test('the page says when the index is full, also with Claude’s notes, and has an agent tidy it up', async ({
+  hearthside,
+}) => {
   const { home, page, project } = hearthside
   const claude = join(home, '.claude/projects', project.replace(/[^a-zA-Z0-9]/g, '-'), 'memory')
   mkdirSync(claude, { recursive: true })
@@ -214,11 +236,12 @@ test('the page says when the index is full, also after a copy, and has an agent 
   for (const name of names) writeFileSync(join(claude, `${name}.md`), name)
   writeFileSync(join(claude, 'MEMORY.md'), names.map((name) => `- [${name}](${name}.md)`).join('\n'))
   await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
-  const copy = page.getByRole('button', { name: 'Copy 33 notes' })
-  await expect(copy).toBeVisible()
+  const use = page.getByRole('button', { name: /^Use Claude’s own memory/ })
+  await expect(use).toBeVisible()
   const memory = join(home, '.agents/memory')
   const [folder = ''] = readdirSync(memory)
-  const fill = (lines: number) => writeFileSync(join(memory, folder, 'MEMORY.md'), '- x\n'.repeat(lines))
+  const fill = (lines: number) =>
+    writeFileSync(join(memory, folder, 'MEMORY.md'), Array.from({ length: lines }, (_, i) => `- ${i}\n`).join(''))
   const again = async () => {
     await hearthside.newThread()
     await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
@@ -229,7 +252,7 @@ test('the page says when the index is full, also after a copy, and has an agent 
   await again()
   await expect(index).toHaveText(/What agents see first/)
   await expect(tidy).toBeHidden()
-  await copy.click()
+  await use.click()
   await expect(index).toHaveText(/Agents don’t see its last 12 lines/)
   await tidy.click()
   await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()

@@ -36,6 +36,7 @@ import { gitHandlers } from '../src/backend/git/handlers.ts'
 import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory, type Seen } from '../src/backend/Memory.ts'
+import { repoRoot } from '../src/backend/SharedContext.ts'
 import { Store } from '../src/backend/Store.ts'
 import { scratchHandlers } from '../src/backend/scratch.ts'
 import { Threads, UndoPatience } from '../src/backend/Threads.ts'
@@ -114,7 +115,11 @@ const setup = Effect.gen(function* () {
     stuck: false,
     /** Until this, checking takes. */
     slow: null as Deferred.Deferred<void> | null,
+    /** Until this, making Claude's folder the memory takes. */
+    switches: null as Deferred.Deferred<void> | null,
     moved: [] as Array<ReadonlyArray<string>>,
+    /** The repos whose memory is Claude's own. */
+    claudes: [] as Array<string>,
   }
   const environments: Array<Env | undefined> = []
   /** What each agent would be told again once its conversation was shortened. */
@@ -281,6 +286,12 @@ const setup = Effect.gen(function* () {
                   if (memory.stuck) return new Rejected({ message: 'disk full' })
                   memory.moved.push(paths)
                   return Effect.void
+                }),
+              dirOf: (cwd) => Effect.orDie(repoRoot(cwd)),
+              useClaudes: (cwd) =>
+                Effect.gen(function* () {
+                  if (memory.switches) yield* Deferred.await(memory.switches)
+                  memory.claudes.push(yield* Effect.orDie(repoRoot(cwd)))
                 }),
             }),
           ),
@@ -5949,6 +5960,62 @@ describe('Accounts', () => {
       yield* turn('d')
       const starts = calls.filter((call) => / ?start /.test(call))
       assert.deepStrictEqual(starts, ['claude start null', 'claude start provider-1'])
+    }),
+  )
+
+  it.live('makes Claude’s own memory that of a repo only while no chat of it works, and none begins meanwhile', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, memory, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const [shop, tree, other] = ['shop', 'tree', 'other'].map((name) => join(realpathSync(dir), name))
+      if (!shop || !tree || !other) return
+      const git = (...args: ReadonlyArray<string>) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, stdio: 'pipe' })
+      for (const folder of [shop, other]) {
+        git('init', '-q', folder)
+        git('-C', folder, 'commit', '-q', '--no-gpg-sign', '--allow-empty', '-m', 'x')
+      }
+      git('-C', shop, 'worktree', 'add', '-q', tree)
+      const { id: projectId } = yield* threads.addProject(shop)
+      const { id } = yield* threads.createThread(projectId, { worktree: { path: tree, base: null } })
+      const begin = Effect.gen(function* () {
+        yield* threads.sendTurn(id, 'a')
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+      })
+      const end = Effect.gen(function* () {
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      })
+      const use = threads.useClaudesMemory(projectId, undefined)
+      const refusal = Effect.map(Effect.flip(use), ({ message }) => message)
+      yield* begin
+      assert.strictEqual(yield* refusal, 'A chat is still working in this repo.')
+      // One of another repo doesn't matter.
+      yield* threads.useClaudesMemory((yield* threads.addProject(other)).id, undefined)
+      yield* emit({ _tag: 'TimerChanged', timer: { at: Date.now() + 60_000 } })
+      yield* end
+      assert.strictEqual(yield* refusal, 'A chat is still working in this repo.')
+      assert.deepStrictEqual(memory.claudes, [other])
+
+      yield* begin
+      yield* emit({ _tag: 'TimerChanged', timer: null })
+      yield* end
+      const switched = yield* Deferred.make<void>()
+      memory.switches = switched
+      const using = yield* Effect.forkChild(use, { startImmediately: true })
+      yield* Effect.sleep('50 millis')
+      const count = calls.length
+      yield* threads.sendTurn(id, 'b')
+      yield* Effect.sleep('100 millis')
+      assert.strictEqual(calls.length, count)
+      memory.dir = '/claudes'
+      yield* Deferred.succeed(switched, undefined)
+      yield* Fiber.join(using)
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual(memory.claudes, [other, shop])
+      assert.strictEqual(calls.filter((call) => / ?start /.test(call)).at(-1), 'claude start provider-1')
     }),
   )
 
