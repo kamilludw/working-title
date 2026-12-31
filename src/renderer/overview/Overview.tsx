@@ -24,7 +24,7 @@ import {
   type Thread,
   type ThreadId,
 } from '../../shared/domain.ts'
-import { continuesAt, GO_ON, isTimed, stoppedBy } from '../../shared/limits.ts'
+import { continuesAt, GO_ON, resumesAt, stoppedBy } from '../../shared/limits.ts'
 import { momentOf } from '../../shared/obstacleText.ts'
 import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
 import { branchIn, lastBranch } from '../../shared/rpc/worktrees.ts'
@@ -366,7 +366,7 @@ const GoOn = (props: {
           void ask((client) =>
             isUnsent
               ? client('SendAgain', { threadId })
-              : isTimed(thread)
+              : resumesAt(thread) !== undefined
                 ? client('SendQueued', { threadId })
                 : client('SendTurn', { threadId, message: GO_ON, when: 'afterTurn' }),
           )

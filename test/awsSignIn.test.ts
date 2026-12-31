@@ -301,4 +301,27 @@ describe('a chat that nobody is in, and that missed an AWS sign-in', () => {
       assert.isTrue(yield* threads.isAlone(id))
     }),
   )
+
+  run(
+    'goes on after a plan limit first, and after the sign-in then',
+    Effect.gen(function* () {
+      const { app, nextLook, queueOf, signIn, start } = yield* play
+      const { story, threads } = app()
+      const id = yield* start(LOOK)
+      yield* threads.sendTurn(id, 'limit 60', [], 'later', undefined, undefined, { worksApart: false })
+      yield* app().settled
+      yield* threads.continueAfterLimit(id, 'limit')
+      assert.deepStrictEqual(
+        (yield* queueOf(id)).map(({ by }) => by),
+        ['limit', 'signIn'],
+      )
+      signIn()
+      yield* TestClock.adjust('3 minutes')
+      yield* app().settled
+      assert.include(yield* story(id), 'limit')
+      if ((yield* queueOf(id)).length > 0) yield* nextLook
+      assert.deepStrictEqual((yield* story(id)).slice(-2), ['limit', 'signIn'])
+      assert.lengthOf(yield* queueOf(id), 0)
+    }),
+  )
 })

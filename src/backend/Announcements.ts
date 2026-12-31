@@ -16,7 +16,7 @@ import {
 import { withoutBlock } from '../shared/findings.ts'
 import type { FollowUp } from '../shared/followUp.ts'
 import { type Answer, type BusyChat, fullTitle, PAGE_GONE, type ToMain } from '../shared/host.ts'
-import { limitOf } from '../shared/limits.ts'
+import { limitOf, resumesAt } from '../shared/limits.ts'
 import { limitText, progressOf, runsText } from '../shared/obstacleText.ts'
 import { askingIn, offerIn, questionsIn } from '../shared/openQuestions.ts'
 import { checkIn, isLastWord, type Transcript } from '../shared/transcript.ts'
@@ -118,14 +118,12 @@ const GRACE = 2 * 60_000
  * follow-up, also one in the archive.
  */
 export const goesOnAt = (threads: ReadonlyArray<Thread>, followUps: ReadonlyArray<FollowUp>, now: number) => {
-  const continuing = threads.flatMap(({ archived, queue: [next], state, timer }) => {
+  const continuing = threads.flatMap(({ archived, queue, state, timer }) => {
     if (archived) return []
     // Claude itself waits then.
     if (state._tag === 'Running' && state.retry?._tag === 'Limit') return [state.retry.resetsAt]
     // It can't wake Claude during a turn, which may wait for the user.
-    return [next?.signIn === undefined ? next?.at : null, isActive(state) ? null : timer?.at].filter(
-      (at) => typeof at === 'number',
-    )
+    return [resumesAt({ queue }), isActive(state) ? null : timer?.at].filter((at) => typeof at === 'number')
   })
   const near = [...continuing, ...followUps.map(({ at }) => at)].filter((at) => at - now <= AHEAD && now - at < GRACE)
   return near.length === 0 ? null : Math.min(...near)

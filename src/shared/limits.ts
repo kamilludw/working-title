@@ -160,7 +160,7 @@ export const mayGoOnAlone = (
   now: number,
 ) => {
   const limit = limitOf(thread)
-  if (!limit || thread.archived || isTimed(thread)) return false
+  if (!limit || thread.archived || resumesAt(thread) !== undefined) return false
   if (limit.resetsAt <= now || limit.resetsAt - now > LONGEST) return false
   const since = items.slice(
     items.findLastIndex(({ content }) => content._tag === 'UserMessage' && content.by === undefined) + 1,

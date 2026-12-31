@@ -14,7 +14,7 @@ import {
 import { SqlClient } from 'effect/sql'
 import { ItemId, isActive, type QueuedId, queuesForCheck, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp, goesAlone, SET_BY_AGENT } from '../shared/followUp.ts'
-import { LATE } from '../shared/limits.ts'
+import { besideSignIn, LATE } from '../shared/limits.ts'
 import { seenIn } from '../shared/openQuestions.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { makeSteady, missedText } from './steady.ts'
@@ -73,9 +73,9 @@ export class FollowUps extends Context.Service<
       /** When each “Continue at …” was first seen to be due: after a start or a sleep that is long after its time. */
       const continuing = new Map<QueuedId, number>()
       /** Sending would drop it, so it goes first. One that hasn’t gone within a minute won’t. */
-      const goesOnFirst = ({ queue: [next] }: Thread, now: number) => {
-        // Nobody knows when a sign-in comes.
-        if (next?.at === undefined || next.signIn !== undefined) return false
+      const goesOnFirst = ({ queue }: Thread, now: number) => {
+        const [next] = besideSignIn(queue)
+        if (next?.at === undefined) return false
         if (next.at > now) return true
         const seen = continuing.get(next.id) ?? now
         continuing.set(next.id, seen)

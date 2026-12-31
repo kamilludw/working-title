@@ -441,6 +441,11 @@ describe('the overview', () => {
       [[noon, 'one', 'two']],
     )
     assert.deepStrictEqual(together(chat('one', at(noon)), chat('timed', at(noon), timed)), [])
+    const queue = timed.queue.map((message) => ({ ...message, by: 'signIn' as const, signIn: 'prod' }))
+    const signIn = chat('sign-in', at(noon), { queue })
+    assert.deepStrictEqual(together(chat('one', at(noon)), signIn), [[noon, 'one', 'sign-in']])
+    const { line } = lineOf({ thread: signIn, activity: undefined, since: null }, 0)
+    assert.strictEqual(line, limitText({ limit: null, resetsAt: noon }, false))
   })
   it('leaves out what is empty', () => {
     assert.deepStrictEqual(groupsOf([], new Map(), new Set()), [])

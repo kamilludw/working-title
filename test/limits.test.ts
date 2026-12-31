@@ -1019,6 +1019,8 @@ describe('going on by itself after a limit', () => {
     assert.isFalse(may(chat(now + HOUR, { account: AccountId.make('codex') })))
     const queue = [{ id: QueuedId.make('q'), text: 'x', images: [], at: now }]
     assert.isFalse(may(chat(now + HOUR, { queue })))
+    const signIn = queue.map((message) => ({ ...message, by: 'signIn' as const, signIn: 'prod' }))
+    assert.isTrue(may(chat(now + HOUR, { queue: signIn })), 'nobody knows when the user signs in')
   })
   it('ends when it led to nothing, and after three times, until the user writes', () => {
     const may = (...items: ReadonlyArray<Item>) => mayGoOnAlone(chat(now + HOUR), items, now)

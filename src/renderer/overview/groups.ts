@@ -7,7 +7,7 @@ import {
   type Thread,
   type ThreadId,
 } from '../../shared/domain.ts'
-import { continuesAt, isTimed, limitOf, stoppedBy, waitingIn } from '../../shared/limits.ts'
+import { continuesAt, limitOf, resumesAt, stoppedBy, waitingIn } from '../../shared/limits.ts'
 import { BUSY, limitText, OFFLINE, progressOf, runsText, signedOutText, wakesText } from '../../shared/obstacleText.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 
@@ -30,7 +30,8 @@ export const queuedIn = (thread: Thread) => {
   return `${others.length > 0 ? `${others.length + 1} messages wait` : 'Waiting'}: ${line}`
 }
 
-const wordsOf = ({ activity, thread: { provider, queue, state } }: Chat, now: number) => {
+const wordsOf = ({ activity, thread }: Chat, now: number) => {
+  const { provider, state } = thread
   const { failed = false, line = '' } = activity ?? {}
   if (isResting(state)) return { line: 'Goes on soon…', failed: false }
   if (isChecking(state)) return { line: 'Checking…', failed: false }
@@ -42,7 +43,7 @@ const wordsOf = ({ activity, thread: { provider, queue, state } }: Chat, now: nu
   if (obstacle?._tag === 'SignedOut') return { line: signedOutText(provider), failed: false }
   if (obstacle?._tag !== 'Limit') return { line: failed ? line : reason, failed: true }
   const isOver = obstacle.resetsAt !== null && continuesAt(obstacle.resetsAt) <= now
-  return { line: limitText(obstacle, isOver, isOver ? undefined : queue[0]?.at), failed: false }
+  return { line: limitText(obstacle, isOver, isOver ? undefined : resumesAt(thread)), failed: false }
 }
 
 /** What a chat's row says, and whether something went wrong. Why it got no further says more than its last step. */
@@ -99,7 +100,7 @@ export const groupsOf = (
 export const togetherIn = (chats: ReadonlyArray<Chat>) => {
   const waiting = chats.flatMap(({ thread }) => {
     const limit = limitOf(thread)
-    return limit && !isTimed(thread) ? [{ thread, limit }] : []
+    return limit && resumesAt(thread) === undefined ? [{ thread, limit }] : []
   })
   return [...Map.groupBy(waiting, ({ limit }) => limit.key)].flatMap(([key, all]) => {
     const [first] = all

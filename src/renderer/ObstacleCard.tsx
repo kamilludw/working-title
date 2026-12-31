@@ -9,7 +9,7 @@ import {
   UNSET,
   withoutExtras,
 } from '../shared/domain.ts'
-import { continuesAt, isTimed, limitReached } from '../shared/limits.ts'
+import { continuesAt, limitReached, resumesAt } from '../shared/limits.ts'
 import { BUSY, limitText, momentOf, OFFLINE, signedOutText } from '../shared/obstacleText.ts'
 import { statusAtom, usageAtom, workspaceAtom } from './backend.ts'
 import { nowAtom } from './now.ts'
@@ -64,7 +64,7 @@ export const GoOnButton = (props: {
   if (obstacle._tag === 'Busy' || obstacle._tag === 'Offline') return button('Try again', onGoOn)
   if (at === null) return null
   if (isOver) return button('Continue', onGoOn)
-  if (isTimed(thread)) return onStay ? button('Don’t go on', onStay) : null
+  if (resumesAt(thread) !== undefined) return onStay ? button('Don’t go on', onStay) : null
   return button(`Continue at ${momentOf(at)}`, onWait)
 }
 
@@ -120,7 +120,7 @@ export const ObstacleCard = (props: {
       <p className="text-muted" title={reason}>
         {isSignedOut
           ? signedOutText(thread.provider)
-          : limitText(obstacle, isOver, isOver ? undefined : thread.queue[0]?.at)}
+          : limitText(obstacle, isOver, isOver ? undefined : resumesAt(thread))}
       </p>
       {signIn === 'own' && <OwnSignInAgain id={thread.account} />}
       <div className="flex flex-wrap gap-2">
@@ -130,7 +130,7 @@ export const ObstacleCard = (props: {
           </button>
         )}
         {/* The queue has a button of its own. */}
-        {!(isOver && isTimed(thread)) && goOn}
+        {!(isOver && resumesAt(thread) !== undefined) && goOn}
         {others.map((account) => (
           <SwitchButton
             key={account.id}

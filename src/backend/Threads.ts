@@ -1227,7 +1227,9 @@ export class Threads extends Context.Service<
         const item = liftedIn(thread.transcript.items, since)
         if (!item || state._tag !== 'Failed' || !isLifted({ ...thread.row, state }, use, since)) return
         yield* setState(id, { ...state, obstacle: item.content.obstacle })
-        const queue = thread.row.queue.map((next) => (next.at === undefined ? next : { ...next, at: since }))
+        const queue = thread.row.queue.map((next) =>
+          next.at === undefined || next.signIn !== undefined ? next : { ...next, at: since },
+        )
         yield* update(thread, { queue })
         yield* putItem(thread, item)
         yield* PubSub.publish(lifted, id)
@@ -3687,7 +3689,7 @@ export class Threads extends Context.Service<
             at,
             ...(by && { by }),
           }
-          const queue = [next, ...thread.row.queue.filter(({ at }) => at === undefined)]
+          const queue = [next, ...thread.row.queue.filter(({ at, signIn }) => at === undefined || signIn !== undefined)]
           yield* update(thread, { queue }, choose)
         }),
 
