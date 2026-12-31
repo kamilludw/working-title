@@ -245,3 +245,81 @@ test('what is found later leaves the mark where it is', async ({ hearthside }) =
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Older')
 })
+
+test('bring in several at once with the keyboard, one of which is gone', async ({ hearthside }) => {
+  const titles = ['Paint it blue', 'Paint it red', 'Round the prices', 'Tidy up']
+  const kept = (title: string, at: number) => ({
+    ...{ id: uuid(at + 1), title, cwd: hearthside.project, at: Date.now() - (at + 1) * HOUR },
+  })
+  await withConversations(hearthside, {
+    claude: titles.slice(0, 2).map(kept),
+    codex: titles.slice(2).map((title, at) => kept(title, at + 2)),
+  })
+  const { page } = hearthside
+  await hearthside.send('hello')
+  const open = async () => {
+    await page.keyboard.press('Meta+k')
+    await page.keyboard.type('bring in')
+    await page.keyboard.press('Enter')
+  }
+  await open()
+  const dialog = page.getByRole('dialog', { name: 'Bring in a conversation' })
+  const options = dialog.getByRole('option')
+  await expect(options).toHaveCount(4)
+  await expect(dialog.getByText('⌘⏎ ticks several')).toBeVisible()
+  await options.nth(0).click({ modifiers: ['Meta'] })
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Meta+Enter')
+  await expect(dialog.getByRole('option', { checked: true })).toHaveCount(2)
+  // A click ticks too, now that some are, and what is ticked stays so while another is looked for.
+  await options.nth(3).click()
+  await options.nth(3).click()
+  await page.keyboard.type('round')
+  await expect(options).toHaveCount(1)
+  await page.keyboard.press('Meta+Enter')
+  await page.keyboard.press('Meta+a')
+  await page.keyboard.press('Backspace')
+  await expect(dialog.getByRole('option', { checked: true })).toHaveCount(3)
+  await expect(dialog.getByRole('button', { name: /^Bring in 3/ })).toBeVisible()
+  // The second one goes before it is copied.
+  const conversations = { claude: [kept('Paint it blue', 0)], codex: [kept('Round the prices', 2)] }
+  writeFileSync(join(hearthside.home, 'conversations.json'), JSON.stringify(conversations))
+  await page.keyboard.press('Enter')
+  const sidebar = hearthside.sidebar()
+  await expect(sidebar.getByRole('button', { name: 'Claude Paint it blue Unread' })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: 'Codex Round the prices Unread' })).toBeVisible()
+  await expect(page.getByText('Not brought in: “Paint it red”: It is gone.')).toBeVisible()
+  await expect(sidebar.getByText('Paint it red')).toHaveCount(0)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('hello')
+})
+
+test('one that went on elsewhere is offered again, and becomes a second chat', async ({ hearthside }) => {
+  const one = (at: number) => ({ claude: [{ id: uuid(1), title: 'Paint it blue', cwd: hearthside.project, at }] })
+  await withConversations(hearthside, one(Date.now() - HOUR))
+  const { page } = hearthside
+  const chats = hearthside.sidebar().getByRole('button', { name: 'Claude Paint it blue' })
+  const show = async () => {
+    await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+    await page.getByRole('button', { name: 'Show conversations' }).click()
+  }
+  await show()
+  await page.getByTitle('Bring in “Paint it blue”').click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Paint it blue')
+  await hearthside.send('said here')
+  await expect(hearthside.transcript()).toContainText('Resumed echo: said here')
+  await show()
+  await expect(page.getByText('None', { exact: true }).last()).toBeVisible()
+
+  writeFileSync(join(hearthside.home, 'conversations.json'), JSON.stringify(one(Date.now() + HOUR)))
+  await chats.click()
+  // The list is kept for a moment.
+  await page.waitForTimeout(1_000)
+  await show()
+  const again = page.getByTitle('Bring in “Paint it blue”')
+  await expect(again).toContainText('went on since')
+  await again.click()
+  await expect(chats).toHaveCount(2)
+  await expect(hearthside.transcript()).not.toContainText('said here')
+  await chats.last().click()
+  await expect(hearthside.transcript()).toContainText('said here')
+})

@@ -581,6 +581,11 @@ const MIGRATIONS = {
     yield* sql`ALTER TABLE threads ADD COLUMN short TEXT`
     yield* sql`ALTER TABLE threads ADD COLUMN wholes TEXT NOT NULL DEFAULT '[]'`
   }),
+  '0123_broughtInAt': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // When the copy was made, to tell a conversation that went on since. Older ones don't say.
+    yield* sql`ALTER TABLE brought_in ADD COLUMN at INTEGER`
+  }),
 }
 
 /**

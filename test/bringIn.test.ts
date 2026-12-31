@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Layer, Queue, Stream } from 'effect'
+import { SqlClient } from 'effect/sql'
 import { bringInHandlers } from '../src/backend/bringIn/handlers.ts'
 import { placeOf } from '../src/backend/bringIn/places.ts'
 import { allSaid, hear, placeOfWords } from '../src/backend/bringIn/said.ts'
@@ -638,8 +639,8 @@ it.live(
       yield* Effect.gen(function* () {
         const threads = yield* Threads
         const { BringIn: bringIn, ListConversations, SearchElsewhere } = yield* bringInHandlers
-        const BringIn = (of: Omit<Parameters<typeof bringIn>[0], 'words'>) =>
-          Effect.map(bringIn({ ...of, words: [] }), ({ thread }) => thread)
+        const BringIn = (of: Omit<Parameters<typeof bringIn>[0], 'at' | 'words'>, at = 3) =>
+          Effect.map(bringIn({ ...of, at, words: [] }), ({ thread }) => thread)
         const { id: innerId } = yield* threads.addProject(inner)
         const old = join(shop, 'old')
         mkdirSync(old)
@@ -681,13 +682,20 @@ it.live(
         assert.deepStrictEqual(byName, [
           {
             ...{ projectId: innerId, accountId: CLAUDE, snippet: 'One inside this one', words: ['one', 'inside'] },
-            conversation: { id: uuid(6), title: 'One inside this one', cwd: inner, at: 0, removed: false },
+            conversation: {
+              id: uuid(6),
+              title: 'One inside this one',
+              cwd: inner,
+              at: 0,
+              removed: false,
+              wentOn: false,
+            },
           },
         ])
         assert.deepStrictEqual((yield* search('terminal elephant')).ids, [])
         assert.deepStrictEqual((yield* search('')).ids, [])
 
-        const { itemId, thread: chat } = yield* bringIn({ ...of, id: uuid(1), words: ['terminal'] })
+        const { itemId, thread: chat } = yield* bringIn({ ...of, id: uuid(1), at: 3, words: ['terminal'] })
         assert.strictEqual(itemId, 'answered 0')
         assert.notInclude((yield* search('terminal')).ids, uuid(1))
         assert.deepInclude(chat, {
@@ -713,6 +721,27 @@ it.live(
         assert.isNull(other.worktree)
         assert.strictEqual(other.title, 'make the price in the basket the same as')
         yield* threads.deleteThread(chat.id)
+        assert.deepStrictEqual(yield* list, [uuid(1)])
+
+        // One that got another message elsewhere comes back, as a chat of its own.
+        const later = Date.now() + 60_000
+        const goesOn = kept.map((one) => (one.id === uuid(2) ? { ...one, at: later } : one))
+        writeFileSync(file, JSON.stringify({ claude: goesOn, codex: elsewhere }))
+        assert.deepStrictEqual(
+          (yield* ListConversations(of)).map(({ id, wentOn }) => [id, wentOn]),
+          [
+            [uuid(1), false],
+            [uuid(2), true],
+          ],
+        )
+        yield* threads.sendTurn(other.id, 'said here')
+        yield* saying(other.id, 'Resumed echo: said here')
+        const second = yield* BringIn({ ...of, id: uuid(2) }, later)
+        assert.notStrictEqual(second.id, other.id)
+        yield* saying(other.id, 'said here')
+        // A chat of an earlier version doesn't say when it was copied, so nobody knows whether it went on.
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE brought_in SET at = NULL`
         assert.deepStrictEqual(yield* list, [uuid(1)])
 
         const codex = { projectId, accountId: CODEX }

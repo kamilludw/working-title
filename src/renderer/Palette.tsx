@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { IconButton, type IconName } from './Icon.tsx'
+import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { useModal } from './useModal.ts'
 
 export interface Choice {
@@ -35,6 +35,15 @@ export interface Choice {
   }
 }
 
+/** For a list that several can be taken from at once: ⌘Enter or ⌘-click ticks one. */
+interface Ticks {
+  readonly ids: ReadonlySet<string>
+  readonly onTick: (id: string) => void
+  /** What Enter does with them, once there is one. */
+  readonly label: string
+  readonly run: () => void
+}
+
 /** A search box over the window. The first choice is marked, and Enter picks what is marked. */
 export const Palette = (props: {
   readonly label: string
@@ -46,6 +55,7 @@ export const Palette = (props: {
   readonly stale?: boolean
   readonly initial?: string
   readonly onQuery?: (query: string) => void
+  readonly ticks?: Ticks
   readonly onClose: () => void
 }) => {
   const { close, dialog } = useModal(props.onClose)
@@ -68,6 +78,12 @@ export const Palette = (props: {
     marked.current?.scrollIntoView({ block: 'nearest' })
   }, [at, query])
 
+  const { ticks } = props
+  const hasTicked = ticks !== undefined && ticks.ids.size > 0
+  const take = () => {
+    close()
+    ticks?.run()
+  }
   const pick = (choice: Choice | Choice['other']) => {
     if (!choice) return
     // First, so that the focus is back before the choice moves it.
@@ -84,6 +100,8 @@ export const Palette = (props: {
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
     if (step && choices.length > 0) setIndex((at + step + choices.length) % choices.length)
     else if (event.key === 'Enter' && props.stale) setPicking(true)
+    else if (event.key === 'Enter' && ticks && event.metaKey) choices[at] && ticks.onTick(choices[at].id)
+    else if (event.key === 'Enter' && hasTicked) take()
     else if (event.key === 'Enter')
       pick(event.metaKey || event.ctrlKey ? (choices[at]?.other ?? choices[at]) : choices[at])
     else return
@@ -144,8 +162,11 @@ export const Palette = (props: {
               className="flex cursor-default items-center gap-2 rounded px-3 py-1.5 aria-selected:bg-line"
               onPointerMove={() => setIndex(row)}
               onPointerDown={(event) => event.preventDefault()}
-              onClick={() => pick(choice)}
+              aria-checked={ticks?.ids.has(choice.id)}
+              // Once one is ticked, a click without ⌘ must not leave the others behind.
+              onClick={({ metaKey }) => (ticks && (metaKey || hasTicked) ? ticks.onTick(choice.id) : pick(choice))}
             >
+              {hasTicked && <Icon name="check" className={ticks.ids.has(choice.id) ? '' : 'invisible'} />}
               {choice.icon}
               {choice.below ? (
                 <span className="min-w-0 flex-1">
@@ -183,6 +204,17 @@ export const Palette = (props: {
           </p>
         )}
       </div>
+      {ticks && (hasTicked || choices.length > 1) && (
+        <div className="flex justify-end border-t border-line px-4 py-2 text-xs text-muted">
+          {hasTicked ? (
+            <button type="button" className="flex gap-2 text-text" onClick={take}>
+              {ticks.label} <kbd className="font-sans text-muted">⏎</kbd>
+            </button>
+          ) : (
+            '⌘⏎ ticks several'
+          )}
+        </div>
+      )}
     </dialog>
   )
 }

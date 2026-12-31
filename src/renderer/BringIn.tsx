@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext, useState } from 'react'
 import { type Account, type AccountId, accountLabel, type Project, type ProjectId } from '../shared/domain.ts'
+import { Rejected } from '../shared/rejected.ts'
 import type { Conversation } from '../shared/rpc/bringIn.ts'
 import { age, dateOf } from './ages.ts'
 import { askToOpen } from './areas.ts'
@@ -59,12 +60,17 @@ const CLOSED: State = { _tag: 'Closed' }
 const stateAtom = Atom.make<State>(CLOSED).pipe(Atom.keepAlive)
 
 /** The folder it was in, and whose it is when that isn't clear from the icon. */
-export const detailOf = ({ account, cwd, removed }: Kept, project: Project, accounts: ReadonlyArray<Account>) => {
+export const detailOf = (
+  { account, cwd, removed, wentOn }: Kept,
+  project: Project,
+  accounts: ReadonlyArray<Account>,
+) => {
   const label = accountLabel(account, accounts)
   const folder = cwd.split('/').at(-1)
   return [
     folder !== project.path.split('/').at(-1) && folder,
     removed && 'removed',
+    wentOn && 'went on since',
     label.includes('·') && account.name,
   ]
     .filter(Boolean)
@@ -80,11 +86,11 @@ export const useBringIn = () => {
   const call = useCall()
   const registry = useContext(RegistryContext)
   const setState = useAtomSet(stateAtom)
-  return async (projectId: ProjectId, { account, id, title }: Kept, sought?: Sought) => {
+  return async (projectId: ProjectId, { account, at, id, title }: Kept, sought?: Sought) => {
     setState({ _tag: 'Bringing', title })
     const mayOpen = askToOpen(() => registry.get(openedAtom))
     await call((client) =>
-      client('BringIn', { projectId, accountId: account.id, id, words: sought?.words ?? [] }).pipe(
+      client('BringIn', { projectId, accountId: account.id, id, at, words: sought?.words ?? [] }).pipe(
         Effect.tap(({ itemId, thread: { id: threadId } }) =>
           // Or nothing would say that it is there.
           mayOpen()
@@ -103,27 +109,66 @@ export const useBringIn = () => {
   }
 }
 
+/** Brings in several, one after the other. None opens, and one that fails holds none of the others back. */
+const useBringInAll = () => {
+  const call = useCall()
+  const registry = useContext(RegistryContext)
+  const setState = useAtomSet(stateAtom)
+  return async (projectId: ProjectId, all: ReadonlyArray<Kept>) => {
+    await call((client) =>
+      Effect.forEach(all, ({ account, at, id, title }) =>
+        Effect.suspend(() => {
+          setState({ _tag: 'Bringing', title })
+          return client('BringIn', { projectId, accountId: account.id, id, at, words: [] })
+        }).pipe(
+          Effect.flatMap(({ thread }) => client('MarkUnread', { threadId: thread.id })),
+          Effect.as(''),
+          Effect.catch(({ message }) => Effect.succeed(`“${title}”: ${message}`)),
+        ),
+      ).pipe(
+        Effect.map((problems) => problems.filter((problem) => problem !== '').join(' ')),
+        Effect.flatMap((problems) =>
+          problems === '' ? Effect.void : Effect.fail(new Rejected({ message: `Not brought in: ${problems}` })),
+        ),
+      ),
+    )
+    for (const accountId of new Set(all.map(({ account }) => account.id)))
+      registry.refresh(conversationsAtom({ projectId, accountId }))
+    setState(CLOSED)
+  }
+}
+
+const NONE: ReadonlySet<string> = new Set()
+const keyOf = ({ account, id }: Kept) => `${account.id}/${id}`
 const Chooser = (props: {
   readonly project: Project
-  readonly onChoose: (conversation: Kept) => void
+  readonly onChoose: (conversations: ReadonlyArray<Kept>) => void
   readonly onClose: () => void
 }) => {
   const { project } = props
   const { accounts, conversations, isLoading, problems } = useAtomValue(keptAtom(project.id))
+  const [ids, setIds] = useState(NONE)
+  const ticked = conversations.filter((one) => ids.has(keyOf(one)))
   return (
     <Palette
       label="Bring in a conversation"
       placeholder={`Find a conversation about ${project.name}`}
       choicesFor={(query) =>
         best(conversations, query, ({ title }) => title, 50).map((one) => ({
-          id: `${one.account.id}/${one.id}`,
+          id: keyOf(one),
           title: one.title,
           detail: detailOf(one, project, accounts),
           icon: <ProviderIcon provider={one.account.provider} />,
           aside: age(one.at),
-          run: () => props.onChoose(one),
+          run: () => props.onChoose([one]),
         }))
       }
+      ticks={{
+        ids,
+        onTick: (id) => setIds((ids) => ids.symmetricDifference(new Set([id]))),
+        label: `Bring in ${ticked.length}`,
+        run: () => props.onChoose(ticked),
+      }}
       note={isLoading ? 'Asking the agents…' : problems.length > 0 ? problems.join(' ') : null}
       onClose={props.onClose}
     />
@@ -135,6 +180,7 @@ export const BringIn = (props: { readonly onOpen: () => void }) => {
   const project = useAtomValue(openedProjectAtom)
   const [state, setState] = useAtom(stateAtom)
   const bringIn = useBringIn()
+  const bringInAll = useBringInAll()
   useAppCommands(
     project
       ? [
@@ -158,9 +204,12 @@ export const BringIn = (props: { readonly onOpen: () => void }) => {
   return (
     <Chooser
       project={state.project}
-      onChoose={(conversation) => {
+      onChoose={(chosen) => {
+        const [one, ...others] = chosen
+        if (others.length > 0) return void bringInAll(state.project.id, chosen)
+        if (!one) return
         props.onOpen()
-        void bringIn(state.project.id, conversation)
+        void bringIn(state.project.id, one)
       }}
       onClose={() => setState((now) => (now._tag === 'Choosing' ? CLOSED : now))}
     />
@@ -175,7 +224,7 @@ const Conversations = ({ project }: { readonly project: Project }) => {
     <>
       <ul>
         {conversations.slice(0, FEW).map((one) => (
-          <li key={`${one.account.id}/${one.id}`}>
+          <li key={keyOf(one)}>
             <button
               type="button"
               disabled={state._tag === 'Bringing'}

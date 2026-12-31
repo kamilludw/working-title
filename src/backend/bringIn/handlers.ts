@@ -4,7 +4,7 @@ import { Cache, Effect, Fiber, Semaphore, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 import type { Account, AccountId, Project, ProjectId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
-import type { ConversationId, Distant, Distants } from '../../shared/rpc/bringIn.ts'
+import type { Conversation, ConversationId, Distant, Distants } from '../../shared/rpc/bringIn.ts'
 import { snippetOf, wordsIn } from '../../shared/search.ts'
 import { Accounts } from '../Accounts.ts'
 import { Drivers, type Kept, type ProviderError } from '../Driver.ts'
@@ -24,13 +24,19 @@ const LISTS_LAST = '10 seconds'
 
 /** What an account told of a search so far. */
 interface Answer extends Pick<Distants, 'cut' | 'reading'> {
-  readonly hits: ReadonlyArray<
-    Kept & Omit<Distant, 'conversation' | 'projectId'> & { readonly project: Pick<Project, 'id'> }
-  >
+  readonly hits: ReadonlyArray<Omit<Distant, 'projectId'> & { readonly project: Pick<Project, 'id'> }>
   readonly failed: boolean
 }
 
-const withRemoved = ({ at, cwd, id, title }: Kept) => ({ id, title, cwd, at, removed: !existsSync(cwd) })
+/** Until when each conversation that is here is known. */
+type Known = ReadonlyMap<string, number>
+const isOffered = ({ at, id }: Pick<Kept, 'at' | 'id'>, known: Known) =>
+  at > (known.get(id) ?? Number.NEGATIVE_INFINITY)
+const told = ({ at, cwd, id, title }: Kept, known: Known): Conversation => ({
+  ...{ id, title, cwd, at },
+  removed: !existsSync(cwd),
+  wentOn: known.has(id),
+})
 
 const namesOf = async (path: string) => [...new Set([path, await realpath(path).catch(() => path)])]
 
@@ -45,10 +51,17 @@ export const bringInHandlers = Effect.gen(function* () {
   /** So that a second click doesn't make a second chat. */
   const bringing = yield* Semaphore.make(1)
 
-  const taken = sql<{ id: string }>`SELECT providerThreadId AS id FROM threads WHERE providerThreadId IS NOT NULL
-    UNION SELECT value ->> '$.providerThreadId' FROM threads, json_each(away)
-    UNION SELECT conversation FROM brought_in`.pipe(
-    Effect.map((rows) => new Set(rows.map(({ id }) => id))),
+  // The app's own go on nowhere else.
+  const taken = sql<{ id: string; at: number | null }>`SELECT providerThreadId AS id, NULL AS at FROM threads
+      WHERE providerThreadId IS NOT NULL
+    UNION SELECT value ->> '$.providerThreadId', NULL FROM threads, json_each(away)
+    UNION SELECT conversation, at FROM brought_in`.pipe(
+    Effect.map((rows): Known => {
+      const known = new Map<string, number>()
+      for (const { at, id } of rows)
+        known.set(id, Math.max(at ?? Number.POSITIVE_INFINITY, known.get(id) ?? Number.NEGATIVE_INFINITY))
+      return known
+    }),
     Effect.orDie,
   )
   const worktreesOf = (path: string) =>
@@ -126,7 +139,7 @@ export const bringInHandlers = Effect.gen(function* () {
     Effect.gen(function* () {
       const { all, home } = yield* Cache.get(lists, accountId)
       const known = yield* taken
-      const free = new Map(all.flatMap((one) => (known.has(one.id) ? [] : [[one.id, one]])))
+      const free = new Map(all.flatMap((one) => (isOffered(one, known) ? [[one.id, one]] : [])))
       const among = [...free.values()].map(({ at, id, project, title }) => ({
         id,
         at,
@@ -137,7 +150,17 @@ export const bringInHandlers = Effect.gen(function* () {
           ...rest,
           hits: found.flatMap(({ id, text, words: there }) => {
             const one = free.get(id)
-            return one ? [{ ...one, accountId, snippet: snippetOf(text, words), words: there }] : []
+            return one
+              ? [
+                  {
+                    project: one.project,
+                    conversation: told(one, known),
+                    accountId,
+                    snippet: snippetOf(text, words),
+                    words: there,
+                  },
+                ]
+              : []
           }),
           failed: false,
         })),
@@ -165,9 +188,9 @@ export const bringInHandlers = Effect.gen(function* () {
       const all = yield* Effect.mapError(driver.conversations(home), rejected)
       const known = yield* taken
       return all
-        .filter(({ cwd, id }) => !known.has(id) && placeOf(cwd, places) !== null)
+        .filter((one) => isOffered(one, known) && placeOf(one.cwd, places) !== null)
         .slice(0, MOST)
-        .map(withRemoved)
+        .map((one) => told(one, known))
     }),
 
     SearchElsewhere: ({ query }: { readonly query: string }) =>
@@ -186,12 +209,9 @@ export const bringInHandlers = Effect.gen(function* () {
           ),
           Stream.map((all): Distants => {
             const told = [...all]
-            const hits = told.flatMap(([, { hits }]) => hits).toSorted((a, b) => b.at - a.at)
+            const hits = told.flatMap(([, { hits }]) => hits).toSorted((a, b) => b.conversation.at - a.conversation.at)
             return {
-              hits: hits.slice(0, MOST_FOUND).map(({ accountId, project, snippet, words, ...one }) => ({
-                ...{ projectId: project.id, accountId, snippet, words },
-                conversation: withRemoved(one),
-              })),
+              hits: hits.slice(0, MOST_FOUND).map(({ project, ...hit }) => ({ ...hit, projectId: project.id })),
               cut: hits.length > MOST_FOUND || told.some(([, { cut }]) => cut),
               reading: all.size < asked.length || told.some(([, { reading }]) => reading),
               failed: told.flatMap(([id, { failed }]) => (failed ? [id] : [])),
@@ -205,10 +225,13 @@ export const bringInHandlers = Effect.gen(function* () {
         readonly projectId: ProjectId
         readonly accountId: AccountId
         readonly id: ConversationId
+        readonly at: number
         readonly words: ReadonlyArray<string>
       }) {
         const { account, driver, home, path, places } = yield* find(of.projectId, of.accountId)
-        if ((yield* taken).has(of.id)) return yield* new Rejected({ message: 'This conversation is here already.' })
+        if (!isOffered(of, yield* taken)) return yield* new Rejected({ message: 'This conversation is here already.' })
+        // From before the copy: what is said there meanwhile may not be in it.
+        const at = Date.now()
         const { cwd, items, providerThreadId, title } = yield* Effect.mapError(
           driver.adopt(of.id, places, home),
           rejected,
@@ -220,7 +243,7 @@ export const bringInHandlers = Effect.gen(function* () {
           worktree: places.own.includes(cwd) ? null : { path: cwd, base: yield* base },
           items,
         })
-        yield* sql`INSERT INTO brought_in ${sql.insert({ threadId: thread.id, conversation: of.id })}`.pipe(
+        yield* sql`INSERT INTO brought_in ${sql.insert({ threadId: thread.id, conversation: of.id, at })}`.pipe(
           Effect.orDie,
         )
         return { thread, itemId: placeOfWords(items, of.words) }

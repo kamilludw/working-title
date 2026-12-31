@@ -262,7 +262,7 @@ export interface DraftRequest {
 }
 
 /** A conversation as an agent tells of it. */
-export type Kept = Omit<Conversation, 'removed'>
+export type Kept = Omit<Conversation, 'removed' | 'wentOn'>
 
 /** One of those to look in. */
 export interface Sought extends Pick<Kept, 'at' | 'id'> {

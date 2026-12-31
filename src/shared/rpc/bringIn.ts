@@ -18,6 +18,8 @@ export const Conversation = Schema.Struct({
   removed: Schema.Boolean,
   /** When it was last used, in milliseconds. */
   at: Schema.Number,
+  /** Whether it is here already, but was used elsewhere after that. */
+  wentOn: Schema.Boolean,
 })
 export type Conversation = typeof Conversation.Type
 
@@ -45,25 +47,25 @@ export const Distants = Schema.Struct({
 export type Distants = typeof Distants.Type
 
 export const BringInRpc = RpcGroup.make(
-  /** Those of an account that no chat was made of, newest first. Slow: it may have to start the agent. */
+  /** Those of an account that no chat was made of, or that went on since, newest first. Slow: it may have to start the agent. */
   Rpc.make('ListConversations', {
     payload: { projectId: ProjectId, accountId: AccountId },
     success: Schema.Array(Conversation),
     error: Rejected,
   }),
   /**
-   * Those of all projects and accounts that no chat was made of, and that have every word in what was said, their title
+   * Those like that of all projects and accounts that have every word in what was said, their title
    * or the project's name. Ends once all have answered. Without words the agents only get ready.
    */
   Rpc.make('SearchElsewhere', { payload: { query: Schema.String }, success: Distants, stream: true }),
   /**
    * Makes a chat that goes on with a copy of the conversation. `itemId` is where all of the words were said, null when
-   * that isn't among what is shown of it.
+   * that isn't among what is shown of it. `at` is from the list: one that is here already has to have gone on since.
    */
   Rpc.make('BringIn', {
     payload: {
       ...{ projectId: ProjectId, accountId: AccountId, id: ConversationId },
-      words: Schema.Array(Schema.String),
+      ...{ at: Schema.Number, words: Schema.Array(Schema.String) },
     },
     success: Schema.Struct({ thread: Thread, itemId: Schema.NullOr(ItemId) }),
     error: Rejected,
