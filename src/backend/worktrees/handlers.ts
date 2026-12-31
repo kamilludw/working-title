@@ -231,7 +231,9 @@ export const worktreeHandlers = Effect.gen(function* () {
     if (!(yield* isClockRight)) return 'The Mac’s clock was set.'
     const chats = (yield* workspace).threads.filter(({ archived, worktree }) => !archived && worktree?.path === path)
     const news = yield* Effect.forEach(chats, ({ id }) => store.lastAt(id))
-    return yield* whyStays(cwd, path, [...news, ...chats.flatMap(({ worked }) => worked?.to ?? [])])
+    const why = yield* whyStays(cwd, path, [...news, ...chats.flatMap(({ worked }) => worked?.to ?? [])])
+    // Late, as all of that takes seconds. The user may have come back to one meanwhile.
+    return why ?? (chats.some(({ id }) => threads.isLookedAt(id)) ? 'A chat there is open.' : null)
   })
 
   const heads = threads.workspace.pipe(

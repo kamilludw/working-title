@@ -1282,6 +1282,12 @@ describe('comparing', () => {
       )
       before(path, 'switch', '-q', 'two')
       rest()
+      yield* later.threads.look([id], true)
+      assert.strictEqual(
+        (yield* Effect.flip(again.RemoveWorktree(unwatched))).message,
+        `${path} stays. A chat there is open.`,
+      )
+      yield* later.threads.look([], true)
       yield* again.RemoveWorktree(unwatched)
       assert.isFalse(existsSync(path))
       assert.strictEqual(git(shop, 'branch', '--list', 'two'), 'two')

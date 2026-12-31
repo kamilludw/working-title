@@ -90,6 +90,24 @@ const findLeftovers = Effect.fnUntraced(function* (client: Client, registry: Reg
   return found
 })
 
+/** Notes that one went, and archives its chats. Not when the user came back to any of it while it went. */
+const noteGone = Effect.fnUntraced(function* (
+  client: Client,
+  registry: Registry,
+  projectId: ProjectId,
+  { state, worktree }: Pick<Leftover, 'state' | 'worktree'>,
+) {
+  const chats = yield* Effect.orElseSucceed(look(client, registry, worktree, state), () => null)
+  if (chats !== null) {
+    forgetFiles(registry, [worktree.path], [])
+    for (const threadId of chats) yield* Effect.ignore(client('ArchiveThread', { threadId, on: true }))
+  }
+  registry.update(clearingAtom(projectId), (clearing) => ({
+    ...clearing,
+    cleared: [{ name: nameOf(worktree.path), at: Date.now() }, ...lately(clearing, Date.now())],
+  }))
+})
+
 /** Removes those that still may go. One that can't, or of which that can't be told, stays without a word. */
 const clear = Effect.fnUntraced(function* (
   client: Client,
@@ -105,12 +123,7 @@ const clear = Effect.fnUntraced(function* (
       yield* client('RemoveWorktree', {
         ...{ projectId, path, losing: NOTHING_LOST, deleteBranch: false, unwatched: true },
       })
-      forgetFiles(registry, [path], [])
-      registry.update(clearingAtom(projectId), (clearing) => ({
-        ...clearing,
-        cleared: [{ name: nameOf(path), at: Date.now() }, ...lately(clearing, Date.now())],
-      }))
-      for (const threadId of chats) yield* Effect.ignore(client('ArchiveThread', { threadId, on: true }))
+      yield* noteGone(client, registry, projectId, { worktree, state })
     }).pipe(Effect.ignore)
   }
   registry.refresh(worktreesAtom(projectId))

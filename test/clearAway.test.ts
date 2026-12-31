@@ -123,8 +123,6 @@ it('looks again before each one: at what was typed, opened, deleted or switched 
       registry.set(clearingAtom(SHOP), { ...registry.get(clearingAtom(SHOP)), on: false }),
     ({ streams }: ReturnType<typeof setup>) =>
       Object.assign(streams, { WatchFollowUps: [[{ threadId: 'chat-2', text: '', at: 1 }]] }),
-    // No answer is no yes.
-    ({ streams }: ReturnType<typeof setup>) => Object.assign(streams, { WatchTerminals: [] }),
   ]) {
     localStorage.removeItem('draft-chat-2')
     const app = setup()
@@ -155,4 +153,28 @@ it('asks nothing when there is none to go', async () => {
   await app.start()
   expect(confirm).not.toHaveBeenCalled()
   expect([app.asked, app.now().on]).toEqual([[], true])
+})
+
+it('takes no answer for no yes', async () => {
+  const { asked, day, removing, set, streams } = setup()
+  set(Date.now() - DAY)
+  removing.before = () => void Object.assign(streams, { WatchTerminals: [] })
+  await day()
+  expect(asked).toEqual(['RemoveWorktree /one'])
+})
+
+it('keeps the chat and the files of one that the user came back to while it went', async () => {
+  for (const [key, text] of [
+    ['draft-chat-1', '"And round the total"'],
+    ['unsaved-/one/a.ts', JSON.stringify({ text: 'const a = 1', version: null })],
+  ] as const) {
+    const app = setup()
+    app.set(Date.now() - DAY)
+    app.removing.before = () => localStorage.setItem(key, text)
+    await app.day()
+    expect(app.asked, key).toEqual(['RemoveWorktree /one', ...ALL.slice(2)])
+    expect(app.now().cleared.map(({ name }) => name)).toEqual(['two', 'one'])
+    expect(localStorage.getItem(key)).toBe(text)
+    localStorage.removeItem(key)
+  }
 })
