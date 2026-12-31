@@ -128,14 +128,15 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
       case 'Over': {
         yield* switchOff
         const text = `${name} was ${step.state}, so it is no longer looked after.`
+        const over = { number: pullRequest.number, branch: pullRequest.head, state: step.state }
         // Then the chat can be finished.
-        if (step.state === 'merged') yield* threads.tell(id, text)
+        if (step.state === 'merged') yield* threads.tell(id, text, { over })
         // Quietly: it may well be the user who did that.
         else
           yield* threads.putItem(id, {
             id: ItemId.make(randomUUID()),
             status: 'completed',
-            content: { _tag: 'Notice', text },
+            content: { _tag: 'Notice', text, over },
           })
         return false
       }

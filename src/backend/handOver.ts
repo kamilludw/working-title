@@ -1,3 +1,4 @@
+import { oneLine } from '../shared/asks.ts'
 import { type Item, ItemId, type ThreadId } from '../shared/domain.ts'
 import { isCleared, itemsAfter, joinedIn, numbered, restoredText } from '../shared/transcript.ts'
 import type { ThreadRow } from './Store.ts'
@@ -171,6 +172,21 @@ const withinLimit = (lines: ReadonlyArray<string>) => {
 export const hasMissed = (items: ReadonlyArray<Item>) => {
   const last = items.findLast(({ content }) => /^(UserMessage|FilesRestored|LeftOut)$/.test(content._tag))
   return (last && last.content._tag !== 'UserMessage') || last?.status === 'failed' || last?.status === 'interrupted'
+}
+
+/** Which pull requests were merged or closed since the last message that an agent got, or it would go on with them. */
+export const overBefore = (items: ReadonlyArray<Item>, message: Item) => {
+  const earlier = items.slice(
+    0,
+    items.findIndex(({ id }) => id === message.id),
+  )
+  const got = earlier.findLastIndex(({ content, status }) => content._tag === 'UserMessage' && status === 'completed')
+  const lines = earlier.slice(got + 1).flatMap(({ content }) => {
+    if (content._tag !== 'Notice' || !content.over) return []
+    const { branch, number, state } = content.over
+    return [`Pull request #${number} (${oneLine(branch)}) was ${state}. New commits on that branch are not in it.`]
+  })
+  return lines.length === 0 ? null : `<pull_request>\n${[...new Set(lines)].join('\n')}\n</pull_request>`
 }
 
 /**

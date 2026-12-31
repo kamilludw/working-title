@@ -5,9 +5,10 @@ import { useContext, useEffect } from 'react'
 import { commandOf } from '../shared/commands.ts'
 import { type Item, isActive, type Place, type ProjectId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { keepGoingIn, keepGoingLabel, keepGoingTitle } from '../shared/keepGoing.ts'
+import { besideSignIn } from '../shared/limits.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import type { Care } from '../shared/rpc/care.ts'
-import { checkIn, waitingNews } from '../shared/transcript.ts'
+import { checkIn, isMerged, waitingNews } from '../shared/transcript.ts'
 import { Backend, type Call } from './backend.ts'
 import { useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
@@ -195,24 +196,34 @@ export const LookAfter = (props: {
   )
 }
 
-/** Lets the agent have what is new on the pull request after a turn that was stopped or failed. */
+/**
+ * Lets the agent have what is new on the pull request after a turn that was stopped or failed, or go on once that was
+ * merged.
+ */
 export const NewsButton = (props: {
   readonly thread: Thread
   readonly items: ReadonlyArray<Item>
   readonly className: string
   readonly onSend: () => void
+  readonly onGoOn: () => void
 }) => {
-  const { className, items, onSend, thread } = props
+  const { className, items, onGoOn, onSend, thread } = props
   const { threads } = useAtomValue(careAtom)
   const number = waitingNews(items)?.content.newsOf
-  if (number === undefined || number !== threads[thread.id]?.pullRequest || thread.archived) return null
+  const isWaiting = number !== undefined && number === threads[thread.id]?.pullRequest
+  const goesOn = !isWaiting && besideSignIn(thread.queue).length === 0 && isMerged(items)
+  if (thread.archived || !(isWaiting || goesOn)) return null
   return (
     <div data-asks>
       <button
         type="button"
-        title="Sends the news to the agent, which may commit and push"
+        title={
+          goesOn
+            ? 'Asks the agent to go on. It hears that the pull request was merged, also with a message of yours'
+            : 'Sends the news to the agent, which may commit and push'
+        }
         className={className}
-        onClick={once(onSend)}
+        onClick={once(goesOn ? onGoOn : onSend)}
       >
         Go on
       </button>

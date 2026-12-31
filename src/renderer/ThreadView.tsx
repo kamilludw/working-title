@@ -713,6 +713,7 @@ export const ThreadView = ({
             items={items}
             className={CARD_BUTTON}
             onSend={() => void thenFocus(() => call((client) => client('SendNews', { threadId })))}
+            onGoOn={() => void thenFocus(() => send(GO_ON, false))}
           />
         )}
         {rests && besideSignIn(thread.queue).length === 0 && (

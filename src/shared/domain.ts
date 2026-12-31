@@ -663,6 +663,10 @@ export const ItemContent = Schema.Union([
     news: Schema.optionalKey(Schema.Literal(true)),
     /** The pull request whose news waits until the user says that the agent goes on. */
     newsOf: Schema.optionalKey(Schema.Int),
+    /** The pull request that is no longer looked after, as it is over. The agent hears of it with the next message. */
+    over: Schema.optionalKey(
+      Schema.Struct({ number: Schema.Int, branch: Schema.String, state: Schema.Literals(['merged', 'closed']) }),
+    ),
     /** The chat that it tells of. */
     chat: Schema.optionalKey(ThreadId),
     /** Whoever does something from here on. Older notices only say so. */

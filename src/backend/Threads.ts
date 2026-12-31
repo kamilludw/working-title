@@ -142,6 +142,7 @@ import {
   hasMissed,
   lastKnown,
   missedBefore,
+  overBefore,
   saidIn,
   takeUp,
   toTell,
@@ -684,7 +685,7 @@ export class Threads extends Context.Service<
     readonly tell: (
       id: ThreadId,
       text: string,
-      about?: { readonly chat?: ThreadId; readonly newsOf?: number },
+      about?: Pick<Extract<Item['content'], { readonly _tag: 'Notice' }>, 'chat' | 'newsOf' | 'over'>,
     ) => Effect.Effect<void, Rejected>
     /**
      * Only while the thread is idle. `by` when it isn't the user who sends it. A turn that ended after `since` is one
@@ -2328,6 +2329,7 @@ export class Threads extends Context.Service<
             history?.text ?? null,
             isCopy ? FILES_AS_NOW : null,
             ...(missed?.texts ?? []),
+            message ? overBefore(thread.transcript.items, message) : null,
             isNew ? null : news,
             turn.asksUntil ? ASK_FIRST : null,
             turn.worksApart !== undefined && isAlone(thread) ? NOBODY_THERE : null,

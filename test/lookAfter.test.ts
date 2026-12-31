@@ -6,6 +6,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Clock, Effect, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { PUSH_IT } from '../src/shared/asks.ts'
+import type { ThreadId } from '../src/shared/domain.ts'
 import { setup } from './careSetup.ts'
 import { checkRun, checksOf, type FakeGh, PASSED, rawPullRequest, reviewThread } from './fakeGh.ts'
 import { asBefore } from './oldDatabase.ts'
@@ -62,6 +63,41 @@ describe('a chat that looks after its pull request', () => {
         assert.isNull((yield* next.state).threads[id]?.pullRequest)
         assert.deepStrictEqual(gitHub.changes(), [])
         yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'hears once that it was merged or closed, with the next message, also after a restart',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        const lastReply = (app: Effect.Success<typeof launch>, id: ThreadId) =>
+          Effect.map(app.itemsOf(id), (all) => {
+            const last = all.findLast(({ content }) => content._tag === 'AgentMessage')?.content
+            return last?._tag === 'AgentMessage' ? last.text : ''
+          })
+        for (const state of ['MERGED', 'CLOSED']) {
+          gitHub.set({ pullRequests: [rawPullRequest({ headRefName: 'fix/limits', state })] })
+          const first = yield* launch
+          const id = yield* first.newThread
+          yield* first.threads.sendTurn(id, 'hello')
+          yield* first.idle(id)
+          yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
+          yield* first.lastly(id, 'no longer looked after')
+          yield* first.quit
+
+          const next = yield* launch
+          assert.strictEqual((yield* next.story(id)).filter((what) => what === 'user').length, 1)
+          yield* next.threads.sendTurn(id, 'hello')
+          yield* next.idle(id)
+          const line = `Pull request #12 (fix/limits) was ${state.toLowerCase()}. New commits on that branch are not in it.`
+          assert.include(yield* lastReply(next, id), line)
+          yield* next.threads.sendTurn(id, 'hello')
+          yield* next.idle(id)
+          assert.notInclude(yield* lastReply(next, id), 'Pull request')
+          yield* next.quit
+        }
       }),
     120_000,
   )

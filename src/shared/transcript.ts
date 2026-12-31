@@ -155,6 +155,12 @@ export const waitingNews = (items: ReadonlyArray<Item>) => {
   return last?.content._tag === 'Notice' ? { ...last, content: last.content } : null
 }
 
+/** Whether a pull request was merged since the newest message, so that the agent can go on with what comes next. */
+export const isMerged = (items: ReadonlyArray<Item>) =>
+  items
+    .slice(items.findLastIndex(({ content }) => content._tag === 'UserMessage') + 1)
+    .some(({ content }) => content._tag === 'Notice' && content.over?.state === 'merged')
+
 /**
  * Whether it tells how a chat stands: something the agent said, why it went no further, what the app had to tell, or
  * that the newest `check` failed. `Store.lastWord` has the same in SQL.
