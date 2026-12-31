@@ -46,6 +46,12 @@ const GITHUB: Record<NonNullable<Health['gitHub']>, Omit<HealthRow, 'name'>> = {
   unknown: { value: 'Unknown', advice: 'gh could not check the login. Are you online?' },
 }
 
+const WAIT =
+  'It takes versions the minute they come out. To wait three days, run npm config set min-release-age=3 in a terminal.'
+const ofNpm = ({ installed, takesNewest }: NonNullable<Health['npm']>): HealthRow => {
+  const row = ofTool('npm', installed)
+  return { ...row, advice: row.advice ?? (takesNewest ? WAIT : null) }
+}
 const NO_TIMEOUT: HealthRow = {
   name: 'timeout',
   value: 'Not found',
@@ -77,6 +83,7 @@ export const healthRows = (health: Health, now = new Date()): ReadonlyArray<Heal
     ofTool('git', health.git),
     ofTool('gh', health.gh),
     ...(health.gitHub === null ? [] : [{ name: 'GitHub', ...GITHUB[health.gitHub] }]),
+    ...(health.npm === null ? [] : [ofNpm(health.npm)]),
     ...(health.hasTimeout ? [] : [NO_TIMEOUT]),
     {
       name: 'Language servers',

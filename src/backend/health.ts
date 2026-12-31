@@ -24,6 +24,7 @@ const tool = (command: string, install: string): Cli => ({
 })
 const GIT = tool('git', 'Run xcode-select --install in a terminal')
 const GH = tool('gh', 'Install gh for pull requests')
+const NPM = tool('npm', 'Install Node again')
 
 /** With `~` for the home folder, whose name is the user's. */
 export const tilde = (path: string, home = homedir()) =>
@@ -75,6 +76,14 @@ export const readInstalled = Effect.fn('readInstalled')(function* (cli: Cli, env
   return { _tag: 'Missing', install } satisfies Installed
 })
 
+/** npm says `null` when nothing is set, and `undefined` when it is too old to wait. */
+export const takesNewest = Effect.flatMap(Exec, (exec) =>
+  exec.run('npm', ['config', 'get', 'min-release-age'], { cwd: homedir(), timeout: 10_000 }),
+).pipe(
+  Effect.map(({ code, stdout }) => code === 0 && stdout.trim() === 'null'),
+  Effect.orElseSucceed(() => false),
+)
+
 /** Only looked for: it calls itself “9.13”, which is no version of three numbers. */
 export const hasTimeout = (env: Env) => Effect.map(firstOnPath({ command: 'timeout' }, env), (path) => path !== null)
 
@@ -108,8 +117,16 @@ export const healthHandlers = Effect.fnUntraced(function* (
 
   return HealthRpc.of({
     ReadHealth: Effect.fnUntraced(function* () {
-      const [claude, codex, git, gh, languages] = yield* Effect.all(
-        [installed(CLAUDE), installed(CODEX), installed(GIT), installed(GH), servers],
+      const [claude, codex, git, gh, npm, isNewest, languages] = yield* Effect.all(
+        [
+          installed(CLAUDE),
+          installed(CODEX),
+          installed(GIT),
+          installed(GH),
+          installed(NPM),
+          Effect.provideService(takesNewest, Exec, exec),
+          servers,
+        ],
         { concurrency: 'unbounded' },
       )
       const open = Option.getOrElse(yield* Stream.runHead(terminals), () => [])
@@ -123,6 +140,7 @@ export const healthHandlers = Effect.fnUntraced(function* (
         git,
         gh,
         gitHub: gh._tag === 'Found' ? yield* Effect.provideService(readGitHub, Exec, exec) : null,
+        npm: npm._tag === 'Missing' ? null : { installed: npm, takesNewest: isNewest },
         hasTimeout: yield* Effect.flatMap(login, hasTimeout),
         languages,
         shell: tilde((yield* login).SHELL ?? '/bin/zsh'),

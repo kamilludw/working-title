@@ -16,7 +16,7 @@ import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Cause, Effect, Logger, Schema } from 'effect'
 import { ProviderError } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
-import { hasTimeout, readGitHub, readInstalled, readSizes, tilde } from '../src/backend/health.ts'
+import { hasTimeout, readGitHub, readInstalled, readSizes, takesNewest, tilde } from '../src/backend/health.ts'
 import { CLAUDE, CODEX, compareVersions } from '../src/backend/locate.ts'
 import { describeError, makeLogger } from '../src/backend/log.ts'
 import { reportOf } from '../src/renderer/healthReport.ts'
@@ -114,6 +114,7 @@ const healthy: Health = {
   git: { _tag: 'Found', path: '/usr/bin/git', version: '2.50.0' },
   gh: { _tag: 'Missing', install: 'Install gh.' },
   gitHub: null,
+  npm: null,
   hasTimeout: true,
   languages: [
     { name: 'Python', server: null, wanted: 'basedpyright-langserver' },
@@ -170,6 +171,25 @@ describe('health', () => {
     const slow = 'git: /usr/bin/git (It did not answer within 30 seconds. Check again.)'
     assert.include(reportOf({ ...healthy, git: { ...git, isSlow: true } }), slow)
   })
+
+  it.effect('says how to keep npm off new versions, unless it is told or too old', () =>
+    Effect.gen(function* () {
+      const readWith = (stdout: string, code = 0) =>
+        Effect.provideService(takesNewest, Exec, Exec.of({ run: () => Effect.succeed({ stdout, stderr: '', code }) }))
+      assert.isTrue(yield* readWith('null\n'))
+      for (const set of ['3\n', '0\n', 'undefined\n', '']) assert.isFalse(yield* readWith(set))
+      assert.isFalse(yield* readWith('null\n', 1))
+      const installed = { _tag: 'Found', path: '/opt/homebrew/bin/npm', version: '11.20.0' } as const
+      const row = 'npm: 11.20.0 · /opt/homebrew/bin/npm'
+      const npm = (takesNewest: boolean) => reportOf({ ...healthy, npm: { installed, takesNewest } })
+      assert.include(npm(false), `${row}\n`)
+      assert.include(
+        npm(true),
+        `${row} (It takes versions the minute they come out. To wait three days, run npm config set min-release-age=3 in a terminal.)\n`,
+      )
+      assert.notInclude(reportOf(healthy), 'npm')
+    }),
+  )
 
   it.live('names timeout only while it is missing', () =>
     Effect.gen(function* () {

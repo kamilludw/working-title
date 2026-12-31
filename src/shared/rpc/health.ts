@@ -29,6 +29,8 @@ export const Health = Schema.Struct({
   gh: Installed,
   /** `unknown` when GitHub didn't say. Null without `gh`. */
   gitHub: Schema.NullOr(Schema.Literals(['signedIn', 'signedOut', 'unknown'])),
+  /** `takesNewest`: also versions that came out just now, when nothing says how long to wait. Null without npm. */
+  npm: Schema.NullOr(Schema.Struct({ installed: Installed, takesNewest: Schema.Boolean })),
   /** Whether `timeout` is on the user's PATH: macOS has none. */
   hasTimeout: Schema.Boolean,
   /** On the user's PATH. Null when there is none, and then `wanted` is the command to install. */
