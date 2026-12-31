@@ -27,7 +27,7 @@ import { makeConversation, translateAction, translateAsk } from '../src/backend/
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { signInNotice } from '../src/backend/SharedContext.ts'
 import { toRows } from '../src/renderer/rows.ts'
-import { ApprovalId, type FileChange, Item, type Permission, QueuedId } from '../src/shared/domain.ts'
+import { ApprovalId, type FileChange, type Grant, Item, type Permission, QueuedId } from '../src/shared/domain.ts'
 import { apply, empty, handOver } from '../src/shared/transcript.ts'
 
 const message = (value: object) =>
@@ -1251,6 +1251,81 @@ describe('Claude requests', () => {
   })
 })
 
+describe('the user’s own Chrome', () => {
+  const HOST = 'localhost:5173'
+  const chrome = (tool: string, input: Record<string, unknown>, site: string | null = HOST) =>
+    translateAction(
+      `mcp__claude-in-chrome__${tool}`,
+      input,
+      {
+        toolUseID: 't',
+        decisionReason: `Claude in Chrome action on ${site}`,
+        ...(site && {
+          suggestions: [
+            {
+              type: 'addRules',
+              rules: [{ toolName: 'ClaudeInChromeDomain', ruleContent: site }],
+              behavior: 'allow',
+              destination: 'localSettings',
+            },
+          ],
+        }),
+      },
+      '/r',
+    )
+  it('is asked for by site, and a yes for the session covers that site', () => {
+    const { answer, approval } = chrome('navigate', { url: `http://${HOST}/orders`, tabId: 1 })
+    expect(approval).toMatchObject({
+      title: 'Use localhost:5173 in your Chrome?',
+      detail: 'http://localhost:5173/orders',
+      covers: 'everything on localhost:5173',
+      reason: null,
+      options: ['accept', 'acceptForSession', 'decline'],
+    })
+    expect(answer('acceptForSession')).toEqual({
+      behavior: 'allow',
+      updatedPermissions: [
+        {
+          type: 'addRules',
+          rules: [{ toolName: 'ClaudeInChromeDomain', ruleContent: HOST }],
+          behavior: 'allow',
+          destination: 'session',
+        },
+      ],
+    })
+  })
+  it('says what a click is for in Claude’s words, and shows anything else of a call', () => {
+    const click = { action: 'left_click', coordinate: [3, 4], tabId: 1, action_summary: 'Opens the Filters menu' }
+    expect(chrome('computer', click).approval).toMatchObject({
+      title: 'Use localhost:5173 in your Chrome?',
+      detail: JSON.stringify(click, null, 2),
+      says: 'Claude: Opens the Filters menu',
+    })
+    const leave = { url: `http://${HOST}/`, tabId: 1, force: true }
+    expect(chrome('navigate', leave).approval.detail).toBe(JSON.stringify(leave, null, 2))
+  })
+  it('asks as for any tool when Claude names no site', () => {
+    const { approval } = chrome('tabs_create_mcp', {}, null)
+    expect(approval).toMatchObject({ title: 'Allow claude-in-chrome · tabs_create_mcp?', detail: '{}' })
+    expect(approval).not.toHaveProperty('says')
+  })
+  it('has steps that say what Claude does there', () => {
+    const step = (tool: string, input: object) =>
+      items(feed(toolUse('t', `mcp__claude-in-chrome__${tool}`, input)))[0]?.content
+    const named = (name: string) => ({ _tag: 'Tool', name })
+    expect(step('navigate', { url: `http://${HOST}/orders`, tabId: 1 })).toMatchObject(
+      named('Chrome · localhost:5173/orders'),
+    )
+    const click = { action: 'left_click', action_summary: 'Opens the\nFilters menu' }
+    expect(step('computer', click)).toMatchObject(named('Chrome · Opens the Filters menu'))
+    expect(step('computer', { action: 'screenshot' })).toMatchObject(named('Chrome · screenshot'))
+    expect(step('javascript_tool', { action: 'javascript_exec', text: '1' })).toMatchObject(
+      named('Chrome · javascript_tool'),
+    )
+    expect(step('browser_batch', { actions: [] })).toMatchObject(named('Chrome · browser_batch'))
+  })
+})
+
 describe('a change that Claude asks for', () => {
   let dir = ''
   beforeEach(() => {
@@ -1438,6 +1513,17 @@ describe('Claude set-up', () => {
     })
     expect(permissionMode).toBe('default')
     expect(settings.permissions.allow).toEqual(['Read(//s/**)', 'Read(//b/**)', 'Edit(//m/**)'])
+  })
+  it('lets Claude look for a tab in the user’s Chrome once that is granted, but never for a stranger’s code', () => {
+    const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
+    const allowed = (grants: ReadonlyArray<Grant>, isStrange = false) =>
+      queryOptions({
+        ...{ cwd: '/r', context, bridge: '/b', mcpServers: {}, permission: 'ask', grants, isStrange, tools: null },
+      }).settings.permissions.allow
+    const tabs = ['mcp__claude-in-chrome__tabs_context_mcp', 'mcp__claude-in-chrome__tabs_create_mcp']
+    expect(allowed(['chrome'])).toEqual(['Read(//s/**)', 'Read(//b/**)', ...tabs])
+    for (const without of [allowed([]), allowed(['memory']), allowed(['chrome'], true)])
+      expect(without.join()).not.toContain('chrome')
   })
   it('only lets anything in the project skip questions when the user chose so', () => {
     const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }

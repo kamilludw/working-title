@@ -2397,6 +2397,22 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('starts also when a newer version has granted something that this one doesn’t know', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      yield* first.threads.setGrant('chrome', true)
+      yield* first.quit
+      const newer = new DatabaseSync(join(dir, 'data.db'))
+      newer.exec("INSERT INTO grants VALUES ('telepathy')")
+      newer.close()
+      const { threads } = yield* launch
+      assert.deepStrictEqual((yield* Stream.runHead(threads.workspace).pipe(Effect.map(Option.getOrThrow))).grants, [
+        'chrome',
+      ])
+    }),
+  )
+
   it.live('tells an agent once what changed in the shared memory since its last message', () =>
     Effect.gen(function* () {
       const { calls, dir, launch, memory, ready, ...rest } = yield* setup

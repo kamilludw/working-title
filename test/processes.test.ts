@@ -35,7 +35,7 @@ import { afterStartingOver, asFilesAtFirst, Memory, type Seen } from '../src/bac
 import { readProjectContext } from '../src/backend/projectContext.ts'
 import { runSignIn } from '../src/backend/runSignIn.ts'
 import { load, memoryKey, repoRoot } from '../src/backend/SharedContext.ts'
-import { ItemId, UNSET } from '../src/shared/domain.ts'
+import { type Grant, ItemId, UNSET } from '../src/shared/domain.ts'
 import { ConversationId } from '../src/shared/rpc/bringIn.ts'
 import { soon } from './soon.ts'
 
@@ -740,10 +740,10 @@ describe('the context of a project', () => {
 })
 
 describe('accounts', () => {
-  const agents = () =>
+  const agents = (own: Record<string, string> = {}) =>
     processes().pipe(
       Layer.provideMerge(Exec.layer),
-      Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed({ PATH: `${dir}:/usr/bin:/bin`, HOME: dir }))),
+      Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed({ PATH: `${dir}:/usr/bin:/bin`, HOME: dir, ...own }))),
     )
   /** Answers `--version` and writes down what else it was started with. */
   const cli = (name: string, version: string, body: string) =>
@@ -1362,6 +1362,24 @@ esac; done; sleep 300`
       Effect.provideService(FolderEnv, (folder) => Effect.succeed({ PATH: `/node24 of ${folder}`, KEY: 'secret' })),
       Effect.provide(agents()),
     ),
+  )
+
+  it.live('gives Claude the user’s Chrome only once that is granted, and never with a stranger’s code there', () =>
+    Effect.gen(function* () {
+      cli('claude', '2.1.354', `echo "$CLAUDE_CODE_ENABLE_CFC" > "$0.chrome"; exit 1`)
+      const claude = yield* ClaudeDriver.make(join(dir, 'app'))
+      const chromeFor = Effect.fnUntraced(function* (grants: ReadonlyArray<Grant>, isStrange: boolean) {
+        const session = {
+          ...{ cwd: dir, isStrange, home: null, resume: null, title: 'Look' },
+          ...{ permission: 'ask' as const, grants, tools: null },
+        }
+        yield* Effect.flip(Effect.scoped(claude.start(session)))
+        return readFileSync(join(dir, 'claude.chrome'), 'utf8').trim()
+      })
+      assert.strictEqual(yield* chromeFor(['chrome'], false), '1')
+      assert.strictEqual(yield* chromeFor(['chrome'], true), '0')
+      assert.strictEqual(yield* chromeFor(['memory'], false), '0')
+    }).pipe(Effect.scoped, Effect.provide(agents({ CLAUDE_CODE_ENABLE_CFC: '1' }))),
   )
 
   it.live(

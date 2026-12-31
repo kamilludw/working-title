@@ -446,19 +446,36 @@ const Permissions = (props: {
   readonly call: (request: Call) => Promise<boolean>
 }) => {
   const [saving, setSaving] = useState(false)
-  const set = async (on: boolean) => {
-    setSaving(true)
-    await props.call((client) => client('SetGrant', { grant: 'memory', on }))
-    setSaving(false)
-  }
+  const toggle = (grant: Grant) => ({
+    checked: props.grants.includes(grant),
+    disabled: saving,
+    onChange: async (on: boolean) => {
+      setSaving(true)
+      await props.call((client) => client('SetGrant', { grant, on }))
+      setSaving(false)
+    },
+  })
   return (
-    <div>
-      <p className="pb-2 text-muted">What agents may do without asking, in every chat. Counts from the next message.</p>
-      <Switch label="Memory" checked={props.grants.includes('memory')} disabled={saving} onChange={set} />
-      <About>
-        Agents may write down what they learn about a project, for all later chats, without asking you each time. When
-        this is off they ask first, except with Full access, and Codex also with Edit files.
-      </About>
+    <div className="space-y-4">
+      <p className="text-muted">What agents may do in every chat. Counts from the next message.</p>
+      <div>
+        <div className="w-fit">
+          <Switch label="Memory" {...toggle('memory')} />
+        </div>
+        <About>
+          Agents may write down what they learn about a project, for all later chats, without asking you each time. When
+          this is off they ask first, except with Full access, and Codex also with Edit files.
+        </About>
+      </div>
+      <div>
+        <div className="w-fit">
+          <Switch label="Chrome" {...toggle('chrome')} />
+        </div>
+        <About>
+          Claude may use pages in your Chrome, signed in as you. Each new site asks first, except with Full access.
+          Needs the Claude extension, signed in to the same account.
+        </About>
+      </div>
     </div>
   )
 }

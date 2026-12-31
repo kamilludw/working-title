@@ -819,8 +819,9 @@ test('tell an open chat what another one changed in the shared memory', async ()
   await expect(transcript()).toContainText('Echo: three')
 })
 
-test('let agents change the shared memory without asking', async () => {
+test('let agents change the shared memory without asking, and Claude use your Chrome', async () => {
   const memory = () => page.getByRole('switch', { name: 'Memory' })
+  const chrome = () => page.getByRole('switch', { name: 'Chrome' })
   const open = async () => {
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await page.getByRole('button', { name: 'Permissions' }).click()
@@ -831,13 +832,22 @@ test('let agents change the shared memory without asking', async () => {
   await expect(memory()).not.toBeChecked()
   await memory().click()
   await expect(memory()).toBeChecked()
+  await expect(chrome()).not.toBeChecked()
+  await expect(page.getByText('Claude may use pages in your Chrome, signed in as you.')).toBeVisible()
   await page.getByRole('button', { name: 'Back' }).click()
   await send('settings please')
   await expect(transcript()).toContainText('"permission":"ask","grants":["memory"]')
+  await open()
+  await chrome().click()
+  await expect(chrome()).toBeChecked()
+  await page.getByRole('button', { name: 'Back' }).click()
+  await send('settings again')
+  await expect(transcript()).toContainText('"permission":"ask","grants":["memory","chrome"]')
   await app.close()
   await launch()
   await open()
   await expect(memory()).toBeChecked()
+  await expect(chrome()).toBeChecked()
 })
 
 test('the sidebar has room for the status, and fits a small window', async () => {

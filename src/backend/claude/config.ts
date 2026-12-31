@@ -6,6 +6,7 @@ import { STEPS_INTRO } from '../appTools/steps.ts'
 import type { Env } from '../LoginEnv.ts'
 import { REPLIES_INTRO } from '../replies.ts'
 import { readInstructions, type SharedContext } from '../SharedContext.ts'
+import { mayUseChrome, TABS } from './chrome.ts'
 
 const REFERENCE = /\$\{(\w+)\}/g
 
@@ -174,6 +175,7 @@ export const queryOptions = (input: {
           ...[input.context.skillsDir, input.bridge].map((path) => `Read(/${path}/**)`),
           ...(edits === null ? [] : [`Edit(${edits})`]),
           // For every tool that writes files.
+          ...(mayUseChrome(input.grants, input.isStrange) ? TABS : []),
           ...(input.grants.includes('memory') ? [`Edit(/${input.context.memoryDir}/**)`] : []),
         ],
       },

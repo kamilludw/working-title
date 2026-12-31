@@ -63,6 +63,7 @@ import { seemsStrange } from '../worktrees/repo.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
 import { changeAhead } from './changeAhead.ts'
+import { mayUseChrome } from './chrome.ts'
 import {
   AUTO,
   aloneOptions,
@@ -791,6 +792,8 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
           // Not as its own, or its MCP servers would get it too.
           ...(path !== undefined && { HEARTHSIDE_PATH: path }),
           ...(tools && pastProxies(env)),
+          // Also when not: they may have it on for their terminal.
+          CLAUDE_CODE_ENABLE_CFC: mayUseChrome(grants, isStrange) ? '1' : '0',
         },
         pathToClaudeCodeExecutable: binary,
         title,

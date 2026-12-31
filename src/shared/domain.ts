@@ -88,8 +88,8 @@ export const withoutExtras = (settings: Settings): Settings => ({
 export const Permission = Schema.Literals(['ask', 'edit', 'full'])
 export type Permission = typeof Permission.Type
 
-/** What every agent may do without asking, whatever the permission of its thread. */
-export const Grant = Schema.Literals(['memory'])
+/** What agents may do beyond the permission of their thread: write memory unasked, look at pages in the user's Chrome. */
+export const Grant = Schema.Literals(['memory', 'chrome'])
 export type Grant = typeof Grant.Type
 
 const Named = Schema.Struct({ name: Schema.String, tokens: Schema.Number })

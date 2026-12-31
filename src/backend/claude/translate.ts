@@ -46,6 +46,7 @@ import { purposeOf, saysOf } from '../legible.ts'
 import { signInNotice } from '../SharedContext.ts'
 import { commandsIn, gitIn } from '../shellLine.ts'
 import { withStep } from '../subagents.ts'
+import { chromeStep, onlyUrl, SITE, siteIn } from './chrome.ts'
 import { editsIn } from './config.ts'
 import { isPlanTool, makePlan } from './plan.ts'
 import { errorIn, phasesIn } from './workflow.ts'
@@ -152,6 +153,8 @@ const toolLabel = (name: string) => name.replace(MCP_TOOL, '$1 · $2')
 /** The inputs that say most about a call, best first. */
 const SUBJECTS = ['file_path', 'pattern', 'query', 'url', 'skill', 'description']
 const toolName = (name: string, input: Readonly<Record<string, unknown>>) => {
+  const inChrome = chromeStep(name, input)
+  if (inChrome !== null) return inChrome
   const subject = MCP_TOOL.test(name) ? undefined : SUBJECTS.map((key) => input[key]).find((v) => typeof v === 'string')
   return subject ? `${toolLabel(name)} ${subject}` : toolLabel(name)
 }
@@ -358,7 +361,7 @@ interface Writing {
 /** A call in a few words. */
 export const callName = (tool: string, input: Readonly<Record<string, unknown>>) => {
   const said = [input.command, input.file_path, input.url].find((value) => typeof value === 'string')
-  const name = (said ?? tool.replace(/^mcp__(.+?)__/, '$1 ')).replace(/\s+/g, ' ').trim()
+  const name = (said ?? chromeStep(tool, input) ?? tool.replace(/^mcp__(.+?)__/, '$1 ')).replace(/\s+/g, ' ').trim()
   return name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name
 }
 
@@ -991,7 +994,10 @@ const sessionGrant = (cwd: string, content: ItemContent, options: AskOptions) =>
   })
   if (rules.length > 0) {
     const names = rules.flatMap((update) =>
-      update.rules.map((r) => (r.ruleContent ? `${r.toolName}(${r.ruleContent})` : toolLabel(r.toolName))),
+      update.rules.map((r) => {
+        if (!r.ruleContent) return toolLabel(r.toolName)
+        return r.toolName === SITE ? `everything on ${r.ruleContent}` : `${r.toolName}(${r.ruleContent})`
+      }),
     )
     return {
       covers: names.join(', '),
@@ -1070,6 +1076,7 @@ export const translateAction = (
   const content = contentOf(name, input)
   const message = claudesMessageIn(name, input)
   const grant = sessionGrant(cwd, content, options)
+  const site = siteIn(options.suggestions)
   const ask = (title: string, ...detail: ReadonlyArray<string | undefined | false>): Action => ({
     _tag: 'Action',
     id: ApprovalId.make(options.toolUseID),
@@ -1081,7 +1088,9 @@ export const translateAction = (
       options.decisionReasonType === 'sandboxOverride'
         ? 'This runs outside the sandbox.'
         : // Claude's words for no reason in particular.
-          options.decisionReason === 'This command requires approval'
+          options.decisionReason === 'This command requires approval' ||
+            // The title has the site.
+            (site !== null && options.decisionReason?.startsWith('Claude in Chrome action on '))
           ? null
           : (options.decisionReason ?? null),
     options: grant ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline'],
@@ -1091,6 +1100,11 @@ export const translateAction = (
       const { about, text, title } = message
       return { ...ask(title, about, text), message: { about, text, canChange: true } }
     }
+    if (site !== null)
+      return {
+        ...ask(`Use ${site} in your Chrome?`, onlyUrl(input) ?? JSON.stringify(input, null, 2)),
+        ...saysOf('Claude', input.action_summary),
+      }
     switch (content._tag) {
       case 'Command':
         return {

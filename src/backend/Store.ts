@@ -804,7 +804,8 @@ export class Store extends Context.Service<
             Effect.orDie,
           ),
         deleteAccount: (id) => sql`DELETE FROM accounts WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
-        grants: sql`SELECT name FROM grants`.pipe(
+        // A newer version may know more of them.
+        grants: sql`SELECT name FROM grants WHERE ${sql.in('name', Grant.literals)}`.pipe(
           Effect.flatMap(decodeGrants),
           Effect.map((rows) => rows.map(({ name }) => name)),
           Effect.orDie,

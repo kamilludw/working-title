@@ -466,6 +466,9 @@ describe('what waits for the user while nobody is there', () => {
       'mcp__github__pull_request_read',
     ])
       expect(isHeldTool(name)).toBe(false)
+    // Signed in as the user, and no name tells what a click does.
+    for (const tool of ['computer', 'navigate', 'read_page', 'browser_batch'])
+      expect(isHeldTool(`mcp__claude-in-chrome__${tool}`)).toBe(true)
     // The same with `gh` waits.
     for (const name of ['mcp__github__create_pull_request', 'mcp__github__create_or_update_file'])
       expect(isHeldTool(name)).toBe(true)

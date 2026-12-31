@@ -1,6 +1,7 @@
 import { legible } from '../shared/legible.ts'
 import type { Sent } from '../shared/sent.ts'
 import { ticketIn, ticketUrl } from '../shared/ticket.ts'
+import { CHROME } from './claude/chrome.ts'
 import { isGrave, partsOf } from './claude/held.ts'
 
 /** The server of a connector's tool, and its own name there. Null for a tool of Claude's. */
@@ -143,8 +144,10 @@ const READS = /^(get|list|read|search|find|fetch|view|show|describe)$/i
 const WRITES_THERE = /(create|open|update)_?(pull|merge)_?request|create_or_update_file|review_write|add_?message$/i
 /** Whether a connector's tool waits while nobody is there. Its own name isn't about what it does. */
 export const isHeldTool = (name: string) => {
-  const tool = partsIn(name)?.tool
+  const { server, tool } = partsIn(name) ?? {}
   if (tool === undefined) return false
+  // It is signed in as the user, and no name tells what a click there does.
+  if (server === CHROME) return true
   if (MESSAGES.has(tool)) return true
   const parts = partsOf(tool)
   const [first = ''] = parts.filter((part) => READS.test(part) || isGrave(part))
