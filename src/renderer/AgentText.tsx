@@ -80,10 +80,10 @@ export const AgentText = (props: {
 }) => {
   const { itemId, status, text, threadId } = props
   const told = findingsIn(text, status === 'running')
-  if (told === null) return <Prose keepsLines text={text} />
+  if (told === null) return <Prose keepsLines marksFigures text={text} />
   return (
     <>
-      {told.before !== '' && <Prose keepsLines text={told.before} />}
+      {told.before !== '' && <Prose keepsLines marksFigures text={told.before} />}
       {told.findings === null ? (
         <p data-repeated role="status" className="my-2 text-muted">
           Writing findings…
@@ -91,7 +91,7 @@ export const AgentText = (props: {
       ) : (
         <FindingsCard threadId={threadId} itemId={itemId} findings={told.findings} />
       )}
-      {told.after !== '' && <Prose keepsLines text={told.after} />}
+      {told.after !== '' && <Prose keepsLines marksFigures text={told.after} />}
     </>
   )
 }

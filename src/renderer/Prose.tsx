@@ -7,6 +7,7 @@ import { Diagram } from './Diagram.tsx'
 import { Formula } from './Formula.tsx'
 import { FileLink, InLink } from './files/FileLink.tsx'
 import { FORMULA } from './formulas.ts'
+import { markFigures } from './markFigures.ts'
 import { hasLongParagraph, lateAddresses, mended, type Plugins, pluginsFor } from './parsing.ts'
 import { RunLink } from './RunLink.tsx'
 import { useTicketAddress } from './TicketLink.tsx'
@@ -85,12 +86,17 @@ export const Prose = (props: {
   readonly text: string
   /** For an agent's words: it writes a paragraph on one line, so another line is meant as one. Files are often wrapped. */
   readonly keepsLines?: boolean
+  /** For `Sourced`, which says where a number comes from. */
+  readonly marksFigures?: boolean
   readonly plugins?: Plugins
 }) => {
   const address = useTicketAddress()
   const all = useMemo(
-    () => pluginsFor({ keepsLines: props.keepsLines === true, plugins: props.plugins, ticketAddress: address }),
-    [props.keepsLines, props.plugins, address],
+    () => [
+      ...pluginsFor({ keepsLines: props.keepsLines === true, plugins: props.plugins, ticketAddress: address }),
+      ...(props.marksFigures ? [markFigures] : []),
+    ],
+    [props.keepsLines, props.marksFigures, props.plugins, address],
   )
   const forLong = useMemo(() => [...all, lateAddresses], [all])
   // Other plugins may need the whole text, and that one doesn't grow.

@@ -23,7 +23,7 @@ import { FindBar } from './FindBar.tsx'
 import { FinishLine } from './FinishLine.tsx'
 import { WrittenContext } from './files/FileLink.tsx'
 import { writtenBy } from './files/links.ts'
-import { finderFor, rangesIn, termFor } from './finding.ts'
+import { finderFor, type Match, nthOf, rangesIn, termFor } from './finding.ts'
 import { foldWork, isWork, keyOf, piecesOf, type Work } from './finishedWork.ts'
 import { Icon } from './Icon.tsx'
 import { RowView } from './ItemView.tsx'
@@ -419,7 +419,7 @@ export const Transcript = ({
   /** Which match is in sight. Those that arrive meanwhile come after it. */
   const [at, setAt] = useState(0)
   /** What a search in all chats led to. It counts as the match until the user looks for more, whatever comes before it. */
-  const [led, setLed] = useState<ItemId | null>(null)
+  const [led, setLed] = useState<Match | null>(null)
   /** Changes when the user asks for the field again. */
   const [asked, setAsked] = useState(0)
   /** The message of the user's that was gone to last. `top` is where that led to: near the end it isn't at the top edge. */
@@ -428,7 +428,7 @@ export const Transcript = ({
   const [finder, setFinder] = useState(NOTHING)
   const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
   const found = useMemo(() => finder.lookIn(items), [items, finder])
-  const match = useMemo(() => (led === null ? found.matchAt(at) : { item: led, nth: 0 }), [found, at, led])
+  const match = useMemo(() => led ?? found.matchAt(at), [found, at, led])
   const lookFor = (query: string) => {
     clearTimeout(typing.current)
     const next = finderFor(query)
@@ -447,8 +447,8 @@ export const Transcript = ({
       run: () => {
         uncover()
         if (led !== null) {
-          const index = items.findIndex(({ id }) => id === led)
-          setAt(finder.lookIn(items.slice(0, Math.max(0, index))).count)
+          const index = items.findIndex(({ id }) => id === led.item)
+          setAt(finder.lookIn(items.slice(0, Math.max(0, index))).count + led.nth)
           setLed(null)
         }
         // What a search in all chats led here for, if it did.
@@ -491,7 +491,11 @@ export const Transcript = ({
       const term = item ? termFor(item, target.query) : null
       setQuery(null)
       setFinder(finderFor(term ?? ''))
-      setLed(term === null ? null : target.itemId)
+      setLed(
+        item && term !== null
+          ? { item: item.id, nth: target.rest === undefined ? 0 : nthOf(item, term, target.rest) }
+          : null,
+      )
     }
   }
   const place = (scroller: Element, log: Element) => {

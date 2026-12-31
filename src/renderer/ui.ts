@@ -132,6 +132,8 @@ export interface Target {
   readonly passing?: true
   /** What the user searched for when this was found. */
   readonly query?: string
+  /** What the item has from the one that is meant on, when the query may be in it more than once. */
+  readonly rest?: string
 }
 /** The item that the open thread has yet to scroll to. */
 export const targetAtom = Atom.make<Target | null>(null).pipe(Atom.keepAlive)

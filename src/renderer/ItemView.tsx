@@ -21,6 +21,7 @@ import { capital, firstWords, kindOf, labelOf, type Sent } from '../shared/sent.
 import { isWaiting, numbered, thrownAwayText } from '../shared/transcript.ts'
 import { progressOf } from '../shared/workflow.ts'
 import { AgentText, FindingsCard } from './AgentText.tsx'
+import { timeOf } from './ages.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
@@ -41,6 +42,7 @@ import { PlanView } from './PlanView.tsx'
 import { Prose } from './Prose.tsx'
 import { ReplyContext } from './RunLink.tsx'
 import { lineOf, onlyStep, type Row, summaryOf } from './rows.ts'
+import { Sourced } from './Sourced.tsx'
 import { StayContext } from './stay.ts'
 import { useTicketAddress } from './TicketLink.tsx'
 import { useIsOver } from './useIsOver.ts'
@@ -202,12 +204,6 @@ const Pictures = (props: { readonly threadId: ThreadId; readonly ids: ReadonlyAr
     ))}
   </div>
 )
-
-/** A formatter that is kept would keep its time zone too. */
-const timeOf = (at: number, today: string) => {
-  const isToday = new Date(at).toDateString() === today
-  return new Date(at).toLocaleString('en-GB', { ...(!isToday && { dateStyle: 'medium' }), timeStyle: 'short' })
-}
 
 /**
  * While the pointer is on what was said, or always when that came late. Follows the date by itself: the memo of a row
@@ -443,7 +439,9 @@ const ItemView = ({
       return (
         <Said item={item} reply={{ text: readable(content.text), from: threadId }}>
           <ReplyContext value={threadId}>
-            <AgentText threadId={threadId} itemId={item.id} status={status} text={content.text} />
+            <Sourced threadId={threadId} answer={item.id}>
+              <AgentText threadId={threadId} itemId={item.id} status={status} text={content.text} />
+            </Sourced>
           </ReplyContext>
         </Said>
       )
@@ -469,7 +467,9 @@ const ItemView = ({
       return (
         <section aria-label="Proposed plan" className="rounded-lg border border-line px-4 py-3">
           <Said item={item} reply={{ text: content.text, from: threadId }}>
-            <Prose keepsLines text={content.text} />
+            <Sourced threadId={threadId} answer={item.id}>
+              <Prose keepsLines marksFigures text={content.text} />
+            </Sourced>
           </Said>
         </section>
       )

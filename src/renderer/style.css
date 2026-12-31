@@ -149,6 +149,12 @@ body {
   font-size: 12px;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.2);
 }
+/* A number whose source is known, see Sourced.tsx. */
+data[data-sourced]:hover {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
 .dropdown {
   position-area: top span-right;
 }

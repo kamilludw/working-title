@@ -1,7 +1,8 @@
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { type ItemContent, ItemId, type ItemStatus } from '../../src/shared/domain.ts'
+import { ItemId } from '../../src/shared/domain.ts'
 import { expect, type Hearthside, test } from './harness.ts'
+import { type Said, store } from './stored.ts'
 
 const line = (hearthside: Hearthside, name: string | RegExp) =>
   hearthside.transcript().getByRole('button', { name, expanded: false })
@@ -22,22 +23,6 @@ const work = async (hearthside: Hearthside) => {
   await expect(hearthside.page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 }
 
-type Said = readonly [ItemContent, ItemStatus?]
-/** Puts these in the only chat, a second apart, and starts the app again. */
-const store = async (hearthside: Hearthside, items: ReadonlyArray<Said>) => {
-  await hearthside.send('hello')
-  await expect(hearthside.transcript()).toContainText('Echo: hello')
-  await hearthside.app.close()
-  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
-  const add = db.prepare('INSERT INTO items (threadId, id, json) SELECT id, ?, ? FROM threads')
-  const from = Date.now() - items.length * 1_000
-  db.exec('BEGIN')
-  for (const [at, [content, status = 'completed']] of items.entries())
-    add.run(`stored-${at}`, JSON.stringify({ id: `stored-${at}`, status, content, at: from + at * 1_000 }))
-  db.exec('COMMIT')
-  db.close()
-  await hearthside.launch()
-}
 const asked = (text: string): Said => [{ _tag: 'UserMessage', text }]
 const said = (text: string): Said => [{ _tag: 'AgentMessage', text }]
 const failed = (command: string, output = ''): Said => [{ _tag: 'Command', command, output }, 'failed']

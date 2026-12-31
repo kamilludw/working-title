@@ -112,6 +112,17 @@ export const termFor = (item: Item, query: string): string | null => {
   return [query, ...words].find(isThere) ?? null
 }
 
+/** Which of the places of a term in an item is meant: the one that `rest`, the end of its text, begins with. */
+export const nthOf = (item: Item, term: string, rest: string) => {
+  const from = searchable(item).length - lettersOf(printed(rest)).length
+  let nth = 0
+  for (const at of placesIn(searchable(item), lettersOf(term))) {
+    if (at >= from) break
+    nth++
+  }
+  return nth
+}
+
 /** Only counts: one letter can be in a long chat millions of times. Looks in an item once, as a chat changes often. */
 export const finderFor = (query: string): Finder => {
   const wanted = lettersOf(query)
