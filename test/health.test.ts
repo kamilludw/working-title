@@ -16,7 +16,7 @@ import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Cause, Effect, Logger, Schema } from 'effect'
 import { ProviderError } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
-import { readGitHub, readInstalled, readSizes, tilde } from '../src/backend/health.ts'
+import { hasTimeout, readGitHub, readInstalled, readSizes, tilde } from '../src/backend/health.ts'
 import { CLAUDE, CODEX, compareVersions } from '../src/backend/locate.ts'
 import { describeError, makeLogger } from '../src/backend/log.ts'
 import { reportOf } from '../src/renderer/healthReport.ts'
@@ -114,6 +114,7 @@ const healthy: Health = {
   git: { _tag: 'Found', path: '/usr/bin/git', version: '2.50.0' },
   gh: { _tag: 'Missing', install: 'Install gh.' },
   gitHub: null,
+  hasTimeout: true,
   languages: [
     { name: 'Python', server: null, wanted: 'basedpyright-langserver' },
     { name: 'Go', server: 'gopls', wanted: 'gopls' },
@@ -169,6 +170,21 @@ describe('health', () => {
     const slow = 'git: /usr/bin/git (It did not answer within 30 seconds. Check again.)'
     assert.include(reportOf({ ...healthy, git: { ...git, isSlow: true } }), slow)
   })
+
+  it.live('names timeout only while it is missing', () =>
+    Effect.gen(function* () {
+      assert.isFalse(yield* hasTimeout({ PATH: dir }))
+      writeFileSync(join(dir, 'timeout'), '')
+      assert.isFalse(yield* hasTimeout({ PATH: dir }))
+      chmodSync(join(dir, 'timeout'), 0o755)
+      assert.isTrue(yield* hasTimeout({ PATH: `/nowhere:${dir}` }))
+      assert.notInclude(reportOf(healthy), 'timeout')
+      assert.include(
+        reportOf({ ...healthy, hasTimeout: false }),
+        'timeout: Not found (Agents often start commands with it, but macOS has none. Run brew install coreutils in a terminal.)',
+      )
+    }),
+  )
 
   it('says so when the login shell has not answered', () => {
     assert.notInclude(reportOf(healthy), 'has not told')

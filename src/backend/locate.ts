@@ -95,14 +95,14 @@ const isExecutable = (path: string) =>
     () => true,
     () => false,
   )
-const onPath = (cli: Cli, env: Env) =>
+const onPath = (cli: Pick<Cli, 'command'>, env: Env) =>
   (env.PATH ?? '')
     .split(delimiter)
     .filter(Boolean)
     .map((dir) => join(dir, cli.command))
 
 /** What runs when the user types the command in a terminal. */
-export const firstOnPath = Effect.fnUntraced(function* (cli: Cli, env: Env) {
+export const firstOnPath = Effect.fnUntraced(function* (cli: Pick<Cli, 'command'>, env: Env) {
   for (const path of onPath(cli, env)) if (yield* Effect.promise(() => isExecutable(path))) return path
   return null
 })

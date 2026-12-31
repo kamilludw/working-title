@@ -12,7 +12,7 @@ import { Exec } from './Exec.ts'
 import { problemOf, tryGh } from './github/gh.ts'
 import { type Env, LoginEnv, ShellAnswer } from './LoginEnv.ts'
 import { installedServers } from './language/known.ts'
-import { CLAUDE, type Cli, CODEX, compareVersions, lookFor } from './locate.ts'
+import { CLAUDE, type Cli, CODEX, compareVersions, firstOnPath, lookFor } from './locate.ts'
 import { Threads } from './Threads.ts'
 
 const tool = (command: string, install: string): Cli => ({
@@ -75,6 +75,9 @@ export const readInstalled = Effect.fn('readInstalled')(function* (cli: Cli, env
   return { _tag: 'Missing', install } satisfies Installed
 })
 
+/** Only looked for: it calls itself “9.13”, which is no version of three numbers. */
+export const hasTimeout = (env: Env) => Effect.map(firstOnPath({ command: 'timeout' }, env), (path) => path !== null)
+
 /**
  * What `gh` prints about the login stays here: only how it ended is told. Not by `gh auth status`: that fails for an
  * account that isn't in use too, and when offline it says to sign in again.
@@ -120,6 +123,7 @@ export const healthHandlers = Effect.fnUntraced(function* (
         git,
         gh,
         gitHub: gh._tag === 'Found' ? yield* Effect.provideService(readGitHub, Exec, exec) : null,
+        hasTimeout: yield* Effect.flatMap(login, hasTimeout),
         languages,
         shell: tilde((yield* login).SHELL ?? '/bin/zsh'),
         shellAnswered: (yield* shellAnswer) === 'given',

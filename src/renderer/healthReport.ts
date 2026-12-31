@@ -46,6 +46,12 @@ const GITHUB: Record<NonNullable<Health['gitHub']>, Omit<HealthRow, 'name'>> = {
   unknown: { value: 'Unknown', advice: 'gh could not check the login. Are you online?' },
 }
 
+const NO_TIMEOUT: HealthRow = {
+  name: 'timeout',
+  value: 'Not found',
+  advice: 'Agents often start commands with it, but macOS has none. Run brew install coreutils in a terminal.',
+}
+
 const ofBackups = ({ bytes, count, newest }: Health['backups'], now: Date): HealthRow => {
   const name = 'Backups'
   if (count === 0) return { name, value: 'None', advice: null }
@@ -71,6 +77,7 @@ export const healthRows = (health: Health, now = new Date()): ReadonlyArray<Heal
     ofTool('git', health.git),
     ofTool('gh', health.gh),
     ...(health.gitHub === null ? [] : [{ name: 'GitHub', ...GITHUB[health.gitHub] }]),
+    ...(health.hasTimeout ? [] : [NO_TIMEOUT]),
     {
       name: 'Language servers',
       value: health.languages.map(({ name, server, wanted }) => `${name}: ${server ?? `no ${wanted}`}`).join(' · '),
