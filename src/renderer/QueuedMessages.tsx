@@ -9,16 +9,22 @@ import { once } from './once.ts'
 /** After a sleep it first waits a minute, so this has to be true of that too. */
 const OVERDUE = 'Its time has passed. If it stays here, send it yourself'
 
-const Moment = ({ at, missed }: { readonly at: number; readonly missed: boolean }) => {
+const Moment = ({ at, missed, signIn }: QueuedMessage & { readonly at: number }) => {
   const late = useAtomValue(nowAtom) - at
-  const isMissed = missed || late > LATE
-  const plan = late > 120_000 ? OVERDUE : 'Goes by itself if the app runs then'
+  const isMissed = missed === true || late > LATE
+  const plan =
+    signIn !== undefined
+      ? 'Goes by itself once this AWS profile works. Looks every minute, for 12 hours'
+      : late > 120_000
+        ? OVERDUE
+        : 'Goes by itself if the app runs then'
   const why = missed
     ? 'Its time passed while the chat was in the archive, so it waits for you'
     : 'More than 12 hours late, so it waits for you'
+  const what = signIn === undefined ? momentOf(at) : `${isMissed ? '' : 'after '}your AWS sign-in (${signIn})`
   return (
-    <span className="flex shrink-0 items-center gap-1 pr-1 text-muted" title={isMissed ? why : plan}>
-      {isMissed ? 'Missed' : <Icon name="history" />} {momentOf(at)}
+    <span className="flex max-w-3/5 shrink-0 items-center gap-1 pr-1 text-muted" title={isMissed ? why : plan}>
+      {isMissed ? 'Missed' : <Icon name="history" />} <span className="truncate">{what}</span>
     </span>
   )
 }
@@ -44,7 +50,7 @@ export const QueuedMessages = (props: {
         key={message.id}
         className="flex items-center gap-1 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line"
       >
-        {message.at !== undefined && <Moment at={message.at} missed={message.missed === true} />}
+        {message.at !== undefined && <Moment {...message} at={message.at} />}
         <span className="flex-1 truncate" title={message.text}>
           {(message.ran && lineInstead(message, 'completed')) ?? message.text}
         </span>

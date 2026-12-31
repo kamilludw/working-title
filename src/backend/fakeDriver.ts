@@ -838,6 +838,12 @@ const driver = (provider: Provider): ProviderDriver => ({
                 yield* emit({ _tag: 'ItemUpdated', item: { id: id('print'), status: 'completed', content } })
                 return yield* finish('It ran.')
               }
+              case 'aws': {
+                const output = 'Error when retrieving token from sso: Token has expired and refresh failed'
+                const content = { _tag: 'Command', command: message, output } as const
+                yield* emit({ _tag: 'ItemUpdated', item: { id: id('aws'), status: 'failed', content } })
+                return yield* finish('Could not check the backups: the AWS sign-in has expired.')
+              }
               case 'grow': {
                 const [, count = '', then] = message.split(' ')
                 let own = id('grown')

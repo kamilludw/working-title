@@ -349,8 +349,10 @@ export const QueuedMessage = Schema.Struct({
   at: Schema.optionalKey(Schema.Number),
   /** That moment passed while the chat was in the archive, so it waits for the user. */
   missed: Schema.optionalKey(Schema.Literal(true)),
-  /** The app added it, as the user has switched on that chats go on after a limit. */
-  by: Schema.optionalKey(Schema.Literal('limit')),
+  /** The app added it: the user has switched on that chats go on after a limit, or nobody is in the chat. */
+  by: Schema.optionalKey(Schema.Literals(['limit', 'signIn'])),
+  /** The AWS profile that has to work first. `at` is since when it waits for that. */
+  signIn: Schema.optionalKey(Schema.String),
 })
 export type QueuedMessage = typeof QueuedMessage.Type
 
@@ -450,7 +452,7 @@ export const WorkflowPhase = Schema.Struct({
 })
 
 /** What the app itself sends an agent a message about, when the user switched that on or agreed to it. */
-export const Errand = Schema.Literals(['check', 'gone', 'pullRequest', 'followUp', 'limit', 'keepGoing'])
+export const Errand = Schema.Literals(['check', 'gone', 'pullRequest', 'followUp', 'limit', 'signIn', 'keepGoing'])
 export type Errand = typeof Errand.Type
 const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> = {
   check: {
@@ -472,6 +474,10 @@ const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> 
   limit: {
     sent: 'Went on by itself after the plan limit',
     lost: 'Could not go on by itself after the plan limit',
+  },
+  signIn: {
+    sent: 'Went on by itself after your AWS sign-in',
+    lost: 'Could not go on by itself after your AWS sign-in',
   },
   keepGoing: {
     sent: 'Went on with what is left',

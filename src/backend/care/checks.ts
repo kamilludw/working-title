@@ -7,6 +7,7 @@ import { LATE } from '../../shared/limits.ts'
 import { WAITING, WAITING_FOR_CHAT } from '../../shared/transcript.ts'
 import { works } from '../Announcements.ts'
 import { within } from '../awakeTime.ts'
+import { askSignIn, profilesIn } from '../awsSignIn.ts'
 import { Exec } from '../Exec.ts'
 import { Examples } from '../examples/Examples.ts'
 import { findRoot, goneSince, isStill, type SeenFiles, seeFiles } from '../git/checkpoints.ts'
@@ -362,6 +363,21 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   }
   const news = yield* makeNews({ goesOn, isTended, itemsOf })
   const seconds = yield* makeSecondAnswers(itemsOf)
+  /** Before `news`, which would put away a chat that has nothing more to do. */
+  const waitForSignIn = Effect.fnUntraced(
+    function* ({ since, threadId }: Work) {
+      if (!(yield* threads.isAlone(threadId))) return
+      const items = yield* itemsOf(threadId)
+      const turn = items.slice(items.findLastIndex(({ id }) => id === since))
+      const [asked] = turn
+      // Once, or it could go on like that for as long as a sign-in lasts.
+      if (asked?.content._tag === 'UserMessage' && asked.content.by === 'signIn') return
+      for (const profile of profilesIn(turn))
+        if ((yield* askSignIn(profile)) === 'expired') return yield* threads.continueAfterSignIn(threadId, profile)
+    },
+    Effect.provideService(Exec, exec),
+    Effect.catchCause((cause) => Effect.logWarning('a chat will not wait for a sign-in', cause)),
+  )
   /** Once all that followed a turn is over. */
   const goOnOrSettle = (id: ThreadId, stopped = false, failed = false) =>
     Effect.tap(keepGoing.afterTurn(id, failed), (waits) => (waits ? Effect.void : threads.settle(id, stopped)))
@@ -406,7 +422,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
           Exit.isSuccess(exit) && exit.value
             ? Effect.void
             : // Before anybody hears of it, as this may put the chat away.
-              news.afterTurn(finished.threadId, 'done').pipe(
+              waitForSignIn(finished).pipe(
+                Effect.andThen(news.afterTurn(finished.threadId, 'done')),
                 Effect.andThen(seconds.afterTurn(finished.threadId)),
                 Effect.andThen(goOnOrSettle(finished.threadId)),
                 Effect.tap((waits) => (waits ? Effect.void : addToReply(finished.threadId))),

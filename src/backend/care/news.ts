@@ -157,6 +157,8 @@ export const makeNews = Effect.fnUntraced(function* ({
     if (schedules.goingIn(id) === null) return
     const thread = yield* threads.findThread(id)
     if (thread.archived) return
+    // The whole report comes once the sign-in works.
+    if (thread.queue.some(({ signIn }) => signIn !== undefined)) return
     const items = yield* itemsOf(id)
     const said = saidOf(thread, items)
     const run = comparing(id)

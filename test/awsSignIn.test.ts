@@ -1,0 +1,186 @@
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
+import { assert, describe, it } from '@effect/vitest'
+import { Clock, Effect, type Scope } from 'effect'
+import { TestClock } from 'effect/testing'
+import { profilesIn } from '../src/backend/awsSignIn.ts'
+import { AccountId, type Item, ItemId, type ThreadId, UNSET } from '../src/shared/domain.ts'
+import { isTakenUp } from '../src/shared/schedule.ts'
+import { setup } from './careSetup.ts'
+
+const EXPIRED = 'Error when retrieving token from sso: Token has expired and refresh failed'
+const ran = (command: string, output = EXPIRED): Item => ({
+  id: ItemId.make(command),
+  status: 'failed',
+  content: { _tag: 'Command', command, output },
+})
+
+describe('the profile whose sign-in a command missed', () => {
+  it.each([
+    ['aws s3 ls --profile prod', ['prod']],
+    ['aws --profile=lp-prod s3 ls | tail -1', ['lp-prod']],
+    ["/bin/zsh -lc 'aws s3 ls --profile prod'", ['prod']],
+    ['AWS_PROFILE=prod terraform plan', ['prod']],
+    ['export AWS_PROFILE="prod"; make backups', ['prod']],
+    ['aws s3 ls --profile test; aws s3 ls --profile prod; aws s3 ls --profile test', ['test', 'prod']],
+    ['aws s3 ls', []],
+    ['aws s3 ls --profile "$p"', []],
+    ['aws s3 ls --profile $p', []],
+    ['aws s3 ls --profile prod$n', []],
+    ['aws s3 ls --profile prod-$(date)', []],
+    ['aws s3 ls --profile --region', []],
+    [`AWS_PROFILE=\${P:-prod} make`, []],
+    ['MY_AWS_PROFILE=prod make', []],
+  ] as const)('is read from %s', (command, profiles) => {
+    assert.deepStrictEqual(profilesIn([ran(command)]), profiles)
+  })
+
+  it('counts only after an error that a new sign-in ends', () => {
+    const line = 'aws s3 ls --profile prod'
+    for (const output of [
+      EXPIRED,
+      'Error loading SSO Token: Token for main does not exist',
+      'The SSO session associated with this profile has expired or is otherwise invalid.',
+    ])
+      assert.deepStrictEqual(profilesIn([ran(line, output)]), ['prod'], output)
+    for (const output of ['', 'An error occurred (AccessDenied)', 'The config profile (prod) could not be found'])
+      assert.deepStrictEqual(profilesIn([ran(line, output)]), [], output)
+  })
+})
+
+/** The app with a program `aws` of the test's, which is signed in once `signedIn` is there. */
+const play = Effect.gen(function* () {
+  yield* TestClock.setTime(Date.now())
+  const { gitHub, folder, launch } = yield* setup
+  const bin = gitHub.path.split(':')[0] ?? assert.fail()
+  const [log, signedIn] = [join(folder, '..', 'asked'), join(folder, '..', 'signed-in')]
+  writeFileSync(
+    join(bin, 'aws'),
+    `#!/bin/sh\necho "$*" >> '${log}'\n[ -e '${signedIn}' ] && echo '{}' && exit 0\necho '${EXPIRED}' >&2\nexit 255\n`,
+    { mode: 0o755 },
+  )
+  const asked = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [])
+  let app = yield* launch
+  yield* Effect.addFinalizer(() => app.quit)
+  const start = Effect.fnUntraced(function* (text: string, isAlone = true) {
+    const id = yield* app.newThread
+    yield* app.threads.configureThread(id, AccountId.make('claude'), UNSET)
+    yield* app.threads.setPermission(id, 'edit')
+    yield* isAlone
+      ? app.threads.sendTurn(id, text, [], 'later', undefined, undefined, { worksApart: false })
+      : app.threads.sendTurn(id, text)
+    yield* app.settled
+    return id
+  })
+  return {
+    ...{ start, asked, app: () => app },
+    signIn: () => appendFileSync(signedIn, ''),
+    queueOf: (id: ThreadId) => Effect.map(app.threads.findThread(id), ({ queue }) => queue),
+    /** Until `aws` was asked once more, and what came of it is over. */
+    nextLook: Effect.gen(function* () {
+      const before = asked().length
+      yield* TestClock.adjust('1 minute')
+      while (asked().length === before) yield* Effect.promise(() => setTimeout(20))
+      yield* app.settled
+    }),
+    restart: Effect.gen(function* () {
+      yield* app.quit
+      app = yield* launch
+      yield* app.settled
+    }),
+  }
+})
+const LOOK = 'aws s3 ls --profile prod'
+const run = <A, E>(name: string, test: Effect.Effect<A, E, Scope.Scope>) =>
+  it.effect(name, () => Effect.scoped(test), 120_000)
+
+describe('a chat that nobody is in, and that missed an AWS sign-in', () => {
+  run(
+    'goes on once when that works again, also after a restart, with nobody there',
+    Effect.gen(function* () {
+      const { app, asked, nextLook, queueOf, restart, signIn, start } = yield* play
+      const id = yield* start(LOOK)
+      const [waiting, ...others] = yield* queueOf(id)
+      assert.deepStrictEqual([waiting?.by, waiting?.signIn, others], ['signIn', 'prod', []])
+      yield* nextLook
+      yield* restart
+      assert.lengthOf(yield* queueOf(id), 1)
+      assert.deepStrictEqual(yield* app().story(id), ['user'])
+
+      signIn()
+      yield* nextLook
+      assert.deepStrictEqual(yield* app().story(id), ['user', 'signIn'])
+      assert.lengthOf(yield* queueOf(id), 0)
+      assert.isTrue(yield* app().threads.isAlone(id))
+      const looks = asked().length
+      yield* TestClock.adjust('5 minutes')
+      yield* app().settled
+      assert.lengthOf(asked(), looks)
+      for (const line of asked()) assert.strictEqual(line, 'sts get-caller-identity --profile prod')
+    }),
+  )
+
+  run(
+    'waits no longer once the user says something, starts a command there or deletes the line',
+    Effect.gen(function* () {
+      const { app, asked, queueOf, signIn, start } = yield* play
+      const [told, back, deleted] = [yield* start(LOOK), yield* start(LOOK), yield* start(LOOK)]
+      yield* app().threads.sendTurn(told, 'Never mind')
+      yield* app().threads.noteBack(back)
+      const [line] = yield* queueOf(deleted)
+      yield* app().threads.unqueueMessage(deleted, line?.id ?? assert.fail())
+      yield* app().settled
+      signIn()
+      const looks = asked().length
+      yield* TestClock.adjust('5 minutes')
+      yield* app().settled
+      assert.lengthOf(asked(), looks)
+      assert.deepStrictEqual(yield* app().story(told), ['user', 'user'])
+      for (const id of [back, deleted]) {
+        assert.lengthOf(yield* queueOf(id), 0)
+        assert.deepStrictEqual(yield* app().story(id), ['user'])
+      }
+    }),
+  )
+
+  run(
+    'waits neither in the archive nor longer than 12 hours, and then holds up no schedule',
+    Effect.gen(function* () {
+      const { app, asked, queueOf, start } = yield* play
+      const id = yield* start(LOOK)
+      const isWaiting = Effect.gen(function* () {
+        return isTakenUp(yield* app().threads.findThread(id), yield* Clock.currentTimeMillis)
+      })
+      const away = yield* start('aws s3 ls --profile away')
+      yield* app().threads.archive(away, true)
+      assert.isTrue(yield* isWaiting)
+      yield* TestClock.adjust('13 hours')
+      yield* app().settled
+      const looks = asked().length
+      yield* TestClock.adjust('5 minutes')
+      yield* app().settled
+      assert.lengthOf(asked(), looks)
+      assert.isFalse(yield* isWaiting)
+      assert.lengthOf(yield* queueOf(id), 1)
+      assert.lengthOf(
+        asked().filter((line) => line.endsWith('away')),
+        1,
+      )
+    }),
+  )
+
+  run(
+    'waits for nothing in a chat of the user’s, when the sign-in works, or without a plain profile',
+    Effect.gen(function* () {
+      const { asked, queueOf, signIn, start } = yield* play
+      const theirs = yield* start(LOOK, false)
+      const unnamed = yield* start('aws s3 ls --profile "$p"')
+      assert.lengthOf(asked(), 0)
+      signIn()
+      const works = yield* start(LOOK)
+      assert.lengthOf(asked(), 1)
+      for (const id of [theirs, unnamed, works]) assert.lengthOf(yield* queueOf(id), 0)
+    }),
+  )
+})

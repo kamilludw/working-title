@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from './harness.ts'
@@ -234,4 +234,39 @@ test('the app keeps an eye on something with an agent’s script', async ({ hear
   await expect(kept).toContainText('couldn’t look since')
   await kept.getByRole('button', { name: 'Stop keeping an eye on it' }).click()
   await expect(kept).toBeHidden()
+})
+
+test('a schedule that missed your AWS sign-in goes on once that works', async ({ hearthside }) => {
+  const { home } = hearthside
+  const [bin, signedIn] = [join(home, 'bin'), join(home, 'signed-in')]
+  mkdirSync(bin)
+  const expired = 'The SSO session associated with this profile has expired'
+  writeFileSync(join(bin, 'aws'), `#!/bin/sh\n[ -e '${signedIn}' ] && exit 0\necho '${expired}' >&2\nexit 255\n`, {
+    mode: 0o755,
+  })
+  // First also after the login shell has put its own before it: the real one must never be asked.
+  for (const file of ['.zprofile', '.zshrc']) writeFileSync(join(home, file), `export PATH='${bin}':"$PATH"\n`)
+  const env = { PATH: `${bin}:${process.env.PATH}`, SHELL: '/bin/zsh', ZDOTDIR: home }
+  await hearthside.app.close()
+  await hearthside.launch(env)
+
+  const { page } = hearthside
+  await page.getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Schedules')
+  await page.getByRole('button', { name: 'Add schedule' }).click()
+  await page.getByRole('textbox', { name: 'Name' }).fill('Backups')
+  await page.getByLabel('First message').fill('aws s3 ls --profile prod')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Run Backups now' }).click()
+  await expect(hearthside.transcript()).toContainText('the AWS sign-in has expired')
+  const line = page.getByRole('list', { name: 'Queue' }).getByRole('listitem')
+  await expect(line).toContainText('after your AWS sign-in (prod)')
+  await expect(line).toContainText('The AWS sign-in works again.')
+  await expect(line.getByRole('button', { name: 'Send queued' })).toBeVisible()
+
+  writeFileSync(signedIn, '')
+  await hearthside.app.close()
+  await hearthside.launch(env)
+  await expect(hearthside.transcript()).toContainText('Went on by itself after your AWS sign-in')
+  await expect(hearthside.page.getByRole('list', { name: 'Queue' })).toBeHidden()
 })

@@ -1,4 +1,4 @@
-import { renameSync } from 'node:fs'
+import { renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout } from 'node:timers/promises'
@@ -244,6 +244,32 @@ describe('a schedule that only tells what is new', () => {
       agent.next = { says: BROKEN }
       yield* until('2026-12-23T11:01')
       assert.deepStrictEqual(yield* shown, ['unread', 'read'])
+    }),
+  )
+  run(
+    'keeps a chat that waits for an AWS sign-in, starts no other run meanwhile, and compares with what it says after that',
+    Effect.gen(function* () {
+      const { agent, app, folder, inArchive, read, chats, shown, until, wanted } = yield* play
+      const signedIn = join(folder, '..', 'signed-in')
+      const expired = 'Error loading SSO Token'
+      const aws = `#!/bin/sh\n[ -e '${signedIn}' ] && exit 0\necho '${expired}' >&2\nexit 255\n`
+      writeFileSync(join(folder, '..', 'bin', 'aws'), aws, { mode: 0o755 })
+      const NO_AWS = 'I can’t look: AWS needs a sign-in.'
+      yield* app().schedules.save(wanted)
+      yield* until('2026-12-23T08:01')
+      const looked = itemOf({ _tag: 'Command', command: 'aws s3 ls --profile prod', output: expired })
+      agent.next = { says: NO_AWS, before: [looked] }
+      yield* until('2026-12-23T10:30')
+      assert.deepStrictEqual([app().told(), agent.turns], [[FINE, NO_AWS], 2])
+      assert.deepStrictEqual(yield* shown, ['unread', 'unread'])
+
+      agent.next = { says: BROKEN }
+      writeFileSync(signedIn, '')
+      yield* until('2026-12-23T10:45')
+      assert.deepStrictEqual([app().told(), agent.turns], [[FINE, NO_AWS, BROKEN], 3])
+      for (const { id } of yield* chats) yield* read(id)
+      yield* until('2026-12-23T11:01')
+      assert.deepStrictEqual([app().told().length, agent.turns, yield* inArchive], [3, 4, 1])
     }),
   )
   run(

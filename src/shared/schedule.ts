@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { AccountId, askedAt, isActive, mayGoOn, ProjectId, type Thread, ThreadId } from './domain.ts'
-import { isAhead, isTimed } from './limits.ts'
+import { isAhead, isTimed, LATE } from './limits.ts'
 
 export const ScheduleId = Schema.String.pipe(Schema.brand('ScheduleId'))
 export type ScheduleId = typeof ScheduleId.Type
@@ -86,6 +86,7 @@ export const isTakenUp = ({ archived, queue, state, timer }: Thread, now: number
   (isActive(state) ||
     mayGoOn(state) ||
     askedAt(state) !== null ||
-    isTimed({ queue }) ||
+    // Nobody asks whether the sign-in works any more after that.
+    isTimed({ queue: queue.filter(({ at = now, signIn }) => signIn === undefined || now - at <= LATE) }) ||
     isAhead(timer, now) ||
     (state._tag === 'Failed' && state.obstacle?._tag === 'Limit' && (state.obstacle.resetsAt ?? 0) > now))

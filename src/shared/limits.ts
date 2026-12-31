@@ -52,7 +52,7 @@ export const limitNear = (
  */
 export const LATE = 12 * 3_600_000 + 2 * 60_000
 
-/** Whether a message waits for the end of a limit. Long after that it only goes when the user sends it. */
+/** Whether a message waits for the end of a limit, or a sign-in. Long after that it only goes when the user sends it. */
 export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at }) => at !== undefined)
 
 /** Whether an agent is still to wake itself, by the timer it told of last. */
@@ -194,12 +194,16 @@ export const stateAtStart = (thread: Owner & Asked, items: ReadonlyArray<Item>):
 }
 
 export const GO_ON: Message = { text: 'Go on where you stopped.', images: [] }
+export const SIGNED_IN: Message = {
+  text: 'The AWS sign-in works again. Do what you couldn’t do without it, then give the whole report again.',
+  images: [],
+}
 /** Whether a message says what the user wants. Go on only takes a click, and how their command ended is no wish. */
 export const isOwnWords = ({ by, ran, text }: Pick<Message, 'ran' | 'text'> & { readonly by?: Errand }) =>
   by === undefined && ran === undefined && text !== GO_ON.text
-/** Whether a message only makes the agent go on with what it was asked before, by itself after a limit or by a click. */
+/** Whether a message only makes the agent go on with what it was asked before, by itself or by a click. */
 export const isGoingOn = ({ by, text }: { readonly by?: Errand; readonly text: string }) =>
-  by === 'limit' || (by === undefined && text === GO_ON.text)
+  by === 'limit' || by === 'signIn' || (by === undefined && text === GO_ON.text)
 
 /** Makes another agent go on. When none has done anything yet, nothing is handed over, so it gets the messages again. */
 export const takeOver = (items: ReadonlyArray<Item>): Message => {

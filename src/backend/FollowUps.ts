@@ -74,7 +74,8 @@ export class FollowUps extends Context.Service<
       const continuing = new Map<QueuedId, number>()
       /** Sending would drop it, so it goes first. One that hasn’t gone within a minute won’t. */
       const goesOnFirst = ({ queue: [next] }: Thread, now: number) => {
-        if (next?.at === undefined) return false
+        // Nobody knows when a sign-in comes.
+        if (next?.at === undefined || next.signIn !== undefined) return false
         if (next.at > now) return true
         const seen = continuing.get(next.id) ?? now
         continuing.set(next.id, seen)

@@ -123,7 +123,9 @@ export const goesOnAt = (threads: ReadonlyArray<Thread>, followUps: ReadonlyArra
     // Claude itself waits then.
     if (state._tag === 'Running' && state.retry?._tag === 'Limit') return [state.retry.resetsAt]
     // It can't wake Claude during a turn, which may wait for the user.
-    return [next?.at, isActive(state) ? null : timer?.at].filter((at) => typeof at === 'number')
+    return [next?.signIn === undefined ? next?.at : null, isActive(state) ? null : timer?.at].filter(
+      (at) => typeof at === 'number',
+    )
   })
   const near = [...continuing, ...followUps.map(({ at }) => at)].filter((at) => at - now <= AHEAD && now - at < GRACE)
   return near.length === 0 ? null : Math.min(...near)
@@ -142,12 +144,12 @@ const limitIn = (thread: Thread, items: Transcript['items']) => {
 
 /**
  * Whether running into a known limit is news after the last message: the user wrote it, or it was to go on after that
- * limit. A follow-up the user set counts as theirs. An agent that woke by itself, at `wokenAt`, goes on without one.
+ * limit or a sign-in. A follow-up the user set counts as theirs. An agent that woke by itself, at `wokenAt`, goes on without one.
  */
 const isTry = (items: Transcript['items'], wokenAt: number | null) => {
   const last = items.findLast(({ content }) => content._tag === 'UserMessage')
   if (last?.content._tag !== 'UserMessage' || (wokenAt !== null && (last.at ?? 0) < wokenAt)) return false
-  return last.content.by === undefined || last.content.by === 'limit'
+  return last.content.by === undefined || last.content.by === 'limit' || last.content.by === 'signIn'
 }
 
 /**

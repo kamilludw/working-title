@@ -90,10 +90,12 @@ import {
   idleOf,
   isAhead,
   isLifted,
+  isTimed,
   liftedIn,
   limitReached,
   obstacleIn,
   restingAs,
+  SIGNED_IN,
   stateAtStart,
   unsentIn,
 } from '../shared/limits.ts'
@@ -629,6 +631,8 @@ export class Threads extends Context.Service<
     readonly haltsOf: (id: ThreadId) => Effect.Effect<number>
     /** The user does something in the chat, so what comes next has somebody to ask. The turn that runs stays as it is. */
     readonly noteBack: (id: ThreadId) => Effect.Effect<void>
+    /** Whether nobody is in the chat since a schedule or a follow-up began in it, so that its agent goes on without asking. */
+    readonly isAlone: (id: ThreadId) => Effect.Effect<boolean, Rejected>
     /** The user says so without a message. */
     readonly letGoOn: (id: ThreadId) => Effect.Effect<void>
     /** Adds something that no agent did to a thread, or replaces it. */
@@ -696,7 +700,7 @@ export class Threads extends Context.Service<
     readonly tellRan: (id: ThreadId, message: Message, haltsBefore: number) => Effect.Effect<void, Rejected>
     readonly unqueueMessage: (id: ThreadId, message: QueuedId) => Effect.Effect<void, Rejected>
     /** Sends the first queued message. The others follow. `by` when it isn't the user who sends it. */
-    readonly sendQueued: (id: ThreadId, by?: 'limit') => Effect.Effect<void, Rejected>
+    readonly sendQueued: (id: ThreadId, by?: QueuedMessage['by']) => Effect.Effect<void, Rejected>
     /** Ends something the agent has running in the background. */
     readonly stopTask: (id: ThreadId, task: string) => Effect.Effect<void, Rejected>
     /** Asks its agent something beside the conversation. Starts none: that would read the whole chat again. */
@@ -710,6 +714,8 @@ export class Threads extends Context.Service<
      * when it isn't the user who asks for it.
      */
     readonly continueAfterLimit: (id: ThreadId, by?: 'limit') => Effect.Effect<void, Rejected>
+    /** Queues a message for when an AWS profile works again, if the chat is still alone and waits for nothing else. */
+    readonly continueAfterSignIn: (id: ThreadId, profile: string) => Effect.Effect<void, Rejected>
     readonly interrupt: (id: ThreadId) => Effect.Effect<void, Rejected>
     /** The user has nothing to say to the question at the end of a turn. */
     readonly leaveUnanswered: (id: ThreadId) => Effect.Effect<void, Rejected>
@@ -2376,12 +2382,12 @@ export class Threads extends Context.Service<
         if (untimed.length < thread.row.queue.length) yield* update(thread, { queue: untimed })
         yield* Effect.forkIn(startTurn(thread, message, turn, by), thread.scope)
       })
-      const beginQueued = (thread: Live, message: QueuedMessage, by?: 'limit'): Effect.Effect<void> =>
+      const beginQueued = (thread: Live, message: QueuedMessage, by?: QueuedMessage['by']): Effect.Effect<void> =>
         // Taken from the queue last, so that a quit in between never loses it.
         Effect.andThen(
           // One with a time goes on with what a limit stopped, so the wait counts too.
-          // The user said so before, and may be gone by now.
-          message.at === undefined
+          // The user said so before, and may be gone by now. After a sign-in only a click says that they are back.
+          message.at === undefined || message.signIn !== undefined
             ? beginTurn(thread, message, by, true)
             : beginTurn(thread, message, by, true, 0, false, 'asBefore'),
           Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== message.id) })),
@@ -2389,7 +2395,7 @@ export class Threads extends Context.Service<
         ).pipe(Effect.uninterruptible)
 
       /** The first queued message, to an agent that is idle. */
-      const sendFirst = Effect.fnUntraced(function* (thread: Live, by?: 'limit') {
+      const sendFirst = Effect.fnUntraced(function* (thread: Live, by?: QueuedMessage['by']) {
         yield* claimTurn(thread)
         const [next] = thread.row.queue
         yield* next ? orGiveUp(thread, beginQueued(thread, next, by)) : setState(thread.row.id, idleOf(thread.row))
@@ -3466,7 +3472,16 @@ export class Threads extends Context.Service<
         isLeaving: (id) => Effect.sync(() => undoable.has(id)),
         isHalted: (id) => Effect.sync(() => halted.has(id)),
         haltsOf: (id) => Effect.sync(() => haltsOf(id)),
-        noteBack: (id) => setAlone(id, false),
+        noteBack: Effect.fnUntraced(
+          function* (id) {
+            yield* setAlone(id, false)
+            const thread = yield* open(id)
+            const queue = thread.row.queue.filter(({ signIn }) => signIn === undefined)
+            if (queue.length < thread.row.queue.length) yield* update(thread, { queue }, choose)
+          },
+          (end) => Effect.ignore(end),
+        ),
+        isAlone: (id) => Effect.map(open(id), isAlone),
         letGoOn: Effect.fnUntraced(function* (id) {
           yield* setHalted(id, false)
           // As after a restart: a failure would halt it again with the next message that goes by itself.
@@ -3660,6 +3675,21 @@ export class Threads extends Context.Service<
           }
           const queue = [next, ...thread.row.queue.filter(({ at }) => at === undefined)]
           yield* update(thread, { queue }, choose)
+        }),
+
+        continueAfterSignIn: Effect.fn('Threads.continueAfterSignIn')(function* (id, profile) {
+          const thread = yield* open(id)
+          const { archived, queue } = thread.row
+          if (archived || isActive(stateOf(id)) || isTimed(thread.row) || !isAlone(thread)) return
+          const next = {
+            id: QueuedId.make(randomUUID()),
+            ...SIGNED_IN,
+            ...seenIn(thread.transcript.items),
+            at: yield* Clock.currentTimeMillis,
+            by: 'signIn' as const,
+            signIn: profile,
+          }
+          yield* update(thread, { queue: [next, ...queue] }, choose)
         }),
 
         interrupt: Effect.fn('Threads.interrupt')(function* (id) {

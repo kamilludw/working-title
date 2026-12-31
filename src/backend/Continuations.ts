@@ -1,12 +1,13 @@
 import { Clock, Effect, Layer, Option, Schedule as Repeat, Stream } from 'effect'
-import { isActive, type QueuedId, type ThreadId } from '../shared/domain.ts'
+import { isActive, type QueuedId, type QueuedMessage, type Thread, type ThreadId } from '../shared/domain.ts'
 import { LATE, mayGoOnAlone } from '../shared/limits.ts'
+import { askSignIn } from './awsSignIn.ts'
 import { Preferences } from './Preferences.ts'
 import { makeSteady } from './steady.ts'
 import { Threads } from './Threads.ts'
 
 /**
- * Sends the messages that wait for a moment rather than for a turn, for as long as the app runs. Adds them itself where
+ * Sends the messages that wait for a moment or a sign-in rather than for a turn, for as long as the app runs. Adds them itself where
  * a plan's limit stops a chat, if the user has switched that on.
  */
 export const Continuations = Layer.effectDiscard(
@@ -21,25 +22,56 @@ export const Continuations = Layer.effectDiscard(
       if (archived || isActive(state) || queue[0]?.id !== message) return
       yield* threads.tell(id, `This chat could not go on. ${why}`)
     })
+    /** What a chat goes on with now, if it does. */
+    const dueIn = ({ archived, queue: [next], state }: Thread, now: number) => {
+      if (next?.at === undefined || next.at > now || now - next.at > LATE) return null
+      return archived || next.missed || isActive(state) || tried.has(next.id) ? null : next
+    }
+    const goOn = Effect.fnUntraced(function* (id: ThreadId, next: QueuedMessage) {
+      tried.add(next.id)
+      yield* threads.sendQueued(id, next.by).pipe(
+        Effect.catch(({ message }) => tellWhy(id, next.id, message)),
+        // The others are due too.
+        Effect.catchCause((cause) => Effect.logWarning('a chat could not go on', cause)),
+      )
+    })
     const isSteady = makeSteady()
     const sendDue = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       const mayGo = isSteady(now)
       const workspace = Option.getOrThrow(yield* Stream.runHead(threads.workspace))
-      for (const { archived, id, queue, state } of workspace.threads) {
-        const [next] = queue
-        if (next?.at === undefined || next.at > now || now - next.at > LATE) continue
-        if (archived || next.missed || !mayGo || isActive(state) || tried.has(next.id)) continue
-        tried.add(next.id)
-        yield* threads.sendQueued(id, next.by).pipe(
-          Effect.catch(({ message }) => tellWhy(id, next.id, message)),
-          // The others are due too.
-          Effect.catchCause((cause) => Effect.logWarning('a chat could not go on', cause)),
-        )
+      for (const thread of workspace.threads) {
+        const next = dueIn(thread, now)
+        if (next && next.signIn === undefined && mayGo) yield* goOn(thread.id, next)
       }
     }).pipe(Effect.catchCause((cause) => Effect.logWarning('no chat could go on', cause)))
     // Often, because a timer for the exact moment would be late after the computer slept.
     yield* Effect.forkScoped(Effect.repeat(sendDue, Repeat.spaced('5 seconds')))
+
+    const lookForSignIns = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      const workspace = Option.getOrThrow(yield* Stream.runHead(threads.workspace))
+      const waiting = workspace.threads.flatMap((thread) => {
+        const profile = dueIn(thread, now)?.signIn
+        return profile === undefined ? [] : [{ id: thread.id, profile }]
+      })
+      const goOnAfter = Effect.fnUntraced(function* (profile: string, chats: typeof waiting) {
+        if ((yield* askSignIn(profile)) !== 'works') return
+        for (const { id } of chats) {
+          // Asking took a while.
+          const thread = yield* Effect.option(threads.findThread(id))
+          const next = Option.isSome(thread) ? dueIn(thread.value, now) : null
+          if (next?.signIn === profile) yield* goOn(id, next)
+        }
+      })
+      yield* Effect.forEach(
+        Map.groupBy(waiting, ({ profile }) => profile),
+        ([profile, chats]) => goOnAfter(profile, chats),
+        { concurrency: 'unbounded', discard: true },
+      )
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning('no chat could go on after a sign-in', cause)))
+    // Apart from the others, which would wait for `aws` too.
+    yield* Effect.forkScoped(Effect.repeat(lookForSignIns, Repeat.spaced('1 minute')))
 
     yield* threads.limited.pipe(
       Stream.runForEach((id) =>
