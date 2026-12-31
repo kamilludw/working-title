@@ -4,8 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { type Backend, workspaceAtom } from '../src/renderer/backend.ts'
 import { clearIfDue, clearingAtom, startClearing } from '../src/renderer/clearAway.ts'
 import { OFF } from '../src/renderer/clearing.ts'
+import { replyAtom, reviewAtom } from '../src/renderer/pullRequestAtoms.ts'
+import { openedAtom } from '../src/renderer/ui.ts'
 import { makingsAtom } from '../src/renderer/worktrees.ts'
-import { ProjectId, type Thread } from '../src/shared/domain.ts'
+import { ProjectId, type Thread, ThreadId } from '../src/shared/domain.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 
 const DAY = 24 * 60 * 60_000
@@ -49,7 +51,7 @@ const setup = () => {
       [
         workspaceAtom,
         AsyncResult.success({
-          ...{ accounts: [], grants: [], projects: [] },
+          ...{ accounts: [], grants: [], projects: [{ id: SHOP, name: 'shop', path: '/shop', allowed: [] }] },
           threads: [chat('chat-1', '/one'), chat('chat-2', '/two')],
         }),
       ],
@@ -131,6 +133,40 @@ it('looks again before each one: at what was typed, opened, deleted or switched 
     app.removing.before = () => void change(app)
     await app.day()
     expect(app.asked, String(change)).toEqual(ALL.slice(0, 2))
+  }
+})
+
+it('keeps one while a chat there has a reply or a review that isn’t sent', async () => {
+  const draft = (text: string) => ({ body: text, headSha: 'a' })
+  const [chat1, chat2] = ['chat-1', 'chat-2'].map((id) => ThreadId.make(id))
+  if (!chat1 || !chat2) return expect.unreachable()
+  const cases: ReadonlyArray<(app: ReturnType<typeof setup>['registry'], text: string | null) => void> = [
+    (registry, text) => registry.set(replyAtom('discussion'), text),
+    (registry, text) => registry.set(reviewAtom('https://github.com/a/b/pull/1'), text === null ? null : draft(text)),
+  ]
+  for (const write of cases) {
+    const { asked, day, registry, set } = setup()
+    const round = async () => {
+      registry.set(openedAtom, null)
+      asked.length = 0
+      set(Date.now() - DAY)
+      await day()
+      return asked.filter((it) => it.startsWith('Remove'))
+    }
+    registry.set(openedAtom, chat2)
+    write(registry, 'Because of the total')
+    expect(await round()).toEqual(['RemoveWorktree /one'])
+    // Going on with it in another chat, or an empty box.
+    registry.set(openedAtom, chat1)
+    write(registry, 'Because of the sum')
+    expect(await round()).toEqual(['RemoveWorktree /two'])
+    write(registry, ' ')
+    expect(await round()).toEqual(ALL.filter((it) => it.startsWith('Remove')))
+    registry.set(openedAtom, chat2)
+    write(registry, 'Once more')
+    registry.set(openedAtom, chat1)
+    write(registry, null)
+    expect(await round()).toEqual(ALL.filter((it) => it.startsWith('Remove')))
   }
 })
 

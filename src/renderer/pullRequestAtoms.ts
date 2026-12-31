@@ -4,6 +4,7 @@ import type { ReviewThread } from '../shared/pullRequest.ts'
 import { branchIn } from '../shared/rpc/worktrees.ts'
 import { Backend } from './backend.ts'
 import { folderAtom } from './files/state.ts'
+import { keep, keptKeys } from './storage.ts'
 import { placeAtom, saved } from './ui.ts'
 import { headAtom } from './worktrees.ts'
 
@@ -52,8 +53,26 @@ export const editsAtom = Atom.family(
 )
 /** Whether one is being made. The repo's checks before a push can take minutes, and the panel may close meanwhile. */
 export const creatingAtom = Atom.family((_: Place) => Atom.make(false).pipe(Atom.keepAlive))
+/**
+ * A text that is kept by what it is about, in whichever chat that is shown. A key beside it says in which chat it was
+ * written last, as its worktree stays for it.
+ */
+const writtenInChat = <A>(key: string, textOf: (draft: A) => string) => {
+  const draft = saved<A | null>(key, null)
+  return Atom.writable(
+    (get) => get(draft),
+    (context, value: A | null) => {
+      context.set(draft, value)
+      const id = value !== null && textOf(value).trim() !== '' ? context.get(placeAtom)?.threadId : null
+      const mark = id && `written-${id}/${key}`
+      const others = keptKeys().filter((it) => it.startsWith('written-') && it.endsWith(`/${key}`) && it !== mark)
+      for (const other of others) keep(other, null)
+      if (mark) keep(mark, 'true')
+    },
+  )
+}
 /** An answer to a review thread, by its id, that isn't sent yet. Null while the user isn't writing one. */
-export const replyAtom = Atom.family((id: string) => saved<string | null>(`reply-${id}`, null))
+export const replyAtom = Atom.family((id: string) => writtenInChat<string>(`reply-${id}`, (text) => text))
 /** Those of some review threads that the user is answering, also with an empty box: they may be writing it anew. */
 export const answeringAtom = (threads: ReadonlyArray<ReviewThread>) =>
   Atom.make((get) => threads.filter(({ id }) => get(replyAtom(id)) !== null))
@@ -65,7 +84,7 @@ interface ReviewDraft {
   readonly headSha: string
 }
 /** A review that isn't sent yet, by the address of its pull request. Null while the user isn't writing one. */
-export const reviewAtom = Atom.family((url: string) => saved<ReviewDraft | null>(`review-${url}`, null))
+export const reviewAtom = Atom.family((url: string) => writtenInChat<ReviewDraft>(`review-${url}`, ({ body }) => body))
 /** Whether it is being sent, by the same address: the panel may close meanwhile. */
 export const sendingAtom = Atom.family((_: string) => Atom.make(false).pipe(Atom.keepAlive))
 /** Whether new pull requests start as a draft, as the user had it last. */
