@@ -36,7 +36,7 @@ export class SetAsides extends Context.Service<
       return {
         all: SubscriptionRef.changes(all),
         save: Effect.fnUntraced(function* (aside) {
-          const { text, threadId, title } = aside
+          const { projectId, text, threadId, title } = aside
           const others = (yield* read).filter((it) => it.threadId === threadId && it.title !== title)
           if (others.length >= MOST) {
             const titles = others.map((it) => `“${it.title}”`).join(', ')
@@ -45,7 +45,9 @@ export class SetAsides extends Context.Service<
             })
           }
           yield* sql`INSERT INTO set_aside ${sql.insert(aside)} ON CONFLICT (threadId, title)
-            DO UPDATE SET isShown = isShown AND text = ${text}, text = ${text}`.pipe(Effect.orDie)
+            DO UPDATE SET isShown = isShown AND text = ${text}, text = ${text}, projectId = ${projectId}`.pipe(
+            Effect.orDie,
+          )
           yield* reload
         }, saving.withPermit),
         noteShown: Effect.fnUntraced(function* (id, titles) {

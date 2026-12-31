@@ -52,15 +52,17 @@ const BUTTON = 'rounded border border-line px-3 py-1 hover:bg-line/60'
 
 const Row = (props: {
   readonly aside: SetAside
-  readonly onStart: () => Promise<boolean>
+  /** Null when its project is gone. */
+  readonly onStart: (() => Promise<boolean>) | null
   readonly onDrop: () => void
 }) => {
+  const { onStart } = props
   const { text, title } = props.aside
   const [open, setOpen] = useState(false)
   const [start, setStart] = useState<'open' | 'busy' | 'done'>('open')
-  const run = async () => {
+  const run = async (begin: () => Promise<boolean>) => {
     setStart('busy')
-    setStart((await props.onStart()) ? 'done' : 'open')
+    setStart((await begin()) ? 'done' : 'open')
   }
   return (
     <li>
@@ -79,16 +81,18 @@ const Row = (props: {
         {start === 'done' ? (
           <span className="px-2 text-xs text-muted">Started</span>
         ) : (
-          <button
-            type="button"
-            aria-label={`Start: ${title}`}
-            aria-disabled={start === 'busy'}
-            title="Makes a chat for it, with this in the message box"
-            className="rounded border border-line px-2 py-0.5 text-xs hover:bg-line/60 aria-disabled:opacity-50"
-            onClick={start === 'busy' ? undefined : () => void run()}
-          >
-            Start
-          </button>
+          onStart && (
+            <button
+              type="button"
+              aria-label={`Start: ${title}`}
+              aria-disabled={start === 'busy'}
+              title="Makes a chat for it, with this in the message box"
+              className="rounded border border-line px-2 py-0.5 text-xs hover:bg-line/60 aria-disabled:opacity-50"
+              onClick={start === 'busy' ? undefined : () => void run(onStart)}
+            >
+              Start
+            </button>
+          )
         )}
         <CopyButton label={`Copy: ${title}`} text={text} />
         <IconButton icon="trash" label={`Delete: ${title}`} disabled={start !== 'open'} onClick={props.onDrop} />
@@ -109,16 +113,15 @@ const SetAsideDialog = ({ shown }: { readonly shown: Shown }) => {
   const call = useCall()
   const setDraft = useAtomSet(draftsAtom)
   const workspace = useAtomValue(workspaceAtom)
-  const thread = AsyncResult.isSuccess(workspace)
-    ? workspace.value.threads.find(({ id }) => id === threadId)
-    : undefined
+  const { projects, threads } = AsyncResult.isSuccess(workspace) ? workspace.value : { projects: [], threads: [] }
+  const thread = threads.find(({ id }) => id === threadId)
   const [all, setAll] = useState(shown.all)
   const last = useRef<HTMLButtonElement>(null)
   // Not a start by the ⏎ that opened this.
   useEffect(() => last.current?.focus(), [])
   if (!thread) return null
-  const start = async ({ text, title }: SetAside) => {
-    const { account: accountId, permission, projectId, settings } = thread
+  const start = async ({ projectId, text, title }: SetAside) => {
+    const { account: accountId, permission, settings } = thread
     const isStarted = await call((client) =>
       Effect.gen(function* () {
         const pattern = (yield* client('ReadBranchPattern', { projectId })) ?? BRANCH_PATTERN
@@ -164,7 +167,12 @@ const SetAsideDialog = ({ shown }: { readonly shown: Shown }) => {
         <h2 className="truncate font-semibold">Set aside in “{thread.title}”</h2>
         <ul className="max-h-[50vh] space-y-2 overflow-y-auto empty:hidden">
           {all.map((aside) => (
-            <Row key={aside.title} aside={aside} onStart={() => start(aside)} onDrop={() => drop(aside)} />
+            <Row
+              key={aside.title}
+              aside={aside}
+              onStart={projects.some(({ id }) => id === aside.projectId) ? () => start(aside) : null}
+              onDrop={() => drop(aside)}
+            />
           ))}
         </ul>
         <div className="flex justify-end gap-2">

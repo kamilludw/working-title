@@ -109,7 +109,9 @@ describe('a merged worktree', () => {
     expect(decide([chat('one')], { hasUnsent: (other: string) => other === 'one' })).toBeNull()
   })
   it('stays for what an agent set aside there until the user has seen it', () => {
-    const aside = (isShown: boolean) => ({ setAside: [{ threadId: 'one', title: 'a', text: 'b', isShown }] })
+    const aside = (isShown: boolean) => ({
+      setAside: [{ threadId: 'one', projectId: 'shop', title: 'a', text: 'b', isShown }],
+    })
     expect(decide([chat('one')], aside(false))).toBeNull()
     expect(decide([chat('one')], aside(true))).toEqual(['one'])
     expect(decide([chat('two')], aside(false))).toEqual(['two'])

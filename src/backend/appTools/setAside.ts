@@ -30,12 +30,12 @@ export const makeSetAside = Effect.gen(function* () {
     // The user sends it as their own words, so nothing in it may be hidden.
     const aside = { threadId, title: legible(oneLine(title ?? '')), text: legible(text ?? '') }
     if (aside.title === '') return 'Error: title is empty.'
-    yield* threads.findThread(threadId)
+    const { projectId } = yield* threads.findThread(threadId)
     if (aside.text === '')
       return (yield* setAsides.remove({ threadId, title: aside.title }))
         ? `“${aside.title}” is no longer set aside.`
         : `Error: nothing is set aside as “${aside.title}”.`
-    yield* setAsides.save(aside)
+    yield* setAsides.save({ ...aside, projectId })
     return 'Set aside. The user sees it when this chat is put away.'
   })
 })

@@ -640,6 +640,9 @@ describe('the tools of the app', () => {
         yield* asides.remove({ threadId: id, title: 'd', text: 'old' })
         yield* asides.remove({ threadId: id, title: 'e', text: 'e.ts:1' })
         assert.lengthOf(yield* listed, 3)
+        const [first] = Option.getOrThrow(yield* Stream.runHead(asides.all))
+        // Also once the chat has gone to another one.
+        assert.strictEqual(first?.projectId, (yield* threads.findThread(id)).projectId)
         yield* threads.deleteThread(id)
       }).pipe(Effect.provide(layerOn(dir)))
       assert.deepStrictEqual(yield* Effect.provide(listed, layerOn(dir)), [])

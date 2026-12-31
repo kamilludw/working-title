@@ -253,8 +253,8 @@ describe('a schedule that only tells what is new', () => {
       yield* until('2026-12-23T08:01')
       yield* read(yield* newest)
       agent.answer = Effect.sync(() => {
-        change(`INSERT INTO set_aside (threadId, title, text)
-          SELECT id, 'a bug', 'a.ts:1' FROM threads ORDER BY rowid DESC LIMIT 1`)
+        change(`INSERT INTO set_aside (threadId, projectId, title, text)
+          SELECT id, projectId, 'a bug', 'a.ts:1' FROM threads ORDER BY rowid DESC LIMIT 1`)
         return 'news: no\nblind: no'
       })
       yield* until('2026-12-23T09:01')

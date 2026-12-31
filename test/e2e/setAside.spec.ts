@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { FakeGh, rawPullRequest } from '../fakeGh.ts'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -142,6 +143,47 @@ test('entries that would have the same branch each start a chat', async ({ heart
   const made = () => hearthside.git('worktree', 'list', '--porcelain').match(/(?<=refs\/heads\/)\S*fetchorders\S*/g)
   const name = 'fetchorders-hides-the-error-of-the-last'
   await expect.poll(made).toEqual([`${name}-2`, `${name}-3`, `kim/${name}`])
+})
+
+test('an entry starts where it was seen, also once the chat has moved to another repo', async ({ hearthside }) => {
+  const { app, page, project } = hearthside
+  const till = join(dirname(project), 'till')
+  mkdirSync(till)
+  const git = (...args: ReadonlyArray<string>) =>
+    execFileSync('git', ['-c', 'user.name=Kim', '-c', 'user.email=kim@example.com', ...args], { cwd: till })
+  git('init', '-qb', 'main')
+  git('commit', '-q', '--allow-empty', '-m', 'First')
+  await notice(hearthside, 'Prices round wrongly', 'src/pay.ts:12')
+  await notice(hearthside, 'Tax is missing', 'src/tax.ts:7')
+  await hearthside.send(`elsewhere ${till} made`)
+  const line = page.getByRole('region', { name: 'Where the work is' })
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+  })
+  await line.getByRole('button', { name: 'Move chat there' }).click()
+  await expect(line).toContainText('Moved to till, where the work is.')
+  // The first message there comes after what the agent is told about the move.
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Resumed echo')
+  await notice(hearthside, 'The till beeps twice', 'beep.ts:3')
+  await command(hearthside, 'set aside in')
+  for (const title of ['Prices round wrongly', 'The till beeps twice']) {
+    const row = dialog(hearthside).getByRole('listitem').filter({ hasText: title })
+    await row.getByRole('button', { name: 'Start' }).click()
+    await expect(row).toContainText('Started')
+  }
+  const made = (branches: string) => branches.match(/\S*(prices|till)-\S*/g)
+  await expect.poll(() => made(hearthside.git('branch'))).toEqual(['prices-round-wrongly'])
+  await expect.poll(() => made(`${git('branch')}`)).toEqual(['the-till-beeps-twice'])
+
+  // Its project is gone, so it can only be copied.
+  await dialog(hearthside).getByRole('button', { name: 'Close' }).click()
+  await hearthside.sidebar().getByRole('button', { name: 'Delete shop', exact: true }).click()
+  await expect(hearthside.sidebar().getByRole('region', { name: 'shop' })).toBeHidden()
+  await command(hearthside, 'set aside in')
+  await expect(dialog(hearthside).getByRole('listitem')).toHaveText([/Tax is missing/])
+  await expect(dialog(hearthside).getByRole('button', { name: 'Copy: Tax is missing' })).toBeVisible()
+  await expect(dialog(hearthside).getByRole('button', { name: 'Start' })).toBeHidden()
 })
 
 test('the overview stays at a chat whose archiving is cancelled', async ({ hearthside }) => {
