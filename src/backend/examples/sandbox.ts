@@ -31,7 +31,8 @@ const within = (folders: ReadonlyArray<string>) => folders.map((path) => `(subpa
 
 /**
  * What `sandbox-exec` goes by, of which the last rule that fits counts: no network, no writing outside `scratch`, and no
- * way to have another program do it, such as an app, `launchd` or the clipboard. All paths have to be real ones.
+ * way to have another program do it, such as an app, `launchd` or the clipboard. All paths have to be real ones. macOS's
+ * bash keeps the text after `<<` in `sh-thd-…`, whatever `TMPDIR` says, and first looks whether it may write there.
  */
 const rulesFor = ({ closed }: Side, scratch: string) => `(version 1)
 (allow default)
@@ -40,6 +41,8 @@ const rulesFor = ({ closed }: Side, scratch: string) => `(version 1)
 (deny process-exec* (literal "/bin/launchctl") (literal "/usr/bin/shortcuts"))
 (allow signal (target same-sandbox))
 (allow file-write* ${within([scratch])} (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))
+(allow file-write* (regex #"^/private/var/tmp/sh-thd-[0-9]+$"))
+(allow file-write-data (literal "/private/var/tmp"))
 (allow network* ${within([scratch])})
 ${closed ? `(deny file-read-data process-exec* ${within([closed.folder])})` : ''}
 ${closed && closed.but.length > 0 ? `(allow file-read-data process-exec* ${within(closed.but)})` : ''}

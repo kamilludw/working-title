@@ -119,6 +119,17 @@ describe('examples of what a change does', () => {
       ])
     }))
 
+  test('take a script of several lines', (_, app) =>
+    Effect.gen(function* () {
+      const id = yield* chat(app)
+      const command = `node - 3 <<'EOF'
+const { total } = require('@acme/tax')
+console.log('€' + total(Number(process.argv[2])))
+EOF`
+      yield* work(app, id, show([{ label: '3 pens', command }]))
+      assert.include(yield* heard(app, id), '- 3 pens: €1.26 → €1.25')
+    }))
+
   test('run only after the yes without Full access', (_, app) =>
     Effect.gen(function* () {
       const id = yield* chat(app, 'edit')
