@@ -4,6 +4,7 @@ import { Atom } from 'effect/reactivity'
 import { type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import type { Item, ItemId, ThreadId } from '../shared/domain.ts'
 import { canShorten, cutTo, wordsIn } from '../shared/shorter.ts'
+import { askToOpen } from './areas.ts'
 import { useCall } from './call.ts'
 import { StayContext } from './stay.ts'
 import { placeAtom, targetAtom } from './ui.ts'
@@ -18,6 +19,19 @@ const WHOLE: Cut = { kept: null, isCutting: false }
 /** Not saved: after a restart the whole answer is back, which is what the agent knows. */
 const cutAtom = Atom.family((_id: ItemId) => Atom.make(WHOLE).pipe(Atom.keepAlive))
 
+const lastRow = () => [...document.querySelectorAll<HTMLElement>('[role=log] [data-key]')].at(-1)?.dataset.key
+/** Tells later whether the user waits for it where they were: did nothing, didn't scroll, and nothing new came. */
+const askToGo = () => {
+  const mayOpen = askToOpen(lastRow)
+  const scrolled = new AbortController()
+  window.addEventListener('wheel', () => scrolled.abort(), { passive: true, signal: scrolled.signal })
+  return () => {
+    const mayGo = !scrolled.signal.aborted && mayOpen()
+    scrolled.abort()
+    return mayGo
+  }
+}
+
 /** Has an agent choose what stays of an answer, or of what is left of it. */
 const useCutShort = (threadId: ThreadId, id: ItemId, text: string) => {
   const atom = cutAtom(id)
@@ -29,6 +43,7 @@ const useCutShort = (threadId: ThreadId, id: ItemId, text: string) => {
     if (place === null) return
     const before = { ...cut, isCutting: true }
     registry.set(atom, before)
+    const mayGo = askToGo()
     const isDone = await call((client) =>
       client('ShortenAnswer', { place, text: widenFences(text), kept: cut.kept }).pipe(
         Effect.tap((kept) =>
@@ -36,7 +51,7 @@ const useCutShort = (threadId: ThreadId, id: ItemId, text: string) => {
             // The user has asked for all of it meanwhile.
             if (registry.get(atom) !== before) return
             registry.set(atom, { kept, isCutting: false })
-            registry.set(targetAtom, { threadId, itemId: id, passing: true })
+            if (mayGo()) registry.set(targetAtom, { threadId, itemId: id, passing: true })
           }),
         ),
       ),

@@ -92,3 +92,41 @@ test('each new match brings back what was cut, also in the answer that has the l
   await expect(find).toBeHidden()
   await expect(reply).not.toContainText('Then it was fast.')
 })
+
+test('an answer that gets shorter late leaves the view where the user went', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  await hearthside.send(`say Top.\n\n${'More.\n\n'.repeat(60)}`)
+  await expect(log).toContainText('More.')
+  await hearthside.send(`say ${ANSWER}`)
+  const reply = log.locator('[data-item]').last()
+  await expect(reply.getByRole('heading', { name: 'Result' })).toBeVisible()
+  const top = log.getByText('Top.', { exact: true })
+  const late = async (meanwhile: () => Promise<void>) => {
+    await hearthside.beforeAnswers(async () => {
+      await shorten(hearthside)
+      await expect(reply.getByRole('status')).toHaveText('Shortening…')
+      await meanwhile()
+    })
+    await expect(reply.getByRole('status')).toHaveText(/^\d+ of \d+ words$/)
+    await page.waitForTimeout(300)
+  }
+  await late(async () => {
+    await log.hover()
+    await page.mouse.wheel(0, -10_000)
+    await expect(top).toBeInViewport()
+  })
+  await expect(top).toBeInViewport()
+
+  await reply.getByRole('button', { name: 'Show all' }).evaluate((button: HTMLElement) => button.click())
+  await expect(reply.getByRole('status')).toHaveCount(0)
+  await page.getByLabel('Message', { exact: true }).click()
+  await late(() => page.keyboard.type('And'))
+  await expect(top).toBeInViewport()
+  await reply.getByRole('button', { name: 'Show all' }).evaluate((button: HTMLElement) => button.click())
+  await expect(reply.getByRole('status')).toHaveCount(0)
+  // Who waits for it is taken there.
+  await late(async () => {})
+  await expect(top).not.toBeInViewport()
+  await expect(reply.getByRole('heading', { name: 'Result' })).toBeInViewport()
+})
