@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { saidIn } from '../src/backend/handOver.ts'
 import { type Item, ItemId, QueuedId, type QueuedMessage, ThreadId } from '../src/shared/domain.ts'
-import { linesIn, listNow } from '../src/shared/oneByOne.ts'
+import { besideList, linesIn, listNow } from '../src/shared/oneByOne.ts'
 
 const texts = (text: string) => linesIn(text)?.map(({ text }) => text) ?? null
 
@@ -44,6 +44,18 @@ describe('the list in a message', () => {
   it('passes over a line that has yet to be written', () => {
     expect(texts('- one\n- two\n-')).toEqual(['one', 'two'])
     expect(texts('- one\n- two\n- [ ] ')).toEqual(['one', 'two'])
+  })
+})
+
+describe('a line for the whole message', () => {
+  it('stands before the list that it ends in, so each line has it', () => {
+    expect(besideList('Fix these:\n- one\n- two', 'Tried: x')).toBe('Fix these:\n\nTried: x\n\n- one\n- two')
+    expect(besideList('- one\r\n- two', 'Tried: x')).toBe('Tried: x\n\n- one\r\n- two')
+    expect(texts(besideList('Fix these:\n- one\n- two', 'Tried: x'))?.[1]).toBe('Fix these:\n\nTried: x\n\ntwo')
+  })
+  it('stands below any other message', () => {
+    expect(besideList('- one\n- two\n\nThanks', 'Tried: x')).toBe('- one\n- two\n\nThanks\n\nTried: x')
+    expect(besideList('one', 'Tried: x')).toBe('one\n\nTried: x')
   })
 })
 

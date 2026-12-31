@@ -48,6 +48,14 @@ export const openLineIn = (items: ReadonlyArray<Item>) => {
   return { item: asked, content: asked.content, list: asked.content.list }
 }
 
+/** A message with a line of the app's: below it, but before the list that it ends in, as each of its lines goes alone. */
+export const besideList = (message: string, line: string) => {
+  const start = linesIn(message) === null ? -1 : message.search(new RegExp(LINE.source, 'm'))
+  if (start < 0) return `${message}\n\n${line}`
+  const before = message.slice(0, start).trimEnd()
+  return `${before === '' ? '' : `${before}\n\n`}${line}\n\n${message.slice(start)}`
+}
+
 export type LineMark = 'done' | 'running' | 'failed'
 /** The lines that went to the agent, in order, and how many there are with those that wait. */
 export interface ListNow {

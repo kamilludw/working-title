@@ -107,6 +107,19 @@ test('a new chat after an undo says what was tried, unless something was typed',
   await expect(message).toHaveValue('write slow.txt again')
 })
 
+test('what was tried stands before a list, which can still go one by one', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  await hearthside.send('write list.txt for:\n\n- one\n- two')
+  await expect(hearthside.transcript()).toContainText('Wrote it.')
+  await page.getByRole('button', { name: 'Put the files back to how they were here' }).click()
+  await page.getByRole('button', { name: 'Put back 1 file' }).click()
+  await expect(hearthside.transcript()).toContainText('Put 1 file back')
+  await page.getByRole('button', { name: 'New chat from here' }).last().click()
+  await expect(message).toHaveValue(/^write list\.txt for:\n\nTried and undone: .*\n\n- one\n- two$/)
+  await expect(page.getByRole('button', { name: 'Queue 2 one by one' })).toBeVisible()
+})
+
 test('brings back what a git command threw away, and leaves the rest', async ({ hearthside }) => {
   const { page } = hearthside
   const report = join(hearthside.project, 'docs/report.md')

@@ -10,7 +10,7 @@ import { fromHome } from './files/tabs.ts'
 import { useHasDraft } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
 import { TemplateForm } from './Templates.tsx'
-import { belowMessageAtom, draftsAtom, openedAtom, openedProjectAtom } from './ui.ts'
+import { besideMessageAtom, draftsAtom, openedAtom, openedProjectAtom } from './ui.ts'
 
 const VERBS: Record<PathChange['kind'], string> = { add: 'comes back', delete: 'goes', update: 'changes back' }
 
@@ -35,7 +35,7 @@ export const MessageActions = (props: {
   const call = useCall()
   const open = useAtomSet(openedAtom)
   const setDraft = useAtomSet(draftsAtom)
-  const setBelow = useAtomSet(belowMessageAtom)
+  const setBeside = useAtomSet(besideMessageAtom)
   const project = useAtomValue(openedProjectAtom)
   const keepAs = `template/from/${threadId}/${itemId}`
   const [saving, setSaving] = useState(useHasDraft(keepAs))
@@ -71,7 +71,7 @@ export const MessageActions = (props: {
           message === null || message.text === ''
             ? Effect.void
             : client('DescribeAttempt', at).pipe(
-                Effect.tap((line) => Effect.sync(() => line !== null && setBelow({ id, text: message.text, line }))),
+                Effect.tap((line) => Effect.sync(() => line !== null && setBeside({ id, text: message.text, line }))),
                 // It is only an offer.
                 Effect.ignore,
               ),

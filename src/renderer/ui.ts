@@ -1,6 +1,7 @@
 import { AsyncResult, Atom } from 'effect/reactivity'
 import type { ImageId, ItemId, Message, Place, ProjectId, ThreadId } from '../shared/domain.ts'
 import { lineCommand } from '../shared/lineCommand.ts'
+import { besideList } from '../shared/oneByOne.ts'
 import { workspaceAtom } from './backend.ts'
 import { arrange } from './chats.ts'
 import { addToDraft } from './review.ts'
@@ -114,11 +115,11 @@ export const addToDraftAtom = Atom.writable(
     else ctx.set(draftAtom(id), addToDraft(draft, text, end))
   },
 )
-/** Puts a line below a message that was put in the box, unless that is no longer as it was. */
-export const belowMessageAtom = Atom.writable(
+/** Puts a line with a message that was put in the box, unless that is no longer as it was. */
+export const besideMessageAtom = Atom.writable(
   () => null,
   (ctx, { id, line, text }: { readonly id: ThreadId; readonly text: string; readonly line: string }) => {
-    if (ctx.get(draftAtom(id)) === text) ctx.set(draftAtom(id), `${text}\n\n${line}`)
+    if (ctx.get(draftAtom(id)) === text) ctx.set(draftAtom(id), besideList(text, line))
   },
 )
 /** Puts a command in the message box of a chat. `isOffered`: by an agent, and not what the user typed. */
