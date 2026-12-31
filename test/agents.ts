@@ -6,17 +6,19 @@ import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
 import { Memory } from '../src/backend/Memory.ts'
 
-/** The pretend agent, with what `Threads` needs beside it. Nothing changes in its memory. */
-export const pretending = (dir: string, drivers = fakeDriver.layer) =>
+const UNCHANGED: Memory['Service'] = {
+  check: () => Effect.succeed({ dir: '/memory', seen: {}, news: null }),
+  leave: () => Effect.succeed((seen) => seen),
+  move: () => Effect.void,
+  dirOf: () => Effect.succeed('/memory'),
+  useClaudes: () => Effect.void,
+}
+
+/** The pretend agent, with what `Threads` needs beside it. Unless told otherwise nothing changes in its memory. */
+export const pretending = (dir: string, drivers = fakeDriver.layer, memory = UNCHANGED) =>
   Layer.mergeAll(
     Accounts.layer(join(dir, 'accounts')),
-    Layer.succeed(Memory, {
-      check: () => Effect.succeed({ dir: '/memory', seen: {}, news: null }),
-      leave: (_, seen) => Effect.succeed(seen),
-      move: () => Effect.void,
-      dirOf: () => Effect.succeed('/memory'),
-      useClaudes: () => Effect.void,
-    }),
+    Layer.succeed(Memory, memory),
     Images.layer(join(dir, 'images')),
   ).pipe(Layer.provideMerge(drivers))
 

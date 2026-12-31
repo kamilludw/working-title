@@ -10,6 +10,8 @@ import { AccountId, ItemId, type ThreadId, UNSET } from '../src/shared/domain.ts
 import { isCleared } from '../src/shared/transcript.ts'
 import { pretending, pretendingIn } from './agents.ts'
 import { setupWith } from './careSetup.ts'
+import { remembering } from './conversations.ts'
+import { otherRepo } from './otherRepo.ts'
 
 /** Long enough for what must not come. */
 const moment = Effect.promise(() => setTimeout(300))
@@ -184,6 +186,40 @@ describe('a long chat of Claude', () => {
       assert.isNull((yield* app.row()).short)
       yield* app.quit
     }))
+
+  for (const isBefore of [true, false])
+    it.effect(
+      `hears that the chat went to another project ${isBefore ? 'before' : 'after'} it goes on from the summary`,
+      () =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(START)
+          const agents = remembering()
+          const built = yield* setupWith(agents.agents)
+          const other = yield* otherRepo(built.folder)
+          const app = yield* longChat(built)
+          agents.note(built.folder, 'taxes.md')
+          yield* app.send(`go ${other}`)
+          const go = app.threads.answerMove(app.id, 'go')
+          const [whole] = yield* Effect.gen(function* () {
+            yield* app.pass(51)
+            yield* app.until(app.row(), ({ short }) => short !== null)
+            if (isBefore) yield* go
+            yield* app.pass(13)
+            yield* app.send('an hour later')
+            return (yield* app.threads.findThread(app.id)).wholes ?? []
+          })
+          const isIn = Effect.map(app.row(), ({ agent }) => agents.all.get(agent ?? '')?.place)
+          if (isBefore) assert.strictEqual(yield* isIn, other)
+          else yield* go
+          assert.isDefined(whole)
+          if (!whole) return
+          yield* app.threads.takeWhole(app.id, whole.item)
+          yield* app.send('do you remember')
+          assert.strictEqual(yield* isIn, other)
+          yield* app.quit
+        }),
+      60_000,
+    )
 
   it.effect(
     'deletes the copy, and never the whole, when it is not needed or did not come about',

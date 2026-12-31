@@ -486,7 +486,7 @@ describe('Memory', () => {
         writeFileSync(join(at, 'AGENTS.md'), text)
 
       const { seen } = yield* memory.check(app, null, null, false)
-      const left = yield* memory.leave(app, seen)
+      const left = (yield* memory.leave(app))(seen)
       const first = yield* memory.check(shop, left, null, false)
       assert.include(first.news, `no longer to the one in ${app}.`)
       assert.include(first.news, `no longer in ${old}, whatever`)
@@ -496,7 +496,7 @@ describe('Memory', () => {
       assert.notInclude(first.news, 'Deleted')
       assert.isNull((yield* memory.check(shop, first.seen, null, false)).news)
 
-      const back = yield* memory.check(app, yield* memory.leave(app, seen), null, false)
+      const back = yield* memory.check(app, (yield* memory.leave(app))(seen), null, false)
       assert.notInclude(back.news, 'project_changed')
     }).pipe(Effect.provide(Memory.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
   )

@@ -165,7 +165,7 @@ const setup = Effect.gen(function* () {
       Layer.provide(
         Layer.succeed(Memory, {
           check: () => Effect.succeed({ dir: '/memory', seen: {}, news: null }),
-          leave: (_, seen) => Effect.succeed(seen),
+          leave: () => Effect.succeed((seen) => seen),
           move: () => Effect.void,
           dirOf: () => Effect.succeed('/memory'),
           useClaudes: () => Effect.void,

@@ -162,7 +162,7 @@ import {
   WORKS_IN,
 } from './handOver.ts'
 import { Images } from './Images.ts'
-import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
+import { afterStartingOver, asFilesAtFirst, Memory, type Seen } from './Memory.ts'
 import { answeredItem, lineFor, openItem, refusedItem } from './questions.ts'
 import { quoted } from './quoted.ts'
 import { holdBack, type Offer, takeReplies, withoutReplies } from './replies.ts'
@@ -1694,21 +1694,28 @@ export class Threads extends Context.Service<
         patch: Partial<Moves>,
         isNewBranch = false,
       ) {
-        const { id, moves, projectId: before, sharedSeen } = thread.row
+        const { id, moves, projectId: before } = thread.row
         const isOther = projectId !== before
         const { path } = yield* findProject(before)
         const cwd = yield* Effect.orElseSucceed(folderOf({ projectId: before, threadId: id }), () => path)
-        const seen =
-          isOther && sharedSeen
-            ? yield* memory.leave(cwd, sharedSeen).pipe(Effect.mapError(({ message }) => new Rejected({ message })))
-            : sharedSeen
+        const leave = isOther
+          ? yield* memory.leave(cwd).pipe(Effect.mapError(({ message }) => new Rejected({ message })))
+          : (seen: Seen) => seen
+        /** Whichever conversation goes on has to hear of it. */
+        const afterwards = <A extends Pick<ThreadRow, 'sharedSeen'>>(one: A) => ({
+          ...one,
+          sharedSeen: one.sharedSeen && leave(one.sharedSeen),
+        })
         for (const tidy of leavers) yield* tidy(id, isOther ? 'project' : isNewBranch ? 'branch' : 'folder')
         const left = isOther ? [...new Set([...(moves?.left ?? []), path])] : (moves?.left ?? [])
+        const { sharedSeen, short, wholes } = thread.row
         yield* update(thread, {
           projectId,
           worktree,
           away: {},
-          sharedSeen: seen,
+          ...afterwards({ sharedSeen }),
+          short: short && afterwards(short),
+          wholes: wholes.map(afterwards),
           moves: { ...fromHere(moves, thread.transcript.items), ...patch, left, isConversationLeft: true },
         })
       }, Effect.uninterruptible)

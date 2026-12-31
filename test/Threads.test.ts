@@ -294,7 +294,7 @@ const setup = Effect.gen(function* () {
                   }
                   return { dir: memory.dir, seen: { a: memory.changed, ...project }, news }
                 }),
-              leave: (_, seen) => Effect.succeed(seen),
+              leave: () => Effect.succeed((seen) => seen),
               move: (...paths) =>
                 Effect.suspend(() => {
                   if (memory.stuck) return new Rejected({ message: 'disk full' })

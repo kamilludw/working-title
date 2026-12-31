@@ -232,8 +232,8 @@ export class Memory extends Context.Service<
       began: number | null,
       leavesOut: boolean,
     ) => Effect.Effect<{ readonly dir: string; readonly seen: Seen; readonly news: string | null }, ProviderError>
-    /** `seen` for a chat that goes on in another project than that of `cwd`. */
-    readonly leave: (cwd: string, seen: Seen) => Effect.Effect<Seen, ProviderError>
+    /** What makes `seen` that of a chat that goes on in another project than that of `cwd`. */
+    readonly leave: (cwd: string) => Effect.Effect<(seen: Seen) => Seen, ProviderError>
     /** Brings the memory along when a project's folder is somewhere else now, or has another name. */
     readonly move: (from: string, to: string) => Effect.Effect<void, Rejected>
     /** The folder with the memory for `cwd`. */
@@ -248,7 +248,7 @@ export class Memory extends Context.Service<
       move: moveMemory,
       dirOf: (cwd) => Effect.mapError(findMemory(cwd), ({ message }) => new Rejected({ message })),
       useClaudes,
-      leave: (cwd, seen) => Effect.map(findMemory(cwd), (memory) => afterLeaving(seen, { folder: cwd, memory })),
+      leave: (cwd) => Effect.map(findMemory(cwd), (memory) => (seen) => afterLeaving(seen, { folder: cwd, memory })),
       check: Effect.fn('Memory.check')(function* (cwd, seen, began, leavesOut) {
         const dir = yield* findMemory(cwd)
         return yield* Effect.tryPromise({
