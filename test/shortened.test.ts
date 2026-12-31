@@ -7,6 +7,7 @@ import { TestClock } from 'effect/testing'
 import { Drivers, type ProviderDriver } from '../src/backend/Driver.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { AccountId, ItemId, type ThreadId, UNSET } from '../src/shared/domain.ts'
+import { isCleared } from '../src/shared/transcript.ts'
 import { pretending, pretendingIn } from './agents.ts'
 import { setupWith } from './careSetup.ts'
 
@@ -137,6 +138,21 @@ describe('a long chat of Claude', () => {
       if (!first || !second) return
       yield* app.threads.takeWhole(app.id, second.item)
       assert.deepStrictEqual((yield* app.threads.findThread(app.id)).wholes, [first])
+      yield* app.quit
+    }))
+
+  test('has no way back to what it had before the user cleared it', (built) =>
+    Effect.gen(function* () {
+      const app = yield* longChat(built)
+      const [whole] = yield* goOnShort(app, 'an hour later')
+      assert.isDefined(whole)
+      if (!whole) return
+      yield* app.threads.sendTurn(app.id, '/clear')
+      yield* app.until(app.itemsOf(app.id), (all) => all.some(isCleared))
+      yield* app.idle(app.id)
+      assert.deepStrictEqual((yield* app.threads.findThread(app.id)).wholes, [])
+      assert.strictEqual((yield* Effect.flip(app.threads.takeWhole(app.id, whole.item)))._tag, 'Rejected')
+      assert.strictEqual((yield* app.row()).wholes, '[]')
       yield* app.quit
     }))
 

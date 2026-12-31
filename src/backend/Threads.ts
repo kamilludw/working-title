@@ -1964,8 +1964,12 @@ export class Threads extends Context.Service<
           case 'Moved':
             // The project was deleted meanwhile.
             return yield* Effect.ignore(follow(thread, event.path))
-          case 'Notice':
+          case 'Notice': {
+            const isReset = event.text === Transcript.clearedBy(thread.row.provider)
+            // What the user had it forget doesn't come back.
+            if (isReset && thread.row.wholes.length > 0) yield* update(thread, { wholes: [] })
             return yield* addItem(thread, event)
+          }
           case 'StartedOver':
             return yield* saveRow(thread, {
               sharedSeen: afterStartingOver(thread.row.sharedSeen, event.readsMemory),
