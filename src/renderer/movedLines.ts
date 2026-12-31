@@ -1,5 +1,5 @@
 import { StateEffect, StateField } from '@codemirror/state'
-import { Decoration, type DecorationSet, EditorView } from '@codemirror/view'
+import { Decoration, type DecorationSet, EditorView, ViewPlugin } from '@codemirror/view'
 import type { Lines, MovedLines } from '../shared/rpc/parts.ts'
 import { linesInBlock } from './parts.ts'
 
@@ -53,17 +53,23 @@ export const movedLines = (isOld: boolean) => {
   const field = makeField(isOld)
   /** What each block was marked for. */
   const marked = new WeakMap<HTMLElement, readonly [Moved, number]>()
-  const mark = EditorView.updateListener.of(({ view }) => {
+  const mark = (view: EditorView) => {
     const { moved } = view.state.field(field)
     for (const block of view.contentDOM.querySelectorAll<HTMLElement>('.cm-deletedChunk')) {
       const [last, count] = marked.get(block) ?? [NONE, 0]
-      if (moved === last && (moved === NONE || count === block.childElementCount)) continue
-      marked.set(block, [moved, block.childElementCount])
+      const { length } = block.getElementsByClassName('cm-deletedLine')
+      if (moved === last && (moved === NONE || count === length)) continue
+      marked.set(block, [moved, length])
       for (const { element, number } of linesInBlock(view, block))
         element.classList.toggle('moved', has(moved.removed, number - 1))
     }
+  }
+  // A click opens the fold in a long block, of which the editor knows nothing.
+  const onOpened = ViewPlugin.define((view) => {
+    view.contentDOM.addEventListener('click', () => mark(view))
+    return {}
   })
-  return [field, theme, mark]
+  return [field, theme, EditorView.updateListener.of(({ view }) => mark(view)), onOpened]
 }
 export const showMoved = (view: EditorView, moved: Moved | null) =>
   view.dispatch({ effects: setMoved.of(moved ?? NONE) })

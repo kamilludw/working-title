@@ -76,17 +76,20 @@ export const linesInBlock = (view: EditorView, block: HTMLElement) => {
   const chunk = getChunks(view.state)?.chunks.find(({ fromB }) => fromB === at)
   if (!chunk || chunk.fromA >= chunk.toA) return []
   const before = getOriginalDoc(view.state)
-  const [first, last] = [before.lineAt(chunk.fromA).number, before.lineAt(chunk.endA).number]
+  const last = before.lineAt(chunk.endA).number
   const lines = [...block.querySelectorAll('.cm-deletedLine')]
   // Of very many, those in the middle are folded.
   const fold = block.querySelector('.cm-collapsedLines')
   const above = fold
     ? lines.filter((line) => line.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).length
     : lines.length
-  return lines.map((element, index) => ({
-    element,
-    number: index < above ? first + index : last + 1 - (lines.length - index),
-  }))
+  let start = chunk.fromA
+  return lines.map((element, index) => {
+    // Not by counting: the library can cut a line in two where the fold was, and leaves out a character there.
+    const number = before.lineAt(Math.min(start, chunk.endA)).number
+    start += (element.textContent?.length ?? 0) + 1
+    return { element, number: index < above ? number : last + 1 - (lines.length - index) }
+  })
 }
 const MODIFIERS = ['Alt', 'Control', 'Meta', 'Shift']
 /** Gives the removed line that was clicked last, null once the user went on from there. The cursor can't be in one. */

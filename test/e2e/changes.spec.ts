@@ -1084,6 +1084,24 @@ test('code that only moved is grey, and what changed in it is not', async ({ hea
   await expect(diff('cart.ts').locator('.moved')).toHaveCount(0)
 })
 
+test('of very many lines that moved, those that were folded are grey too', async ({ hearthside }) => {
+  const { page } = hearthside
+  const many = lines(2_500, (n) => `export const moved${n} = "number ${n}"`)
+  hearthside.write('big.ts', `// Big\n// Old\n${many}// Gone\n// End\n`)
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Big')
+  hearthside.write('big.ts', '// Big\n// End\n')
+  hearthside.write('new.ts', many)
+  await hearthside.panel('Changes')
+  await file(page, 'big.ts').click()
+  const diff = page.getByLabel('Diff of big.ts')
+  const red = diff.locator('.cm-deletedLine:not(.moved)')
+  await expect(red).toHaveText(['// Old', '// Gone'])
+  await diff.getByRole('button', { name: 'more lines' }).click()
+  await expect(diff.locator('.cm-deletedLine', { hasText: 'moved1250 ' })).toHaveCount(1)
+  await expect(red).toHaveText(['// Old', '// Gone'])
+})
+
 test('the buttons on a change cover none of its words', async ({ hearthside }) => {
   const { page } = hearthside
   const long = (word: string) =>
