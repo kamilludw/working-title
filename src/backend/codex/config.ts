@@ -232,7 +232,8 @@ export const aloneParams = (cwd: string, instructions: string, ownServers: Reado
     project_doc_fallback_filenames: ['CLAUDE.md'],
     project_doc_max_bytes: 1_000_000,
     mcp_servers: Object.fromEntries(ownServers.map((name) => [name, { enabled: false }])),
-    features: { multi_agent: false },
+    // The last two bring servers too: the user's connectors and those of plugins.
+    features: { multi_agent: false, apps: false, plugins: false },
     skills: { include_instructions: false },
     web_search: 'disabled',
     sandbox_workspace_write: { writable_roots: [], network_access: false },

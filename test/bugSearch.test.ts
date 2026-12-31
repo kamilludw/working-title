@@ -68,6 +68,8 @@ describe('an agent that nobody watches', () => {
     assert.deepStrictEqual([approvalPolicy, sandbox], ['never', 'workspace-write'])
     assert.isFalse(config.sandbox_workspace_write.network_access)
     assert.deepStrictEqual(config.mcp_servers, { mail: { enabled: false } })
+    // The user's connectors and plugins bring servers that no config names.
+    assert.deepInclude(config.features, { apps: false, plugins: false })
   })
 })
 
