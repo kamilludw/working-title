@@ -26,7 +26,7 @@ import { empty, isWaiting, lastPass, numbered, reviewedText, thrownAwayText } fr
 import { progressOf } from '../shared/workflow.ts'
 import { AgentText, BUTTON, FindingsCard } from './AgentText.tsx'
 import { timeOf } from './ages.ts'
-import { transcriptAtom } from './backend.ts'
+import { transcriptAtom, workspaceAtom } from './backend.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { WithCommits } from './CommitLink.tsx'
 import { CopyButton } from './CopyButton.tsx'
@@ -382,7 +382,11 @@ const BugSearchView = (props: {
 }
 
 const lastPassAtom = Atom.family((id: ThreadId) =>
-  Atom.make((get) => lastPass(AsyncResult.getOrElse(get(transcriptAtom(id)), () => empty).items)),
+  Atom.make((get) => {
+    const { items } = AsyncResult.getOrElse(get(transcriptAtom(id)), () => empty)
+    const { threads } = AsyncResult.getOrElse(get(workspaceAtom), () => ({ threads: [] }))
+    return lastPass(items, threads.find((thread) => thread.id === id)?.cameAfter ?? null)
+  }),
 )
 /** Below a check that failed: when it last passed, and the way back there. */
 const LastPass = (props: { readonly threadId: ThreadId; readonly check: ItemId; readonly working: boolean }) => {

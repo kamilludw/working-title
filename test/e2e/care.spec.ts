@@ -1,5 +1,5 @@
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { GO_ON } from '../../src/shared/limits.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from '../fakeGh.ts'
@@ -121,6 +121,15 @@ test('a failed check says when it last passed, and leads back there', async ({ h
   await expect(chat).toContainText('Echo: <files_restored>')
   await hearthside.send('write better.txt')
   await expect(chat.getByRole('group').last()).toContainText('passed')
+  await expect(line).toHaveCount(0)
+
+  // Those files are of the folder that the chat leaves.
+  await hearthside.send('write bad.txt')
+  await expect(line).toBeVisible()
+  const tree = join(dirname(hearthside.project), 'shop-try')
+  hearthside.git('worktree', 'add', '-q', '-b', 'try', tree)
+  await hearthside.send(`enter ${tree}`)
+  await expect(chat).toContainText('Now works in shop-try.')
   await expect(line).toHaveCount(0)
 })
 

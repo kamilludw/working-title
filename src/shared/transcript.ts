@@ -126,9 +126,11 @@ export const checkIn = (items: ReadonlyArray<Item>) => {
 /**
  * Of the newest check, when it failed: `at` which moment the same command last passed, and the `next` message, whose
  * files are those that it passed on, with what the user changed by hand since. Null without one, also when an agent that
- * woke by itself, or an undo, may have changed them before that message.
+ * woke by itself, or an undo, may have changed them before that message, or it was in another folder: the chat
+ * `cameAfter` an item to the one that it has.
  */
-export const lastPass = (items: ReadonlyArray<Item>) => {
+export const lastPass = (all: ReadonlyArray<Item>, cameAfter: ItemId | null) => {
+  const items = itemsAfter(all, cameAfter)
   const end = items.findLastIndex(({ content }) => content._tag === 'Check')
   const check = items[end]
   if (check?.content._tag !== 'Check' || check.status !== 'failed') return null

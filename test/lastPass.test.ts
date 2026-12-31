@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
-import { lastPass } from '../src/shared/transcript.ts'
+import { lastPass as lastPassSince } from '../src/shared/transcript.ts'
 
 let count = 0
 const item = (content: ItemContent, status: ItemStatus = 'completed'): Item => ({
@@ -10,6 +10,7 @@ const item = (content: ItemContent, status: ItemStatus = 'completed'): Item => (
   content,
 })
 const check = (status: ItemStatus, command = 'pnpm test') => item({ _tag: 'Check', command, output: '' }, status)
+const lastPass = (items: ReadonlyArray<Item>) => lastPassSince(items, null)
 const said = (more: object = {}) => item({ _tag: 'UserMessage', text: 'Go on', ...more })
 
 describe('when a failed check last passed', () => {
@@ -39,6 +40,14 @@ describe('when a failed check last passed', () => {
       expect([between.content._tag, lastPass([passed, between, message, failed])]).toEqual([between.content._tag, null])
     expect(lastPass([passed, item({ _tag: 'AgentMessage', text: 'Done' }), message, failed])?.next).toBe(message.id)
     expect(lastPass([passed, message, item({ _tag: 'FileChange', changes: [] }), failed])?.next).toBe(message.id)
+  })
+  it('is not told when that was in the folder which the chat has left since', () => {
+    const work = item({ _tag: 'FileChange', changes: [] })
+    // At the end of a turn, before the check of the new folder.
+    expect(lastPassSince([passed, message, work, failed], work.id)).toBeNull()
+    // Or once that had failed, as in a fork with a worktree of its own.
+    expect(lastPassSince([passed, message, work, failed], failed.id)).toBeNull()
+    expect(lastPassSince([work, passed, message, failed], work.id)?.next).toBe(message.id)
   })
   it('is told only of the newest check, and of the same command', () => {
     expect(lastPass([passed, message, failed, said(), check('completed')])).toBeNull()
