@@ -87,14 +87,16 @@ export const goOnShort = (row: ThreadRow, items: ReadonlyArray<Item>, line: Item
 
 /** What to change in a chat that takes back the conversation it had before the item `line`. Null when it can't. */
 export const takeWhole = ({ account, providerThreadOf, wholes }: ThreadRow, line: ItemId) => {
-  const whole = wholes.find(({ item }) => item === line)
+  const from = wholes.findIndex(({ item }) => item === line)
+  const whole = wholes[from]
   if (!whole || whole.account !== account || whole.account !== providerThreadOf) return null
   const { context, cwd, providerThreadId, sharedSeen, upTo } = whole
   return {
     cwd,
     patch: {
       ...{ context, providerThreadId, sharedSeen, upTo, short: null },
-      wholes: wholes.filter((other) => other !== whole),
+      // Those since then were made from its summary, and would only take the chat back to that.
+      wholes: wholes.filter((other, at) => at < from || other.account !== account),
     } satisfies Partial<ThreadRow>,
   }
 }

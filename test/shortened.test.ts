@@ -103,6 +103,43 @@ describe('a long chat of Claude', () => {
       yield* next.quit
     }))
 
+  /** Goes on from a summary in the next message. */
+  const goOnShort = Effect.fnUntraced(function* (app: Effect.Success<ReturnType<typeof longChat>>, text: string) {
+    yield* app.pass(51)
+    yield* app.until(app.row(), ({ short }) => short !== null)
+    yield* app.pass(13)
+    yield* app.send(text)
+    return (yield* app.threads.findThread(app.id)).wholes ?? []
+  })
+
+  test('takes back what it had before the first of two summaries, and then has no way to the second', (built) =>
+    Effect.gen(function* () {
+      const app = yield* longChat(built)
+      yield* goOnShort(app, 'the first morning')
+      for (let turn = 1; turn <= 5; turn++) yield* app.send(`more ${turn}`)
+      const [first, second] = yield* goOnShort(app, 'the second morning')
+      assert.isDefined(second)
+      if (!first || !second) return
+      yield* app.threads.takeWhole(app.id, first.item)
+      assert.deepStrictEqual((yield* app.threads.findThread(app.id)).wholes, [])
+      yield* app.send('do you remember')
+      assert.deepInclude(yield* app.row(), { agent: 'fake-thread', wholes: '[]' })
+      yield* app.quit
+    }))
+
+  test('can take back the one before the second summary, and then still the one before the first', (built) =>
+    Effect.gen(function* () {
+      const app = yield* longChat(built)
+      yield* goOnShort(app, 'the first morning')
+      for (let turn = 1; turn <= 5; turn++) yield* app.send(`more ${turn}`)
+      const [first, second] = yield* goOnShort(app, 'the second morning')
+      assert.isDefined(second)
+      if (!first || !second) return
+      yield* app.threads.takeWhole(app.id, second.item)
+      assert.deepStrictEqual((yield* app.threads.findThread(app.id)).wholes, [first])
+      yield* app.quit
+    }))
+
   for (const [name, on, turns, agents] of [
     ['with the setting off', false, 5, plan(40)],
     ['that is not that long', true, 4, plan(40)],
