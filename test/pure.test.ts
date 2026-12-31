@@ -226,10 +226,10 @@ describe('what a copy of a chat can go on from', () => {
     expect([from(0), from(1)]).toEqual(['whole', 'own'])
   })
   it('is no conversation from before it heard that the chat went to another project', () => {
-    const items = itemsOf(['completed'], ['completed'], ['completed'], ['completed'])
+    const items = itemsOf(['completed'], ['completed'], ['failed'], ['interrupted'], ['completed'], ['completed'])
     const moved = { ...row, moves: { left: ['/shop'], since: items[1]?.id } } as unknown as ThreadRow
     expect(items.map((_, at) => cutAt(moved, items, at, '/')?.providerThreadId)).toEqual([
-      ...[undefined, undefined, undefined],
+      ...[undefined, undefined, undefined, undefined, undefined],
       'own',
     ])
   })

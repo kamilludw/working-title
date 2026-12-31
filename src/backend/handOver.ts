@@ -69,8 +69,6 @@ export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cw
   const { copyOf, moves, providerThreadId, providerThreadOf, upTo, wholes } = row
   // What came since, such as a merged fork, it has yet to hear.
   if (upTo !== null && itemsAfter(items, upTo).some(({ id }) => id === items[at]?.id)) return null
-  // That the chat went to this project it heard with its next message.
-  if (moves && moves.left.length > 0 && items.findIndex(({ id }) => id === moves.since) >= at - 1) return null
   const [message, ...after] = items.slice(at)
   // The line that says so comes after the first message that the summary got.
   const whole = wholes.find(({ item }) => items.findIndex(({ id }) => id === item) > at + 1)
@@ -83,6 +81,8 @@ export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cw
   if (message?.content._tag !== 'UserMessage' || message.content.during) return null
   const before = items.slice(0, at)
   const got = before.findLastIndex(({ content, status }) => content._tag === 'UserMessage' && status === 'completed')
+  // That the chat went to this project it heard with the first message that it got here.
+  if (moves && moves.left.length > 0 && got <= items.findIndex(({ id }) => id === moves.since)) return null
   const failed = before.findIndex(({ content }, index) => index > got && content._tag === 'UserMessage')
   const isOther = [...(failed < 0 ? [] : before.slice(failed)), ...after].some(
     ({ content }) =>
