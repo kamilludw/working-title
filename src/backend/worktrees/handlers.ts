@@ -17,7 +17,6 @@ import { findStart, layStart } from '../git/forks.ts'
 import { git } from '../git/git.ts'
 import { inTurn } from '../git/turns.ts'
 import { makeGitHub } from '../github/handlers.ts'
-import { FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { repoRoot } from '../SharedContext.ts'
 import { Store } from '../Store.ts'
 import { Threads } from '../Threads.ts'
@@ -25,14 +24,9 @@ import { readHead, topOf } from './head.ts'
 import { listOwnIgnored } from './ignored.ts'
 import { copyIncluded } from './include.ts'
 import { Ports } from './Ports.ts'
-import { makePackages } from './packages.ts'
 import * as Repo from './repo.ts'
+import type { SetUp } from './setUp.ts'
 import { makeClockCheck, whyStays } from './unwatched.ts'
-
-const SETUP_TIMEOUT = 900_000
-/** Of what a failed setup command said. */
-const MAX_OUTPUT = 2_000
-const THEIRS = 'A fork’s branch is checked out here now, so the setup command did not run.'
 
 const FROM_FORK =
   'Treated as from a fork: no ignored files were copied, and the setup command did not run. Language servers and the project’s own agent settings stay off here, and the app’s git buttons run no hooks.'
@@ -47,12 +41,10 @@ const foldersOf = ({ projects, threads }: Workspace) => [
 const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other)
 const whenDifferent = <A, E, R>(stream: Stream.Stream<A, E, R>) => Stream.changesWith(stream, same)
 
-/** Everything about worktrees that the window can ask for. `kept`: the folder for the npm packages of each project. */
-export const worktreeHandlers = Effect.fnUntraced(function* (kept: string) {
+/** Everything about worktrees that the window can ask for. */
+export const worktreeHandlers = Effect.fnUntraced(function* ({ packages, setUp }: SetUp) {
   const threads = yield* Threads
   const store = yield* Store
-  const login = yield* LoginEnv
-  const folderEnv = yield* FolderEnv
   const exec = yield* Exec
   const ports = yield* Ports
   const scope = yield* Effect.scope
@@ -71,7 +63,6 @@ export const worktreeHandlers = Effect.fnUntraced(function* (kept: string) {
   const reserved = new Set<string>()
   const measuring = yield* Semaphore.make(2)
   const run = Effect.provideService(Exec, exec)
-  const packages = makePackages(kept)
   const gitHub = makeGitHub()
 
   const workspace = threads.workspace.pipe(
@@ -124,35 +115,6 @@ export const worktreeHandlers = Effect.fnUntraced(function* (kept: string) {
         return yield* Cache.get(merges, key)
       }),
     )
-
-  /** `own`: the code that is known to be from the repo itself, though its branch follows `refs/pull` once its own is gone. */
-  const setUp = Effect.fnUntraced(function* (projectId: ProjectId, cwd: string, own: string | undefined) {
-    const command = yield* store.setup(projectId)
-    if (command === null) return null
-    const env = yield* login
-    const { run } = yield* Exec
-    // Somebody can switch there while files are copied, and while the shell starts.
-    const isTheirs = Effect.gen(function* () {
-      return (yield* Repo.readCodeOf(cwd)) !== own && (yield* Repo.seemsStrange(cwd))
-    })
-    if (yield* isTheirs) return THEIRS
-    const chosen = { ...(yield* folderEnv(cwd)), ...(yield* ports.envOf(projectId, cwd)) }
-    const theirs = new Rejected({ message: THEIRS })
-    const shell = Effect.fnUntraced(function* (line: string) {
-      if (yield* isTheirs) return yield* theirs
-      // The user's own command line, so it needs their shell.
-      return yield* run(env.SHELL ?? '/bin/zsh', ['-c', line], { cwd, env: chosen, timeout: SETUP_TIMEOUT })
-    })
-    return yield* packages.setUp(command, cwd, projectId, shell).pipe(
-      Effect.map(({ code, stderr, stdout }) =>
-        code === 0 ? null : `The setup command failed (${code}).\n${`${stdout}\n${stderr}`.trim().slice(-MAX_OUTPUT)}`,
-      ),
-      Effect.catchIf(
-        (error) => error === theirs,
-        () => Effect.succeed(THEIRS),
-      ),
-    )
-  })
 
   /** Gives a thread the folder that `add` makes for `branch`. Only one to `equip` gets the ignored files and the setup. */
   const prepare = Effect.fnUntraced(function* (

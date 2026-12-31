@@ -61,6 +61,7 @@ import { ticketHandlers } from './tickets.ts'
 import { usageHandlers } from './usageHandlers.ts'
 import { Watch } from './Watch.ts'
 import { worktreeHandlers } from './worktrees/handlers.ts'
+import { makeSetUp } from './worktrees/setUp.ts'
 
 const [dataDir, driver] = process.argv.slice(2)
 if (!dataDir) throw new Error('missing data directory')
@@ -108,7 +109,8 @@ const handlers = BackendRpc.toLayer(
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const exec = yield* Exec
     const login = yield* LoginEnv
-    const worktrees = yield* worktreeHandlers(join(dataDir, 'packages'))
+    const setUp = yield* makeSetUp(join(dataDir, 'packages'))
+    const worktrees = yield* worktreeHandlers(setUp)
     const nameChat = yield* makeNamer
     const terminals = yield* terminalHandlers
     return {

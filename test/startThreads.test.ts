@@ -24,6 +24,7 @@ import { startHandlers } from '../src/backend/start/handlers.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { worktreeHandlers } from '../src/backend/worktrees/handlers.ts'
 import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
+import { makeSetUp } from '../src/backend/worktrees/setUp.ts'
 import {
   AccountId,
   askedAt,
@@ -93,7 +94,7 @@ const launch = Effect.fnUntraced(function* (dir: string) {
   return yield* Effect.gen(function* () {
     const threads = yield* Threads
     const scope = yield* Scope.fork(yield* Effect.scope)
-    const worktrees = yield* worktreeHandlers(join(dir, 'packages')).pipe(Scope.provide(scope))
+    const worktrees = yield* worktreeHandlers(yield* makeSetUp(join(dir, 'packages'))).pipe(Scope.provide(scope))
     const start = yield* startHandlers(worktrees.CreateWorktree, worktrees.MoveThread)
     const all = threads.workspace.pipe(
       Stream.runHead,
