@@ -343,6 +343,7 @@ export const terminalHandlers = Effect.gen(function* () {
     const { threadId } = place
     if (threadId === null) return yield* new Rejected({ message: 'Only a chat can hear how it ends.' })
     const [file, env] = [yield* shell, yield* login]
+    yield* threads.noteBack(threadId)
     const haltsBefore = yield* threads.haltsOf(threadId)
     const tell = Effect.fnUntraced(function* ({ calledOff, id, log }: Open, code: number) {
       // Whoever closed it, or quits, wants no more of it.

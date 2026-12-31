@@ -259,6 +259,7 @@ const setup = Effect.fnUntraced(function* (
   } as unknown as Workspace)
   /** What the agent heard of how commands ended. */
   const told: Array<{ readonly id: ThreadId; readonly message: Message; readonly haltsBefore: number }> = []
+  const back: Array<ThreadId> = []
   const preparing = { now: false }
   const threads = {
     workspace: SubscriptionRef.changes(workspace),
@@ -271,6 +272,7 @@ const setup = Effect.fnUntraced(function* (
       }),
     workIn: <A, E>(_: string, work: Effect.Effect<A, E>) => work,
     haltsOf: () => Effect.succeed(3),
+    noteBack: (id: ThreadId) => Effect.sync(() => back.push(id)),
     tellRan: (id: ThreadId, message: Message, haltsBefore: number) =>
       Effect.sync(() => told.push({ id, message, haltsBefore })),
   }
@@ -313,7 +315,7 @@ const setup = Effect.fnUntraced(function* (
     return { seen, fiber }
   })
   const type = (terminalId: TerminalId, data: string) => api.WriteTerminal({ terminalId, data })
-  return { api, root, folder, preparing, scope, workspace, open, watch, type, told, list: () => list }
+  return { api, back, root, folder, preparing, scope, workspace, open, watch, type, told, list: () => list }
 })
 const live = (name: string, test: () => Effect.Effect<void, unknown, Scope.Scope>) =>
   it.live(name, () => test().pipe(Effect.scoped, Effect.provide(NodeServices.layer)), 20_000)
@@ -333,11 +335,15 @@ const lineOf = (line: string) => ({ kind: 'line', line }) as const
 describe('a command from the message box', () => {
   live('runs with the user’s aliases, and tells the agent how it ended', () =>
     Effect.gen(function* () {
-      const { api, list, open, told } = yield* setup({ '.zshrc': "alias greet='echo hello'\n" }, { SHELL: '/bin/zsh' })
+      const { api, back, list, open, told } = yield* setup(
+        { '.zshrc': "alias greet='echo hello'\n" },
+        { SHELL: '/bin/zsh' },
+      )
       yield* open(lineOf('greet $((40 + 2)); false'))
       const [first] = yield* until(() => told.length === 1 && told)
       assert.deepStrictEqual(first?.message.ran, { command: 'greet $((40 + 2)); false', code: 1 })
       assert.strictEqual(first?.haltsBefore, 3)
+      assert.deepStrictEqual(back, [PLACE.threadId])
       assert.include(first?.message.text, 'It failed with code 1.')
       assert.include(first?.message.text, '\n```\nhello 42\n```')
       yield* until(() => list().length === 0)

@@ -363,6 +363,8 @@ interface Live {
     readonly projectId: ProjectId
     /** Whether the agent is in a turn. It may have begun that one itself, while a message was on its way. */
     inTurn: boolean
+    /** Whether its last message had nobody there. The user can be back before that turn ends. */
+    wasAlone: boolean
   } | null
   /** Null once something ends it. */
   turn: Turn | null
@@ -620,6 +622,8 @@ export class Threads extends Context.Service<
     readonly isHalted: (id: ThreadId) => Effect.Effect<boolean>
     /** Goes up each time that `isHalted` becomes true, or would if it weren't. */
     readonly haltsOf: (id: ThreadId) => Effect.Effect<number>
+    /** The user does something in the chat, so what comes next has somebody to ask. The turn that runs stays as it is. */
+    readonly noteBack: (id: ThreadId) => Effect.Effect<void>
     /** The user says so without a message. */
     readonly letGoOn: (id: ThreadId) => Effect.Effect<void>
     /** Adds something that no agent did to a thread, or replaces it. */
@@ -1982,7 +1986,17 @@ export class Threads extends Context.Service<
           yield* Effect.forkIn(end, scope)
           return null
         }
-        thread.session = { api, scope: sessionScope, grants, port, isStrange, memoryDir, projectId, inTurn: false }
+        thread.session = {
+          api,
+          scope: sessionScope,
+          grants,
+          port,
+          isStrange,
+          memoryDir,
+          projectId,
+          inTurn: false,
+          wasAlone: false,
+        }
         turn.at = 'connected'
         /** Not after the user picked another agent. */
         const isCurrent = () => thread.session?.api === api
@@ -2219,7 +2233,9 @@ export class Threads extends Context.Service<
           turn.at = 'sent'
           const isOwn = by === undefined && !sent.ran
           const { planning } = thread.row
-          yield* session.sendTurn(text, settings, told, files, planning, message?.id, isOwn, isAlone(thread))
+          const wasAlone = isAlone(thread)
+          if (thread.session) thread.session.wasAlone = wasAlone
+          yield* session.sendTurn(text, settings, told, files, planning, message?.id, isOwn, wasAlone)
           // The agent may have started over meanwhile, and forgotten what came before this.
           if (thread.row.sharedSeen === seenBefore) yield* saveRow(thread, { sharedSeen: seen })
           if (thread.turn !== turn) return
@@ -2559,7 +2575,7 @@ export class Threads extends Context.Service<
           !thread.stopped &&
           !thread.row.planning &&
           // It would be held to what it may do alone.
-          !isAlone(thread) &&
+          !thread.session?.wasAlone &&
           // Only a message that begins a turn can tell of that, also of files that are still being put back.
           !thread.restoring &&
           !hasMissed(thread.transcript.items) &&
@@ -3394,6 +3410,7 @@ export class Threads extends Context.Service<
         isLeaving: (id) => Effect.sync(() => undoable.has(id)),
         isHalted: (id) => Effect.sync(() => halted.has(id)),
         haltsOf: (id) => Effect.sync(() => haltsOf(id)),
+        noteBack: (id) => setAlone(id, false),
         letGoOn: Effect.fnUntraced(function* (id) {
           yield* setHalted(id, false)
           // As after a restart: a failure would halt it again with the next message that goes by itself.

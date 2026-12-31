@@ -1408,6 +1408,48 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('takes the start of a command for the user being back, but not within a turn that is held', () =>
+    Effect.gen(function* () {
+      const { alone, calls, dir, emit, launch, ready, steering } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      steering.works = true
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* threads.setPermission(id, 'full')
+      const ends = Effect.gen(function* () {
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      })
+      const tell = threads.tellRan(id, { text: 'It ran.', images: [], ran: { command: 'login', code: 0 } }, 0)
+      const leave = threads.sendTurn(id, 'a', [], 'later', undefined, undefined, { worksApart: false })
+      yield* leave
+      yield* stateIs(threads, id, 'Running')
+      yield* ends
+      yield* threads.noteBack(id)
+      yield* tell
+      yield* stateIs(threads, id, 'Running')
+      yield* ends
+      // Left again since the command started.
+      yield* leave
+      yield* stateIs(threads, id, 'Running')
+      yield* ends
+      yield* tell
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      assert.deepStrictEqual(alone.splice(0), [true, false, true, true])
+
+      yield* threads.noteBack(id)
+      yield* threads.queueMessage(id, { text: 'push it', images: [] }, 'now')
+      assert.notInclude(calls.join(), 'steer')
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* callIs(calls, 'turn push it')
+      yield* stateIs(threads, id, 'Running')
+      yield* ends
+      assert.deepStrictEqual(alone, [false])
+    }),
+  )
+
   it.live('tells the agent of a schedule to leave the folder of a git project as it is', () =>
     Effect.gen(function* () {
       const { calls, dir, emit, launch, ready } = yield* setup
