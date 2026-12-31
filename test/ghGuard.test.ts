@@ -112,6 +112,8 @@ describe('gh for the commands of Claude', () => {
       'gh pr create --body-file=body.md',
       'gh issue create --title x --body-file - < body.md',
       'gh issue create --title x --body-file <(cat body.md)',
+      'gh issue create --title x --body-file /dev/stdin < body.md',
+      "gh issue create --title x --body-file /dev/stdin <<'EOF'\nin acme-billing\nEOF",
       'for name in fine acme-billing; do [ $name = fine ] || gh issue create --title "$name"; done',
       'sh note.sh "as in acme-billing"',
       'gh pr comment 7 --body "- item\n- Acme-Billing"',
@@ -210,6 +212,113 @@ describe('gh for the commands of Claude', () => {
     const none = run('gh pr view 7', { PATH: `${bin}:/usr/bin:/bin` })
     assert.deepStrictEqual([none.status, none.stderr], [127, 'gh: command not found\n'])
   })
+})
+
+describe('a text that gh reads itself', () => {
+  /** What a stand-in for `gh` gets from a line: the texts that it reads as `gh` would, the rest of its input, and how it ends. */
+  const taken = (shell: string, line: string, path: string) => {
+    rmSync(join(dir, 'got'), { force: true })
+    const { signal, status, stderr, stdout } = spawnSync(shell, ['-c', line], {
+      cwd: dir,
+      input: 'from outside',
+      env: { PATH: `${path}${join(dir, 'real')}:/usr/bin:/bin` },
+    })
+    const got = existsSync(join(dir, 'got')) ? readFileSync(join(dir, 'got'), 'latin1') : null
+    return { signal, status, stderr: `${stderr}`, stdout: `${stdout}`, got }
+  }
+  beforeEach(() => {
+    writeFileSync(
+      join(dir, 'real/gh'),
+      `#!/bin/bash
+# As gh does with those that are closed.
+for fd in 0 1 2; do [ -e /dev/fd/$fd ] || eval "exec $fd<>/dev/null"; done
+exec 9>&1 8>&2 > '${dir}/got' 2>&1
+before=
+for arg; do
+  file=
+  case "$before $arg" in
+    --body-file\\ * | --notes-file\\ * | --input\\ *) file="$arg" ;;
+    -F\\ *=@* | *\\ --body-file=*) file="\${arg#*=}"; file="\${file#@}" ;;
+  esac
+  if [ "$1 $2" = 'gist create' ] && [ -e "$arg" ]; then file="$arg"; fi
+  before="$arg"
+  if [ -z "$file" ]; then printf '<%s>\n' "$arg"
+  elif [ "$file" = - ]; then echo '< a file >'; cat
+  else echo '< a file >'; cat "$file"; fi
+done
+echo '< the rest >'
+cat
+case "$*" in *' --end-by '*) kill -TERM $$ ;; esac
+echo 'https://github.com/me/open-shop/issues/7' >&9
+echo 'a warning' >&8
+exit 3
+`,
+    )
+    writeFileSync(join(dir, 'body.md'), 'one\r\n\n  two “three”\n\n')
+    writeFileSync(join(dir, 'empty.md'), '')
+    writeFileSync(join(dir, 'big.md'), 'a line of a long text\n'.repeat(20_000))
+    writeFileSync(
+      join(dir, 'binary'),
+      Uint8Array.from({ length: 4 * 255 }, (_, at) => (at % 255) + 1),
+    )
+    mkdirSync(join(dir, 'folder'))
+  })
+
+  const LINES = [
+    ...['body.md', 'empty.md', 'big.md', 'binary'].flatMap((file) => [
+      `gh issue create --title x --body-file ${file}`,
+      `gh issue create --title x --body-file - < ${file}`,
+      `gh issue create --title x --body-file /dev/stdin < ${file}`,
+      `gh issue create --title x --body-file=/dev/fd/0 < ${file}`,
+      `gh issue create --title x --body-file /dev/fd/3 3< ${file}`,
+      `cat ${file} | gh issue create --title x --body-file -`,
+      `cat ${file} | gh issue create --title x --body-file /dev/stdin`,
+      `cat ${file} | gh gist create`,
+      `gh gist create < ${file}`,
+      `gh gist create - < ${file}`,
+      `gh api repos/me/open-shop/issues -F title=x -F body=@/dev/stdin < ${file}`,
+      `gh api repos/me/open-shop/issues --input /dev/stdin < ${file}`,
+    ]),
+    "gh issue create --title x --body-file /dev/stdin <<'EOF'\none $HOME\n\ntwo\nEOF",
+    "gh release create v1 --notes-file - <<'EOF'\none\nEOF",
+    "gh pr comment 7 --body-file /dev/stdin <<'EOF'\nEOF",
+    '{ read -r line; gh issue create --title "$line" --body-file /dev/stdin; } < body.md',
+    '{ read -r line; gh issue create --title "$line" --body-file -; } < body.md',
+    'ln -sf /dev/stdin link; gh issue create --title x --body-file link < body.md',
+    'gh api repos/me/open-shop/issues -F title=@/dev/stdin -F body=@- < body.md',
+    'gh api repos/me/open-shop/issues -F title=@- -F body=@/dev/stdin < body.md',
+    'cat body.md | gh api repos/me/open-shop/issues -F title=@/dev/stdin -F body=@-',
+    'cat body.md | gh api repos/me/open-shop/issues -F title=@- -F body=@/dev/stdin',
+    'mkfifo pipe; cat body.md > pipe & gh issue create --title x --body-file pipe; rm pipe',
+    'while read -r line; do gh issue create --title "$line" --body fine < /dev/null; done < body.md',
+    'gh issue create --title x --body fine',
+    'gh issue create --title x --body-file gone.md',
+    'gh issue create --title x --body-file folder',
+    'gh issue create --title x --body-file /dev/null',
+    'gh issue create --title x --body fine --end-by signal',
+    'gh pr comment 7 --body-file - <&-',
+    'gh pr comment 7 --body-file body.md <&-',
+    'cat body.md | gh pr comment 7 --body-file /dev/stdin >&-',
+    'gh pr comment 7 --body-file body.md >&-',
+    'gh pr comment 7 --body-file body.md 2>&-',
+    'gh pr comment 7 --body-file body.md <&- >&-',
+    'gh pr comment 7 --body-file body.md >&- 2>&-',
+    'gh pr comment 7 --body-file - <&- >&- 2>&-',
+    "gh issue create --title x --body-file /dev/stdin <<< 'one line'",
+    "gh issue create --title x --body-file - <<< 'one line'",
+  ]
+  // The Mac's `sh` doesn't know them.
+  const NOT_IN_SH = [
+    'gh issue create --title x --body-file <(cat big.md)',
+    'gh gist create <(cat body.md) <(cat binary)',
+  ]
+  for (const shell of ['/bin/bash', '/bin/zsh', '/bin/sh'])
+    it(`is the same to the byte as without the script, in ${shell}`, { timeout: 120_000 }, () => {
+      for (const line of [...LINES, ...(shell === '/bin/sh' ? [] : NOT_IN_SH)]) {
+        const plain = taken(shell, line, '')
+        assert.deepStrictEqual(taken(shell, line, `${bin}:`), plain, line)
+      }
+    })
 })
 
 describe('the names to look for', () => {

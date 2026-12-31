@@ -73,6 +73,14 @@ use File::Basename qw(basename dirname);
 use File::Temp 'tempfile';
 
 my $own = abs_path(dirname($0));
+# When one is closed, perl opens a file of its own or this script in its place, and gh would read or write that.
+for ([\*STDIN, '<'], [\*STDOUT, '>'], [\*STDERR, '>']) {
+  my ($handle, $way) = @$_;
+  my $path = "\0" x 1024;
+  # F_GETPATH
+  fcntl $handle, 50, $path;
+  open $handle, $way, '/dev/null' if !-e $handle || $path =~ m{^((/System)?/Library/Perl/|\Q$own\E/gh\0)};
+}
 my @path = map { $_ eq '' ? '.' : $_ } split /:/, $ENV{PATH};
 # Another build of the app has one too, so it is only looked for after this one.
 my ($last) = grep { (abs_path($path[$_]) // '') eq $own } reverse 0 .. $#path;
@@ -170,13 +178,18 @@ for (@files) {
   my $isInput = $file eq '-';
   my $from;
   if ($isInput) { $from = \*STDIN } else { open $from, '<', $file or next }
+  # gh says itself that it can't read that.
+  next if -d $from;
+  my $begin = tell $from;
   my $text = do { local $/; <$from> } // '';
-  if ($isInput || !-f $file) {
+  if (-f $from) {
+    # Under a name like /dev/stdin it is the very one that gh has, which would go on at its end.
+    seek $from, $begin, 0;
+  } else {
     # What can be read only once is handed on as a copy.
     my ($copy, $path) = tempfile();
     unlink $path;
-    print $copy $text;
-    $copy->flush;
+    print $copy $text and $copy->flush or die "gh: $!\n";
     seek $copy, 0, 0;
     # Or it would be closed when gh takes over.
     fcntl $copy, F_SETFD, 0;
