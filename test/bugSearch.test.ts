@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   mkdirSync,
   mkdtempSync,
@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { claimIn, isToShow, maySearch } from '../src/backend/care/bugSearch.ts'
@@ -138,6 +138,17 @@ const emptyFolder = Effect.acquireRelease(
 )
 const git = (cwd: string, ...args: ReadonlyArray<string>) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd, encoding: 'utf8' }).trim()
+const has = (program: string) => spawnSync('/bin/sh', ['-c', `command -v ${program}`]).status === 0
+/** A repo of its own with these files. */
+const repoWith = (root: string, files: Readonly<Record<string, string>>) => {
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, name)), { recursive: true })
+    writeFileSync(join(root, name), text)
+  }
+  git(root, 'init', '-q')
+  git(root, 'add', '-A')
+  git(root, 'commit', '-qm', 'Begin')
+}
 const commands = Exec.layer.pipe(
   Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(process.env as unknown as Env))),
 )
@@ -201,6 +212,22 @@ it('has the price', () => expect(readFileSync('price.txt', 'utf8')).toBe('fixed'
       writeFileSync(join(repo, 'price.txt'), 'fixed')
       assert.strictEqual((yield* prove(base, 'price.test.ts'))?.length, 2)
       assert.deepStrictEqual(readdirSync(join(root, 'node_modules/.vite-temp')), [])
+    }).pipe(Effect.scoped, Effect.provide(commands)),
+  )
+
+  it.live.skipIf(!has('go'))('runs a new test of Go', () =>
+    Effect.gen(function* () {
+      const root = yield* emptyFolder
+      const price = (sum: string) => `package shop\n\nfunc Price() int { return ${sum} }\n`
+      repoWith(root, { 'go.mod': 'module shop\n\ngo 1.21\n', 'price.go': price('1') })
+      const { keep, prove, repo } = yield* makeCopy(root, git(root, 'rev-parse', 'HEAD'))
+      const base = yield* keep
+      writeFileSync(
+        join(repo, 'price_test.go'),
+        'package shop\n\nimport "testing"\n\nfunc TestPrice(t *testing.T) {\n\tif Price() != 2 {\n\t\tt.Fatal(Price())\n\t}\n}\n',
+      )
+      writeFileSync(join(repo, 'price.go'), price('2'))
+      assert.strictEqual((yield* prove(base, 'price_test.go'))?.length, 2)
     }).pipe(Effect.scoped, Effect.provide(commands)),
   )
 })

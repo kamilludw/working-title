@@ -328,6 +328,15 @@ describe('what runs a test', () => {
         './shop',
       ])
 
+      // Only the window reads their names before.
+      write(
+        'go/shop/c_test.go',
+        'package shop\n\nfunc TestMain(m *testing.M) {}\nfunc Testing() {}\nfunc TestAdd(t *testing.T) {}\nfunc Test_more(t *testing.T) {}\n',
+      )
+      assert.include(yield* line(file('go/shop/c_test.go')), '-run=^(TestAdd|Test_more)$')
+      write('go/shop/d_test.go', 'package shop\n')
+      assert.include(yield* refusal(file('go/shop/d_test.go')), 'No tests found')
+
       for (const [text, tags] of [
         ['//go:build integration\n\npackage shop\n', ['-tags=integration']],
         ['// About it.\n\n//go:build integration && slow\n\npackage shop\n', ['-tags=integration,slow']],

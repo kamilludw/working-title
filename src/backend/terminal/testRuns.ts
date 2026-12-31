@@ -232,14 +232,21 @@ const goTags = (text: string) => {
     ? words.filter((word) => !GO_TAGS.has(word) && !word.includes('.'))
     : []
 }
+/** Those that run by themselves. The window tells them where it has the file open. */
+const goTests = (text: string) =>
+  [...text.matchAll(/^func ((?:Test|Fuzz|Example)(?![a-z])[\p{L}\p{N}_]*)\(/gmu)].flatMap(([, name = '']) =>
+    name === 'TestMain' ? [] : [[name]],
+  )
 const goLine: LineOf = async (root, { path, tests }, project) => {
   const module = await firstWith(root, foldersUp(path), ['go.mod'])
   const cwd = join(root, module?.folder ?? project)
   // Go runs packages, not files.
   const folder = relative(cwd, dirname(join(root, path)))
-  if (tests.names.length === 0) throw refuse('No tests found in this file.')
-  const names = tests.names.map(patternOf).join('|')
-  const tags = goTags((await textOf(join(root, path))) ?? '')
+  const text = (await textOf(join(root, path))) ?? ''
+  const found = tests.names.length > 0 ? tests.names : goTests(text)
+  if (found.length === 0) throw refuse('No tests found in this file.')
+  const names = found.map(patternOf).join('|')
+  const tags = goTags(text)
   return {
     file: 'go',
     args: [
