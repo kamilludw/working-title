@@ -9,6 +9,7 @@ What can be seen or pressed since the last version, for the line at the foot of 
 - Follow-ups: right-click a chat, “Follow Up…”
 - Schedules: on a project’s page, “Add schedule”
 - Never run a command: right-click it in a chat
+- Shorten an answer: ⌘K, “Shorten the answer”
 - A list one by one: write one in the message box, “Queue 3 one by one”
 - Find a chat: ⌘K by its name, ⌘⇧K by what was said in it
 - Look after a pull request: a switch in its panel, ⌘⇧R

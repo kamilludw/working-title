@@ -984,7 +984,9 @@ export const RowView = memo(
         <OnceMoreHere
           steps={items.map(({ id }) => id)}
           threadId={threadId}
-          show={(item) => <ItemView item={item} threadId={threadId} revealed={false} working={working} late={false} />}
+          show={(item) => (
+            <ItemView item={item} threadId={threadId} revealed={false} looked={0} working={working} late={false} />
+          )}
         />
       </div>
     )
