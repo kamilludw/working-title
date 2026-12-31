@@ -11,7 +11,7 @@ import type { Tool } from './mcpServer.ts'
 export const BEFORE_AND_NOW: Tool = {
   name: 'before_and_now',
   description:
-    'Shows the user what your change does: has the app run a few examples on the files from before their message and on those now, and puts both results in a small table below your reply. It runs them on the new files again when your turn ends. You see the results, and may call it again: the last call counts. An example that fails on the old files, or prints something else there each time, is left out. With `since: "branch"` it compares where the branch began with its last commit instead, on the examples of this chat, and returns Markdown for the description of a pull request.',
+    'Shows the user what your change does: has the app run a few examples on the files from before their message and on those now, and puts both results in a small table below your reply. Not for something new, such as a function that wasn’t there before: it has no “before”. It runs them on the new files again when your turn ends. You see the results, and may call it again: the last call counts. An example that fails on the old files, or prints something else there each time, is left out. With `since: "branch"` it compares where the branch began with its last commit instead, on the examples of this chat, and returns Markdown for the description of a pull request.',
   inputSchema: {
     type: 'object',
     properties: {
