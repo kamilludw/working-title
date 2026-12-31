@@ -92,9 +92,9 @@ export const BackendRpc = RpcGroup.make(
     error: Rejected,
   }),
   Rpc.make('SetGrant', { payload: { grant: Grant, on: Schema.Boolean } }),
-  /** While the agent works, the message waits for the end of the turn, or with `now` stops it. */
+  /** While the agent works, the message waits for the end of the turn. `join`: unless that can take it. `now`: or stops it. */
   Rpc.make('SendTurn', {
-    payload: { threadId: ThreadId, message: Message, when: Schema.Literals(['afterTurn', 'now']) },
+    payload: { threadId: ThreadId, message: Message, when: Schema.Literals(['afterTurn', 'join', 'now']) },
     error: Rejected,
   }),
   /** The message that never reached the agent, whoever it is from. */

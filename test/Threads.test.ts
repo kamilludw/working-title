@@ -6538,6 +6538,45 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('lets a message join the turn, or queues it: that never stops anything', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready, steering } = yield* setup
+      steering.works = true
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* threads.queueMessage(id, say('starting'), 'join')
+      yield* Deferred.succeed(ready, undefined)
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      const approval = {
+        _tag: 'Action',
+        id: ApprovalId.make('1'),
+        title: 'Run this?',
+        detail: 'rm',
+        reason: null,
+        options: ['accept'],
+      } as const
+      yield* emit({ _tag: 'ApprovalRequested', approval })
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      yield* threads.queueMessage(id, say('yes'), 'join')
+      assert.lengthOf((yield* threads.peek(id))?.approvals ?? [], 1)
+      assert.deepStrictEqual(yield* queued(threads, id), ['starting', 'yes'])
+      yield* emit({ _tag: 'ApprovalResolved', id: approval.id })
+      yield* stateIs(threads, id, 'Running')
+      steering.works = false
+      yield* threads.queueMessage(id, say('refused'), 'join')
+      assert.deepStrictEqual(turnsIn(calls), ['turn a'])
+      yield* emit(ended)
+      yield* turnIs(calls, 'refused')
+      yield* emit({ _tag: 'TurnStarted' })
+      steering.works = true
+      yield* threads.queueMessage(id, say('joins'), 'join')
+      yield* callIs(calls, 'steer joins')
+      assert.notInclude(calls.join(), 'interrupt')
+    }),
+  )
+
   it.live('stops the turn for a message that can’t wait, also when it is still starting or the agent dies of it', () =>
     Effect.gen(function* () {
       const { calls, crash, dir, emit, launch, ready } = yield* setup

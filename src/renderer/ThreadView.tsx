@@ -431,7 +431,7 @@ export const ThreadView = ({
       ? resolve(catalog.value, thread.settings, thread.provider).shown
       : thread.settings
   /** Its turn can last for a day, and a message also wakes it. */
-  const joins = active && effort === PERSISTENT && !ultracode
+  const joins = thread.state._tag === 'Running' && !thread.planning && effort === PERSISTENT && !ultracode
   const askedToKeepGoing = useAskedToKeepGoing(threadId)
   const isKeptGoing = useKeptGoing(threadId) !== null
   const runLine = useRunLine(placeOf(thread.projectId, threadId))
@@ -457,7 +457,11 @@ export const ThreadView = ({
     controls.current?.follow()
     const seen = transcript && seenIn(transcript.items)
     return call((client) =>
-      client('SendTurn', { threadId, message: { ...seen, ...message }, when: now || joins ? 'now' : 'afterTurn' }),
+      client('SendTurn', {
+        threadId,
+        message: { ...seen, ...message },
+        when: now ? 'now' : joins ? 'join' : 'afterTurn',
+      }),
     )
   }
   const { chosenOn, forget } = useChosen(threadId)

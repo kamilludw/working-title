@@ -134,6 +134,18 @@ test('Codex can work for a day: it says until when it rests, and Enter wakes it'
   await expect(status).toHaveText(/^Working…/)
   await button(hearthside, 'Stop').click()
 
+  // What waits to be allowed isn't stopped by a stray word.
+  await hearthside.send('approve')
+  const allow = button(hearthside, 'Allow once')
+  await expect(allow).toBeVisible()
+  await box(hearthside).fill('yes')
+  await expect(button(hearthside, 'Queue')).toBeVisible()
+  await box(hearthside).press('Enter')
+  await expect(queue(hearthside)).toHaveText(['yes'])
+  await expect(allow).toBeVisible()
+  await queue(hearthside).getByRole('button', { name: 'Delete' }).click()
+  await button(hearthside, 'Stop').click()
+
   // Neither the other models of a comparison nor a new chat take it over.
   await box(hearthside).fill('what now?')
   await page.getByRole('button', { name: 'Compare models…' }).click()

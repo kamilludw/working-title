@@ -677,8 +677,15 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<void, Rejected>
     /** Sends what a failure kept from the agent, for the user, and returns it. */
     readonly sendAgain: (id: ThreadId) => Effect.Effect<Message, Rejected>
-    /** Sends a message when the turn ends, or stops the turn for it. At once when there is none. */
-    readonly queueMessage: (id: ThreadId, message: Message, when: 'afterTurn' | 'now') => Effect.Effect<void, Rejected>
+    /**
+     * Sends a message when the turn ends, or with `now` stops the turn for it if that can't take it. `join` gives it to
+     * the turn, but never stops that. At once when there is none.
+     */
+    readonly queueMessage: (
+      id: ThreadId,
+      message: Message,
+      when: 'afterTurn' | 'join' | 'now',
+    ) => Effect.Effect<void, Rejected>
     /**
      * Tells the agent how a command of the user's ended, like a message of theirs. It only waits in the queue when they
      * put the chat away, a limit is to be over first, or they stopped it since: `haltsBefore` is what `haltsOf`
@@ -2398,8 +2405,13 @@ export class Threads extends Context.Service<
         // It is queued, so if the agent can't be stopped it goes when the turn ends.
         thread.steering.size - thread.handed.size === 1 ? Effect.ignore(stopTurn(thread)) : Effect.void
 
-      /** Gives the turn a queued message as it goes, or else stops it for that. */
-      const steer = Effect.fnUntraced(function* (thread: Live, session: Session, message: QueuedMessage) {
+      /** Gives the turn a queued message as it goes, or else stops it for that, if it `mayStop`. */
+      const steer = Effect.fnUntraced(function* (
+        thread: Live,
+        session: Session,
+        message: QueuedMessage,
+        mayStop: boolean,
+      ) {
         const { id, text } = message
         thread.handed.add(id)
         yield* tellHanded(thread)
@@ -2410,7 +2422,15 @@ export class Threads extends Context.Service<
             // Unless the turn has ended since.
             Effect.suspend(() =>
               thread.handed.delete(id)
-                ? Effect.andThen(Effect.andThen(tellHanded(thread), tellAsks(thread)), makeRoom(thread))
+                ? Effect.andThen(
+                    Effect.andThen(tellHanded(thread), tellAsks(thread)),
+                    mayStop
+                      ? makeRoom(thread)
+                      : Effect.sync(() => {
+                          thread.steering.delete(id)
+                          thread.urgent.delete(id)
+                        }),
+                  )
                 : Effect.void,
             ),
           ),
@@ -2569,17 +2589,17 @@ export class Threads extends Context.Service<
         id: ThreadId,
         message: Message,
         /** `waits`: until the user sends it, or something else. */
-        when: 'afterTurn' | 'now' | 'waits',
+        when: 'afterTurn' | 'join' | 'now' | 'waits',
       ) {
         const thread = yield* open(id)
         const making = preparing.has(id)
-        const isForCheck = when === 'afterTurn' && queuesForCheck(stateOf(id))
+        const isForCheck = when !== 'now' && queuesForCheck(stateOf(id))
         if (when !== 'waits' && !isActive(stateOf(id)) && !making && !isForCheck) return yield* sendMessage(id, message)
         if (isEmpty(message)) return yield* nothingToSend
         yield* noteWritten(thread, message)
         const { queue } = thread.row
         thread.held = when === 'waits' && (thread.held || queue.length === 0)
-        const at = when === 'now' ? queue.findLastIndex(({ id }) => thread.urgent.has(id)) + 1 : queue.length
+        const next = queue.findLastIndex(({ id }) => thread.urgent.has(id)) + 1
         // Not past a question or a plan that is being made: what the user says now takes their place.
         const canJoin =
           stateOf(id)._tag === 'Running' &&
@@ -2592,16 +2612,17 @@ export class Threads extends Context.Service<
           !hasMissed(thread.transcript.items) &&
           !(thread.turn?.woken && thread.row.upTo !== null) &&
           // Nor past one that waits.
-          queue.slice(0, at).every(({ id }) => thread.handed.has(id))
+          queue.slice(0, next).every(({ id }) => thread.handed.has(id))
+        const goesNow = when === 'now' || (when === 'join' && canJoin)
         const queued = { id: QueuedId.make(randomUUID()), ...seenIn(thread.transcript.items), ...message }
-        if (when === 'now') thread.urgent.add(queued.id)
-        yield* update(thread, { queue: queue.toSpliced(at, 0, queued) }, choose)
-        if (when !== 'now' || making) return
+        if (goesNow) thread.urgent.add(queued.id)
+        yield* update(thread, { queue: queue.toSpliced(goesNow ? next : queue.length, 0, queued) }, choose)
+        if (!goesNow || making) return
         // The turn ended meanwhile, and the next began with it.
         if (!thread.row.queue.some(({ id }) => id === queued.id)) return
         thread.stopped = false
         thread.steering.add(queued.id)
-        yield* canJoin && thread.session ? steer(thread, thread.session.api, queued) : makeRoom(thread)
+        yield* canJoin && thread.session ? steer(thread, thread.session.api, queued, when === 'now') : makeRoom(thread)
       })
 
       const tellRan = Effect.fn('Threads.tellRan')(function* (id: ThreadId, message: Message, haltsBefore: number) {
