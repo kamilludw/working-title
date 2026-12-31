@@ -2306,6 +2306,10 @@ describe('Threads', () => {
       const { provider, settings } = yield* threads.createThread(project.id)
       assert.strictEqual(provider, 'codex')
       assert.deepStrictEqual(settings, { model: 'm', effort: 'max', speed: null, ultracode: null })
+      yield* threads.configureThread(id, CODEX, { ...UNSET, model: 'm', effort: 'persistent' })
+      const usual = { ...UNSET, model: 'm' }
+      assert.deepStrictEqual((yield* threads.createThread(project.id, { like: id })).settings, usual)
+      assert.deepStrictEqual((yield* threads.forkThread(id, null)).settings, usual)
     }),
   )
 
@@ -7302,6 +7306,52 @@ describe('Messages', () => {
       yield* stateIs(threads, id, 'Idle')
       yield* emit({ _tag: 'Retrying', retry })
       assert.deepEqual(yield* after(), { _tag: 'Idle' })
+    }),
+  )
+
+  it.live('rests until the wait of the agent is over, whatever comes meanwhile', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      let read = 0
+      const after = Effect.fnUntraced(function* (event: ProviderEvent) {
+        yield* emit(event)
+        const used = ++read
+        yield* emit({ _tag: 'ContextUsed', context: { used, size: 100 } })
+        yield* threads.workspace.pipe(
+          Stream.takeUntil((w) => w.threads.find((t) => t.id === id)?.context?.used === used),
+          Stream.runDrain,
+        )
+        return (yield* threadOf(threads, id))?.state
+      })
+      const wait = (status: Item['status'], restsUntil?: number): ProviderEvent => ({
+        _tag: 'ItemUpdated',
+        item: {
+          id: ItemId.make('w'),
+          status,
+          content: { _tag: 'Tool', name: 'Wait 10 minutes', input: '', output: '' },
+        },
+        ...(restsUntil !== undefined && { restsUntil }),
+      })
+      const until = Date.now() + 600_000
+      const [resting, running] = [{ _tag: 'Running', retry: { _tag: 'Resting', until } }, { _tag: 'Running' }] as const
+      assert.deepEqual(yield* after(wait('running', until)), resting)
+      assert.deepEqual(yield* after({ _tag: 'ItemDelta', itemId: ItemId.make('r'), text: 'x' }), resting)
+      assert.deepEqual(yield* after({ _tag: 'ItemUpdated', item: reply('running', '') }), resting)
+      assert.deepEqual(yield* after({ _tag: 'Retrying', retry: null }), resting)
+      assert.deepEqual(yield* after(wait('completed')), running)
+      assert.deepEqual(yield* after({ ...wait('running', until) }), resting)
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      // Told late, it begins nothing.
+      assert.deepEqual(yield* after(wait('completed')), { _tag: 'Idle' })
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      assert.deepEqual(yield* after({ _tag: 'TurnStarted' }), running)
     }),
   )
 

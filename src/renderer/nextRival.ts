@@ -1,5 +1,5 @@
 import { AsyncResult } from 'effect/reactivity'
-import { type Account, type AccountId, type Catalog, UNSET } from '../shared/domain.ts'
+import { type Account, type AccountId, type Catalog, UNSET, withoutExtras } from '../shared/domain.ts'
 import type { Rival } from '../shared/rpc/start.ts'
 import { families } from './families.ts'
 import { resolve, withModel } from './settings.ts'
@@ -31,5 +31,5 @@ export const nextRival = (
   if (!next) return null
   const { model, one } = next
   const settings = withModel(resolve(one, UNSET, one.provider).shown, model)
-  return { accountId: one.id, settings: { ...settings, speed: null, ultracode: null } }
+  return { accountId: one.id, settings: withoutExtras(settings) }
 }

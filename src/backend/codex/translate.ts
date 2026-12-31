@@ -85,7 +85,12 @@ const CodexItem = Schema.Union([
     failure: nullable(Struct({ type: Str })),
   }),
   Struct({ type: Literal('imageView'), id: Str, path: Str }),
-  Struct({ type: Literal('sleep'), id: Str, durationMs: nullable(Schema.Number) }),
+  Struct({
+    type: Literal('sleep'),
+    id: Str,
+    durationMs: nullable(Schema.Number),
+    startedAtMs: nullable(Schema.Number),
+  }),
   Struct({ type: Literal('contextCompaction'), id: Str }),
 ])
 type CodexItem = typeof CodexItem.Type
@@ -379,6 +384,9 @@ export const MCP_STATUS = 'mcpServer/startupStatus/updated'
 /** Part of its error when an MCP server needs a sign-in. */
 export const SIGNED_OUT = 'not logged in'
 
+/** A wait from this on is a rest. */
+const A_WHILE = 60_000
+
 /** Where a file went, at the end of its diff. */
 const MOVED = /\nMoved to: (.+)\s*$/
 /** A command that ran, or an edit or a connector's tool that went well, once it is over. */
@@ -451,6 +459,11 @@ export const translateNotification = (
             ...(status === 'completed' ? judged(content) : { status, content }),
           },
           ...(seen.length > 0 && { seen }),
+          ...(isStarted &&
+            item.type === 'sleep' &&
+            (item.durationMs ?? 0) >= A_WHILE && {
+              restsUntil: (item.startedAtMs ?? Date.now()) + (item.durationMs ?? 0),
+            }),
         }
       })
     case 'item/agentMessage/delta':

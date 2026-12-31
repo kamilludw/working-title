@@ -10,6 +10,7 @@ import {
   type Thread,
   type ThreadId,
   UNSET,
+  withoutExtras,
 } from '../shared/domain.ts'
 import { KNOWN, namesIn } from '../shared/placeholders.ts'
 import type { Template } from '../shared/rpc/start.ts'
@@ -165,7 +166,7 @@ export const StartTickets = (props: {
   // It may have been removed since.
   const chosen = accounts.some(({ id }) => id === choices.agent?.account.id) ? choices.agent : null
   const account = chosen?.account ?? latest?.account ?? accounts.find(({ id }) => id === AccountId.make('claude'))
-  const settings = chosen?.settings ?? { ...(latest?.settings ?? UNSET), speed: null, ultracode: null }
+  const settings = chosen?.settings ?? withoutExtras(latest?.settings ?? UNSET)
   const permission = allowed ?? (latest && latest.permission !== 'full' ? latest.permission : 'ask')
   const provider = account?.provider ?? 'claude'
   const catalog = account && catalogs.get(account.id)

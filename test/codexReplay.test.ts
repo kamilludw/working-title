@@ -1813,21 +1813,23 @@ describe('Codex edge cases', () => {
     assert.deepStrictEqual(cwds, ['/r/docs', undefined])
   })
 
-  it('shows that Codex waits, and how long', () => {
+  it('shows that Codex waits, how long, and from a minute on until when', () => {
     const shown = (method: string, item: object) =>
-      translateNotification(method, { turnId: '1', item: { type: 'sleep', id: 's', ...item } })
+      translateNotification(method, { turnId: '1', item: { type: 'sleep', id: 's', startedAtMs: 1000, ...item } })
     const wait = (status: 'running' | 'completed', name: string): ProviderEvent => ({
       _tag: 'ItemUpdated',
       item: { id: itemId('1', 's'), status, content: { _tag: 'Tool', name, input: '', output: '' } },
     })
-    for (const [durationMs, name] of [
+    for (const [durationMs, name, restsUntil] of [
       [1000, 'Wait 1 second'],
-      [15_000, 'Wait 15 seconds'],
-      [600_000, 'Wait 10 minutes'],
-      [5_400_000, 'Wait 1 hour 30 minutes'],
+      [59_000, 'Wait 59 seconds'],
+      [60_000, 'Wait 1 minute', 61_000],
+      [600_000, 'Wait 10 minutes', 601_000],
+      [5_400_000, 'Wait 1 hour 30 minutes', 5_401_000],
       [null, 'Wait'],
     ] as const) {
-      assert.deepStrictEqual(shown('item/started', { durationMs }), wait('running', name))
+      const begun = { ...wait('running', name), ...(restsUntil && { restsUntil }) }
+      assert.deepStrictEqual(shown('item/started', { durationMs }), begun)
       assert.deepStrictEqual(shown('item/completed', { durationMs }), wait('completed', name))
     }
   })

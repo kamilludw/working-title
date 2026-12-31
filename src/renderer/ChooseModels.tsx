@@ -2,7 +2,14 @@ import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useContext, useLayoutEffect, useRef, useState } from 'react'
-import type { Account, Message, Settings, Thread, ThreadId } from '../shared/domain.ts'
+import {
+  type Account,
+  type Message,
+  type Settings,
+  type Thread,
+  type ThreadId,
+  withoutExtras,
+} from '../shared/domain.ts'
 import { MOST_COMPARED, type Rival } from '../shared/rpc/start.ts'
 import { ModelChoice } from './AgentPicker.tsx'
 import { type Call, catalogsAtom, workspaceAtom } from './backend.ts'
@@ -36,7 +43,7 @@ const useLastRivals = (thread: Thread): ReadonlyArray<Rival> => {
 }
 const rivalOf = ({ account, settings }: Pick<Thread, 'account' | 'settings'>): Rival => ({
   accountId: account,
-  settings: { ...settings, speed: null, ultracode: null },
+  settings: withoutExtras(settings),
 })
 
 /** Sends a message to the models that were chosen, or only makes the forks, and shows them. */
@@ -103,7 +110,11 @@ export const ChooseModels = (props: {
   const submit = () => {
     const [first, ...rest] = rows.map(({ rival }) => rival)
     if (!first) return
-    registry.set(rivalsAtom, [first, ...(kind === 'fork' ? last.slice(1) : rest)])
+    const next = [first, ...(kind === 'fork' ? last.slice(1) : rest)]
+    registry.set(
+      rivalsAtom,
+      next.map((rival) => ({ ...rival, settings: withoutExtras(rival.settings) })),
+    )
     close()
     props.onChoose([first, ...rest], alone)
   }

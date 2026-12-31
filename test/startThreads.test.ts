@@ -1477,7 +1477,7 @@ describe('comparing', () => {
         threadId: one,
         others: [
           { accountId: CLAUDE, settings: opus },
-          { accountId: CODEX, settings: { ...UNSET, model: 'sol-5' } },
+          { accountId: CODEX, settings: { ...UNSET, model: 'sol-5', effort: 'persistent' } },
         ],
         message: { text: 'Fix it', images: [] },
         alone: false,
@@ -1489,8 +1489,9 @@ describe('comparing', () => {
         sides.map((side) => branchOf(git, side)?.replace(/^.*fix-it-/, '')),
         ['opus-high', 'opus-low', 'sol-5'],
       )
-      // What costs extra is off.
+      // What costs extra is off, but for an effort, which is chosen for each.
       assert.deepStrictEqual(sides[1]?.settings, { ...opus, speed: null, ultracode: null })
+      assert.strictEqual(sides[2]?.settings.effort, 'persistent')
       const message = { text: 'and tests', images: [] }
       const more = yield* Effect.flip(
         start.Compare({ threadId: one, others: [{ accountId: CODEX, settings: UNSET }], message, alone: false }),

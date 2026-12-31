@@ -116,6 +116,8 @@ export const Composer = (props: {
   readonly stay: ReturnType<typeof useStay>
   readonly thread: Thread
   readonly active: boolean
+  /** Whether a message goes to the agent during its turn, without ⌘. */
+  readonly joins: boolean
   readonly printed: ReadonlyArray<Printed>
   /** What the user may well write next. Null while that has no place. */
   readonly guess: string | null
@@ -137,7 +139,7 @@ export const Composer = (props: {
   /** The choices below the box. */
   readonly children: ReactNode
 }) => {
-  const { active, call, input, others, printed, thread } = props
+  const { active, call, input, joins, others, printed, thread } = props
   // Files that are being put back can't be left halfway.
   const mayStop = active && !isRestoring(thread.state)
   const forCheck = queuesForCheck(thread.state)
@@ -578,7 +580,7 @@ export const Composer = (props: {
               title={
                 isAnswer
                   ? 'Answers the questions, with what you chose there'
-                  : (active || forCheck) && line === null
+                  : ((active && !joins) || forCheck) && line === null
                     ? `Send when ${forCheck ? 'the check has passed' : 'the agent is done'} (⌘⏎ sends now)`
                     : undefined
               }
@@ -588,7 +590,13 @@ export const Composer = (props: {
                 void send((message) => props.onSend(message, false))
               }}
             >
-              {line !== null ? 'Run' : isAnswer ? 'Answer' : active || making || forCheck ? 'Queue' : 'Send'}
+              {line !== null
+                ? 'Run'
+                : isAnswer
+                  ? 'Answer'
+                  : (active && !joins) || making || forCheck
+                    ? 'Queue'
+                    : 'Send'}
             </button>
           )}
         </div>

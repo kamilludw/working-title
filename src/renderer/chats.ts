@@ -4,6 +4,7 @@ import {
   isChecking,
   NEW_THREAD,
   needsModel,
+  PERSISTENT,
   type Project,
   type ProjectId,
   SCRATCH,
@@ -43,7 +44,8 @@ export const isAsNew = (thread: Thread) =>
   thread.permission !== 'full' &&
   !thread.planning &&
   NORMAL_SPEEDS.includes(thread.settings.speed) &&
-  !thread.settings.ultracode
+  !thread.settings.ultracode &&
+  thread.settings.effort !== PERSISTENT
 
 /** Whether the user can make it unread, to come back to it. One that works or asks something shows that. */
 export const canMarkUnread = ({ archived, state, unread }: Thread) =>

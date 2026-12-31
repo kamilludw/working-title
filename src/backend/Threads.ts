@@ -78,6 +78,7 @@ import {
   type UsageLimit,
   type Workspace,
   type Worktree,
+  withoutExtras,
 } from '../shared/domain.ts'
 import { reported } from '../shared/findings.ts'
 import { goesAlone, SET_BY_AGENT } from '../shared/followUp.ts'
@@ -402,6 +403,8 @@ interface Live {
   workingSince: ItemId | null
   /** The end of an agent took its timer since the last message was sent. */
   lostTimer: boolean
+  /** The newest wait of the agent, which counts while its item runs. */
+  rest: { readonly by: ItemId; readonly until: number } | null
 }
 
 /** Why a message goes that the user isn't sending now. `later`: the user wrote it, only earlier. */
@@ -1064,6 +1067,7 @@ export class Threads extends Context.Service<
           undoLacks: null,
           workingSince: null,
           lostTimer: false,
+          rest: null,
         }
         live.set(id, thread)
         return thread
@@ -1440,12 +1444,15 @@ export class Threads extends Context.Service<
           if (item.content._tag === 'AgentMessage' && item.content.replies) yield* putItem(thread, withoutReplies(item))
         yield* noteAsks(thread, !isActive(stateOf(thread.row.id)))
       })
+      const restOf = ({ rest, transcript }: Live) =>
+        transcript.items.some(({ id, status }) => id === rest?.by && status === 'running') &&
+        rest && { retry: { _tag: 'Resting' as const, until: rest.until } }
       const asksOf = ({ row: { asks } }: Live) => asks !== null && { asks }
       const refreshRunning = Effect.fnUntraced(function* (thread: Live) {
         const { id } = thread.row
         yield* noteAsks(thread)
         const [approval] = thread.transcript.approvals
-        if (!approval) return yield* setState(id, { _tag: 'Running', ...asksOf(thread) })
+        if (!approval) return yield* setState(id, { _tag: 'Running', ...restOf(thread), ...asksOf(thread) })
         const before = stateOf(id)
         const since = before._tag === 'AwaitingApproval' ? before.since : Date.now()
         return yield* setState(id, { _tag: 'AwaitingApproval', since, approvalId: approval.id })
@@ -1467,7 +1474,9 @@ export class Threads extends Context.Service<
       const goesOn = (thread: Live) =>
         Effect.suspend(() => {
           const state = stateOf(thread.row.id)
-          return state._tag === 'Running' && state.retry ? refreshRunning(thread) : Effect.void
+          const waits = state._tag === 'Running' && state.retry
+          // Only its end ends a rest: a command in the background can print something meanwhile.
+          return waits && !(waits._tag === 'Resting' && restOf(thread)) ? refreshRunning(thread) : Effect.void
         })
 
       const setAllowed = Effect.fnUntraced(function* (
@@ -1719,6 +1728,8 @@ export class Threads extends Context.Service<
             }
             const whole = yield* withQuotes(thread, event.seen ? yield* withImages(thread, item, event.seen) : item)
             for (const it of reported(thread.transcript.items, whole)) yield* putItem(thread, it)
+            if (event.restsUntil !== undefined) thread.rest = { by: item.id, until: event.restsUntil }
+            if (thread.rest?.by === item.id && stateOf(thread.row.id)._tag === 'Running') yield* refreshRunning(thread)
             if (event.item.content._tag === 'AgentMessage' && event.item.content.asks) yield* refreshRunning(thread)
             // It went on after its turn, which `finishTurn` calls completed. Claude hears of the end, and wakes for it.
             const { content, status } = event.item
@@ -2690,7 +2701,7 @@ export class Threads extends Context.Service<
             usable[0]
           const { id: account, provider } = yield* accounts.find(example?.account ?? AccountId.make('claude'))
           // What costs extra is chosen for each thread.
-          const settings = example ? { ...example.settings, speed: null, ultracode: null } : UNSET
+          const settings = example ? withoutExtras(example.settings) : UNSET
           // Nor may a new thread do anything before the user says so.
           const permission = !aside && example && example.permission !== 'full' ? example.permission : 'ask'
           const row = {
@@ -2837,7 +2848,7 @@ export class Threads extends Context.Service<
             id: ThreadId.make(randomUUID()),
             title: `${row.title} · fork`,
             // As for every new thread.
-            settings: { ...row.settings, speed: null, ultracode: null },
+            settings: withoutExtras(row.settings),
             permission: row.permission === 'full' ? 'ask' : row.permission,
             providerThreadId: null,
             providerThreadOf: null,
@@ -3001,7 +3012,7 @@ export class Threads extends Context.Service<
             provider: account.provider,
             account: account.id,
             providerThreadOf: account.id,
-            settings: latest ? { ...latest.settings, speed: null, ultracode: null } : UNSET,
+            settings: latest ? withoutExtras(latest.settings) : UNSET,
             // Whatever it was allowed elsewhere.
             permission: 'ask',
             planning: false,

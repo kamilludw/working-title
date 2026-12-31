@@ -1,6 +1,14 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
-import { type Account, accountLabel, type Obstacle, type Settings, type Thread, UNSET } from '../shared/domain.ts'
+import {
+  type Account,
+  accountLabel,
+  type Obstacle,
+  type Settings,
+  type Thread,
+  UNSET,
+  withoutExtras,
+} from '../shared/domain.ts'
 import { continuesAt, isTimed, limitReached } from '../shared/limits.ts'
 import { BUSY, limitText, momentOf, OFFLINE, signedOutText } from '../shared/obstacleText.ts'
 import { statusAtom, usageAtom, workspaceAtom } from './backend.ts'
@@ -99,7 +107,7 @@ export const ObstacleCard = (props: {
     if (provider === thread.provider) return thread.settings
     const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : []
     const latest = threads.find(({ account }) => account === id)?.settings ?? UNSET
-    return { ...latest, speed: null, ultracode: null }
+    return withoutExtras(latest)
   }
   const others = accounts
     .filter(({ id, provider }) => id !== thread.account && provider !== 'local')

@@ -11,6 +11,7 @@ import {
   type Provider,
   UNSET,
   type Workspace,
+  withoutExtras,
 } from '../shared/domain.ts'
 import { transcriptAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
@@ -22,7 +23,7 @@ export const otherAgent = ({ accounts, threads }: Workspace, provider: Provider 
   const others = accounts.filter((account) => account.provider !== 'local' && account.provider !== provider)
   const latest = threads.find(({ account }) => others.some(({ id }) => id === account))
   const account = others.find(({ id }) => id === latest?.account) ?? others[0]
-  return account ? { account, settings: { ...(latest?.settings ?? UNSET), speed: null, ultracode: null } } : null
+  return account ? { account, settings: withoutExtras(latest?.settings ?? UNSET) } : null
 }
 
 /**

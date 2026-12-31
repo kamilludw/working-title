@@ -74,6 +74,15 @@ export const Settings = Schema.Struct({
 })
 export type Settings = typeof Settings.Type
 export const UNSET: Settings = { model: null, effort: null, speed: null, ultracode: null }
+/** With this effort, one turn of Codex can go on for a day. */
+export const PERSISTENT = 'persistent'
+/** For another chat. What costs extra is chosen for each. */
+export const withoutExtras = (settings: Settings): Settings => ({
+  ...settings,
+  effort: settings.effort === PERSISTENT ? null : settings.effort,
+  speed: null,
+  ultracode: null,
+})
 
 /** What an agent may do without asking, from least to most. */
 export const Permission = Schema.Literals(['ask', 'edit', 'full'])
@@ -204,6 +213,8 @@ export const Retry = Schema.Union([
   Schema.TaggedStruct('Limit', { resetsAt: Schema.Number }),
   /** It makes the conversation shorter, which can take a while. */
   Schema.TaggedStruct('Shortening', {}),
+  /** It waits by its own choice until then, in milliseconds. */
+  Schema.TaggedStruct('Resting', { until: Schema.Number }),
 ])
 export type Retry = typeof Retry.Type
 

@@ -56,6 +56,8 @@ export const progressOf = (provider: Provider, state: ThreadState) => {
       return `Limit reached, goes on at ${momentOf(retry.resetsAt)}`
     case 'Shortening':
       return 'Shortening the chat…'
+    case 'Resting':
+      return `Resting until ${momentOf(retry.until)}`
     default:
       return 'Working…'
   }

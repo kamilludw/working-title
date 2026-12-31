@@ -10,6 +10,7 @@ import {
   type Settings,
   type Thread,
   ThreadId,
+  withoutExtras,
 } from '../../shared/domain.ts'
 import { isOwnWords } from '../../shared/limits.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -79,7 +80,7 @@ export const makeSecondAnswers = Effect.fnUntraced(function* (
     const catalog = yield* Effect.option(threads.listModels(thread.projectId, accountId))
     const { id: threadId } = yield* threads.forkThread(id, first, true)
     yield* Effect.gen(function* () {
-      const chosen = { ...settings, speed: null, ultracode: null }
+      const chosen = withoutExtras(settings)
       yield* threads.configureThread(
         threadId,
         accountId,

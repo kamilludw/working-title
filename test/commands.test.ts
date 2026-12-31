@@ -122,6 +122,7 @@ describe('chats', () => {
       { planning: true },
       { settings: { ...UNSET, speed: 'fast' } },
       { settings: { ...UNSET, ultracode: true } },
+      { settings: { ...UNSET, effort: 'persistent' } },
     ]
     for (const chosen of choices) assert.isFalse(isAsNew(chat('a', { ...unused, ...chosen })), JSON.stringify(chosen))
   })

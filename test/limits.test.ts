@@ -250,6 +250,8 @@ describe('an agent that tries again by itself', () => {
     const item = { type: 'contextCompaction', id: 'c' }
     assert.deepEqual(translateNotification('item/started', { turnId: '1', item }), shortening)
     assert.strictEqual(progressOf('claude', { _tag: 'Running', retry }), 'Shortening the chat…')
+    const until = new Date().setHours(14, 20)
+    assert.match(progressOf('codex', { _tag: 'Running', retry: { _tag: 'Resting', until } }), /^Resting until .*14:20$/)
   })
   it('tells what Codex waits for, unless it gave up', () => {
     const retry = (message: string, httpStatusCode: number | null, willRetry = true, additionalDetails = '') => {

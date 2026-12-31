@@ -187,7 +187,7 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
         made.push(other.id)
         const line = last === null ? null : yield* lastIn(other.id)
         if (line !== null) yield* bind(other.id, id, line)
-        // What costs extra is chosen for each thread.
+        // What costs extra is chosen for each thread. Whoever compares only chooses a model and an effort.
         yield* threads.configureThread(other.id, accountId, { ...settings, speed: null, ultracode: null })
         // As for every new thread, full access is the user's to give.
         yield* threads.setPermission(other.id, thread.permission === 'full' ? 'ask' : thread.permission)

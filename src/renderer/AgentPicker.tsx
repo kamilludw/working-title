@@ -6,6 +6,7 @@ import {
   type AccountId,
   type Catalog,
   type Model,
+  PERSISTENT,
   type Permission,
   PROVIDER_NAMES,
   type Provider,
@@ -112,7 +113,9 @@ export const ModelChoice = (props: {
               ? 'Ultracode decides how long it thinks.'
               : now?.gone.effort
                 ? `${model} doesn’t offer this level, so the agent may ignore it.`
-                : 'How long it thinks. More gives better answers, but slower, and uses more of your plan.'
+                : shown.effort === PERSISTENT
+                  ? 'Goes on for up to a day, and can use far more of your plan.'
+                  : 'How long it thinks. More gives better answers, but slower, and uses more of your plan.'
           }
           value={shown.effort ?? ''}
           disabled={disabled || isUltra}

@@ -97,6 +97,54 @@ test('see after a quit what it ended, and go on after a timer', async ({ hearths
   await expect(hearthside.transcript()).toContainText('echo: Go on where you stopped.', { ignoreCase: true })
 })
 
+test('Codex can work for a day: it says until when it rests, and Enter wakes it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const effort = page.getByRole('combobox', { name: 'Effort' })
+  await page.getByRole('button', { name: 'Model:' }).press('Enter')
+  await page.getByRole('menuitem', { name: 'Sol' }).press('ArrowRight')
+  for (const key of ['ArrowDown', 'Enter']) await page.keyboard.press(key)
+  await expect(page.getByRole('button', { name: 'Model:' })).toHaveText(/GPT-5.6-Sol/)
+  await effort.selectOption('persistent')
+  await expect(page.getByTitle('Goes on for up to a day, and can use far more of your plan.')).toBeVisible()
+
+  await hearthside.send('rest 7200')
+  const status = hearthside
+    .transcript()
+    .getByRole('status')
+    .filter({ hasText: /Resting|Working/ })
+  await expect(status).toHaveText(/^Resting until \d\d:\d\d$/)
+  await expect(hearthside.transcript()).toContainText('pnpm dev')
+  await page.keyboard.press('Meta+Shift+d')
+  await expect(page.getByText(/^Resting until \d\d:\d\d$/)).toBeVisible()
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /rest 7200/ })
+    .first()
+    .click()
+
+  await box(hearthside).fill('come back')
+  await expect(button(hearthside, 'Queue')).toBeHidden()
+  await expect(button(hearthside, 'Send')).toBeVisible()
+  await box(hearthside).press('Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: come back')
+
+  await hearthside.send('rest 7200')
+  await expect(status).toHaveText(/^Resting until/)
+  hearthside.goOn()
+  await expect(status).toHaveText(/^Working…/)
+  await button(hearthside, 'Stop').click()
+
+  // Neither the other models of a comparison nor a new chat take it over.
+  await box(hearthside).fill('what now?')
+  await page.getByRole('button', { name: 'Compare models…' }).click()
+  const compared = page.getByRole('dialog').getByRole('combobox', { name: 'Effort' })
+  await expect(compared.first()).toHaveValue('persistent')
+  await expect(compared.last()).not.toHaveValue('persistent')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Meta+n')
+  await expect(effort).toHaveValue('low')
+})
+
 test('queue messages while the agent works, and change or drop them', async ({ hearthside }) => {
   const message = box(hearthside)
   await hearthside.send('hold on')

@@ -96,6 +96,8 @@ export type ProviderEvent =
       readonly item: Item
       /** The images that a tool returned, in base64. */
       readonly seen?: ReadonlyArray<string>
+      /** The agent waits by its own choice until then, in milliseconds, or until the item has ended. */
+      readonly restsUntil?: number
     }
   /** A command that went on in the background after its result. Its turn, or the app it began in, may be long gone. */
   | {

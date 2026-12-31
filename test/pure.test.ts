@@ -26,6 +26,7 @@ import { markedIn, matching } from '../src/renderer/matching.ts'
 import { nextRival } from '../src/renderer/nextRival.ts'
 import { aboutPermission, aboutPlanning } from '../src/renderer/permissions.ts'
 import { afterReply, replyAtEnd } from '../src/renderer/rows.ts'
+import { otherAgent } from '../src/renderer/secondOpinion.ts'
 import { resolve, withModel } from '../src/renderer/settings.ts'
 import { nextZoom, smallestHeight, ZOOMS } from '../src/shared/appearance.ts'
 import {
@@ -39,6 +40,7 @@ import {
   type Joined,
   type Model,
   type Settings,
+  type Thread,
   UNSET,
 } from '../src/shared/domain.ts'
 import { legible } from '../src/shared/legible.ts'
@@ -732,6 +734,16 @@ describe('one more model to compare', () => {
     ])
     expect(compared[1]?.settings).toEqual({ model: 'Haiku 5.5', effort: 'high', speed: null, ultracode: null })
   })
+})
+
+it('has another agent think as it usually does, not for a day', () => {
+  const accounts = [
+    { id: AccountId.make('claude'), provider: 'claude', kind: 'own', name: 'Claude' },
+    { id: AccountId.make('codex'), provider: 'codex', kind: 'own', name: 'Codex' },
+  ] as const
+  const latest = { account: accounts[1].id, settings: { ...UNSET, model: 'astra', effort: 'persistent' } } as Thread
+  const other = otherAgent({ accounts, grants: [], projects: [], threads: [latest] }, 'claude')
+  expect(other?.settings).toEqual({ ...UNSET, model: 'astra' })
 })
 
 describe('handing a thread over', () => {

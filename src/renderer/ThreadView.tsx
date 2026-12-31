@@ -18,6 +18,7 @@ import {
   isRefusal,
   isRestoring,
   type Message,
+  PERSISTENT,
   type Permission,
   PROVIDER_NAMES,
   type Settings,
@@ -39,7 +40,7 @@ import {
 import { checkIn, itemsAfter, type Transcript as Said, toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
-import { type Call, preferencesAtom, transcriptAtom } from './backend.ts'
+import { type Call, catalogsAtom, preferencesAtom, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
 import { CareSwitches, FixButton, NewsButton, useAskedToKeepGoing, useKeptGoing } from './Care.tsx'
 import { ChooseModels, useCompare } from './ChooseModels.tsx'
@@ -64,6 +65,7 @@ import { QuestionCard, rewritesAtom, useChosen, useForgetChoices, useStay } from
 import { RenameInput } from './RenameInput.tsx'
 import { SecondAnswerLine } from './SecondAnswer.tsx'
 import { SideQuestion, useSideQuestions } from './SideQuestion.tsx'
+import { resolve } from './settings.ts'
 import { comparedAtom, groupAtom, mainOfAtom } from './startAtoms.ts'
 import { ThreadTicket } from './TicketLink.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
@@ -423,6 +425,13 @@ export const ThreadView = ({
     if (title !== null) void call((client) => client('RenameThread', { threadId, title }))
   }
   const active = isActive(thread.state)
+  const catalog = useAtomValue(catalogsAtom(thread.projectId)).get(thread.account)
+  const { effort, ultracode } =
+    catalog && AsyncResult.isSuccess(catalog)
+      ? resolve(catalog.value, thread.settings, thread.provider).shown
+      : thread.settings
+  /** Its turn can last for a day, and a message also wakes it. */
+  const joins = active && effort === PERSISTENT && !ultracode
   const askedToKeepGoing = useAskedToKeepGoing(threadId)
   const isKeptGoing = useKeptGoing(threadId) !== null
   const runLine = useRunLine(placeOf(thread.projectId, threadId))
@@ -448,7 +457,7 @@ export const ThreadView = ({
     controls.current?.follow()
     const seen = transcript && seenIn(transcript.items)
     return call((client) =>
-      client('SendTurn', { threadId, message: { ...seen, ...message }, when: now ? 'now' : 'afterTurn' }),
+      client('SendTurn', { threadId, message: { ...seen, ...message }, when: now || joins ? 'now' : 'afterTurn' }),
     )
   }
   const { chosenOn, forget } = useChosen(threadId)
@@ -795,6 +804,7 @@ export const ThreadView = ({
         stay={stay}
         thread={thread}
         active={active}
+        joins={joins}
         printed={transcript?.printed ?? []}
         guess={mayGuess ? thread.guess : null}
         latest={items.findLast(({ content }) => content._tag === 'UserMessage' && content.by === undefined)}
