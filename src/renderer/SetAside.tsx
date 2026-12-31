@@ -13,11 +13,13 @@ import { draftsAtom, placeOf } from './ui.ts'
 import { useModal } from './useModal.ts'
 import { makingsAtom } from './worktrees.ts'
 
+/** What puts a chat away. */
+type Away = 'Archive' | 'Finish' | 'Merge'
 /** What is shown of a chat. `next`: what the user is about to do with it, which waits for the answer. */
 interface Shown {
   readonly threadId: ThreadId
   readonly all: ReadonlyArray<SetAside>
-  readonly next: { readonly label: 'Archive' | 'Finish'; readonly answer: (goesOn: boolean) => void } | null
+  readonly next: { readonly label: Away; readonly answer: (goesOn: boolean) => void } | null
 }
 const shownAtom = Atom.make<Shown | null>(null).pipe(Atom.keepAlive)
 
@@ -39,7 +41,7 @@ export const useSeeSetAside = () => {
   const registry = useContext(RegistryContext)
   const call = useCall()
   const allOf = useAllOf()
-  return async (threadId: ThreadId, label: 'Archive' | 'Finish') => {
+  return async (threadId: ThreadId, label: Away) => {
     const all = allOf(threadId).filter(({ isShown }) => !isShown)
     if (all.length === 0) return true
     const titles = all.map(({ title }) => title)

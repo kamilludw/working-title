@@ -15,6 +15,7 @@ import { Prose } from './Prose.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { offerRemoval } from './removeWorktrees.ts'
+import { useSeeSetAside } from './SetAside.tsx'
 import { comparedAtom, mainOfAtom, sideNamesAtom } from './startAtoms.ts'
 import { ApprovalView, useAside } from './ThreadView.tsx'
 import { openedAtom, panelAtom, placeOf, targetAtom, terminalTallAtom } from './ui.ts'
@@ -171,6 +172,7 @@ export const CompareView = (props: { readonly sides: ReadonlyArray<Thread> }) =>
   const setTarget = useAtomSet(targetAtom)
   const [busy, setBusy] = useState(false)
   const { busy: merging, merge } = useMerge()
+  const seeSetAside = useSeeSetAside()
   const show = ({ id }: Thread) => {
     setCompared(null)
     open(id)
@@ -179,18 +181,14 @@ export const CompareView = (props: { readonly sides: ReadonlyArray<Thread> }) =>
   }
   const names = useAtomValue(sideNamesAtom(first?.id ?? null))
   const keep = async (kept: Thread) => {
+    const others = sides.filter((side) => side !== kept)
+    for (const { id } of others) if (!(await seeSetAside(id, 'Archive'))) return
     setBusy(true)
     const done = await call((client) => client('KeepThread', { threadId: kept.id }))
     setBusy(false)
     if (!done) return
     show(kept)
-    await call((client) =>
-      offerRemoval(
-        client,
-        registry,
-        sides.filter((side) => side !== kept),
-      ),
-    )
+    await call((client) => offerRemoval(client, registry, others))
   }
   return (
     <>

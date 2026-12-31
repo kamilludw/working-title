@@ -4,6 +4,7 @@ import { useContext, useState } from 'react'
 import type { Thread } from '../shared/domain.ts'
 import { useCall } from './call.ts'
 import { offerRemoval } from './removeWorktrees.ts'
+import { useSeeSetAside } from './SetAside.tsx'
 import { comparedAtom, sideOf } from './startAtoms.ts'
 import { openedAtom, terminalTallAtom } from './ui.ts'
 
@@ -14,8 +15,10 @@ export const useMerge = () => {
   const registry = useContext(RegistryContext)
   const call = useCall()
   const open = useAtomSet(openedAtom)
+  const seeSetAside = useSeeSetAside()
   const [busy, setBusy] = useState(false)
   const merge = async (fork: Thread) => {
+    if (!(await seeSetAside(fork.id, 'Merge'))) return
     setBusy(true)
     const { model } = sideOf((atom) => registry.get(atom), fork)
     const isDone = await call((client) =>

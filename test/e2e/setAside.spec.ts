@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { FakeGh, rawPullRequest } from '../fakeGh.ts'
-import { expect, type Hearthside, test } from './harness.ts'
+import { expect, type Hearthside, OPUS, SOL, test } from './harness.ts'
 
 const dialog = ({ page }: Hearthside) => page.getByRole('dialog', { name: 'Set aside' })
 const command = async ({ page }: Hearthside, name: string) => {
@@ -184,6 +184,51 @@ test('an entry starts where it was seen, also once the chat has moved to another
   await expect(dialog(hearthside).getByRole('listitem')).toHaveText([/Tax is missing/])
   await expect(dialog(hearthside).getByRole('button', { name: 'Copy: Tax is missing' })).toBeVisible()
   await expect(dialog(hearthside).getByRole('button', { name: 'Start' })).toBeHidden()
+})
+
+test('merging a fork and keeping one of several show what the others set aside', async ({ hearthside }) => {
+  const { page } = hearthside
+  const box = page.getByLabel('Message', { exact: true })
+  const compare = async (text: string) => {
+    await box.fill(text)
+    await page.getByRole('button', { name: 'Compare models…' }).click()
+    await page.keyboard.press('Meta+Enter')
+  }
+  const sees = async (titles: ReadonlyArray<string>, goOn: string) => {
+    await expect(dialog(hearthside).getByRole('listitem')).toContainText(titles)
+    await dialog(hearthside).getByRole('button', { name: goOn, exact: true }).click()
+  }
+  const told = (name: string) => hearthside.side(name).getByText('Set aside. The user sees it when')
+  await hearthside.answer(1)
+
+  await compare('notice Rounding: src/pay.ts:12')
+  for (const name of [OPUS, SOL]) await expect(told(name)).toBeVisible()
+  const keep = hearthside.side(OPUS).getByRole('button', { name: `Keep ${OPUS}’s` })
+  await keep.click()
+  await sees(['Rounding'], 'Cancel')
+  await expect(keep).toBeFocused()
+  await expect(hearthside.side(SOL)).toBeVisible()
+  // Shown once is enough.
+  await keep.click()
+  await expect(box).toBeVisible()
+  await expect(hearthside.sidebar()).toContainText('Archived')
+
+  await compare('Go on')
+  for (const name of [OPUS, SOL]) await expect(hearthside.side(name)).toContainText('Go on')
+  const merge = hearthside.side(SOL).getByRole('button', { name: `Merge ${SOL}’s into` })
+  await expect(merge).toBeEnabled()
+  await hearthside
+    .side(SOL)
+    .getByRole('button', { name: `Open the chat with ${SOL}` })
+    .click()
+  await notice(hearthside, 'Tax', 'src/tax.ts:7')
+  await page.getByRole('button', { name: 'Compare', exact: true }).click()
+  await merge.click()
+  await sees(['Tax'], 'Merge')
+  await expect(hearthside.transcript()).toContainText(`Merged from the fork with ${SOL}`)
+  // What the chat that stays set aside itself is seen when it goes.
+  await command(hearthside, 'archive this')
+  await sees(['Rounding'], 'Archive')
 })
 
 test('the overview stays at a chat whose archiving is cancelled', async ({ hearthside }) => {
