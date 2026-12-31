@@ -84,6 +84,7 @@ import { reported } from '../shared/findings.ts'
 import { goesAlone, SET_BY_AGENT } from '../shared/followUp.ts'
 import { legible } from '../shared/legible.ts'
 import {
+  besideSignIn,
   continuesAt,
   endedAs,
   GO_ON,
@@ -92,6 +93,7 @@ import {
   isGoingOn,
   isLifted,
   isTimed,
+  LATE,
   liftedIn,
   limitReached,
   obstacleIn,
@@ -700,8 +702,11 @@ export class Threads extends Context.Service<
      */
     readonly tellRan: (id: ThreadId, message: Message, haltsBefore: number) => Effect.Effect<void, Rejected>
     readonly unqueueMessage: (id: ThreadId, message: QueuedId) => Effect.Effect<void, Rejected>
-    /** Sends the first queued message. The others follow. `by` when it isn't the user who sends it. */
-    readonly sendQueued: (id: ThreadId, by?: QueuedMessage['by']) => Effect.Effect<void, Rejected>
+    /**
+     * Sends the first queued message. The others follow. `by` when it isn't the user who sends it. `isPast`: not the
+     * line that waits for a sign-in.
+     */
+    readonly sendQueued: (id: ThreadId, by?: QueuedMessage['by'], isPast?: boolean) => Effect.Effect<void, Rejected>
     /** Ends something the agent has running in the background. */
     readonly stopTask: (id: ThreadId, task: string) => Effect.Effect<void, Rejected>
     /** Asks its agent something beside the conversation. Starts none: that would read the whole chat again. */
@@ -1684,7 +1689,7 @@ export class Threads extends Context.Service<
               // Stop can come just after the turn before it had ended.
               thread.stopped = false
               thread.startedAt = Date.now()
-              thread.held = thread.row.queue.length > 0 && !queuesForCheck(stateOf(thread.row.id))
+              thread.held = besideSignIn(thread.row.queue).length > 0 && !queuesForCheck(stateOf(thread.row.id))
               const now = yield* Clock.currentTimeMillis
               thread.wokenAt = now
               const from = (isChecking(stateOf(thread.row.id)) ? thread.row.worked?.from : undefined) ?? now
@@ -2349,7 +2354,7 @@ export class Threads extends Context.Service<
           ...(nobody !== 'asBefore' && nobody),
         }
         thread.turn = turn
-        thread.held = !isAttended && !isBefore && thread.row.queue.length > 0
+        thread.held = !isAttended && !isBefore && besideSignIn(thread.row.queue).length > 0
         thread.stopRequested = thread.stopped = false
         thread.wokenAt = null
         thread.lostTimer = false
@@ -2378,9 +2383,14 @@ export class Threads extends Context.Service<
         } as const
         // Until the agent has begun with it. One that never gets it is told with the next.
         yield* putItem(thread, { id, status: 'running', content })
-        // The thread goes on now, so nothing has to do that later.
-        const untimed = thread.row.queue.filter(({ at }) => at === undefined)
-        if (untimed.length < thread.row.queue.length) yield* update(thread, { queue: untimed })
+        // The thread goes on now, so nothing has to do that later. What a sign-in kept from it is still to be done, unless
+        // the user is back.
+        const now = yield* Clock.currentTimeMillis
+        const queue = thread.row.queue.filter(
+          ({ at, missed, signIn }) =>
+            at === undefined || (signIn !== undefined && nobody !== null && !missed && now - at <= LATE),
+        )
+        if (queue.length < thread.row.queue.length) yield* update(thread, { queue })
         yield* Effect.forkIn(startTurn(thread, message, turn, by), thread.scope)
       })
       const beginQueued = (thread: Live, message: QueuedMessage, by?: QueuedMessage['by']): Effect.Effect<void> =>
@@ -2396,9 +2406,9 @@ export class Threads extends Context.Service<
         ).pipe(Effect.uninterruptible)
 
       /** The first queued message, to an agent that is idle. */
-      const sendFirst = Effect.fnUntraced(function* (thread: Live, by?: QueuedMessage['by']) {
+      const sendFirst = Effect.fnUntraced(function* (thread: Live, by?: QueuedMessage['by'], isPast = false) {
         yield* claimTurn(thread)
-        const [next] = thread.row.queue
+        const [next] = isPast ? besideSignIn(thread.row.queue) : thread.row.queue
         yield* next ? orGiveUp(thread, beginQueued(thread, next, by)) : setState(thread.row.id, idleOf(thread.row))
       })
 
@@ -3477,7 +3487,7 @@ export class Threads extends Context.Service<
           function* (id) {
             yield* setAlone(id, false)
             const thread = yield* open(id)
-            const queue = thread.row.queue.filter(({ signIn }) => signIn === undefined)
+            const queue = besideSignIn(thread.row.queue)
             if (queue.length < thread.row.queue.length) yield* update(thread, { queue }, choose)
           },
           (end) => Effect.ignore(end),
@@ -3507,18 +3517,19 @@ export class Threads extends Context.Service<
         unsettle: Effect.fn('Threads.unsettle')(function* (id, how) {
           const thread = yield* open(id)
           // What was queued before a restart waits for the user.
-          const checking = how === true && thread.row.queue.length === 0 && isChecked(thread.row) ? 'queue' : how
+          const checking =
+            how === true && besideSignIn(thread.row.queue).length === 0 && isChecked(thread.row) ? 'queue' : how
           yield* patchThread(id, { unread: null, state: unsettled(checking, thread) })
         }),
         afterCheck: Effect.fn('Threads.afterCheck')(function* (id, mayGo) {
           const thread = live.get(id)
           if (!thread || thread.row.archived || !queuesForCheck(stateOf(id))) return false
-          if (!mayGo || thread.row.queue.length === 0) {
+          if (!mayGo || besideSignIn(thread.row.queue).length === 0) {
             // At once, as nothing would send what is queued from here on.
             yield* setState(id, unsettled(true, thread))
             return false
           }
-          return yield* sendFirst(thread).pipe(
+          return yield* sendFirst(thread, undefined, true).pipe(
             Effect.as(true),
             Effect.catch(({ message }) =>
               // The user was faster.
@@ -3637,8 +3648,8 @@ export class Threads extends Context.Service<
           yield* update(thread, { queue: thread.row.queue.toSpliced(at, 1) }, choose)
         }),
 
-        sendQueued: Effect.fn('Threads.sendQueued')(function* (id, by) {
-          yield* sendFirst(yield* open(id), by)
+        sendQueued: Effect.fn('Threads.sendQueued')(function* (id, by, isPast) {
+          yield* sendFirst(yield* open(id), by, isPast)
         }),
 
         stopTask: Effect.fn('Threads.stopTask')(function* (id, task) {

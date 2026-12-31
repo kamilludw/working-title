@@ -351,7 +351,7 @@ export const QueuedMessage = Schema.Struct({
   missed: Schema.optionalKey(Schema.Literal(true)),
   /** The app added it: the user has switched on that chats go on after a limit, or nobody is in the chat. */
   by: Schema.optionalKey(Schema.Literals(['limit', 'signIn'])),
-  /** The AWS profile that has to work first. `at` is since when it waits for that. */
+  /** The AWS profile that has to work first. `at` is since when it waits for that. Only a limit goes before it. */
   signIn: Schema.optionalKey(Schema.String),
 })
 export type QueuedMessage = typeof QueuedMessage.Type

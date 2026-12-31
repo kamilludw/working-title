@@ -1,6 +1,6 @@
 import { useAtomValue } from '@effect/atom-react'
 import { lineInstead, type QueuedId, type QueuedMessage } from '../shared/domain.ts'
-import { LATE } from '../shared/limits.ts'
+import { besideSignIn, LATE } from '../shared/limits.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { nowAtom } from './now.ts'
@@ -60,7 +60,7 @@ export const QueuedMessages = (props: {
             {message.images.length}
           </span>
         )}
-        {props.forCheck && at === 0 && (
+        {props.forCheck && message === besideSignIn(props.queue)[0] && (
           <span className="shrink-0 text-muted" title="Goes by itself once the check has passed">
             After the check
           </span>

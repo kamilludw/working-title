@@ -3,7 +3,7 @@ import { Cause, Clock, Effect, Exit, FiberMap, Option, Queue, Scope, Semaphore, 
 import { PUSH_IT } from '../../shared/asks.ts'
 import { type Item, ItemId, isActive, type ProjectId, queuesForCheck, type ThreadId } from '../../shared/domain.ts'
 import { failureAsText } from '../../shared/failure.ts'
-import { LATE } from '../../shared/limits.ts'
+import { besideSignIn, LATE } from '../../shared/limits.ts'
 import { WAITING, WAITING_FOR_CHAT } from '../../shared/transcript.ts'
 import { works } from '../Announcements.ts'
 import { within } from '../awakeTime.ts'
@@ -127,7 +127,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
 
   /** Whether queued messages wait for the user, and would go with whatever is sent. */
   const waitsForUser = (id: ThreadId) =>
-    Effect.map(threads.findThread(id), ({ queue, state }) => queue.length > 0 && !queuesForCheck(state))
+    Effect.map(threads.findThread(id), ({ queue, state }) => besideSignIn(queue).length > 0 && !queuesForCheck(state))
 
   /** Hands a check that failed to the agent, or says why it gives up. False when it did neither. */
   const fix = Effect.fnUntraced(function* (id: ThreadId) {
@@ -399,7 +399,9 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const sayWhyQueued = (id: ThreadId) =>
     threads.findThread(id).pipe(
       Effect.flatMap(({ queue }) =>
-        queue.length > 0 ? threads.tell(id, 'The check could not run, so what is queued waits.') : Effect.void,
+        besideSignIn(queue).length > 0
+          ? threads.tell(id, 'The check could not run, so what is queued waits.')
+          : Effect.void,
       ),
       Effect.ignore,
     )

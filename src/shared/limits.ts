@@ -8,6 +8,7 @@ import {
   type Message,
   type Obstacle,
   type PlanUse,
+  type QueuedMessage,
   queuesForCheck,
   type Thread,
   type ThreadState,
@@ -54,6 +55,12 @@ export const LATE = 12 * 3_600_000 + 2 * 60_000
 
 /** Whether a message waits for the end of a limit, or a sign-in. Long after that it only goes when the user sends it. */
 export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at }) => at !== undefined)
+
+/**
+ * The queue without the line that waits for a sign-in. Nobody knows when that comes, so the line holds up nothing else,
+ * and its `at` is no moment to go on.
+ */
+export const besideSignIn = (queue: ReadonlyArray<QueuedMessage>) => queue.filter(({ signIn }) => signIn === undefined)
 
 /** Whether an agent is still to wake itself, by the timer it told of last. */
 export const isAhead = (timer: Timer | null, now: number) => timer !== null && (timer.at ?? Number.MAX_VALUE) > now

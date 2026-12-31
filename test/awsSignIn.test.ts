@@ -213,4 +213,20 @@ describe('a chat that nobody is in, and that missed an AWS sign-in', () => {
       for (const id of [theirs, unnamed, works]) assert.lengthOf(yield* queueOf(id), 0)
     }),
   )
+
+  run(
+    'waits on when a command that the user started before ends',
+    Effect.gen(function* () {
+      const { app, nextLook, queueOf, signIn, start } = yield* play
+      const { story, threads } = app()
+      const id = yield* start(LOOK)
+      yield* threads.tellRan(id, { text: 'It ran.', images: [], ran: { command: 'make', code: 0 } }, 0)
+      yield* app().settled
+      assert.deepStrictEqual(yield* story(id), ['user', 'user'])
+      assert.lengthOf(yield* queueOf(id), 1)
+      signIn()
+      yield* nextLook
+      assert.strictEqual((yield* story(id)).at(-1), 'signIn')
+    }),
+  )
 })
