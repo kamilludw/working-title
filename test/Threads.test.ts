@@ -2397,6 +2397,46 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('keeps an agent whose own grants are the same as before', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      /** Whether the next message is for a new agent. */
+      const isNew = Effect.gen(function* () {
+        calls.length = 0
+        yield* chat(rest, threads, id, 'a')
+        return calls.includes('closed')
+      })
+      const flip = (grant: Grant) => Effect.andThen(threads.setGrant(grant, true), threads.setGrant(grant, false))
+      yield* isNew
+      // Codex has nothing to do with the user's Chrome.
+      yield* threads.setGrant('chrome', true)
+      assert.isFalse(yield* isNew)
+      yield* flip('memory')
+      assert.isFalse(yield* isNew)
+      yield* threads.setGrant('memory', true)
+      assert.isTrue(yield* isNew)
+      // It may write there anyway.
+      yield* threads.setPermission(id, 'edit')
+      assert.isTrue(yield* isNew)
+      yield* threads.setGrant('memory', false)
+      assert.isFalse(yield* isNew)
+
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* isNew
+      yield* threads.setGrant('memory', true)
+      assert.isTrue(yield* isNew)
+      // Only the order is another.
+      yield* flip('chrome')
+      yield* threads.setGrant('chrome', true)
+      assert.isFalse(yield* isNew)
+      yield* threads.setGrant('chrome', false)
+      assert.isTrue(yield* isNew)
+    }),
+  )
+
   it.live('starts also when a newer version has granted something that this one doesn’t know', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup

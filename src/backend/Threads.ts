@@ -132,6 +132,7 @@ import { deedsOf } from './git/deeds.ts'
 import { mergeFork } from './git/forks.ts'
 import { keepLost, lostSince, mayThrowAway, seeUncommitted } from './git/thrownAway.ts'
 import { findWritten, unseen } from './github/written.ts'
+import { grantsThatCount } from './grants.ts'
 import {
   BACK_IN_PROJECT,
   cutAt,
@@ -316,9 +317,6 @@ const quitDuring = (approvals: ReadonlyArray<Approval>) => {
   )
   return ['The app was quit while this waited for your answer:', ...asked].join('\n')
 }
-
-/** A reviewer writes nothing, not even what every other agent may. One list, as a session is kept for the same one. */
-const NO_GRANTS: ReadonlyArray<Grant> = []
 
 /** The setting that has the threads with a turn, so that a crash doesn't go unnoticed. */
 const WORKING = 'working'
@@ -1978,10 +1976,9 @@ export class Threads extends Context.Service<
       const connect = Effect.fnUntraced(function* (thread: Live, turn: Turn, wasStrange: boolean, memoryDir: string) {
         const orCalledOff = <A, E>(wait: Effect.Effect<A, E>) =>
           Effect.raceFirst(wait, Effect.as(Deferred.await(turn.calledOff), null))
-        const grants = isAskedToReview(thread.transcript.items)
-          ? NO_GRANTS
-          : SubscriptionRef.getUnsafe(workspace).grants
-        const { moves, projectId, permission, providerThreadId, providerThreadOf } = thread.row
+        // A reviewer writes nothing, not even what every other agent may.
+        const grants = isAskedToReview(thread.transcript.items) ? [] : SubscriptionRef.getUnsafe(workspace).grants
+        const { moves, projectId, permission, provider, providerThreadId, providerThreadOf } = thread.row
         const cwd = yield* folderOf({ projectId, threadId: thread.row.id })
         const port = yield* ports.portOf(projectId, cwd)
         const { session: open } = thread
@@ -1989,8 +1986,12 @@ export class Threads extends Context.Service<
         // The memory can't: once its folder is a link, after a move of the project, Codex runs nothing.
         // One of another project has another memory, which it is told of.
         const isOwn = open?.projectId === projectId
+        const counting = (all: ReadonlyArray<Grant>) =>
+          grantsThatCount(all, { provider, permission, isStrange: wasStrange }).join()
         const fits =
-          open?.grants === grants && open.isStrange === wasStrange && (!isOwn || open.memoryDir === memoryDir)
+          open?.isStrange === wasStrange &&
+          counting(open.grants) === counting(grants) &&
+          (!isOwn || open.memoryDir === memoryDir)
         const isKept = fits && ((isOwn && open.port === port) || (yield* open.api.isNeeded))
         if (fits && thread.session === open) {
           if (isKept) {

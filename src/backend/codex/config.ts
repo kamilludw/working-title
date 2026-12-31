@@ -133,7 +133,7 @@ const memoryOnly = (memoryDir: string) => {
 }
 
 /** The other modes let it write there already. */
-const canWriteOnlyMemory = (permission: Permission, grants: ReadonlyArray<Grant>) =>
+export const canWriteOnlyMemory = (permission: Permission, grants: ReadonlyArray<Grant>) =>
   permission === 'ask' && grants.includes('memory')
 
 /**

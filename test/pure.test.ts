@@ -13,6 +13,7 @@ import {
 import { withoutDirectives } from '../src/backend/codex/directives.ts'
 import { turnSettings } from '../src/backend/codex/models.ts'
 import { translateNotification } from '../src/backend/codex/translate.ts'
+import { grantsThatCount } from '../src/backend/grants.ts'
 import { cutAt, hasMissed, lastKnown, missedBefore } from '../src/backend/handOver.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
@@ -1074,5 +1075,19 @@ describe('the size of everything', () => {
 
   it('takes a higher window when it is large', () => {
     expect(ZOOMS.map(smallestHeight)).toEqual([400, 400, 400, 453, 533, 665])
+  })
+})
+
+describe('the grants that count for an agent', () => {
+  const both = ['chrome', 'memory'] as const
+  it.each([
+    [{ provider: 'claude', permission: 'ask', isStrange: false }, ['memory', 'chrome']],
+    [{ provider: 'claude', permission: 'ask', isStrange: true }, ['memory']],
+    [{ provider: 'codex', permission: 'ask', isStrange: false }, ['memory']],
+    [{ provider: 'local', permission: 'ask', isStrange: false }, ['memory']],
+    [{ provider: 'codex', permission: 'edit', isStrange: false }, []],
+  ] as const)('are for %o %o', (agent, count) => {
+    expect(grantsThatCount(both, agent)).toEqual(count)
+    expect(grantsThatCount([], agent)).toEqual([])
   })
 })
