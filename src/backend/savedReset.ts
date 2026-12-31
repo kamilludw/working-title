@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { Clock, Effect, Schedule, Schema, Semaphore } from 'effect'
 import { type AccountId, isActive, type ThreadId } from '../shared/domain.ts'
-import { GO_ON, limitReached, resumesAt, stoppedBy } from '../shared/limits.ts'
+import { counts, GO_ON, limitReached, resumesAt, stoppedBy } from '../shared/limits.ts'
 import { Rejected } from '../shared/rejected.ts'
 import type { UsedReset } from '../shared/rpc/usage.ts'
 import { Accounts } from './Accounts.ts'
 import { ResetAttempt } from './Driver.ts'
 import { Store } from './Store.ts'
 import { Threads } from './Threads.ts'
+import { modelName } from './weekUse.ts'
 
 const Attempt = Schema.fromJsonString(Schema.NullOr(ResetAttempt))
 /** The setting with a try whose end nobody knows. */
@@ -20,10 +21,11 @@ export const makeSavedReset = Effect.gen(function* () {
   const threads = yield* Threads
   const oneAtATime = yield* Semaphore.make(1)
 
-  const isReached = Effect.fnUntraced(function* (account: AccountId) {
+  const isReached = Effect.fnUntraced(function* (account: AccountId, model: string | null) {
     const { allowed, limits, resets } = yield* accounts.usage(account)
     // The percentages can say that a limit is over while Codex still refuses.
-    const reached = allowed === false || limitReached(limits, yield* Clock.currentTimeMillis) !== null
+    const its = limits.filter((limit) => counts(limit, model))
+    const reached = allowed === false || limitReached(its, yield* Clock.currentTimeMillis) !== null
     return { reached, resets }
   })
 
@@ -37,10 +39,11 @@ export const makeSavedReset = Effect.gen(function* () {
 
   const use = Effect.fnUntraced(function* (id: ThreadId): Effect.fn.Return<UsedReset, Rejected> {
     const thread = yield* threads.findThread(id)
-    const { account } = thread
+    const { account, projectId, settings } = thread
     if (stoppedBy(thread)?._tag !== 'Limit')
       return yield* new Rejected({ message: 'No limit stops this chat any more.' })
-    const before = yield* isReached(account)
+    const model = modelName(yield* threads.listModels(projectId, account), settings)
+    const before = yield* isReached(account, model)
     if (!before.reached) return yield* goOn(id)
 
     const name = attemptOf(account)
@@ -55,7 +58,7 @@ export const makeSavedReset = Effect.gen(function* () {
     if (outcome === 'nothingToReset' || outcome === 'noCredit') return outcome
 
     // It may take a moment to show.
-    const after = yield* isReached(account).pipe(
+    const after = yield* isReached(account, model).pipe(
       Effect.repeat({ until: ({ reached }) => !reached, times: 2, schedule: Schedule.spaced('2 seconds') }),
       Effect.mapError(({ message }) => new Rejected({ message: `The reset was used, but: ${message}` })),
     )

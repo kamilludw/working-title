@@ -27,6 +27,8 @@ const makePlan = (outcome: ResetOutcome = 'reset') => ({
   percent: 100,
   /** What Codex says of it, if not what the percentage does. */
   allowed: undefined as boolean | null | undefined,
+  /** A model whose own week is used up. */
+  model: null as string | null,
   helps: true,
   lost: false,
   saved: [{ id: 'a', until: null }] as ReadonlyArray<{ readonly id: string; readonly until: number | null }>,
@@ -51,7 +53,8 @@ const layerOn = (dir: string, plan: Plan) =>
                   const limit = { period: 'Week', model: null, percent: plan.percent, resetsAt: null }
                   const resets = first && { count: plan.saved.length, first }
                   const { allowed = plan.percent < 100 } = plan
-                  return { limits: [limit], allowed, ...(resets && { resets }) }
+                  const own = plan.model === null ? [] : [{ ...limit, model: plan.model, percent: 100 }]
+                  return { limits: [limit, ...own], allowed, ...(resets && { resets }) }
                 }),
               useReset: (attempt: ResetAttempt) =>
                 Effect.suspend(() => {
@@ -245,6 +248,25 @@ describe('a saved reset of Codex', () => {
         plan.allowed = null
         assert.strictEqual(yield* using(id), 'goesOn')
         assert.lengthOf(plan.tries, 1)
+      }),
+    )
+  })
+
+  it.effect('is not for the limit of a model that the chat doesn’t use', () => {
+    const plan = makePlan()
+    plan.model = 'Spark'
+    return on(plan, (dir) =>
+      Effect.gen(function* () {
+        const other = yield* stopped(dir)
+        assert.strictEqual(yield* using(yield* stopped(dir)), 'goesOn')
+        assert.lengthOf(plan.tries, 1)
+        plan.saved = [{ id: 'b', until: null }]
+        assert.strictEqual(yield* using(other), 'goesOn')
+        assert.lengthOf(plan.tries, 1)
+        const own = yield* stopped(dir)
+        plan.model = 'GPT-6-Sol'
+        assert.strictEqual(yield* using(own), 'noEffect')
+        assert.lengthOf(plan.tries, 2)
       }),
     )
   })
