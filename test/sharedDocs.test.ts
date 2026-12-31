@@ -564,6 +564,27 @@ describe('shared docs', () => {
     60_000,
   )
 
+  it.live(
+    'become Claude’s also while something else looks for them all the time',
+    () =>
+      Effect.gen(function* () {
+        for (let round = 0; round < 20; round++)
+          yield* Effect.gen(function* () {
+            const { claudes, dir, ours, repo, use, write } = yield* apart
+            write(`${claudes}/tea.md`, 'tea')
+            write(`${ours}/milk.md`, 'milk')
+            const looking = yield* Effect.forkChild(Effect.forever(findMemory(repo)), { startImmediately: true })
+            yield* use
+            assert.isUndefined(looking.pollUnsafe())
+            yield* Fiber.interrupt(looking)
+            assert.strictEqual(yield* findMemory(repo), join(dir, claudes))
+            assert.deepStrictEqual(readdirSync(join(dir, claudes)).sort(), ['milk.md', 'tea.md'])
+            assert.strictEqual(readdirSync(join(dir, '.agents/memory')).length, 2)
+          }).pipe(Effect.scoped)
+      }),
+    60_000,
+  )
+
   it.effect('bring the memory along when a project was moved', () =>
     Effect.gen(function* () {
       const { dir, read, write } = yield* home

@@ -153,6 +153,8 @@ const leadTo = (before: string, root: string, to: string, bring = joinMemory) =>
     try {
       const isThere = (await rename(from, kept).catch(missing)) !== null
       await rename(next, from).catch(async (error) => {
+        // `findMemory` ran in between and put it there.
+        if ((await realpath(from).catch(missing)) === to) return
         if (isThere) await rename(kept, from)
         throw error
       })
