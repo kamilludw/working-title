@@ -190,11 +190,27 @@ export const piecesOf = (text: string): ReadonlyArray<Piece> => {
 
 const canGo = ({ kind, text }: Piece) => !['fixed', 'frame', 'heading'].includes(kind) && !isAsked(text)
 
+const isInList = ({ kind, level }: Piece) => ['bullet', 'numbered', 'row'].includes(kind) || level === 7
+/** The last of what belongs to a question: what is in its bullet, or a list or table right below its paragraph. */
+const endOfAsked = (pieces: ReadonlyArray<Piece>, at: number) => {
+  const { block, fence, kind, needs } = pieces[at] ?? { block: -1, fence: null, kind: 'fixed', needs: [] }
+  const isBelow = (it: Piece | undefined) =>
+    it !== undefined &&
+    it.fence === fence &&
+    (it.needs.length > needs.length || (kind === 'sentence' && it.needs.length === needs.length && isInList(it)))
+  let next = at + 1
+  while (pieces[next]?.block === block) next++
+  if (!isBelow(pieces[next])) return at
+  while (isBelow(pieces[next])) next++
+  return next - 1
+}
+
 /** Those that are left when only the `wanted` ones are to stay: with what they need, code, and questions to the user. */
 const leftOf = (pieces: ReadonlyArray<Piece>, wanted: ReadonlyArray<number>) => {
   const left = new Set(wanted.filter((at) => pieces[at]))
   for (const [at, piece] of pieces.entries())
-    if (!canGo(piece) && piece.kind !== 'frame' && piece.kind !== 'heading') left.add(at)
+    if (!canGo(piece) && piece.kind !== 'frame' && piece.kind !== 'heading')
+      for (let to = piece.kind === 'fixed' ? at : endOfAsked(pieces, at); to >= at; to--) left.add(to)
   // A text for somebody else can get shorter, but not go.
   for (const fence of new Set(pieces.map(({ fence }) => fence)))
     if (fence !== null) {

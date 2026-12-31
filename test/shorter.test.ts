@@ -53,6 +53,15 @@ describe('a shorter answer', () => {
     expect(keep(text)).toBe('…\n\n1. Run it:\n\n   ```sh\n   ls\n   ```\n2. …\n\n- Should I go on?\n- …')
     expect(keep('- a\n  - b\n- c\n  - d', '- d')).toBe('- …\n- c\n  - d')
   })
+  it('keeps the choices below a question', () => {
+    const options = 'Should I use A or B? Both work.\n\n- A: fast.\n  - Loses the order.\n- B: slow.'
+    expect(keep(`One. Two.\n\n${options}\n\nThree.`, 'One')).toBe(`One. …\n\n${options}\n\n…`)
+    expect(keep('Which one? These:\n1. a\n2. b\n\nOne.')).toBe('Which one? These:\n1. a\n2. b\n\n…')
+    const table = 'Which one?\n\n| a |\n|---|\n| 1 |\n| 2 |'
+    expect(keep(`${table}\n\nOne.`)).toBe(`${table}\n\n…`)
+    expect(keep('- Which one?\n  - a\n  - b\n- c')).toBe('- Which one?\n  - a\n  - b\n- …')
+    expect(keep('Which one?\n\nOne.\n\n- a\n- b')).toBe('Which one?\n\n…')
+  })
   it('drops a heading or the head of a table with nothing left below it', () => {
     const text = '# A\n\nOne.\n\n## B\n\nTwo.\n\n## C\n\n| a |\n|---|\n| 1 |\n\n# D\n\nThree.'
     expect(keep(text, 'Two')).toBe('# A\n\n…\n\n## B\n\nTwo.\n\n…')
