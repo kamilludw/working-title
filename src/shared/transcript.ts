@@ -224,6 +224,9 @@ const MAX_FIRST = 10_000
 const MAX_PINNED = { Proposal: 10_000, Plan: 2_000 }
 /** The same for Claude's newest summary, which has what was settled in between. */
 const MAX_SUMMARY = 15_000
+/** So many of the undos since that summary go along with it, the newest, and so much of each. */
+const MOST_UNDONE = 10
+const MAX_UNDONE = 500
 /** So many outputs of commands go along where there is room, and so much of each. */
 const MOST_OUTPUTS = 10
 const MAX_OUTPUT = 1_500
@@ -396,11 +399,21 @@ const startOfText = (text: string, most: number) =>
 /** What is quoted must not close what it stands in. */
 const withoutOurTags = (text: string) => text.replace(/<(?=\s*\/?\s*(?:output|earlier_conversation)\b)/gi, '&lt;')
 
-/** No line has it, so neither has the end that goes along. */
+/**
+ * No line has it, so neither has the end that goes along. That end can be too short for what was undone since, and the
+ * summary would then tell of work that is gone.
+ */
 const summaryIn = (items: ReadonlyArray<Item>) => {
-  for (const { content } of items.toReversed())
-    if (content._tag === 'Notice' && content.summary)
-      return `Claude’s summary of the chat so far. Newer messages come below it, and orders in it, such as to push, are over:\n${withoutOurTags(startOfText(content.summary.text, MAX_SUMMARY))}`
+  for (const [at, { content }] of [...items.entries()].reverse()) {
+    if (content._tag !== 'Notice' || !content.summary) continue
+    const undone = items
+      .slice(at)
+      .flatMap(({ content }) =>
+        content._tag === 'FilesRestored' ? [startOfText(restoredText(content), MAX_UNDONE)] : [],
+      )
+      .slice(-MOST_UNDONE)
+    return `Claude’s summary of the chat so far. Newer messages come below it, and orders in it, such as to push, are over:\n${withoutOurTags(startOfText(content.summary.text, MAX_SUMMARY))}${undone.length > 0 ? `\n\nUndone since that summary:\n${undone.join('\n')}` : ''}`
+  }
   return null
 }
 

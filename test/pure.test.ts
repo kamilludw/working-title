@@ -983,6 +983,24 @@ describe('handing a thread over', () => {
       'push it',
     )
   })
+  it('says below that summary what the user undid since, however long ago', () => {
+    const replies = Array.from({ length: 300 }, (_, at) => agent(`reply ${at} ${'x'.repeat(300)}`))
+    const summary: ItemContent = {
+      ...{ _tag: 'Notice', text: Transcript.SUMMARISED.claude, summary: { text: 'It retries.', keptLast: false } },
+    }
+    const undo = (to: string, count = 1): ItemContent => ({
+      ...{ _tag: 'FilesRestored', to },
+      changes: Array.from({ length: count }, () => ({ path: 'worker.ts', kind: 'update' as const })),
+    })
+    const all = handOver(
+      items(user('the goal'), undo('known'), summary, undo('add a retry'), undo('and', 900), ...replies, user('b')),
+    )
+    expect(all).toMatch(
+      /over:\nIt retries\.\n\nUndone since that summary:\nThe user put the files back .* “add a retry”.*: worker\.ts\nThe user .* “and”/,
+    )
+    expect(all).not.toContain('“known”')
+    expect(all?.length).toBeLessThan(60_200)
+  })
   it('hands over work without words, says how it went, and respects /clear', () => {
     const run: ItemContent = { _tag: 'Command', command: 'rm x', output: '' }
     const [task, command, next] = items(user('task'), run, user('go on'))
