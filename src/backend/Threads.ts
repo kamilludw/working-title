@@ -2767,10 +2767,12 @@ export class Threads extends Context.Service<
         const state = stateOf(id)
         // Codex takes no reason, so it gets that as a message.
         const message = isRefusal(answer) && !asked && thread.row.provider !== 'claude' ? answer.because : null
+        // Behind another card the user wasn't told of it, so it has a moment of its own.
+        const isInFront = state._tag === 'AwaitingApproval' && state.approvalId === approvalId
         const said =
           approval._tag === 'Questions'
             ? answer === 'unanswered'
-              ? openItem(approval, state._tag === 'AwaitingApproval' ? state.since : now, now)
+              ? openItem(approval, isInFront ? state.since : (approval.clock?.at ?? now + AWAY) - AWAY, now)
               : answeredItem(approval, answer)
             : isRefusal(answer) && message === null
               ? refusedItem(approval, answer)

@@ -242,6 +242,30 @@ describe('a chat that is kept going', () => {
       yield* next.quit
     }))
 
+  test('tells what Claude asked behind a permission once it goes on without an answer', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const { care, threads } = app
+      const id = yield* app.newThread
+      yield* threads.configureThread(id, AccountId.make('claude'), UNSET)
+      yield* care.KeepGoing({ threadId: id, going: { until: null } })
+      yield* threads.queueMessage(id, { text: 'ask after 60', images: [] }, 'afterTurn')
+      yield* app.until(threads.findThread(id), ({ state }) => state._tag === 'Running')
+      yield* moment
+      const about = { title: 'May I?', detail: '', reason: null }
+      yield* Effect.forkChild(threads.askUser(id, about))
+      yield* app.until(Effect.sync(app.told), (all) => all.length === 1)
+      yield* TestClock.adjust('1 hour')
+      yield* app.until(threads.peek(id), (chat) => chat?.approvals.length === 2)
+      // It has a card, but that says nothing new.
+      assert.lengthOf(app.told(), 1)
+      yield* TestClock.adjust('10 minutes')
+      yield* untilRounds(app, id, 1)
+      yield* moment
+      assert.deepStrictEqual(app.told().slice(0, 2), ['May I?', 'Which database?\nWhich parts first?'])
+      yield* app.quit
+    }))
+
   test('can leave what Claude decided itself', ({ launch }) =>
     Effect.gen(function* () {
       const app = yield* launch
