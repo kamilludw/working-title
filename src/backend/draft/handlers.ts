@@ -71,7 +71,9 @@ export const draftHandlers = Effect.gen(function* () {
       return attemptIn(yield* write({ projectId, threadId }, attemptRequest(chat)))
     }),
     ShortenAnswer: Effect.fnUntraced(function* ({ kept, place, text }) {
-      const answer = yield* write(place, shorterRequest(numberedText(text, kept)))
+      const answer = yield* write(place, shorterRequest(numberedText(text, kept))).pipe(
+        Effect.mapError(({ message }) => new Rejected({ message: `Nothing was cut. ${message}` })),
+      )
       return (
         chosenIn(answer, text, kept) ??
         (yield* new Rejected({ message: 'Nothing was cut: the agent didn’t say what matters most.' }))

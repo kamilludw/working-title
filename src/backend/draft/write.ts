@@ -29,11 +29,9 @@ export const makeWriter = Effect.gen(function* () {
       Effect.mapError(({ message }) => new Rejected({ message })),
       Effect.timeoutOrElse({
         duration: '2 minutes',
-        orElse: () => new Rejected({ message: 'The agent took too long. Try again, or write it yourself.' }),
+        orElse: () => new Rejected({ message: 'The agent took too long. Try again.' }),
       }),
     )
-    return (
-      clean(answer) || (yield* new Rejected({ message: 'The agent wrote nothing. Try again, or write it yourself.' }))
-    )
+    return clean(answer) || (yield* new Rejected({ message: 'The agent wrote nothing. Try again.' }))
   })
 })

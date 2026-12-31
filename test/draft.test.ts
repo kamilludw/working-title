@@ -331,6 +331,9 @@ describe('a shorter answer', () => {
         const { message } = yield* Effect.flip(draft.ShortenAnswer({ place, text, kept: null }))
         assert.match(message, /^Nothing was cut/)
       }
+      answer.text = ''
+      const { message } = yield* Effect.flip(draft.ShortenAnswer({ place, text, kept: null }))
+      assert.strictEqual(message, 'Nothing was cut. The agent wrote nothing. Try again.')
     }))
 })
 
