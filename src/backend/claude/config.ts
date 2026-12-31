@@ -44,6 +44,18 @@ export const resolveServers = (servers: SharedContext['mcpServers'], env: Env) =
 export const editsIn = (folder: string) =>
   /\?| (\/|$)/.test(folder) ? null : `/${folder.replace(/[\\*[\]]/g, '\\$&')}/**`
 
+/** The same for the shared memory, for every tool that writes files. */
+const memoryRule = (memoryDir: string) => `Edit(/${memoryDir}/**)`
+/**
+ * The memory's folder, if Claude has to ask before it writes there. By itself it never does. A rule to ask couldn't be
+ * taken back while nobody is there, where it only refuses.
+ */
+export const guardedMemory = ({ permissionMode, settings }: Pick<Options, 'permissionMode' | 'settings'>) => {
+  const { autoMemoryDirectory: folder, permissions } = typeof settings === 'object' ? settings : {}
+  const isFree = permissionMode === 'bypassPermissions' || !folder || permissions?.allow?.includes(memoryRule(folder))
+  return isFree ? null : folder
+}
+
 /** What Claude's own judge is told beside its built-in rules while nobody is there, also of what a script does. */
 export const AUTO = {
   hard_deny: [
@@ -174,9 +186,8 @@ export const queryOptions = (input: {
           ...(input.tools ? [`mcp__${APP_SERVER}`] : []),
           ...[input.context.skillsDir, input.bridge].map((path) => `Read(/${path}/**)`),
           ...(edits === null ? [] : [`Edit(${edits})`]),
-          // For every tool that writes files.
           ...(mayUseChrome(input.grants, input.isStrange) ? TABS : []),
-          ...(input.grants.includes('memory') ? [`Edit(/${input.context.memoryDir}/**)`] : []),
+          ...(input.grants.includes('memory') ? [memoryRule(input.context.memoryDir)] : []),
         ],
       },
     },

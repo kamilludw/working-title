@@ -1,6 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Options } from '@anthropic-ai/claude-agent-sdk/core'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -323,6 +324,46 @@ describe('Claude edge cases', () => {
       yield* openSession(OPTIONS, { ...launcher, spawn }, null, [])
       const { BASH_DEFAULT_BACKGROUND_TIMEOUT_MS: unasked, BASH_MAX_TIMEOUT_MS: most } = env
       assert.deepStrictEqual([unasked, most], ['86400000', '86400000'])
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('asks before Claude writes the shared memory, unless that is granted or it has full access', () =>
+    Effect.gen(function* () {
+      const settings = (allow: ReadonlyArray<string>) => ({
+        ...OPTIONS.settings,
+        permissions: { allow: [...OPTIONS.settings.permissions.allow, ...allow] },
+      })
+      const decided = Effect.fnUntraced(function* (options: Partial<Options>, isAlone = false) {
+        const { launcher, say, sent } = scripted(undefined, '', { set_permission_mode: () => ({ mode: 'auto' }) })
+        const session = yield* openSession({ ...OPTIONS, cwd: '/', ...options }, launcher, null, [])
+        if (isAlone) yield* session.sendTurn('one', UNSET, [], [], false, undefined, false, true)
+        const about = { hook_event_name: 'PreToolUse', tool_use_id: 't', cwd: '/' }
+        const use = (request_id: string, callback_id: string, tool_name: string, tool_input: object) =>
+          say({
+            ...{ type: 'control_request', request_id },
+            request: { subtype: 'hook_callback', callback_id, input: { ...about, tool_name, tool_input } },
+          })
+        for (const file_path of ['/fixture/memory/tea.md', '/fixture/memory/deep/tea.md', '/fixture/other.md'])
+          use(file_path, 'hook_2', 'Write', { file_path })
+        for (const command of ['echo hi >> /fixture/memory/tea.md', 'cat /fixture/memory/tea.md', 'echo hi > tea.md'])
+          use(command, 'hook_0', 'Bash', { command })
+        yield* settle
+        const answers = sent.filter(({ type }) => type === 'control_response').map(({ response }) => response as Json)
+        const asked = answers.flatMap(({ request_id, response }) =>
+          (response as { hookSpecificOutput?: Json }).hookSpecificOutput?.permissionDecision === 'ask'
+            ? [request_id]
+            : [],
+        )
+        return asked.sort()
+      })
+      assert.deepStrictEqual(yield* decided({}), [
+        ...['/fixture/memory/deep/tea.md', '/fixture/memory/tea.md'],
+        'echo hi >> /fixture/memory/tea.md',
+      ])
+      assert.isEmpty(yield* decided({ settings: settings(['Edit(//fixture/memory/**)']) }))
+      assert.isEmpty(yield* decided({ permissionMode: 'bypassPermissions' }))
+      // Nobody could answer, so Claude judges, or a schedule could note nothing.
+      assert.isEmpty(yield* decided({}, true))
     }).pipe(Effect.scoped),
   )
 
@@ -1394,7 +1435,7 @@ describe('Claude edge cases', () => {
         const { launcher, say } = scripted()
         const session = yield* openSession(OPTIONS, launcher, null, [])
         const events = yield* listen(session)
-        const over = Effect.fnUntraced(function* (hook: object, callback_id = 'hook_3') {
+        const over = Effect.fnUntraced(function* (hook: object, callback_id = 'hook_4') {
           const input = { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'x', tool_input: {}, ...hook }
           say({ type: 'control_request', request_id: 'r', request: { subtype: 'hook_callback', callback_id, input } })
           yield* settle
@@ -1403,12 +1444,12 @@ describe('Claude edge cases', () => {
         const before = Date.now()
         const make = { tool_input: { command: 'make' } }
         yield* over({ ...make, agent_id: 'a', duration_ms: 60_000, tool_response: { stdout: 'one', stderr: 'two' } })
-        yield* over({ ...make, ...failed, error: 'Exit code 1\nthree' }, 'hook_4')
-        yield* over({ ...failed, tool_name: 'mcp__slack__slack_send_message', error: 'no' }, 'hook_4')
+        yield* over({ ...make, ...failed, error: 'Exit code 1\nthree' }, 'hook_5')
+        yield* over({ ...failed, tool_name: 'mcp__slack__slack_send_message', error: 'no' }, 'hook_5')
         const calls = events.flatMap((event) => (event._tag === 'CallEnded' ? [event.call] : []))
         const file = (file_path: string) => ({ tool_name: 'Write', tool_input: { file_path }, tool_response: {} })
         yield* over({ ...file('/r/a.ts'), agent_id: 'a' })
-        yield* over({ ...file('/r/no.ts'), ...failed, error: 'no' }, 'hook_4')
+        yield* over({ ...file('/r/no.ts'), ...failed, error: 'no' }, 'hook_5')
         yield* over(file(join(homedir(), '.claude/plans/a plan.md')))
         yield* over({ tool_name: 'NotebookEdit', tool_input: { notebook_path: '/r/a.ipynb' }, tool_response: {} })
         const told = events.flatMap((event) => (event._tag === 'CallEnded' ? [event.call] : []))

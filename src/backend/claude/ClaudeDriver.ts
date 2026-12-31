@@ -69,6 +69,7 @@ import {
   aloneOptions,
   DAY,
   editsIn,
+  guardedMemory,
   instructHelper,
   queryOptions,
   remind,
@@ -77,7 +78,7 @@ import {
 } from './config.ts'
 import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
-import { heldIn } from './held.ts'
+import { heldIn, realOf } from './held.ts'
 import { endOfOutput } from './longOutput.ts'
 import { flagSettings, listModels } from './models.ts'
 import { hasGuessesOff } from './ownGuesses.ts'
@@ -196,6 +197,11 @@ const tellRewritten = (told: PostToolUseHookInput | PostToolUseFailureHookInput,
   return { hookSpecificOutput: { hookEventName, updatedToolOutput } }
 }
 
+const askForMemory = {
+  permissionDecision: 'ask' as const,
+  permissionDecisionReason: 'This is the memory of the project, which all later chats read.',
+}
+
 /** Opens one conversation, which has a Claude process of its own. */
 export const openSession = Effect.fnUntraced(function* (
   options: Options & { readonly cwd: string },
@@ -213,6 +219,7 @@ export const openSession = Effect.fnUntraced(function* (
   // As a copy: Claude looks for a conversation in its folder, and would go back to the worktree that it was in.
   const copies = resume !== null && isFromElsewhere
   const sessionId = resume === null || copies ? randomUUID() : resume
+  const memoryDir = guardedMemory(options)
   const plansDir = join(options.env?.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'plans')
   const conversation = makeConversation(sessionId, Object.keys(options.mcpServers ?? {}), plansDir, resume !== null)
   const failed = (error: unknown) => {
@@ -338,6 +345,9 @@ export const openSession = Effect.fnUntraced(function* (
                 const after = aroundCommand && (await Effect.runPromise(aroundCommand(command)))
                 if (after) afters.set(told.tool_use_id, after)
                 if (held) return { hookSpecificOutput: { hookEventName, ...held } }
+                // Claude lets this through too, but only with the folder's name as it knows it.
+                if (memoryDir !== null && way !== 'auto' && mayFillFile(command) && command.includes(memoryDir))
+                  return { hookSpecificOutput: { hookEventName, ...askForMemory } }
                 // To Claude that is an edit, so a yes to those would cover it, although a plan changes nothing yet.
                 if (way !== 'plan' || told.tool_name !== 'Bash' || !mayFillFile(command)) return {}
                 const permissionDecisionReason = 'It may write to a file, although Claude is only planning.'
@@ -354,6 +364,18 @@ export const openSession = Effect.fnUntraced(function* (
                 return {
                   hookSpecificOutput: { hookEventName, ...hold(told.tool_use_id, callName(told.tool_name, {})) },
                 }
+              },
+            ],
+          },
+          {
+            matcher: EDITS.source,
+            hooks: [
+              async (told) => {
+                if (told.hook_event_name !== 'PreToolUse' || memoryDir === null || way === 'auto') return {}
+                const { file_path, notebook_path = file_path } = Object(told.tool_input)
+                if (typeof notebook_path !== 'string' || !isInside(memoryDir, await realOf(notebook_path))) return {}
+                const { hook_event_name: hookEventName } = told
+                return { hookSpecificOutput: { hookEventName, ...askForMemory } }
               },
             ],
           },
