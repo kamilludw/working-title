@@ -1692,10 +1692,16 @@ describe('Claude edge cases', () => {
     it.effect('it edits only where the chat is by then', () =>
       Effect.gen(function* () {
         let folder = '/shop'
-        const { alone, wants } = yield* unwatched({ isStrange: true, where: () => folder })
+        const { alone, notices, wants } = yield* unwatched({ isStrange: true, where: () => folder })
+        const edits = [{ denies: false, edits: true, judge: null }, 'default']
         folder = '/till'
         yield* alone('one')
-        assert.deepStrictEqual(wants(), [{ denies: false, edits: true, judge: null }, 'default'])
+        assert.deepStrictEqual(wants(), edits)
+        folder = '/shop'
+        yield* alone('two')
+        assert.deepStrictEqual(wants().slice(2), edits)
+        yield* settle
+        assert.lengthOf(notices(), 1)
       }),
     )
 

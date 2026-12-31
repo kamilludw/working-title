@@ -454,20 +454,29 @@ export const openSession = Effect.fnUntraced(function* (
     if (!wasAuto) yield* applyFlags({ permissions: { ...permissions, denyInsteadOfPrompting: true }, autoMode: AUTO })
     way = 'auto'
   })
+  /** Where it may edit without asking, while `way` is `edits`. */
+  let editable = ''
   const editOnly = Effect.gen(function* () {
+    const isTold = way === 'edits'
     way = null
-    const edits = editsIn(yield* folderNow)
+    editable = yield* folderNow
+    const edits = editsIn(editable)
     const allow = [...(permissions.allow ?? []), ...(edits === null ? [] : [`Edit(${edits})`])]
     yield* applyFlags({ permissions: { ...permissions, allow }, autoMode: null })
     yield* setMode('default')
     way = 'edits'
+    if (isTold) return
     emit([
       { _tag: 'Notice', text: 'Claude can’t judge commands by itself here. It edits files, and asks for the rest.' },
     ])
   })
   const goTo = Effect.fnUntraced(function* (next: 'own' | 'plan' | 'alone') {
     // Each time, as a change of the model can take it away.
-    if (next === 'alone') return way === 'edits' ? undefined : yield* Effect.catch(judgeItself, () => editOnly)
+    if (next === 'alone') {
+      if (way !== 'edits') return yield* Effect.catch(judgeItself, () => editOnly)
+      // The chat may have moved since.
+      return (yield* folderNow) === editable ? undefined : yield* editOnly
+    }
     if (next === way) return
     const wasAlone = isUnwatched()
     way = null
