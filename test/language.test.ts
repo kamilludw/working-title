@@ -17,7 +17,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, assert, beforeEach, describe, it, vi } from '@effect/vitest'
-import { Effect, Fiber, Layer, Option, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Exec } from '../src/backend/Exec.ts'
 import { replaceIn } from '../src/backend/files/replace.ts'
@@ -581,6 +581,22 @@ describe('language servers', () => {
       )
       assert.isFalse(isAlive(first.pid))
     })
+  })
+
+  it.live('are spoken to only once their folder is watched, or they would never hear of a file made before', () => {
+    const told = installLanguageServer(root)
+    write('a.ts', '')
+    return Effect.gen(function* () {
+      const watched = yield* Deferred.make<void>()
+      const { changes } = yield* Watcher
+      const late = Watcher.of({ changes: (folder) => Effect.andThen(Deferred.await(watched), changes(folder)) })
+      const handlers = yield* Effect.provideService(languageHandlers, Watcher, late)
+      const file = yield* opened(handlers, 'a.ts', '')
+      yield* Effect.sleep('1 second')
+      assert.deepStrictEqual([file.state(), told()], ['Starting', []])
+      yield* Deferred.succeed(watched, undefined)
+      yield* file.until(isReady)
+    }).pipe(Effect.scoped, Effect.provide(services()), Effect.orDie)
   })
 
   it.live('never start for a stranger’s code', () =>

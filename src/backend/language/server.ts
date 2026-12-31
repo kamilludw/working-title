@@ -156,7 +156,10 @@ const run = (file: string, args: ReadonlyArray<string>, options: SpawnOptionsWit
   }
 }
 
-/** Starts a server for a folder. `onNews` is called when its state or what it knows of an open file is different. */
+/**
+ * Starts a server for a folder. `onNews` is called when its state or what it knows of an open file is different. It reads
+ * the folder only once that `isWatched`, or it would never hear of a file that comes in between.
+ */
 export const startServer = (
   {
     args,
@@ -171,6 +174,7 @@ export const startServer = (
   }: FoundServer,
   root: string,
   env: Env,
+  isWatched: Promise<void>,
   onNews: () => void,
 ): LanguageServer => {
   // In a group of its own, as a script such as npm's starts the real one.
@@ -338,6 +342,7 @@ export const startServer = (
   }
 
   const start = async () => {
+    await isWatched
     const uri = uriOf(root)
     const request = connection.request('initialize', {
       processId: process.pid,

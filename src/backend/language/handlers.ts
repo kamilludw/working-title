@@ -230,11 +230,12 @@ export const languageHandlers = Effect.gen(function* () {
     const known = running.get(key)
     if (known) return hold(known)
     makeRoom()
-    const server = startServer(found, root, env, () => tell(one))
+    const watched = Promise.withResolvers<void>()
+    const server = startServer(found, root, env, watched.promise, () => tell(one))
     const following = run(
       Effect.scoped(
         Effect.flatMap(
-          watcher.changes(root),
+          Effect.ensuring(watcher.changes(root), Effect.sync(watched.resolve)),
           Stream.runForEach((paths) =>
             Effect.andThen(
               look(root),
