@@ -139,6 +139,9 @@ describe('a chat whose work went on in another repo', () => {
 
       const second = (yield* itemsOf(id)).findLast(({ content }) => content._tag === 'UserMessage')
       if (!second) return assert.fail()
+      yield* threads.tellRan(id, { text: 'It ran.', images: [], ran: { command: 'make', code: 0 } }, 0)
+      yield* idle(id)
+      assert.strictEqual((yield* thread(app, id)).moveLine?._tag, 'Moved')
       const { changes } = yield* threads.previewRestore(id, second.id)
       assert.deepStrictEqual(
         changes.map(({ path }) => path),

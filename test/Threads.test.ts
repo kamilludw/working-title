@@ -1382,6 +1382,32 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('takes the end of a command of the user’s for no sign that they are back', () =>
+    Effect.gen(function* () {
+      const { alone, calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* threads.setPermission(id, 'full')
+      const ends = () => emit({ _tag: 'TurnEnded', failure: null })
+      const tell = (text: string) => threads.tellRan(id, { text, images: [], ran: { command: 'make', code: 0 } }, 0)
+      yield* threads.sendTurn(id, 'a', [], 'later', undefined, undefined, { worksApart: false })
+      yield* stateIs(threads, id, 'Running')
+      yield* tell('It succeeded.')
+      yield* ends()
+      yield* callIs(calls, 'turn It succeeded.')
+      yield* stateIs(threads, id, 'Running')
+      yield* ends()
+      yield* stateIs(threads, id, 'Idle')
+      yield* tell('It failed.')
+      yield* stateIs(threads, id, 'Running')
+      yield* ends()
+      yield* stateIs(threads, id, 'Idle')
+      assert.deepStrictEqual(alone, [true, true, true])
+    }),
+  )
+
   it.live('tells the agent of a schedule to leave the folder of a git project as it is', () =>
     Effect.gen(function* () {
       const { calls, dir, emit, launch, ready } = yield* setup
@@ -2201,7 +2227,9 @@ describe('Threads', () => {
         yield* rest.emit({ _tag: 'TurnEnded', failure: null })
         yield* stateIs(threads, id, 'Idle')
       }
-      assert.deepStrictEqual(own.slice(2), [false, false, false, false, false])
+      yield* threads.tellRan(id, { text: 'It ran.', images: [], ran: { command: 'make', code: 0 } }, 0)
+      yield* callIs(rest.calls, 'turn It ran.')
+      assert.deepStrictEqual(own.slice(2), [false, false, false, false, false, false])
     }),
   )
 

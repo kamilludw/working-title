@@ -2214,7 +2214,7 @@ export class Threads extends Context.Service<
             images.pathOf(row.id, image),
           )
           turn.at = 'sent'
-          const isOwn = by === undefined
+          const isOwn = by === undefined && !sent.ran
           const { planning } = thread.row
           yield* session.sendTurn(text, settings, told, files, planning, message?.id, isOwn, isAlone(thread))
           // The agent may have started over meanwhile, and forgotten what came before this.
@@ -2286,8 +2286,8 @@ export class Threads extends Context.Service<
         since?: number,
         /** What is queued goes on after it, also when the user isn't sending it. */
         isBefore = false,
-        /** Null when the user is there. */
-        nobody: Alone | null | 'asBefore' = by === undefined ? null : 'asBefore',
+        /** Null when the user is there. How a command of theirs ended doesn't say so. */
+        nobody: Alone | null | 'asBefore' = by === undefined && !message.ran ? null : 'asBefore',
       ) {
         const { images, ran, text, upTo } = message
         const asksFirst = message.leaves === true && thread.row.provider === 'claude'
@@ -2514,9 +2514,9 @@ export class Threads extends Context.Service<
         yield* sendMessage(id, { text, images, ...(upTo !== undefined && { upTo }) }, by, since, nobody)
       })
       /** Whoever writes on has seen that the chat moved, and stays. */
-      const noteWritten = (thread: Live) => {
+      const noteWritten = (thread: Live, { ran }: Message) => {
         const line = thread.row.moves?.line
-        return line?._tag === 'Moved' && !line.waits ? patchMoves(thread, { line: null }) : Effect.void
+        return line?._tag === 'Moved' && !line.waits && !ran ? patchMoves(thread, { line: null }) : Effect.void
       }
       const sendMessage = Effect.fnUntraced(function* (
         id: ThreadId,
@@ -2529,7 +2529,7 @@ export class Threads extends Context.Service<
         const thread = yield* open(id)
         const before = stateOf(id)
         yield* claimTurn(thread)
-        if (by === undefined) yield* noteWritten(thread)
+        if (by === undefined) yield* noteWritten(thread, message)
         // The state is about to say otherwise.
         if (by !== undefined && before._tag === 'Failed') yield* setHalted(id, true)
         yield* orGiveUp(thread, beginTurn(thread, message, by, undefined, since, queuesForCheck(before), nobody))
@@ -2546,7 +2546,7 @@ export class Threads extends Context.Service<
         const isForCheck = when === 'afterTurn' && queuesForCheck(stateOf(id))
         if (when !== 'waits' && !isActive(stateOf(id)) && !making && !isForCheck) return yield* sendMessage(id, message)
         if (isEmpty(message)) return yield* nothingToSend
-        yield* noteWritten(thread)
+        yield* noteWritten(thread, message)
         const { queue } = thread.row
         thread.held = when === 'waits' && (thread.held || queue.length === 0)
         const at = when === 'now' ? queue.findLastIndex(({ id }) => thread.urgent.has(id)) + 1 : queue.length
