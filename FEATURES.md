@@ -177,6 +177,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Squash | Mark the last commits that aren't pushed, and make one of them with a message you can edit | A tidy branch before the review | Keeps the oldest one's author, and what you staged. Your message stays while you look elsewhere, until you squash or cancel |
 | Undo | Takes back the last branch delete, discarded lines, force push, or step that moved the branch, such as an amend, update, merge or rebase | Try without fear | Only while the branch is still where that left it. A whole discarded file doesn't come back, unless it was new: then it is in the Trash |
 | What no diff shows | A line above the changes, of the chat or its last turn: force pushes, what was deleted on the server, tags, a push to another branch, files written outside the folder or ignored by git, how many texts others got. A click leads to the step | Nothing important goes unseen | Read from what git prints, also for subagents. No refused push, temporary file, shared memory or plan. What a script or shell command writes isn't known |
+| Code that only moved | Lines that only went to another place or file are grey in a diff, on both sides, also with another indentation. What stays red or green is new | Find the one line that differs in a function that moved | Three moved lines or more in one change: two that were swapped can do something else now. Only the colour, so nothing is folded or left out of the sums |
 
 ## The app
 

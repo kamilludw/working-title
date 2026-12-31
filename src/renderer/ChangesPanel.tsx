@@ -66,6 +66,8 @@ import {
   enteringAtom,
   filtersAtom,
   messageAtom,
+  movedAtom,
+  movedKey,
   NO_COMMENTS,
   openFilesAtom,
   reviewAtom,
@@ -280,11 +282,16 @@ const FileDiff = ({
   readonly local: string | null
 }) => {
   const { from, path, submodule } = file
-  const atom = diffAtom(diffKey(place, useAtomValue(folderAtom(place)), { comparison, from, path, submodule }))
+  const folder = useAtomValue(folderAtom(place))
+  const atom = diffAtom(diffKey(place, folder, { comparison, from, path, submodule }))
   const result = useAtomValue(atom)
   useFresh(place, useAtomRefresh(atom))
   const diff = Option.getOrNull(AsyncResult.value(result))
-  const review = useReview(place.threadId, path, comparison, diff?._tag === 'Text' ? diff.ids : null)
+  // By its content: what moved is found later than the diff, and may still be about the one before.
+  const ids = diff?._tag === 'Text' ? diff.ids : null
+  const movedIn = Option.getOrNull(AsyncResult.value(useAtomValue(movedAtom(movedKey(place, folder, comparison)))))
+  const moved = movedIn?.find(({ after, before }) => before === ids?.before && after === ids?.after) ?? null
+  const review = useReview(place.threadId, path, comparison, ids)
   const note = useNote(place.threadId, path, comparison)
   const { actions, ref } = usePartActions(place, comparison, file, diff)
   const key = openKey(comparison, path)
@@ -314,6 +321,7 @@ const FileDiff = ({
         before={before}
         after={after}
         review={review}
+        moved={moved}
         isFile={endsInFiles(comparison)}
         actions={actions}
         // What is staged can have other lines than the file.

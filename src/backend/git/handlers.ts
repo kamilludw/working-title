@@ -3,7 +3,7 @@ import { type Asked, asking } from '../../shared/asked.ts'
 import { isActive, type Place, type ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { FileStyle, FileVersion } from '../../shared/rpc/files.ts'
-import type { DiffOf, QuickAction, ReviewStart } from '../../shared/rpc/git.ts'
+import type { Comparison, DiffOf, QuickAction, ReviewStart } from '../../shared/rpc/git.ts'
 import type { Desktop } from '../Desktop.ts'
 import type { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
@@ -12,6 +12,7 @@ import { runAction } from './actions.ts'
 import { findRoot, readChanges, requireRoot } from './changes.ts'
 import { readConflict, saveConflict } from './conflicts.ts'
 import { makeDiffReader, makeVersionsReader } from './diff.ts'
+import { readMovedLines } from './movedLines.ts'
 import { seeSince } from './sinceReview.ts'
 import { inTurn, listen } from './turns.ts'
 
@@ -80,7 +81,7 @@ export const askedIn = (threads: Pick<Threads['Service'], 'watch'>, id: ThreadId
     Stream.changesWith((a, b) => a.join() === b.join()),
   )
 
-/** What answers `GitRpc`. */
+/** What answers `GitRpc`, and `WatchMoved`. */
 export const gitHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const watch = yield* Watch
@@ -120,6 +121,15 @@ export const gitHandlers = Effect.gen(function* () {
         const diffs =
           diff.comparison._tag === 'InCommit' ? Stream.fromEffect(read) : readAt(root, watch.changes(root), read)
         return Stream.filter(diffs, (diff) => diff !== null)
+      }).pipe(Stream.unwrap, Stream.provideContext(services)),
+    WatchMoved: ({ comparison, place }: { readonly place: Place; readonly comparison: Comparison }) =>
+      Effect.gen(function* () {
+        const root = yield* rootOf(place)
+        const read = Effect.orElseSucceed(readMovedLines(root, comparison), () => [])
+        if (comparison._tag === 'InCommit') return Stream.fromEffect(read)
+        return readAt(root, watch.changes(root), read).pipe(
+          Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+        )
       }).pipe(Stream.unwrap, Stream.provideContext(services)),
     WatchVersions: ({ diffs, place }: { readonly place: Place; readonly diffs: ReadonlyArray<DiffOf> }) =>
       Effect.gen(function* () {

@@ -12,7 +12,7 @@ import { Hookless } from './git.ts'
 import { applyParts, putBack } from './parts.ts'
 import { inTurn } from './turns.ts'
 
-/** What answers `BranchRpc` and `PartsRpc`. */
+/** What answers `BranchRpc` and `PartsRpc`, but for `WatchMoved`. */
 export const branchHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const exec = yield* Exec

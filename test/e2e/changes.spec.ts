@@ -1045,6 +1045,45 @@ test('the words that changed can be read, whatever colour they have', async ({ h
   }
 })
 
+test('code that only moved is grey, and what changed in it is not', async ({ hearthside }) => {
+  const { page } = hearthside
+  const sum = (last: string) =>
+    `export const sumOf = (cart: Cart) => {\n  const prices = cart.items.map(({ price }) => price)\n  const total = prices.reduce((sum, price) => sum + price, 0)\n  return ${last}\n}\n`
+  hearthside.write('cart.ts', `export const one = 1\n\n${sum('total')}\nexport const two = 2\n`)
+  hearthside.write('gone.ts', `${lines(12, (n) => `export const gone${n} = "number ${n}"`)}`)
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Second')
+  hearthside.write('cart.ts', 'export const one = 1\n\nexport const two = 3\n')
+  hearthside.write('sum.ts', `// Sums\n${sum('Math.round(total)')}`)
+  hearthside.write('here.ts', `// Here\n// now\n${lines(12, (n) => `  export const gone${n} = "number ${n}"`)}`)
+  rmSync(join(hearthside.project, 'gone.ts'))
+  await hearthside.panel('Changes')
+  for (const name of ['cart.ts', 'sum.ts', 'gone.ts', 'here.ts']) await file(page, name).click()
+  const diff = (path: string) => page.getByLabel(`Diff of ${path}`)
+  const panel = 'rgb(245, 245, 244)'
+  await expect(diff('sum.ts').locator('.cm-line.moved').first()).toHaveCSS('background-color', panel)
+  await expect(diff('sum.ts').locator('.cm-line:not(.moved)', { hasText: 'Math.round' })).toBeVisible()
+  await expect(diff('sum.ts').locator('.cm-line:not(.moved)', { hasText: '// Sums' })).toBeVisible()
+  await expect(diff('cart.ts').locator('.cm-deletedLine.moved', { hasText: 'prices.reduce' })).toHaveCSS(
+    'background-color',
+    panel,
+  )
+  await expect(diff('cart.ts').locator('.cm-deletedLine:not(.moved)', { hasText: 'return total' })).toBeVisible()
+  await expect(diff('cart.ts').locator('.moved', { hasText: 'two' })).toHaveCount(0)
+  await expect(diff('gone.ts').locator('.cm-line.moved')).toHaveCount(12)
+  await expect(diff('here.ts').locator('.cm-line.moved')).toHaveCount(12)
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    for (const word of await page.locator('.moved :is(span, del):not(:has(*))').all())
+      expect.soft(await contrastOf(word), `${colorScheme} ${await word.textContent()}`).toBeGreaterThanOrEqual(4.5)
+  }
+
+  // It moves back, and then nothing is known of it.
+  hearthside.write('sum.ts', '// Sums\n')
+  await expect(diff('sum.ts').locator('.moved')).toHaveCount(0)
+  await expect(diff('cart.ts').locator('.moved')).toHaveCount(0)
+})
+
 test('the buttons on a change cover none of its words', async ({ hearthside }) => {
   const { page } = hearthside
   const long = (word: string) =>

@@ -3,7 +3,7 @@ import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import { isBranchAction } from '../shared/rpc/branches.ts'
-import type { DiffOf, GitEvent, Repository, SlowGitAction } from '../shared/rpc/git.ts'
+import type { Comparison, DiffOf, GitEvent, Repository, SlowGitAction } from '../shared/rpc/git.ts'
 import { MAX_SAID, type SlowAction } from '../shared/rpc/slowGit.ts'
 import { again, askNow } from './again.ts'
 import { Backend } from './backend.ts'
@@ -66,6 +66,24 @@ export const diffAtom = Atom.family((key: string) => {
     ),
   )
 })
+
+/** The lines that only moved, by a key as `diffKey` makes it, but for all files of a comparison. */
+export const movedAtom = Atom.family((key: string) => {
+  const [projectId, threadId, _folder, comparison] = JSON.parse(key)
+  return Backend.runtime.atom(
+    again(
+      whileVisible(
+        Stream.unwrap(
+          Backend.use((client) =>
+            Effect.succeed(client('WatchMoved', { place: placeOf(projectId, threadId), comparison })),
+          ),
+        ),
+      ),
+    ),
+  )
+})
+export const movedKey = ({ projectId, threadId }: Place, folder: string, comparison: Comparison) =>
+  JSON.stringify([projectId, threadId, folder, comparison])
 
 const NOTHING_OPEN: ReadonlySet<string> = new Set()
 /** The files whose diff is shown. */

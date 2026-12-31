@@ -16,11 +16,13 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import { createPortal } from 'react-dom'
 import type { Finding } from '../shared/findings.ts'
 import { byLine } from '../shared/lineDiff.ts'
+import type { MovedLines } from '../shared/rpc/parts.ts'
 import { codeTheme } from './codeTheme.ts'
 import { isCommand } from './commands.ts'
 import { isFinishKey } from './finishKey.ts'
 import { IconButton } from './Icon.tsx'
 import { languages } from './languages.ts'
+import { movedLines, showMoved } from './movedLines.ts'
 import { changeButton, changeButtons, makePartControls, type PartActions } from './partControls.ts'
 import { removedIn, roomAt } from './parts.ts'
 import { cutQuote, findQuote, follow, isWritten, type ReviewComment } from './review.ts'
@@ -224,6 +226,7 @@ const LoadedDiff = ({
   onOpen = null,
   steps = null,
   note = null,
+  moved = null,
 }: {
   readonly path: string
   readonly before: string | null
@@ -241,6 +244,8 @@ const LoadedDiff = ({
   readonly steps?: Steps | null
   /** Something about lines that nobody is sure of. The view goes there. */
   readonly note?: Note | null
+  /** The lines that only moved. Null when there are none, or nobody knows. */
+  readonly moved?: MovedLines | null
 }) => {
   const parent = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<EditorView | null>(null)
@@ -378,6 +383,7 @@ const LoadedDiff = ({
           below,
           language ?? [],
           theme,
+          movedLines(after === null),
           codeTheme,
         ],
       }),
@@ -462,6 +468,11 @@ const LoadedDiff = ({
     return () => sizes.disconnect()
     // What is gone moves with the changes and not with its lines.
   }, [view, places, noteAt, before, after])
+
+  // Once the view has the text that they are of.
+  useLayoutEffect(() => {
+    if (view) showMoved(view, moved)
+  }, [view, moved])
 
   const entering = steps?.entering ?? null
   useLayoutEffect(() => {
