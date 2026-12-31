@@ -2395,13 +2395,18 @@ export class Threads extends Context.Service<
         if (queue.length < thread.row.queue.length) yield* update(thread, { queue })
         yield* Effect.forkIn(startTurn(thread, message, turn, by), thread.scope)
       })
-      const beginQueued = (thread: Live, message: QueuedMessage, by?: QueuedMessage['by']): Effect.Effect<void> =>
+      const beginQueued = (
+        thread: Live,
+        message: QueuedMessage,
+        by?: QueuedMessage['by'],
+        isBefore = false,
+      ): Effect.Effect<void> =>
         // Taken from the queue last, so that a quit in between never loses it.
         Effect.andThen(
           // One with a time goes on with what a limit stopped, so the wait counts too.
           // The user said so before, and may be gone by now. After a sign-in only a click says that they are back.
           message.at === undefined || message.signIn !== undefined
-            ? beginTurn(thread, message, by)
+            ? beginTurn(thread, message, by, undefined, undefined, isBefore)
             : beginTurn(thread, message, by, true, 0, false, 'asBefore'),
           Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== message.id) })),
           // Nor sends it twice: both or neither.
@@ -2409,9 +2414,12 @@ export class Threads extends Context.Service<
 
       /** The first queued message, to an agent that is idle. */
       const sendFirst = Effect.fnUntraced(function* (thread: Live, by?: QueuedMessage['by'], isPast = false) {
+        const isBefore = queuesForCheck(stateOf(thread.row.id))
         yield* claimTurn(thread)
         const [next] = isPast ? besideSignIn(thread.row.queue) : thread.row.queue
-        yield* next ? orGiveUp(thread, beginQueued(thread, next, by)) : setState(thread.row.id, idleOf(thread.row))
+        yield* next
+          ? orGiveUp(thread, beginQueued(thread, next, by, isBefore))
+          : setState(thread.row.id, idleOf(thread.row))
       })
 
       const stopTurn = Effect.fnUntraced(function* (thread: Live) {

@@ -8,7 +8,7 @@ import { profilesIn } from '../src/backend/awsSignIn.ts'
 import { AccountId, type Item, ItemId, type ThreadId, UNSET } from '../src/shared/domain.ts'
 import { waitingIn } from '../src/shared/limits.ts'
 import { isTakenUp } from '../src/shared/schedule.ts'
-import { setup } from './careSetup.ts'
+import { setup, waitFor } from './careSetup.ts'
 import { checkRun, checksOf, rawPullRequest } from './fakeGh.ts'
 
 const EXPIRED = 'Error when retrieving token from sso: Token has expired and refresh failed'
@@ -76,7 +76,7 @@ const play = Effect.gen(function* () {
     return id
   })
   return {
-    ...{ start, asked, gitHub, app: () => app },
+    ...{ start, asked, folder, gitHub, app: () => app },
     signIn: () => appendFileSync(signedIn, ''),
     queueOf: (id: ThreadId) => Effect.map(app.threads.findThread(id), ({ queue }) => queue),
     /** Until `aws` was asked once more, and what came of it is over. */
@@ -322,6 +322,28 @@ describe('a chat that nobody is in, and that missed an AWS sign-in', () => {
       if ((yield* queueOf(id)).length > 0) yield* nextLook
       assert.deepStrictEqual((yield* story(id)).slice(-2), ['limit', 'signIn'])
       assert.lengthOf(yield* queueOf(id), 0)
+    }),
+  )
+
+  run(
+    'goes on during a check without keeping back what the user queued for after it',
+    Effect.gen(function* () {
+      const { app, folder, queueOf, signIn, start } = yield* play
+      const { care, lastly, projectId, settled, story, threads, until } = app()
+      const id = yield* start(LOOK)
+      const go = join(folder, '..', 'go')
+      yield* care.SetCheckCommand({ projectId, command: waitFor(go) })
+      yield* care.SetFixing({ threadId: id, on: true })
+      yield* threads.sendTurn(id, 'write a.txt', [], 'later', undefined, undefined, { worksApart: false })
+      yield* lastly(id, 'check running')
+      yield* threads.queueMessage(id, { text: 'open the PR', images: [] }, 'afterTurn')
+      signIn()
+      yield* TestClock.adjust('1 minute')
+      yield* until(story(id), (all) => all.includes('signIn'))
+      writeFileSync(go, '')
+      yield* settled
+      assert.lengthOf(yield* queueOf(id), 0)
+      assert.strictEqual((yield* story(id)).at(-1), 'user')
     }),
   )
 })
