@@ -2,22 +2,23 @@ import { RegistryContext, useAtomSet } from '@effect/atom-react'
 import { Effect, Exit, Stream } from 'effect'
 import { AsyncResult, Atom, type AtomRegistry } from 'effect/reactivity'
 import { useCallback, useContext } from 'react'
-import type { Place } from '../../shared/domain.ts'
+import type { Place, ProjectId, ThreadId } from '../../shared/domain.ts'
 import type { Command, Terminal, TerminalId } from '../../shared/rpc/terminal.ts'
 import { askForFocus, askToOpen, isFocusFree } from '../areas.ts'
 import { Backend, send } from '../backend.ts'
 import { reporting } from '../call.ts'
 import { catchTyping } from '../earlyTyping.ts'
 import { folderAtom } from '../files/state.ts'
-import { openedAtom, placeOf, revealAtom, terminalAtom, terminalTallAtom } from '../ui.ts'
+import { openedAtom, revealAtom, terminalAtom, terminalTallAtom } from '../ui.ts'
 import { likelySize, type Run, viewOf } from './view.ts'
 
 /** Those of every place. */
 export const terminalsAtom = Backend.runtime
   .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchTerminals', undefined)))))
   .pipe(Atom.keepAlive)
-/** The one that a place showed last. */
-export const activeAtom = Atom.family((_: Place) => Atom.make<TerminalId | null>(null).pipe(Atom.keepAlive))
+const activeIn = Atom.family((_: ProjectId | ThreadId) => Atom.make<TerminalId | null>(null).pipe(Atom.keepAlive))
+/** The one that a place showed last. A chat takes that along to another project, as it does its terminals. */
+export const activeAtom = ({ projectId, threadId }: Place) => activeIn(threadId ?? projectId)
 
 /** What gets the keyboard as soon as it is there. For `any`, a shell is started when there is no terminal yet. */
 export const focusAtom = Atom.make<TerminalId | 'any' | null>(null).pipe(Atom.keepAlive)
@@ -54,10 +55,10 @@ export const useToggleTerminal = () => {
 /** Opens the chat or project that a terminal belongs to, with that terminal. */
 export const useShowTerminal = () => {
   const registry = useContext(RegistryContext)
-  return ({ id, place: { projectId, threadId } }: Terminal) => {
-    registry.set(activeAtom(placeOf(projectId, threadId)), id)
+  return ({ id, place }: Terminal) => {
+    registry.set(activeAtom(place), id)
     registry.set(revealAtom, undefined)
-    registry.set(openedAtom, threadId ?? projectId)
+    registry.set(openedAtom, place.threadId ?? place.projectId)
     registry.set(terminalAtom, true)
     registry.set(focusAtom, id)
   }

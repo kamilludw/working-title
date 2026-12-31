@@ -296,6 +296,43 @@ test('a chat whose work went on in another repo asks to go there, and back', asy
   await expect.poll(() => existsSync(join(hearthside.project, 'here.txt'))).toBe(true)
 })
 
+test('the terminal that you type in stays when its chat goes to another repo', async ({ hearthside }) => {
+  const { page } = hearthside
+  const till = sibling(hearthside, 'till')
+  mkdirSync(till)
+  execFileSync('git', ['init', '-qb', 'main'], { cwd: till })
+  commit(till, 'README.md')
+  // Without startup files, zsh asks what to do about that.
+  writeFileSync(join(hearthside.home, '.zshrc'), 'PROMPT="%1~ $ "\nunsetopt PROMPT_SP\n')
+  // By itself it only goes to a project.
+  await hearthside.app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  }, till)
+  await page.getByRole('button', { name: 'Add project' }).click()
+  await expect(page.getByRole('navigation').getByRole('button', { name: 'till', exact: true })).toBeVisible()
+  await openProject(hearthside)
+  await page.getByRole('button', { name: 'New chat in shop' }).click()
+  await page.getByLabel('Permissions').selectOption('Full access')
+  await hearthside.send('say hello')
+  await hearthside.panel('Terminal')
+  const terminal = page.getByRole('region', { name: 'Terminal' })
+  const tabs = terminal.getByRole('tab')
+  await expect(tabs).toHaveCount(1)
+  await terminal.getByRole('button', { name: 'New terminal' }).click()
+  await expect(tabs).toHaveCount(2)
+
+  await hearthside.send(`elsewhere ${till} made hold`)
+  await tabs.first().click()
+  await expect(terminal.locator('.xterm-rows')).toContainText('shop $')
+  await page.keyboard.type('echo $((40 + ')
+  hearthside.goOn()
+  await expect(page.getByRole('region', { name: 'Where the work is' })).toContainText('Moved to till')
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.type('2))')
+  await page.keyboard.press('Enter')
+  await expect(terminal.locator('.xterm-rows')).toContainText('42')
+})
+
 test('what was done in one folder is not undone or amended in the next', async ({ hearthside }) => {
   const { page, project } = hearthside
   const before = readFileSync(join(project, 'README.md'), 'utf8')
