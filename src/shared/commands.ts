@@ -116,6 +116,7 @@ const GROUPS = {
     'open-line': { title: 'Open this line in the editor', keys: 'O' },
     draft: { title: 'Write commit message or pull request' },
     'second-opinion': { title: 'Review with the other agent' },
+    'new-review': { title: 'New review with the other agent' },
     'git-Fetch': { title: 'Fetch' },
     'git-Pull': { title: 'Pull' },
     'git-Push': { title: 'Push' },

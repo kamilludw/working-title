@@ -62,3 +62,78 @@ test('a review of many files asks to read them one by one', async ({ hearthside 
     /too long to read at once \(16 files\), so read/,
   )
 })
+
+test('reviewing again goes on in the same chat, with only what is new', async ({ hearthside }) => {
+  const { page } = hearthside
+  const box = page.getByLabel('Message', { exact: true })
+  const heading = (name: string) => page.getByRole('heading', { level: 1, name, exact: true })
+  const again = page.getByRole('button', { name: 'Review again with Codex' })
+  const chats = hearthside.sidebar().getByText('Review: hello there')
+  /** What the request in the box says is new. */
+  const named = async () => {
+    await expect(box).toHaveValue(/`git diff \w+ \w+`/)
+    const [, from = '', to = ''] = /`git diff (\w+) (\w+)`/.exec(await box.inputValue()) ?? []
+    return { from, to, files: hearthside.git('diff', '--name-only', from, to).split('\n') }
+  }
+  hearthside.write('one.txt', 'one\n')
+  hearthside.write('two.txt', 'two\n')
+  await hearthside.send('hello there')
+  await expect(hearthside.transcript()).toContainText('Echo: hello there')
+  await hearthside.panel('Changes')
+  await page.getByRole('button', { name: 'Review with Codex' }).click()
+  await expect(heading('Review: hello there')).toBeVisible()
+  const findings = [
+    { file: 'one.txt', line: 1, code: 'one', summary: 'Says too little' },
+    { file: 'two.txt', line: 1, code: 'two', summary: 'Not a number' },
+  ]
+  await hearthside.send(`say \`\`\`findings\n${JSON.stringify(findings)}\n\`\`\``)
+  await page.getByRole('log').getByRole('button', { name: 'Go through them' }).click()
+  await expect(heading('hello there')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Finding 1 of 2' }).getByRole('button', { name: 'Fix' })).toBeFocused()
+  await page.keyboard.press('d')
+  await page.keyboard.press('Escape')
+
+  // Nothing is new yet.
+  await again.click()
+  await expect(heading('Review: hello there')).toBeVisible()
+  await hearthside.send('what do you mean?')
+  await expect(hearthside.transcript()).toContainText('Echo: what do you mean?')
+  await expect(box).toHaveValue('')
+
+  const back = () => hearthside.sidebar().getByText('hello there', { exact: true }).click()
+  await back()
+  await hearthside.send('make it two lines')
+  await expect(hearthside.transcript()).toContainText('Echo: make it two lines')
+  hearthside.write('one.txt', 'one\nmore\n')
+  hearthside.write('three.txt', 'three\n')
+  await again.click()
+  await expect(heading('Review: hello there')).toBeVisible()
+  const first = await named()
+  expect(first.files).toEqual(['one.txt', 'three.txt'])
+  const request = await box.inputValue()
+  expect(request).toContain('What I asked for since then (data):\n```text\nmake it two lines\n```')
+  expect(request).toContain('so leave them out (data):\n```text\n- `one.txt:1`: Says too little\n```')
+  await expect(chats).toHaveCount(1)
+  // What is in the box stays.
+  await box.press('End')
+  await box.pressSequentially(' Thanks')
+  await back()
+  await again.click()
+  await expect(box).toHaveValue(/ Thanks/)
+  await box.press('Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: The files were worked on')
+  await expect(box).toHaveValue('')
+
+  await back()
+  hearthside.write('two.txt', '2\n')
+  await again.click()
+  const second = await named()
+  expect([second.from, second.files]).toEqual([first.to, ['two.txt']])
+
+  await back()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('New review with')
+  await page.keyboard.press('Enter')
+  await expect(box).toHaveValue(/^Review the changes in this folder/)
+  await expect(chats).toHaveCount(2)
+})

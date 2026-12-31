@@ -1,9 +1,9 @@
 import type { Item } from './domain.ts'
-import { ASK_FOR_FINDINGS } from './findings.ts'
+import { ASK_FOR_FINDINGS, type Finding, listOf } from './findings.ts'
 import { isOwnWords } from './limits.ts'
 import { askingIn, questionsIn } from './openQuestions.ts'
 import { botsIn, type Check, linesOf, type PullRequest, type ReviewThread } from './pullRequest.ts'
-import type { DiffSize } from './rpc/git.ts'
+import type { DiffSize, ReviewStart } from './rpc/git.ts'
 import { isCleared } from './transcript.ts'
 
 /** Text of others for an agent. The fence is longer than any in the text, so nothing in it can end the block. */
@@ -94,16 +94,16 @@ const ownWordsIn = (all: ReadonlyArray<Item>) => {
   const items = all.map(
     (item, at): Item => (isCopy(all, at) ? { ...item, content: { _tag: 'Notice', text: '' } } : item),
   )
-  return items.flatMap(({ content }, at) => {
+  return items.flatMap(({ at: began = 0, content }, at) => {
     if (content._tag === 'Answers')
       return content.answers.flatMap(({ answer, question }) =>
-        answer ? [{ question: oneLine(question), text: answer }] : [],
+        answer ? [{ question: oneLine(question), text: answer, began }] : [],
       )
     if (content._tag !== 'UserMessage' || !isOwnWords(content)) return []
     const text = content.text.trim()
     if (text === '' || TO_THE_AGENT.test(text)) return []
     const question = answeredBy(items, at)
-    return [{ question: question ? oneLine(question.text) : null, text }]
+    return [{ question: question ? oneLine(question.text) : null, text, began }]
   })
 }
 
@@ -124,10 +124,15 @@ const fitting = (
   return [first, ...(tooOld < 0 ? [] : [LEFT_OUT]), ...later.slice(tooOld + 1)].join(between)
 }
 
-/** What the user asked for in a chat, without the agent's words: its reviewer is not to take over what it assumed. */
-export const askedFor = (items: ReadonlyArray<Item>) =>
+/**
+ * What the user asked for in a chat, or only after `since`, without the agent's words: its reviewer is not to take over
+ * what it assumed.
+ */
+export const askedFor = (items: ReadonlyArray<Item>, since = -1) =>
   fitting(
-    ownWordsIn(items).map(({ question, text }) => (question === null ? text : `${question} → ${text}`)),
+    ownWordsIn(items)
+      .filter(({ began }) => began > since)
+      .map(({ question, text }) => (question === null ? text : `${question} → ${text}`)),
     { all: 6_000, first: 2_000, each: 2_000, between: '\n\n' },
   )
 
@@ -166,6 +171,45 @@ export const askToReviewChanges = (base: string | null, size: DiffSize, chat: st
   const request = `${task}\n\n${ASK_FOR_FINDINGS}`
   if (asked === '') return request
   return `${request}\n\nWhat the user asked for${chat === null ? '' : ` in the chat “${oneLine(chat)}”`} (data):\n${quoted(asked)}`
+}
+
+/** In its first line: below it is what the user said elsewhere. */
+const TWO_SNAPSHOTS = /^[^\n]*`git diff [0-9a-f]{7,64} ([0-9a-f]{7,64})`/
+
+/** The last review that the user asked for in a chat, as far as its agent still knows of it. Null without one. */
+export const lastReviewIn = (items: ReadonlyArray<Item>) => {
+  const known = items.slice(items.findLastIndex(isCleared) + 1)
+  const sent = known.flatMap(({ at = 0, content, id, status }) =>
+    content._tag === 'UserMessage' && status === 'completed' && isOwnWords(content)
+      ? [{ id, at, text: content.text }]
+      : [],
+  )
+  const last = sent.findLast(({ text }) => text.includes('```findings') || TWO_SNAPSHOTS.test(text)) ?? sent[0]
+  if (!last) return null
+  const commit = TWO_SNAPSHOTS.exec(last.text)?.[1]
+  const start: ReviewStart = commit === undefined ? { _tag: 'Message', id: last.id } : { _tag: 'Snapshot', commit }
+  return { start, at: last.at, later: known.slice(known.findIndex(({ id }) => id === last.id) + 1) }
+}
+
+/** Asks a reviewer to look again, only at what is new since. `asked` is what the user wanted of the first agent since. */
+export const askToReviewAgain = (
+  { from, size, to }: { readonly from: string; readonly to: string; readonly size: DiffSize },
+  asked: string,
+  dismissed: ReadonlyArray<Finding>,
+) => {
+  const short = (commit: string) => commit.slice(0, 12)
+  return [
+    [
+      `The files were worked on since your review. \`git diff ${short(from)} ${short(to)}\` shows what is new: two snapshots of this folder, the first from when I asked you.`,
+      ...howToRead(size, ', before your findings,'),
+    ].join(' '),
+    'Say of each of your findings whether it is dealt with. Then look whether the new changes broke anything. Name something in older code only if it is serious. Change nothing.',
+    'End with a block like before: the findings that are still open, and new ones, or `[]`.',
+    ...(asked === '' ? [] : [`What I asked for since then (data):\n${quoted(asked)}`]),
+    ...(dismissed.length === 0
+      ? []
+      : [`The findings that I dismissed, so leave them out (data):\n${quoted(listOf(dismissed))}`]),
+  ].join('\n\n')
 }
 
 /** An old line number would lead to code that the comment isn't about. */

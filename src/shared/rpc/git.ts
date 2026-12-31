@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { ItemId, Place } from '../domain.ts'
+import { ItemId, Place, ThreadId } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
 
 /** The full hash of a commit. */
@@ -69,13 +69,28 @@ export const totalOf = (groups: ReadonlyArray<ChangedGroup>): DiffTotals => {
 export const DiffSize = Schema.Struct({ files: Schema.Number, lines: Schema.Number })
 export type DiffSize = typeof DiffSize.Type
 /** A file with changes that are staged and others that aren't is one file. */
-export const diffSizeOf = (groups: ReadonlyArray<ChangedGroup>): DiffSize => {
+export const diffSizeOf = (groups: ReadonlyArray<Pick<ChangedGroup, 'files' | 'unlisted'>>): DiffSize => {
   const listed = groups.flatMap(({ files }) => files)
   return {
     files: new Set(listed.map(({ path }) => path)).size + groups.reduce((sum, { unlisted }) => sum + unlisted, 0),
     lines: listed.reduce((sum, { lines }) => sum + (lines ? lines.added + lines.removed : 0), 0),
   }
 }
+
+/** Which request a review goes on from: the files are kept as they were at that message, or are what it names. */
+export const ReviewStart = Schema.Union([
+  Schema.TaggedStruct('Message', { id: ItemId }),
+  /** Often cut short. */
+  Schema.TaggedStruct('Snapshot', { commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/)) }),
+])
+export type ReviewStart = typeof ReviewStart.Type
+export const SinceReview = Schema.Union([
+  Schema.TaggedStruct('Same', {}),
+  Schema.TaggedStruct('New', { from: Commit, to: Commit, size: DiffSize }),
+  /** When the first snapshot is gone, or work of others came to the branch since. */
+  Schema.TaggedStruct('Unsure', {}),
+])
+export type SinceReview = typeof SinceReview.Type
 
 /** How many commits a branch and another one don't share. */
 export const Distance = Schema.Struct({ from: Schema.String, ahead: Schema.Number, behind: Schema.Number })
@@ -270,5 +285,11 @@ export const GitRpc = RpcGroup.make(
   }),
   /** Whether an agent works in the checkout of a place, be it from another project in the same repo. */
   Rpc.make('IsWorkedIn', { payload: { place: Place }, success: Schema.Boolean, error: Rejected }),
+  /** What is new since a review was last asked for in a chat. */
+  Rpc.make('SeeSinceReview', {
+    payload: { threadId: ThreadId, since: ReviewStart },
+    success: SinceReview,
+    error: Rejected,
+  }),
   Rpc.make('RunGit', { payload: { place: Place, action: QuickAction }, error: Rejected }),
 )

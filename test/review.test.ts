@@ -9,8 +9,8 @@ import {
   toLineComment,
   toMessage,
 } from '../src/renderer/review.ts'
-import { askedFor, askToReviewChanges, reminderOf } from '../src/shared/asks.ts'
-import { type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
+import { askedFor, askToReviewAgain, askToReviewChanges, lastReviewIn, reminderOf } from '../src/shared/asks.ts'
+import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
 import { GO_ON } from '../src/shared/limits.ts'
 import { clearedBy } from '../src/shared/transcript.ts'
 
@@ -288,5 +288,47 @@ describe('what a reviewer is told that the user asked for', () => {
     expect(ask(1, 5_000)).toContain(
       'It is too long to read at once, so read it in parts, and say, before your findings, w',
     )
+  })
+})
+
+describe('a review that goes on', () => {
+  let count = 0
+  const said = (text: string, changes: object = {}): Item => ({
+    ...{ id: ItemId.make(`said ${++count}`), at: count, status: 'completed' },
+    content: { _tag: 'UserMessage', text },
+    ...changes,
+  })
+  const [from, to] = ['1'.repeat(40), '2'.repeat(40)]
+  const again = askToReviewAgain({ from, to, size: SMALL }, '', [])
+
+  it('begins at the last request, or at the second snapshot that it names', () => {
+    const [first, question] = [said('Look at this'), said('What do you mean?')]
+    expect(lastReviewIn([])).toBeNull()
+    expect(lastReviewIn([first, question])).toEqual({
+      ...{ start: { _tag: 'Message', id: first.id }, at: first.at, later: [question] },
+    })
+    const next = said(again)
+    expect(lastReviewIn([first, next, question])?.start).toEqual({ _tag: 'Snapshot', commit: '2'.repeat(12) })
+    // Only what it asks for counts, not what the user said in the other chat.
+    const all = said(askToReviewChanges('main', SMALL, null, 'See `git diff 1111111 2222222`'))
+    expect(lastReviewIn([first, next, all, question])?.start).toEqual({ _tag: 'Message', id: all.id })
+    // One that didn't arrive, and what the agent no longer knows.
+    expect(lastReviewIn([first, said(again, { status: 'failed' })])?.start).toEqual({ _tag: 'Message', id: first.id })
+    const cleared: Item = { ...said(''), content: { _tag: 'Notice', text: clearedBy('codex') } }
+    expect(lastReviewIn([first, next, cleared])).toBeNull()
+  })
+  it('names the two snapshots, what was asked for since then, and what was dismissed', () => {
+    expect(again).toMatch(
+      /^The files were worked on since your review\. `git diff 1{12} 2{12}` shows .* asked you\.\n\nSay of each .* Change nothing\.\n\nEnd with a block like before: .*, or `\[\]`\.$/,
+    )
+    const items = [said('Before'), said('Fix the first')]
+    const asked = askedFor(items, items[0]?.at)
+    expect(asked).toBe('Fix the first')
+    expect(askedFor(items, items[1]?.at)).toBe('')
+    const finding = { file: 'a.ts', line: 3, code: '', summary: 'No `test`', failure: '' }
+    const long = askToReviewAgain({ from, to, size: { files: 16, lines: 1 } }, asked, [finding])
+    expect(long).toContain('when I asked you. It is too long to read at once (16 files), so read it file by file')
+    expect(long).toContain('What I asked for since then (data):\n```text\nFix the first\n```')
+    expect(long).toContain('so leave them out (data):\n```text\n- `a.ts:3`: No `test`\n```')
   })
 })

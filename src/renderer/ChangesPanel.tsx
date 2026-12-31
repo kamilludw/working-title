@@ -1376,10 +1376,17 @@ const SecondOpinion = ({
   readonly size: DiffSize
 }) => {
   const opinion = useSecondOpinion(place, base, size)
-  const label = `Review with ${opinion?.name}`
-  useAppCommands(opinion ? [{ id: 'second-opinion', title: label, run: () => void opinion.ask() }] : [])
-  if (!opinion) return null
-  return <IconButton icon="review" label={label} title={label} onClick={() => void opinion.ask()} />
+  const { again, anew } = opinion ?? { again: null, anew: null }
+  const label = again ? `Review again with ${again.name}` : `Review with ${anew?.name}`
+  const run = () => void (again ?? anew)?.ask()
+  useAppCommands([
+    ...(again || anew ? [{ id: 'second-opinion', title: label, run } as const] : []),
+    ...(again && anew
+      ? [{ id: 'new-review', title: `New review with ${anew.name}`, run: () => void anew.ask() } as const]
+      : []),
+  ])
+  if (!again && !anew) return null
+  return <IconButton icon="review" label={label} title={label} onClick={run} />
 }
 
 const RepositoryView = ({

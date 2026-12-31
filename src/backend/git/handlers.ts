@@ -3,7 +3,7 @@ import { type Asked, asking } from '../../shared/asked.ts'
 import { isActive, type Place, type ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { FileStyle, FileVersion } from '../../shared/rpc/files.ts'
-import type { DiffOf, QuickAction } from '../../shared/rpc/git.ts'
+import type { DiffOf, QuickAction, ReviewStart } from '../../shared/rpc/git.ts'
 import type { Desktop } from '../Desktop.ts'
 import type { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
@@ -12,6 +12,7 @@ import { runAction } from './actions.ts'
 import { findRoot, readChanges, requireRoot } from './changes.ts'
 import { readConflict, saveConflict } from './conflicts.ts'
 import { makeDiffReader, makeVersionsReader } from './diff.ts'
+import { seeSince } from './sinceReview.ts'
 import { inTurn, listen } from './turns.ts'
 
 /** In milliseconds. A Mac that is busy for a moment is no reason to show what is long gone. */
@@ -152,6 +153,11 @@ export const gitHandlers = Effect.gen(function* () {
         if (active.length === 0) return false
         return (yield* threads.findBeside(yield* threads.folderOf(place), active)) !== null
       }),
+    SeeSinceReview: ({ since, threadId }: { readonly threadId: ThreadId; readonly since: ReviewStart }) =>
+      Effect.gen(function* () {
+        const { projectId } = yield* threads.findThread(threadId)
+        return yield* seeSince(yield* threads.folderOf({ projectId, threadId }), threadId, since)
+      }).pipe(Effect.provideContext(services)),
     RunGit: ({ place, action }: { readonly place: Place; readonly action: QuickAction }) =>
       Effect.gen(function* () {
         const root = yield* rootOf(place)
