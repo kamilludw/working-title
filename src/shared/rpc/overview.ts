@@ -32,6 +32,16 @@ export const BranchPullRequest = Schema.Struct({
   conflicts: Schema.Literals(['yes', 'no', 'checking']),
 })
 export type BranchPullRequest = typeof BranchPullRequest.Type
+export const Standing = Schema.Literals(['merged', 'red', 'amber', 'green', 'none'])
+export type Standing = typeof Standing.Type
+/** How a pull request is, as the icon of its chat shows it: what stands in its way first, then what goes on. */
+export const standingOf = ({ checks, conflicts, review, state }: BranchPullRequest): Standing => {
+  if (state === 'merged') return 'merged'
+  if (state === 'closed') return 'none'
+  if (checks === 'failing' || review === 'changesRequested' || conflicts === 'yes') return 'red'
+  if (checks === 'running') return 'amber'
+  return checks === 'passed' && review !== 'required' && state !== 'draft' ? 'green' : 'none'
+}
 
 export const BranchPullRequests = Schema.Struct({
   found: Schema.Array(BranchPullRequest),

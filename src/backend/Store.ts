@@ -535,6 +535,13 @@ const MIGRATIONS = {
     yield* sql`ALTER TABLE projects ADD COLUMN checkOffers INTEGER NOT NULL DEFAULT 2`
     yield* sql`ALTER TABLE care ADD COLUMN offer TEXT`
   }),
+  '0111_seen_pull_requests': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE seen_pull_requests (
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, branch TEXT NOT NULL,
+      number INTEGER NOT NULL, standing TEXT NOT NULL, PRIMARY KEY (projectId, branch)
+    )`
+  }),
 }
 
 /**

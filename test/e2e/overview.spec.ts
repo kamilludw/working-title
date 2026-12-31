@@ -267,6 +267,28 @@ test('the pull requests of all branches, with one question', async ({ hearthside
   await expect.poll(() => asks().length).toBe(2)
 })
 
+test('a pull request that turns green makes its chat unread, once', async ({ hearthside }) => {
+  const passed = (state: string | null) => ({ commits: checksOf([checkRun('unit', state)]) })
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'), { pullRequests: [rawPullRequest(passed(null))] })
+  hearthside.git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+  hearthside.git('checkout', '-qb', 'basket')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  const { page } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await expect(page.getByRole('button', { name: 'Pull request #12, checks run' })).toBeVisible()
+  await hearthside.sidebar().getByRole('button', { name: 'Overview' }).click()
+  gitHub.set({ pullRequests: [rawPullRequest(passed('SUCCESS'))] })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByRole('heading', { name: 'Unread' })).toBeVisible({ timeout: 60_000 })
+  await page.getByRole('main').getByText('hello').first().click()
+  await expect(hearthside.transcript()).toBeVisible()
+  await hearthside.sidebar().getByRole('button', { name: 'Overview' }).click()
+  await expect(page.getByRole('heading', { name: 'Earlier' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Unread' })).toBeHidden()
+})
+
 test('finish a chat whose pull request was merged', async ({ hearthside }) => {
   const { app, home, project } = hearthside
   await hearthside.send('one')

@@ -557,6 +557,68 @@ describe('asked of the backend', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('makes the chat of a pull request unread once that turns green, red or merged', () =>
+    Effect.gen(function* () {
+      git('checkout', '-qb', 'basket')
+      const checks = (conclusion: string | null) => ({ commits: checksOf([checkRun('unit', conclusion)]) })
+      const start = Effect.gen(function* () {
+        const context = yield* launch()
+        const threads = Context.get(context, Threads)
+        const overview = yield* overviewHandlers.pipe(Effect.provide(context))
+        const { id: projectId } = yield* threads.addProject(folder)
+        const chats = Effect.map(Stream.runHead(threads.workspace), (it) => Option.getOrThrow(it).threads)
+        const unread = Effect.map(chats, (all) => all.filter(({ unread }) => unread !== null).map(({ id }) => id))
+        /** The project's folder has no chat of its own in the question. */
+        const see = (pullRequest: ReturnType<typeof rawPullRequest>) => {
+          gh.set({ pullRequests: [pullRequest] })
+          return Effect.andThen(
+            overview.ReadBranchPullRequests({ places: [{ projectId, threadId: null }] }),
+            Effect.andThen(unread, (ids) => Effect.as(threads.look(ids, true), ids)),
+          ).pipe(Effect.tap(() => threads.look([], true)))
+        }
+        const say = Effect.fnUntraced(function* (id: ThreadId, text: string) {
+          yield* threads.look([id], true)
+          yield* threads.sendTurn(id, text)
+          const isDone = Stream.filter(threads.workspace, ({ threads }) =>
+            threads.some((it) => it.id === id && it.state._tag === (text === 'wait' ? 'Running' : 'Idle')),
+          )
+          yield* Stream.runHead(isDone)
+          yield* threads.look([], true)
+        })
+        return { projectId, say, see, threads }
+      })
+      const id = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { projectId, say, see, threads } = yield* start
+          const [older, newer] = [yield* threads.createThread(projectId), yield* threads.createThread(projectId)]
+          yield* threads.createThread(projectId)
+          yield* say(older.id, 'hello')
+          yield* say(newer.id, 'hello')
+          assert.deepStrictEqual(yield* see(rawPullRequest(checks('FAILURE'))), [], 'first sight')
+          assert.deepStrictEqual(yield* see(rawPullRequest(checks(null))), [], 'they run')
+          assert.deepStrictEqual(yield* see(rawPullRequest({ ...checks('SUCCESS'), mergeable: 'UNKNOWN' })), [])
+          assert.deepStrictEqual(yield* see(rawPullRequest(checks('SUCCESS'))), [newer.id], 'green')
+          assert.deepStrictEqual(yield* see(rawPullRequest(checks('SUCCESS'))), [], 'the same')
+          assert.deepStrictEqual(yield* see(rawPullRequest(checks('FAILURE'))), [newer.id], 'red')
+          yield* threads.look([older.id], true)
+          assert.deepStrictEqual(yield* see(rawPullRequest(checks('SUCCESS'))), [], 'seen beside another chat')
+          assert.deepStrictEqual(yield* see(rawPullRequest({ number: 13, ...checks('FAILURE') })), [], 'another one')
+          yield* say(newer.id, 'wait')
+          assert.deepStrictEqual(yield* see(rawPullRequest({ number: 13, ...checks('SUCCESS') })), [], 'at work')
+          yield* threads.interrupt(newer.id)
+          return newer.id
+        }),
+      )
+      const { see, threads } = yield* start
+      // How it was stopped is read by now.
+      yield* threads.look([id], true)
+      yield* threads.look([], true)
+      assert.deepStrictEqual(yield* see(rawPullRequest({ number: 13, ...checks('SUCCESS') })), [])
+      assert.deepStrictEqual(yield* see(rawPullRequest({ number: 13, state: 'MERGED' })), [id])
+      assert.deepStrictEqual(yield* see(rawPullRequest({ number: 13, state: 'MERGED' })), [])
+    }).pipe(Effect.scoped),
+  )
+
   it.live('finds the same last word in the database as in a chat that is open', () =>
     Effect.gen(function* () {
       const context = yield* launch()

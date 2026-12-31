@@ -473,7 +473,7 @@ const withoutWork = (db: DatabaseSync) =>
 
 /** The same for migration 44, and 75 to 77 and 81. */
 const withoutRules = (db: DatabaseSync) =>
-  db.exec(`DROP TABLE never_rules; DROP TABLE lookouts; DROP TABLE second_answers; DROP TABLE reviewers; ALTER TABLE threads DROP COLUMN reviewOf; ALTER TABLE threads DROP COLUMN moves;
+  db.exec(`DROP TABLE never_rules; DROP TABLE lookouts; DROP TABLE second_answers; DROP TABLE reviewers; DROP TABLE seen_pull_requests; ALTER TABLE threads DROP COLUMN reviewOf; ALTER TABLE threads DROP COLUMN moves;
     ALTER TABLE projects DROP COLUMN bots; ALTER TABLE projects DROP COLUMN checkOffers`)
 
 describe('Threads', () => {

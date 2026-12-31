@@ -46,6 +46,14 @@ export const isKeptGoing = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
     Effect.map((kept) => kept.length > 0),
   )
 
+/** For who has no store of these: whether a chat looks after a pull request, so that the user hears of it anyway. */
+export const isLookingAfter = (sql: SqlClient.SqlClient, threadId: ThreadId, number: number) =>
+  sql`SELECT 1 FROM care WHERE threadId = ${threadId}
+    AND pullRequest ->> '$.number' = ${number} AND pullRequest ->> '$.since' IS NOT NULL`.pipe(
+    Effect.orDie,
+    Effect.map((found) => found.length > 0),
+  )
+
 /** An offer that nobody answered may come in one more chat. As in the database, for a project that was added since. */
 const MOST_OFFERS = 2
 const leftOf = (offersLeft: ReadonlyMap<ProjectId, number>, id: ProjectId) => offersLeft.get(id) ?? MOST_OFFERS

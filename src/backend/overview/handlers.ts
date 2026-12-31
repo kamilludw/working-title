@@ -10,6 +10,7 @@ import { Store } from '../Store.ts'
 import { Threads } from '../Threads.ts'
 import { readHead } from '../worktrees/head.ts'
 import { activityOf } from './activity.ts'
+import { makeNoteNews } from './pullRequestNews.ts'
 
 /** What answers `OverviewRpc`. */
 export const overviewHandlers = Effect.gen(function* () {
@@ -18,6 +19,7 @@ export const overviewHandlers = Effect.gen(function* () {
   const exec = yield* Exec
   const run = Effect.provideService(Exec, exec)
   const gitHub = makeGitHub()
+  const noteNews = yield* makeNoteNews
   /** Agents need the disk too. */
   const comparing = yield* Semaphore.make(3)
 
@@ -79,7 +81,10 @@ export const overviewHandlers = Effect.gen(function* () {
           ),
           { concurrency: 16 },
         )
-        return yield* gitHub.ofBranches(branches.flat())
+        const answer = yield* gitHub.ofBranches(branches.flat())
+        // The answer is the same when that can't be saved.
+        yield* Effect.ignoreCause(noteNews(answer.found), { log: 'Error' })
+        return answer
       }).pipe(run),
   })
 })

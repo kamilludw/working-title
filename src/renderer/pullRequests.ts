@@ -1,5 +1,5 @@
 import { branchThen, type PullRequestAnswer } from '../shared/pullRequest.ts'
-import type { BranchPullRequest, BranchPullRequests } from '../shared/rpc/overview.ts'
+import { type BranchPullRequest, type BranchPullRequests, standingOf } from '../shared/rpc/overview.ts'
 import { branchIn, type Head } from '../shared/rpc/worktrees.ts'
 import type { IconName } from './Icon.tsx'
 
@@ -28,17 +28,11 @@ export const aboutPullRequest = (pullRequest: BranchPullRequest) => {
   ]
   return [state !== 'open' && state, ...words].filter(Boolean).join(', ')
 }
-/** The icon of a chat's pull request: what stands in its way first, then what goes on. */
+const COLOURS = { merged: '', red: 'text-bad', amber: 'text-warn', green: 'text-good', none: '' } as const
+/** The icon of a chat's pull request. */
 export const lookOf = (pullRequest: BranchPullRequest): { readonly icon: IconName; readonly className: string } => {
-  const { checks, conflicts, review, state } = pullRequest
-  if (state === 'merged') return { icon: 'merged', className: '' }
-  const colour = () => {
-    if (!isOpen(pullRequest)) return ''
-    if (checks === 'failing' || review === 'changesRequested' || conflicts === 'yes') return 'text-bad'
-    if (checks === 'running') return 'text-warn'
-    return checks === 'passed' && review !== 'required' && state !== 'draft' ? 'text-good' : ''
-  }
-  return { icon: 'pullRequest', className: colour() }
+  const standing = standingOf(pullRequest)
+  return { icon: standing === 'merged' ? 'merged' : 'pullRequest', className: COLOURS[standing] }
 }
 
 /** How long an answer about many branches is good for, in milliseconds. */
