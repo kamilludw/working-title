@@ -414,6 +414,41 @@ describe('a review that the agent asks for', () => {
     }),
   )
   run(
+    'leaves the answer to the user going when its own chat is stopped',
+    Effect.gen(function* () {
+      const { agent, app, count, firstly, main, reviewers, say } = yield* play
+      agent.next = 'hangs'
+      yield* say('fix it')
+      yield* Effect.forkChild(Effect.ignoreCause(firstly))
+      yield* app().until(count, (all) => all === 1)
+      const [{ id } = assert.fail('no review')] = yield* reviewers
+      yield* app().threads.queueMessage(id, { text: 'thanks', images: [] }, 'afterTurn')
+      yield* agent.end
+      yield* app().until(count, (all) => all === 2)
+      yield* app().threads.interrupt(main)
+      yield* Effect.promise(() => setTimeout(300))
+      const review = yield* app().threads.findThread(id)
+      assert.deepStrictEqual([agent.stopped, review.archived, review.state._tag], [0, false, 'Running'])
+    }),
+  )
+  run(
+    'keeps a chat in which a message of the user waits',
+    Effect.gen(function* () {
+      const { agent, app, count, firstly, main, reviewers, say } = yield* play
+      agent.next = 'hangs'
+      yield* say('fix it')
+      yield* Effect.forkChild(Effect.ignoreCause(firstly))
+      yield* app().until(count, (all) => all === 1)
+      const [{ id } = assert.fail('no review')] = yield* reviewers
+      yield* app().threads.queueMessage(id, { text: 'thanks', images: [] }, 'afterTurn')
+      yield* app().threads.interrupt(main)
+      yield* app().idle(id)
+      yield* Effect.promise(() => setTimeout(300))
+      const review = yield* app().threads.findThread(id)
+      assert.deepStrictEqual([agent.stopped, review.archived, review.queue.length], [1, false, 1])
+    }),
+  )
+  run(
     'counts for the account of the reviewer',
     Effect.gen(function* () {
       const { firstly, folder, reviewers, say } = yield* play

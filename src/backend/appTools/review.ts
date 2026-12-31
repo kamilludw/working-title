@@ -28,6 +28,7 @@ import {
   reviewRequest,
   reviewTitle,
 } from '../../shared/secondOpinion.ts'
+import { beginsTurn } from '../../shared/transcript.ts'
 import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
 import { readChanges } from '../git/changes.ts'
@@ -156,12 +157,14 @@ export const makeReview = Effect.gen(function* () {
   const putAway = Effect.fnUntraced(
     function* (chat: ThreadId) {
       if (isActive((yield* threads.findThread(chat)).state)) {
+        const turn = (yield* itemsOf(chat)).findLast(beginsTurn)
+        // Its agent answers the user by now.
+        if (turn && !isAsked(turn)) return
         yield* threads.interrupt(chat)
         yield* within(untilRests(chat), PATIENCE, () => Effect.void)
       }
-      const { archived, state } = yield* threads.findThread(chat)
-      const items = yield* itemsOf(chat)
-      const isTheirs = items.findLastIndex(isOwn) > items.findLastIndex(isAsked)
+      const { archived, queue, state } = yield* threads.findThread(chat)
+      const isTheirs = queue.length > 0 || (yield* itemsOf(chat)).some(isOwn)
       if (archived || (!isActive(state) && (isTheirs || threads.isLookedAt(chat)))) return
       yield* threads.archive(chat, true)
     },
