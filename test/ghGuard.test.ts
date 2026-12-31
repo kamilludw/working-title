@@ -9,10 +9,14 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, assert, beforeEach, describe, it } from 'vitest'
-import { GH, namesOf } from '../src/backend/claude/ghGuard.ts'
+import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
+import { Effect, Layer } from 'effect'
+import { GH, namesOf, writeNames } from '../src/backend/claude/ghGuard.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { ProjectId } from '../src/shared/domain.ts'
 
 const PRIVATE = 'github.com/acme/acme-billing'
 /** Of a stand-in for GitHub's own `gh`, which is never run here. */
@@ -121,12 +125,12 @@ describe('gh for the commands of Claude', () => {
       'gh api repos/me/open-shop/issues -F body=@body.md',
       'gh api "repos/{owner}/{repo}/issues" --input body.json',
       'gh api -X PATCH /repos/me/open-shop/issues/7 --input - < body.json',
+      'gh api --method POST -H "Accept: application/vnd.github+json" /repos/me/open-shop/issues -f body=acme-billing',
+      'gh api --jq .html_url --cache 1h -t {{.id}} -p corsair repos/me/open-shop/issues -f body=acme-billing',
       'gh issue create -R me/open-shop --title acme-billing',
       'gh issue comment https://github.com/me/open-shop/issues/7 --body acme-billing',
     ])
       isRefused(line)
-      'gh api --method POST -H "Accept: application/vnd.github+json" /repos/me/open-shop/issues -f body=acme-billing',
-      'gh api --jq .html_url --cache 1h -t {{.id}} -p corsair repos/me/open-shop/issues -f body=acme-billing',
     isRefused('gh issue create --title acme-billing', { GH_REPO: 'me/open-shop' })
     assert.include(
       isRefused('gh issue create --title "acme/backend, moonlit-notes"'),
@@ -172,11 +176,11 @@ describe('gh for the commands of Claude', () => {
       'gh pr list --search acme-billing',
       'gh api repos/me/open-shop/issues?q=acme-billing',
       'gh api -X GET search/issues -f q=acme-billing',
+      'gh api -H "X-From: acme-billing" repos/me/open-shop/issues -f body=fine --jq .acme-billing',
       'gh issue create --title "The backend is slow" --body "my-acme-billing acme-billing2 acme-billings"',
       `gh release create v1 --draft '${join(dir, 'shot.png')}#Shot'`,
       'echo "a  b" | gh issue create --title x --body-file -',
     ])
-      'gh api -H "X-From: acme-billing" repos/me/open-shop/issues -f body=fine --jq .acme-billing',
       assert.isNull(isSent(line).asked, line)
     assert.strictEqual(
       isSent('gh issue create --title "a  b" --body ""').got,
@@ -209,6 +213,28 @@ describe('gh for the commands of Claude', () => {
 })
 
 describe('the names to look for', () => {
+  it.live('has those of the other projects when the folder of one is gone', () =>
+    Effect.gen(function* () {
+      const repo = join(dir, 'acme-billing')
+      mkdirSync(repo)
+      for (const args of [
+        ['init', '-q'],
+        ['remote', 'add', 'origin', `git@${PRIVATE.replace('/', ':')}.git`],
+      ])
+        spawnSync('git', args, { cwd: repo })
+      const paths = [join(dir, 'unplugged-disk'), repo]
+      const projects = paths.map((path) => ({ id: ProjectId.make(path), name: 'x', path, allowed: [] }))
+      yield* writeNames(dir, Effect.succeed(projects))
+      const names = ['unplugged-disk\t', `acme/acme-billing\t${PRIVATE}`, `acme-billing\t${PRIVATE}`]
+      assert.strictEqual(
+        readFileSync(join(dir, 'names'), 'utf8'),
+        [`home\t${homedir()}\t`, ...names.map((name) => `project\t${name}`), ''].join('\n'),
+      )
+    }).pipe(
+      Effect.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
+    ),
+  )
+
   it('has a name alone only when it can’t mean anything else', () => {
     const lines = (folder: string, repo: string | null) =>
       namesOf('/Users/me', [{ folder, repo }], 'garden\nlantern').split('\n').slice(1, -1)

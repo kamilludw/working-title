@@ -4,7 +4,7 @@ import { basename, join } from 'node:path'
 import { Effect } from 'effect'
 import { type Project, SCRATCH } from '../../shared/domain.ts'
 import { replaceFile } from '../context/sharedDocs.ts'
-import { readRemotes, repoIn } from '../github/branch.ts'
+import { type RemoteConfig, readRemotes, repoIn } from '../github/branch.ts'
 
 /** Names that many projects have, and that this Mac's list of words lacks. */
 const COMMON = new Set(
@@ -40,7 +40,8 @@ export const namesOf = (home: string, places: ReadonlyArray<Place>, words: strin
     .join('')
 
 const placeOf = Effect.fnUntraced(function* ({ path }: Pick<Project, 'path'>) {
-  const config = yield* readRemotes(path)
+  // A folder that is gone, or on a disk that isn't there, still has a name.
+  const config = yield* Effect.orElseSucceed(readRemotes(path), (): RemoteConfig => new Map())
   const url = config.get('remote.origin.url') ?? [...config].find(([key]) => /^remote\..+\.url$/s.test(key))?.[1] ?? ''
   const [, host] = /^(?:\w+:\/\/)?(?:[^/@]*@)?([^/:@]+)[:/]/.exec(url) ?? []
   const repo = repoIn(url)
@@ -132,8 +133,8 @@ for (my $at = 0; $at < @ARGV; $at++) {
     next unless $takes && $at < $#ARGV;
     $value = $ARGV[++$at];
   }
-  if ($isFile) {
   next if $isAside;
+  if ($isFile) {
     push @files, [$at, $start, $value];
     $hasFields = 1;
   } elsif ($isField) {
