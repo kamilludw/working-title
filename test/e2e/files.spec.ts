@@ -855,7 +855,8 @@ const catchPages = ({ app }: Hearthside) =>
         _: unknown,
         done: (...all: ReadonlyArray<unknown>) => void,
       ) => {
-        opened.push([file, ...args])
+        // On battery the app also asks how full it is.
+        if (file === '/usr/bin/open') opened.push([file, ...args])
         done(null, '', '')
       },
     })
