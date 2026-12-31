@@ -252,8 +252,8 @@ const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) 
 const withoutWorktree = (what: 'stopped' | 'was quit') =>
   `The app ${what} before the worktree was ready. This chat works where it did unless you choose another folder.`
 
-/** `what`: whether the chat leaves its project, or only its folder there. */
-type Leaver = (id: ThreadId, what: 'project' | 'folder') => Effect.Effect<void>
+/** `what`: whether the chat leaves its project, only its folder there, or that for a new branch. */
+type Leaver = (id: ThreadId, what: 'project' | 'folder' | 'branch') => Effect.Effect<void>
 const NO_MOVES: Moves = { line: null, hasGone: false, never: [], since: null, left: [], isConversationLeft: false }
 /** Only what the chat itself does from here on says where its work is. */
 const fromHere = (moves: Moves | null, items: ReadonlyArray<Item>): Moves => ({
@@ -1668,6 +1668,7 @@ export class Threads extends Context.Service<
         thread: Live,
         { projectId, worktree }: Pick<Thread, 'projectId' | 'worktree'>,
         patch: Partial<Moves>,
+        isNewBranch = false,
       ) {
         const { id, moves, projectId: before, sharedSeen } = thread.row
         const isOther = projectId !== before
@@ -1677,7 +1678,7 @@ export class Threads extends Context.Service<
           isOther && sharedSeen
             ? yield* memory.leave(cwd, sharedSeen).pipe(Effect.mapError(({ message }) => new Rejected({ message })))
             : sharedSeen
-        for (const tidy of leavers) yield* tidy(id, isOther ? 'project' : 'folder')
+        for (const tidy of leavers) yield* tidy(id, isOther ? 'project' : isNewBranch ? 'branch' : 'folder')
         const left = isOther ? [...new Set([...(moves?.left ?? []), path])] : (moves?.left ?? [])
         yield* update(thread, {
           projectId,
@@ -3627,7 +3628,7 @@ export class Threads extends Context.Service<
               Effect.fnUntraced(function* ({ notices, stopped = false, worktree }) {
                 if (!isThere()) return stopped
                 if (goesOn) {
-                  yield* goTo(thread, { projectId: thread.row.projectId, worktree }, { line: null })
+                  yield* goTo(thread, { projectId: thread.row.projectId, worktree }, { line: null }, true)
                   yield* say(`${WORKS_IN}${basename(worktree.path)}. What came before can’t be undone from here.`)
                 } else {
                   yield* drop(thread, 'Going to its worktree ended')

@@ -126,6 +126,33 @@ describe('a chat that looks after its pull request', () => {
   )
 
   it.live(
+    'stops once its chat goes on in a new worktree, and says so',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [rawPullRequest()] })
+        const { care, idle, lastly, newThread, quit, state, threads } = yield* launch
+        const id = yield* newThread
+        yield* threads.sendTurn(id, 'hello')
+        yield* idle(id)
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        const path = `${folder}-next`
+        git('worktree', 'add', '-qb', 'next', path)
+        yield* threads.prepareWorktree(
+          id,
+          () => Effect.succeed({ worktree: { path, base: 'basket' }, notices: [] }),
+          true,
+        )
+        const story = yield* lastly(id, 'Now works in shop-next.')
+        const line = 'Pull request #12 is no longer looked after, as this chat goes on with another branch.'
+        assert.include(story, line)
+        assert.isNull((yield* state).threads[id]?.pullRequest)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'says once that a check takes far too long, and asks GitHub how long it usually takes only then',
     () =>
       Effect.gen(function* () {

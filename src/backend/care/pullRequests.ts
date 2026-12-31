@@ -218,11 +218,24 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
 
   for (const { threadId } of store.lookedAfter()) yield* start(threadId)
 
-  yield* threads.beforeLeaving((id, what) =>
-    what === 'project'
-      ? // First, or it would save what it has just seen and so go on.
-        Effect.andThen(FiberMap.remove(watching, id), store.save(id, { pullRequest: null }))
-      : Effect.void,
+  yield* threads.beforeLeaving(
+    Effect.fnUntraced(function* (id, what) {
+      const { pullRequest } = store.of(id)
+      // An agent that goes to another folder may come back to the branch.
+      if (!pullRequest || what === 'folder') return
+      // First, or it would save what it has just seen and so go on.
+      yield* FiberMap.remove(watching, id)
+      yield* store.save(id, { pullRequest: null })
+      if (what === 'project' || pullRequest.since === null) return
+      const text = `Pull request #${pullRequest.number} is no longer looked after, as this chat goes on with another branch.`
+      yield* Effect.ignore(
+        threads.putItem(id, {
+          id: ItemId.make(randomUUID()),
+          status: 'completed',
+          content: { _tag: 'Notice', text },
+        }),
+      )
+    }),
   )
 
   const lookAfter = Effect.fnUntraced(function* (id: ThreadId, number: number | null) {
