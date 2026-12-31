@@ -310,6 +310,27 @@ test('stage, unstage, discard and commit', async ({ hearthside }) => {
   await expect(panel.getByRole('region', { name: 'Undo' })).toContainText('Amended')
 })
 
+test('a comment on a generated file keeps the keyboard when files of another kind come and go', async ({
+  hearthside,
+}) => {
+  const { page } = hearthside
+  hearthside.write('build/release.ts', 'const once = 1\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByRole('button', { name: 'release.ts', expanded: false }).click()
+  await panel.locator('.cm-lineNumbers .cm-gutterElement', { hasText: /^1$/ }).click()
+  const comment = panel.getByRole('textbox', { name: 'Comment', exact: true })
+  await expect(comment).toBeFocused()
+  await page.keyboard.type('Why ')
+  hearthside.write('notes.md', 'Notes\n')
+  await expect(panel.getByRole('region', { name: 'Lockfiles and generated' })).toBeVisible()
+  await page.keyboard.type('only ')
+  rmSync(join(hearthside.project, 'notes.md'))
+  await expect(panel.getByRole('region', { name: 'Lockfiles and generated' })).toBeHidden()
+  await page.keyboard.type('once?')
+  await expect(comment).toHaveValue('Why only once?')
+})
+
 test('lockfiles and generated files stand last, with a sum of their own', async ({ hearthside }) => {
   const { page } = hearthside
   prepare(hearthside)

@@ -15,7 +15,7 @@ import {
 import { isActive, type Place, type ThreadId } from '../shared/domain.ts'
 import { failureAsText } from '../shared/failure.ts'
 import type { Finding } from '../shared/findings.ts'
-import { askHere } from './askFrom.ts'
+import { isLast } from '../shared/generated.ts'
 import {
   type ChangedFile,
   Commit,
@@ -31,6 +31,7 @@ import {
 } from '../shared/rpc/git.ts'
 import { AlsoLine } from './AlsoLine.tsx'
 import { askToOpen } from './areas.ts'
+import { askHere } from './askFrom.ts'
 import { Boundary, NotShown } from './Boundary.tsx'
 import { BlockedBar, DivergedBar, UndoBar } from './BranchBars.tsx'
 import { BranchMenu } from './BranchMenu.tsx'
@@ -617,8 +618,10 @@ const Files = ({
   )
   const { busy } = useSlowAction(place)
   const { comparison, unfiltered, unlisted } = group
-  const { generated, own } = sumsOf(group)
-  const rowsOf = ({ files }: Sum) => (
+  const { generated } = sumsOf(group)
+  const own = group.files.filter((file) => !isLast(file))
+  const last = group.files.filter(isLast)
+  const rowsOf = (files: ReadonlyArray<ChangedFile>) => (
     <ul>
       {Array.from({ length: Math.ceil(files.length / ROWS_AT_ONCE) }, (_, part) => (
         <Rows
@@ -645,14 +648,17 @@ const Files = ({
           <Summary place={place} group={group} />
         </div>
       )}
-      {rowsOf(own)}
-      {generated && generated.files.length > 0 && (
-        <section aria-label={GENERATED}>
-          <div className="flex h-8 items-center gap-2 border-t border-line pr-3 pl-3">
-            <h4 className="flex-1 text-xs text-muted">{GENERATED}</h4>
-            <SumText sum={generated} isFiltered={unfiltered !== undefined} />
-          </div>
-          {rowsOf(generated)}
+      {own.length > 0 && rowsOf(own)}
+      {/* The same place without a heading, or an open diff would be made anew when files of the other kind come or go. */}
+      {last.length > 0 && (
+        <section aria-label={generated ? GENERATED : undefined}>
+          {generated && (
+            <div className="flex h-8 items-center gap-2 border-t border-line pr-3 pl-3">
+              <h4 className="flex-1 text-xs text-muted">{GENERATED}</h4>
+              <SumText sum={generated} isFiltered={unfiltered !== undefined} />
+            </div>
+          )}
+          {rowsOf(last)}
         </section>
       )}
       {unlisted > 0 && (
