@@ -92,12 +92,9 @@ export const ObstacleCard = (props: {
   const isOver = useIsOver(resetsAt === null ? null : continuesAt(resetsAt))
   const preferences = useAtomValue(preferencesAtom)
   const isSoon = useIsOver(resetsAt === null ? null : resetsAt - FEW_HOURS)
-  const isTooFar =
-    resetsAt !== null &&
-    !isSoon &&
-    resumesAt(thread) === undefined &&
-    AsyncResult.isSuccess(preferences) &&
-    waitsOf(preferences.value.limits) === 'hours'
+  const waits = AsyncResult.isSuccess(preferences) ? waitsOf(preferences.value.limits) : 'off'
+  // Whether it goes on by itself was decided when the limit stopped it, so neither time nor another choice changes that.
+  const waitsForUser = resetsAt !== null && !isOver && resumesAt(thread) === undefined && waits !== 'off'
   const goOn = <GoOnButton obstacle={obstacle} thread={thread} onGoOn={props.onGoOn} onWait={props.onWait} />
   if (obstacle._tag === 'CutOff') return goOn
   if (obstacle._tag === 'Busy' || obstacle._tag === 'Offline')
@@ -129,7 +126,13 @@ export const ObstacleCard = (props: {
         {isSignedOut
           ? signedOutText(thread.provider)
           : limitText(obstacle, isOver, isOver ? undefined : resumesAt(thread))}
-        {isTooFar && <span className="block">That is more than 12 hours away, so this chat waits for you.</span>}
+        {waitsForUser && (
+          <span className="block">
+            {waits === 'hours' && !isSoon
+              ? 'That is more than 12 hours away, so this chat waits for you.'
+              : 'This chat waits for you.'}
+          </span>
+        )}
       </p>
       {signIn === 'own' && <OwnSignInAgain id={thread.account} />}
       <div className="flex flex-wrap gap-2">

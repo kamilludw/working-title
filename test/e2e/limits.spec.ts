@@ -90,10 +90,20 @@ test('go on days after a limit only with Always, and say so without it', async (
   await expect(tooFar).toBeHidden()
   await choose('Within 12 hours')
   await expect(tooFar).toBeVisible()
+
+  // That was decided when the limit stopped it.
+  const waits = card(page).getByText('This chat waits for you.', { exact: true })
+  await choose('Always')
+  await expect(waits).toBeVisible()
+  await choose('Within 12 hours')
+  await expect(tooFar).toBeVisible()
+  await page.clock.install({ time: Date.now() + 40 * 3_600_000 })
+  await page.reload()
+  await expect(waits).toBeVisible()
   await card(page)
     .getByRole('button', { name: /^Continue at/ })
     .click()
-  await expect(tooFar).toBeHidden()
+  await expect(waits).toBeHidden()
 
   await choose('Always')
   await hearthside.newThread()
