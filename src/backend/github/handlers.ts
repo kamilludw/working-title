@@ -1,5 +1,5 @@
-import { Clock, Effect, Schema } from 'effect'
-import type { Place, ProjectId } from '../../shared/domain.ts'
+import { Clock, Effect, Option, Result, Schema, Stream } from 'effect'
+import type { Place, Project, ProjectId } from '../../shared/domain.ts'
 import { seenFrom } from '../../shared/paths.ts'
 import {
   GitHubError,
@@ -11,6 +11,7 @@ import {
 import { Rejected } from '../../shared/rejected.ts'
 import type { BranchPullRequests } from '../../shared/rpc/overview.ts'
 import type { Span } from '../../shared/rpc/report.ts'
+import type { PullRequestAddress } from '../../shared/ticket.ts'
 import type { Exec } from '../Exec.ts'
 import { git, Hookless } from '../git/git.ts'
 import { Threads } from '../Threads.ts'
@@ -277,6 +278,41 @@ export const makeGitHub = () => {
     }
   })
 
+  /**
+   * Which of these projects are of the repo in the address of a pull request, first the one that GitHub knows it by, and
+   * its branch. Null when none is.
+   */
+  const find = Effect.fnUntraced(function* (
+    projects: ReadonlyArray<Pick<Project, 'id' | 'path'>>,
+    { number, repo, url }: PullRequestAddress,
+  ) {
+    const there = yield* Effect.filter(
+      projects,
+      ({ path }) =>
+        readRemotes(path).pipe(
+          Effect.map((config) => remotesIn(config).some((remote) => remote.repo === repo.toLowerCase())),
+          // Its folder may be gone.
+          Effect.orElseSucceed(() => false),
+        ),
+      { concurrency: 4 },
+    )
+    let failure: Rejected | GitHubError | null = null
+    for (const project of there) {
+      const asked = yield* Effect.result(source(project.path, number))
+      if (Result.isFailure(asked)) {
+        failure ??= asked.failure
+        continue
+      }
+      const { head, isFork, url: found } = asked.success
+      // A fork's folder has the remotes of both, and the same number is another one there.
+      if (found.toLowerCase() !== url.toLowerCase()) continue
+      const others = there.filter((other) => other !== project).map(({ id }) => id)
+      return { projectIds: [project.id, ...others] as const, branch: isFork ? null : head }
+    }
+    if (failure !== null) return yield* failure
+    return null
+  })
+
   const create = Effect.fnUntraced(function* (
     cwd: string,
     wanted: {
@@ -510,14 +546,14 @@ export const makeGitHub = () => {
     return { found: all, problems: [...new Set(failures.map(({ message }) => message))] }
   })
 
-  return { read, source, create, change, failedLog, inbox, workedOn, ofBranches }
+  return { read, source, find, create, change, failedLog, inbox, workedOn, ofBranches }
 }
 
 export type GitHub = ReturnType<typeof makeGitHub>
 
 /** Answers the requests of `GitHubRpc`. */
 export const gitHubHandlers = Effect.gen(function* () {
-  const { folderOf } = yield* Threads
+  const { folderOf, workspace } = yield* Threads
   const gitHub = makeGitHub()
   return {
     ReadPullRequest: ({ number, place }: { readonly place: Place; readonly number: number | null }) =>
@@ -528,6 +564,10 @@ export const gitHubHandlers = Effect.gen(function* () {
       Effect.flatMap(folderOf(of.place), (cwd) => Effect.asVoid(gitHub.change(cwd, of.number, of.action))),
     ReadFailedLog: ({ jobId, place }: { readonly place: Place; readonly jobId: number }) =>
       Effect.flatMap(folderOf(place), (cwd) => gitHub.failedLog(cwd, jobId)),
+    FindPullRequest: (of: PullRequestAddress) =>
+      Effect.flatMap(Stream.runHead(workspace), (now) =>
+        gitHub.find(Option.match(now, { onNone: () => [], onSome: ({ projects }) => projects }), of),
+      ),
     ListPullRequests: ({ place }: { readonly place: Place }) =>
       Effect.flatMap(folderOf(place), (cwd) => gitHub.inbox(cwd)),
   }

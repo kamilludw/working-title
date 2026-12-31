@@ -20,10 +20,10 @@ const asked = new Map<string, { mayOpen: () => boolean; readonly outcome: Promis
 /**
  * Makes a chat in a worktree of a pull request, with that next to it and a request for a review that the user can send.
  */
-export const useReviewInNewChat = (projectId: ProjectId) => {
+export const useReviewInNewChat = () => {
   const registry = useContext(RegistryContext)
   const call = useCall()
-  return (number: number): Promise<Outcome> => {
+  return (projectId: ProjectId, number: number): Promise<Outcome> => {
     const key = `${projectId} ${number}`
     // GitHub takes a moment, and whoever asks again meanwhile wants one chat, and still wants it opened.
     const mayOpen = askToOpen(() => registry.get(openedAtom))

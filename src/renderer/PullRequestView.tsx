@@ -513,7 +513,7 @@ export const PullRequestView = (props: {
   const { autoMerge, canUpdate, mergeability, methods, number, state, threads } = pullRequest
   const call = useCall()
   const thread = useAtomValue(openedThreadAtom)
-  const reviewInNewChat = useReviewInNewChat(place.projectId)
+  const reviewInNewChat = useReviewInNewChat()
   const [busy, setBusy] = useState(false)
   const [acted, setActed] = useState(false)
   useEffect(() => {
@@ -562,7 +562,7 @@ export const PullRequestView = (props: {
   }
   const review = async () => {
     setBusy(true)
-    await reviewInNewChat(number)
+    await reviewInNewChat(place.projectId, number)
     setBusy(false)
   }
   const fix = async (check: Check) => {

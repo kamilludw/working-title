@@ -664,6 +664,34 @@ test('compare says nothing of changes when it can’t tell', async ({ hearthside
   }
 })
 
+test('the address of a ticket in ⌘K leads to its chats and worktrees, or starts from it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const address = (key: string) => `https://acme.atlassian.net/browse/${key}`
+  const search = page.getByRole('combobox', { name: 'Commands and chats' })
+  const options = page.getByRole('dialog', { name: 'Commands and chats' }).getByRole('option')
+  const start = 'Start from this ticket⌘⇧N'
+  hearthside.git('worktree', 'add', '-q', '-b', 'SHOP-12-rounding', '../rounding')
+  hearthside.git('worktree', 'add', '-q', '-b', 'SHOP-1-till', '../till')
+  await page.keyboard.press('Meta+k')
+  // At once: the worktrees are still being read.
+  await search.fill(address('SHOP-12'))
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: /^Works in/ })).toHaveText('SHOP-12-rounding')
+  await hearthside.send('Round it')
+  await expect(hearthside.transcript()).toContainText('Echo: Round it')
+  await hearthside.newThread()
+
+  await page.keyboard.press('Meta+k')
+  await search.fill(address('SHOP-12'))
+  await expect(options).toHaveText(['Round itshop · SHOP-12-rounding', start])
+  await search.fill(address('SHOP-1'))
+  await expect(options).toHaveText(['SHOP-1-tillshop', start])
+  await search.fill(address('SHOP-3'))
+  await expect(options).toHaveText([start])
+  await page.keyboard.press('Enter')
+  await expect(dialog(hearthside).getByRole('textbox').first()).toHaveValue(address('SHOP-3'))
+})
+
 test('⌘K and what is passed on know which of two compared chats is meant', async ({ hearthside }) => {
   const { page } = hearthside
   const command = async (words: string) => {

@@ -68,6 +68,13 @@ export const unusedWorktreesAtom = Atom.make((get) => {
       .map((worktree) => ({ project, worktree })),
   )
 }).pipe(Atom.setIdleTTL(0))
+/** Whether some of those are still being read. */
+export const readsWorktreesAtom = Atom.make((get) => {
+  const workspace = get(workspaceAtom)
+  if (!AsyncResult.isSuccess(workspace)) return true
+  const { projects, threads } = workspace.value
+  return shownProjects(projects, threads).some(({ id }) => AsyncResult.isInitial(get(worktreesAtom(id))))
+}).pipe(Atom.setIdleTTL(0))
 /** By path, null for one that can't be read. Grows until all are known. */
 export const statesAtom = Atom.family((projectId: ProjectId) =>
   Backend.runtime.atom(

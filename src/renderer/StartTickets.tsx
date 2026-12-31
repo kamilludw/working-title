@@ -35,7 +35,7 @@ import { useModal } from './useModal.ts'
 import { headAtom } from './worktrees.ts'
 
 /** Kept when the window for it is closed halfway. */
-const linesAtom = Atom.make('').pipe(Atom.keepAlive)
+export const linesAtom = Atom.make('').pipe(Atom.keepAlive)
 /** Kept too: the chats are still being made then. */
 const busyAtom = Atom.make(false).pipe(Atom.keepAlive)
 const NO_PROBLEMS: ReadonlyArray<string> = []

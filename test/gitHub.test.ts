@@ -166,6 +166,45 @@ describe('checks', () => {
   })
 })
 
+describe('a pull request by its address', () => {
+  const url = 'https://github.com/acme/shop/pull/12'
+  const address = { url, repo: 'Acme/shop', number: 12 }
+  const [shop, part, other, gone] = ['shop', 'part', 'other', 'gone'].map((id) => ProjectId.make(id))
+  const projects = () => {
+    assert(shop && part && other && gone)
+    mkdirSync(join(folder, 'part'))
+    mkdirSync(join(dir, 'other'))
+    execFileSync('git', ['init', '-q'], { cwd: join(dir, 'other') })
+    return [
+      { id: other, path: join(dir, 'other') },
+      { id: gone, path: join(dir, 'gone') },
+      { id: shop, path: folder },
+      { id: part, path: join(folder, 'part') },
+    ]
+  }
+  it.live('has the projects of its repo, and its branch unless that is in a fork', () =>
+    run(
+      Effect.gen(function* () {
+        const all = projects()
+        gh.set({ pullRequests: [rawPullRequest({ headRefName: 'basket' })] })
+        const { find } = makeGitHub()
+        assert.deepStrictEqual(yield* find(all, address), { projectIds: [shop, part], branch: 'basket' } as never)
+        gh.set({ pullRequests: [rawPullRequest({ headRepository: { nameWithOwner: 'eve/shop' } })] })
+        assert.strictEqual((yield* find(all, address))?.branch, null)
+        const asked = gh.calls().length
+        assert.isNull(yield* find(all, { ...address, url: 'https://github.com/acme/till/pull/12', repo: 'acme/till' }))
+        assert.strictEqual(gh.calls().length, asked)
+        // The same number in the repo that a fork is of.
+        const upstream = { url: 'https://github.com/up/shop/pull/12', repo: 'up/shop', number: 12 }
+        git('remote', 'add', 'upstream', 'https://github.com/up/shop.git')
+        assert.isNull(yield* find(all, upstream))
+        const missing = yield* Effect.flip(find(all, { ...address, url: `${url}3`, number: 123 }))
+        assert.strictEqual(missing.message, 'There is no pull request #123.')
+      }),
+    ),
+  )
+})
+
 describe('a new pull request', () => {
   it('is named after its only commit, or its branch', () => {
     const one = { subject: 'Fix login', body: 'It broke.' }

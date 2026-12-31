@@ -208,6 +208,57 @@ test('a new pull request says which tests it deletes or skips, and opens them th
   await expect(hearthside.page.locator('.cm-activeLine')).toHaveText("it.skip('reads', () => {})")
 })
 
+test('the address of a pull request in ⌘K opens its chat, or a review', async ({ gitHub, hearthside }) => {
+  const { page } = hearthside
+  const url = 'https://github.com/acme/shop/pull/12'
+  const search = page.getByRole('combobox', { name: 'Commands and chats' })
+  const options = page.getByRole('dialog', { name: 'Commands and chats' }).getByRole('option')
+  const status = page.getByRole('dialog', { name: 'Commands and chats' }).getByRole('status')
+  hearthside.git('worktree', 'add', '-q', '-b', 'retry', '../retry')
+  await page.keyboard.press('Meta+k')
+  await search.fill('retry')
+  await expect(options).toHaveText(['retryshop'])
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: /^Works in/ })).toHaveText('retry')
+  await hearthside.send('Fix login')
+  await expect(hearthside.transcript()).toContainText('Echo: Fix login')
+  await hearthside.newThread()
+
+  gitHub.set({ pullRequests: [rawPullRequest({ headRefName: 'retry' })] })
+  await page.keyboard.press('Meta+k')
+  await search.fill(`${url}/files`)
+  await expect(options).toHaveText(['Fix login#12 · shop · works on it', 'Review #12 in a new chatshop'])
+  await search.fill('Fix login')
+  await expect(options.first()).toHaveText('Fix loginshop')
+  await search.fill('https://github.com/acme/till/pull/12')
+  await expect(status).toHaveText('No project here is acme/till.')
+  await expect(options).toHaveCount(0)
+  await search.fill(url.replace('12', '99'))
+  await expect(status).toHaveText('There is no pull request #99.')
+
+  // Enter at once waits for GitHub.
+  await search.fill(url)
+  await page.keyboard.press('Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: Fix login')
+
+  gitHub.set({
+    pullRequests: [rawPullRequest({ headRefName: 'retry', headRepository: { nameWithOwner: 'eve/shop' } })],
+  })
+  await page.keyboard.press('Meta+k')
+  await search.fill(url)
+  await expect(options).toHaveText(['Review #12 in a new chatshop'])
+  await page.keyboard.press('Escape')
+
+  // One without a chat.
+  hearthside.git('push', '-q', 'origin', 'main:refs/heads/tidy')
+  gitHub.set({ pullRequests: [rawPullRequest({ headRefName: 'tidy' })] })
+  await page.keyboard.press('Meta+k')
+  await search.fill(url)
+  await expect(options).toHaveText(['Review #12 in a new chatshop'])
+  await page.keyboard.press('Enter')
+  await expect(message(hearthside)).toHaveValue(/^Review pull request #12/)
+})
+
 test('create a pull request from the branch, as a draft', async ({ gitHub, hearthside }) => {
   gitHub.set({ template: '## Why\n' })
   await hearthside.panel('Pull request')

@@ -10,7 +10,7 @@ import { ticketHandlers } from '../src/backend/tickets.ts'
 import { linkTickets } from '../src/renderer/linkTickets.ts'
 import { type Choices, chosenSince, NO_CHOICES } from '../src/renderer/ticketChoices.ts'
 import { AccountId, ProjectId, UNSET } from '../src/shared/domain.ts'
-import { hasTicket, splitAtTickets, ticketAddressFrom, ticketUrl } from '../src/shared/ticket.ts'
+import { hasTicket, placeIn, splitAtTickets, ticketAddressFrom, ticketUrl } from '../src/shared/ticket.ts'
 
 const ADDRESS = 'https://example.atlassian.net/browse/{{TICKET}}'
 
@@ -85,6 +85,32 @@ describe('the address of tickets', () => {
       )
     }),
   )
+})
+
+describe('an address in ⌘K', () => {
+  it('is of a pull request, with whatever follows its number, or of a ticket', () => {
+    const url = 'https://github.com/acme/shop/pull/512'
+    const pullRequest = { _tag: 'PullRequest', of: { url, repo: 'acme/shop', number: 512 } }
+    for (const rest of ['', '/', '/files', '/files#diff-1', '?w=1', '#issuecomment-7', '/commits/abc'])
+      assert.deepStrictEqual(placeIn(` ${url}${rest} `), pullRequest as never)
+    const ticket = (address: string, key: string) =>
+      assert.deepStrictEqual(placeIn(address), { _tag: 'Ticket', key, address })
+    ticket('https://acme.atlassian.net/browse/SHOP-1234', 'SHOP-1234')
+    ticket('https://github.com/acme/shop/issues/7', '7')
+  })
+  it('is nothing else', () => {
+    for (const text of [
+      'SHOP-1234',
+      'pull/512',
+      '#512',
+      'see https://github.com/acme/shop/pull/512',
+      'https://github.com/acme/shop/pull/new',
+      'https://github.com/acme/shop/pull/5a',
+      'https://github.com/acme/shop/pulls',
+      'https://example.com/docs',
+    ])
+      assert.isNull(placeIn(text), text)
+  })
 })
 
 describe('keys in a text', () => {

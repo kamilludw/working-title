@@ -69,6 +69,28 @@ export const ticketFrom = (line: string): Ticket => {
   return { ref, key, words: key === null ? ref : ref.replace(key, ''), issue: null }
 }
 
+export interface PullRequestAddress {
+  /** Without what follows the number. */
+  readonly url: string
+  /** `owner/name` */
+  readonly repo: string
+  readonly number: number
+}
+/** What an address alone leads to. Null for any other text, and for one that names neither. */
+export const placeIn = (
+  typed: string,
+):
+  | { readonly _tag: 'PullRequest'; readonly of: PullRequestAddress }
+  | { readonly _tag: 'Ticket'; readonly key: string; readonly address: string }
+  | null => {
+  const address = typed.trim()
+  if (!/^https?:\/\/\S+$/.test(address)) return null
+  const [, url, repo, number] = /^(https?:\/\/[\w.-]+\/([\w.-]+\/[\w.-]+)\/pull\/(\d+))(?![\w-])/.exec(address) ?? []
+  if (url && repo && number) return { _tag: 'PullRequest', of: { url, repo, number: Number(number) } }
+  const { key } = ticketFrom(address)
+  return key === null ? null : { _tag: 'Ticket', key, address }
+}
+
 /** How the branch of a ticket is named. In capitals, `{{TICKET}}` is what the rest of the app knows it by. */
 export const BRANCH_PATTERN = '{{TICKET}}-{{slug}}'
 

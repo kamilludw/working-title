@@ -103,7 +103,7 @@ export const PullRequestInbox = (props: {
   const setChosen = useAtomSet(chosenPullRequestAtom(props.place))
   const showPanel = useAtomSet(showPanelAtom)
   const setOpened = useAtomSet(openedAtom)
-  const review = useReviewInNewChat(props.place.projectId)
+  const review = useReviewInNewChat()
   useAppCommands([{ id: 'pull-requests', run: () => setOpen(true) }])
   if (!open) return null
   return (
@@ -117,7 +117,7 @@ export const PullRequestInbox = (props: {
         props.onChoose()
       }}
       onReview={async (number) => {
-        const outcome = await review(number)
+        const outcome = await review(props.place.projectId, number)
         if (outcome._tag === 'Opened') props.onChoose()
         // Or it would lie over what the window says about it. Not under the hands of who goes on in it.
         if (outcome._tag === 'Failed' && !outcome.wentOn) setOpen(false)
