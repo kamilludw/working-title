@@ -4,11 +4,13 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
+import { claudeMemoryDir, useClaudes } from '../src/backend/context/claudeMemory.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { deedsOf } from '../src/backend/git/deeds.ts'
 import { pushedBy } from '../src/backend/git/pushed.ts'
 import { saidIn } from '../src/backend/handOver.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { findMemory } from '../src/backend/SharedContext.ts'
 import { alsoIn, alsoText } from '../src/renderer/also.ts'
 import { summaryOf, toRows } from '../src/renderer/rows.ts'
 import { type Deed, type Item, type ItemContent, ItemId, ThreadId } from '../src/shared/domain.ts'
@@ -103,6 +105,33 @@ describe('a file that no diff shows', () => {
       assert.deepStrictEqual(yield* refs, ['next'])
       writeFileSync(join(root, '.git/HEAD'), 'ref: refs/heads/next\n')
       assert.deepStrictEqual(yield* refs, ['main'])
+    }).pipe(Effect.provide(layer)),
+  )
+})
+
+describe('a note in the shared memory', () => {
+  it.effect('is not named, also when Claude’s own folder is that memory', () =>
+    Effect.gen(function* () {
+      const before = process.env.HOME
+      const home = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync('/private/var/tmp/unseen-'))),
+        (path) =>
+          Effect.sync(() => {
+            process.env.HOME = before
+            rmSync(path, { recursive: true, force: true })
+          }),
+      )
+      process.env.HOME = home
+      const [shop, claudes] = [join(home, 'shop'), claudeMemoryDir(join(home, 'shop'))]
+      for (const folder of [join(shop, '.git'), claudes]) mkdirSync(folder, { recursive: true })
+      writeFileSync(join(shop, '.git/HEAD'), 'ref: refs/heads/main')
+      const find = (path: string) => deedsOf(shop, { _tag: 'Edit', files: [{ path }], step: null })
+      assert.deepStrictEqual(yield* find(join(yield* findMemory(shop), 'tea.md')), [])
+      const note = join(claudes, 'tea.md')
+      assert.deepStrictEqual(yield* find(note), [{ _tag: 'Wrote', path: note }])
+      yield* useClaudes(shop, undefined)
+      assert.strictEqual(yield* findMemory(shop), claudes)
+      assert.deepStrictEqual(yield* find(note), [])
     }).pipe(Effect.provide(layer)),
   )
 })

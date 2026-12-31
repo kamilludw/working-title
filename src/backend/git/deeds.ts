@@ -5,7 +5,7 @@ import type { Wrote } from '../../shared/did.ts'
 import { realOf } from '../claude/held.ts'
 import type { EndedCall, WrittenFile } from '../Driver.ts'
 import { isInside } from '../files/paths.ts'
-import { memories } from '../SharedContext.ts'
+import { memories, memoryDirOf, repoRoot } from '../SharedContext.ts'
 import { readHead, topOf } from '../worktrees/head.ts'
 import { tryGit } from './git.ts'
 import { pushedBy } from './pushed.ts'
@@ -22,11 +22,13 @@ const withOwn = Effect.fnUntraced(function* (top: string, wrote: Wrote) {
 
 /** Of files that an agent wrote, those that no diff of the repo at `folder` shows. Not what is there only for a while. */
 const notInDiff = Effect.fnUntraced(function* (folder: string, written: ReadonlyArray<WrittenFile>) {
+  const root = yield* Effect.orElseSucceed(repoRoot(folder), () => folder)
   const { files, passing, top } = yield* Effect.promise(async () => ({
     files: await Promise.all(
       written.map(async (file) => ({ ...file, path: await realOf(resolve(folder, file.path)) })),
     ),
-    passing: await Promise.all([tmpdir(), '/tmp', memories()].map(realOf)),
+    // The memory of this repo can be a link to a folder of Claude's own.
+    passing: await Promise.all([tmpdir(), '/tmp', memories(), memoryDirOf(root)].map(realOf)),
     top: await topOf(await realOf(folder)),
   }))
   // Git takes none at all when one is outside.
