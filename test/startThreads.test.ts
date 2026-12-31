@@ -15,7 +15,9 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Fiber, Layer, Option, Schedule, Scope, Stream } from 'effect'
+import { Drivers, type ProviderDriver } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import { layer as fakeDriver } from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
 import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { neverRunHandlers } from '../src/backend/neverRun.ts'
@@ -55,7 +57,7 @@ const makeFolder = Effect.acquireRelease(
 )
 
 /** The handlers on a database in `dir`, with a repo `shop` and a folder `plain` that is none. */
-const launch = Effect.fnUntraced(function* (dir: string) {
+const launch = Effect.fnUntraced(function* (dir: string, agents: ReturnType<typeof pretending> = pretending(dir)) {
   const [shop, plain, bin] = [join(dir, 'shop'), join(dir, 'plain'), join(dir, 'bin')]
   const isFirst = !existsSync(shop)
   for (const folder of [shop, plain, bin]) mkdirSync(folder, { recursive: true })
@@ -76,7 +78,7 @@ const launch = Effect.fnUntraced(function* (dir: string) {
   const shell = { answers: Effect.void as Effect.Effect<void> }
   const context = yield* Layer.build(
     Threads.layer.pipe(
-      Layer.provideMerge(pretending(dir)),
+      Layer.provideMerge(agents),
       Layer.provideMerge(Exec.layer),
       Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(env))),
       Layer.provideMerge(
@@ -165,6 +167,114 @@ const branchOf = (git: (cwd: string, ...args: ReadonlyArray<string>) => string, 
 
 const eventually = (is: () => boolean) =>
   Effect.sync(is).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }), patiently)
+
+describe('a chat with a conversation', () => {
+  type Config = Parameters<ProviderDriver['start']>[0]
+  const start = Effect.fnUntraced(function* () {
+    const dir = yield* makeFolder
+    const starts: Array<Config> = []
+    const spied = (driver: ProviderDriver): ProviderDriver => ({
+      ...driver,
+      start: (config) => {
+        starts.push(config)
+        return driver.start(config)
+      },
+    })
+    const drivers = Effect.map(Drivers, ({ claude, codex, local }) => ({
+      ...{ claude: spied(claude), codex: spied(codex), local: spied(local) },
+    }))
+    const app = yield* launch(dir, pretending(dir, Layer.effect(Drivers, drivers).pipe(Layer.provide(fakeDriver))))
+    const { answered, git, shop, threads } = app
+    writeFileSync(join(shop, 'price.txt'), 'one\n')
+    git(shop, 'add', '.')
+    git(shop, 'commit', '-qm', 'Price')
+    git(shop, 'switch', '-qc', 'aside')
+    git(shop, 'commit', '-q', '--allow-empty', '-m', 'Aside')
+    const { id: projectId } = yield* threads.addProject(shop)
+    const { id } = yield* threads.createThread(projectId)
+    yield* threads.configureThread(id, CLAUDE, UNSET)
+    yield* threads.setPermission(id, 'full')
+    yield* threads.sendTurn(id, 'first')
+    yield* answered(id)
+    const goOn = (branch: string) => app.worktrees.CreateWorktree({ threadId: id, branch, from: id })
+    return { ...app, id, starts, goOn }
+  })
+
+  it.live('goes on in a new worktree at the commit of its folder, where only what follows is undone', () =>
+    Effect.gen(function* () {
+      const { answered, git, goOn, id, notices, shop, starts, threads, until } = yield* start()
+      yield* threads.sendTurn(id, 'serve')
+      yield* until(id, ({ background, state }) => background.length > 0 && state._tag === 'Idle')
+      yield* goOn('real')
+      const { state, worktree } = yield* until(id, ({ worktree }) => worktree !== null)
+      const folder = worktree?.path ?? ''
+      assert.strictEqual(state._tag, 'Idle')
+      assert.strictEqual(git(folder, 'rev-parse', 'real'), git(shop, 'rev-parse', 'aside'))
+      const said = yield* Effect.repeat(notices(id), {
+        until: (all) => all.some((it) => it.startsWith('Now works in')),
+      })
+      assert.include(said.join('\n'), 'Going to its worktree ended what was still running')
+      assert.strictEqual(said.at(-1), 'Now works in shop-real. What came before can’t be undone from here.')
+
+      yield* threads.sendTurn(id, 'write mine.txt')
+      yield* answered(id)
+      const { cwd, isFromElsewhere, resume } = starts.at(-1) ?? assert.fail('not started')
+      assert.deepStrictEqual([cwd, isFromElsewhere, resume], [folder, true, 'fake-thread'])
+      assert.deepStrictEqual([existsSync(join(folder, 'mine.txt')), existsSync(join(shop, 'mine.txt'))], [true, false])
+      const [first] = yield* threads.watch(id).pipe(Stream.take(1), Stream.runCollect)
+      const messages = (first?._tag === 'Snapshot' ? first.items : []).filter(
+        ({ content }) => content._tag === 'UserMessage',
+      )
+      const [before, after] = [messages[0]?.id ?? ItemId.make(''), messages.at(-1)?.id ?? ItemId.make('')]
+      assert.include((yield* Effect.flip(threads.previewRestore(id, before))).message, 'another folder')
+      const { changes } = yield* threads.previewRestore(id, after)
+      yield* threads.restoreFiles(id, after, changes)
+      assert.isFalse(existsSync(join(folder, 'mine.txt')))
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('stays where it is with anything uncommitted, during a turn, and for a branch that is there', () =>
+    Effect.gen(function* () {
+      const { git, goOn, id, notices, shop, threads, until } = yield* start()
+      writeFileSync(join(shop, 'new.txt'), 'new\n')
+      assert.strictEqual((yield* Effect.flip(goOn('real'))).message, 'Commit or stash first.')
+      rmSync(join(shop, 'new.txt'))
+      writeFileSync(join(shop, 'price.txt'), 'two\n')
+      assert.strictEqual((yield* Effect.flip(goOn('real'))).message, 'Commit or stash first.')
+      git(shop, 'checkout', '-q', '.')
+      // Its commits aren't those that the chat knows.
+      yield* goOn('main')
+      yield* Effect.repeat(notices(id), { until: (all) => all.some((it) => it.includes('main is there already')) })
+      yield* threads.sendTurn(id, 'wait')
+      yield* until(id, ({ state }) => state._tag === 'Running')
+      assert.strictEqual((yield* Effect.flip(goOn('real'))).message, 'This chat is still working.')
+      assert.isNull((yield* threads.findThread(id)).worktree)
+      assert.lengthOf(git(shop, 'worktree', 'list').split('\n'), 1)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('sends nothing on the way that waited for the user', () =>
+    Effect.gen(function* () {
+      const { goOn, id, said, threads, until } = yield* start()
+      yield* threads.sendTurn(id, 'wait')
+      yield* until(id, ({ state }) => state._tag === 'Running')
+      yield* threads.queueMessage(id, { text: 'waited', images: [] }, 'afterTurn')
+      yield* threads.interrupt(id)
+      yield* until(id, ({ state }) => !isActive(state))
+      yield* goOn('real')
+      const { queue, state } = yield* until(id, ({ worktree }) => worktree !== null)
+      assert.deepStrictEqual([queue.map(({ text }) => text), isActive(state)], [['waited'], false])
+
+      yield* goOn('more')
+      yield* threads.queueMessage(id, { text: 'sent meanwhile', images: [] }, 'afterTurn')
+      const all = yield* Effect.repeat(said(id), {
+        until: (all) => all.some((text) => text.includes('waited')),
+        schedule: Schedule.spaced('20 millis'),
+      }).pipe(patiently)
+      assert.include(all.at(-2), 'sent meanwhile')
+    }).pipe(Effect.scoped),
+  )
+})
 
 describe('commands that never run', () => {
   it.live('are refused in the chats of their project, or in all, without a question', () =>

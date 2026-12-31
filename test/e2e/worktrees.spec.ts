@@ -260,6 +260,33 @@ test('go along when the agent moves to a worktree of its own, and back', async (
   await expect(panel).not.toContainText('# Tried')
 })
 
+test('a chat goes on in a new worktree, once nothing is uncommitted', async ({ hearthside }) => {
+  const { page, project } = hearthside
+  await hearthside.send('write mine.txt')
+  await expect(hearthside.transcript()).toContainText('mine.txt')
+  const goOn = menu(hearthside).getByRole('button', { name: 'Go on in a new worktree…' })
+  await where(hearthside).click()
+  await expect(goOn).toBeDisabled()
+  await expect(goOn).toContainText('Commit or stash first')
+  await page.keyboard.press('Escape')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Mine')
+  await where(hearthside).click()
+  await goOn.click()
+  const branch = page.getByLabel('Branch', { exact: true })
+  await expect(branch).toBeFocused()
+  await branch.fill('main')
+  await expect(menu(hearthside)).toContainText('This branch is there already')
+  await expect(menu(hearthside).getByRole('button', { name: 'Create' })).toBeDisabled()
+  await branch.fill('real')
+  await page.keyboard.press('Enter')
+  await expect(hearthside.transcript()).toContainText('Now works in shop-real. What came before can’t be undone')
+  await expect(where(hearthside)).toHaveText('real')
+  await hearthside.send('write there.txt')
+  await expect.poll(() => existsSync(join(sibling(hearthside, 'shop-real'), 'there.txt'))).toBe(true)
+  expect(existsSync(join(project, 'there.txt'))).toBe(false)
+})
+
 test('a chat whose work went on in another repo asks to go there, and back', async ({ hearthside }) => {
   const { page } = hearthside
   const till = sibling(hearthside, 'till')

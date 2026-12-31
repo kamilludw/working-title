@@ -2,14 +2,16 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { isActive, type Project, type ProjectId, SCRATCH, type Thread } from '../shared/domain.ts'
+import { isActive, type Project, type ProjectId, SCRATCH, type Thread, type ThreadId } from '../shared/domain.ts'
 import type { Branch } from '../shared/rpc/branches.ts'
+import { totalOf } from '../shared/rpc/git.ts'
 import { branchIn, type Head, mayHang } from '../shared/rpc/worktrees.ts'
 import { age } from './ages.ts'
 import { MenuSearch, onMenuKey } from './BranchMenu.tsx'
 import type { Call } from './backend.ts'
 import { useBranches } from './branches.ts'
 import { errorAtom, useCall } from './call.ts'
+import { useChangesAtom } from './changes.ts'
 import { best } from './fuzzy.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { useBranchName, useSuggestedBranch } from './suggestedBranch.ts'
@@ -43,14 +45,16 @@ const Item = (props: {
   readonly detail?: string | undefined
   readonly title?: string
   readonly current?: boolean
+  readonly disabled?: boolean
   readonly onPick: () => void
 }) => (
   <button
     type="button"
     data-item
+    disabled={props.disabled}
     aria-current={props.current}
     title={props.title}
-    className="flex w-full items-center gap-2 rounded px-2 py-1 text-left outline-none! focus:bg-line aria-[current=true]:text-accent"
+    className="flex w-full items-center gap-2 rounded px-2 py-1 text-left outline-none! focus:bg-line disabled:opacity-60 aria-[current=true]:text-accent"
     onPointerMove={({ currentTarget }) => currentTarget.focus({ preventScroll: true })}
     onClick={props.onPick}
   >
@@ -93,7 +97,13 @@ const PickBranch = (props: { readonly branches: ReadonlyArray<Branch>; readonly 
 
 type OnCreate = (branch: string, base: string | null) => Promise<boolean>
 
-const NewWorktree = (props: { readonly thread: Thread; readonly initial: string; readonly onCreate: OnCreate }) => {
+const NewWorktree = (props: {
+  readonly thread: Thread
+  readonly initial: string
+  /** With the conversation that it has, so from the commit that its folder is at. */
+  readonly goesOn?: boolean
+  readonly onCreate: OnCreate
+}) => {
   const { id, projectId } = props.thread
   const result = useBranches(placeOf(projectId, null))
   const suggested = useSuggestedBranch(placeOf(projectId, id), result)
@@ -135,17 +145,22 @@ const NewWorktree = (props: { readonly thread: Thread; readonly initial: string;
           ref={input}
           data-item
           aria-label="Branch"
-          placeholder="New or existing branch"
+          placeholder={props.goesOn ? 'New branch' : 'New or existing branch'}
           spellCheck={false}
           value={name}
           className={FIELD}
           onChange={({ target }) => setName(target.value)}
         />
-        <button type="submit" disabled={busy} className="rounded bg-accent px-2 py-1 text-bg disabled:opacity-40">
+        <button
+          type="submit"
+          disabled={busy || (props.goesOn && !isNew)}
+          className="rounded bg-accent px-2 py-1 text-bg disabled:opacity-40"
+        >
           Create
         </button>
       </div>
-      {from !== undefined && isNew && (
+      {props.goesOn && !isNew && <p className="px-1 text-muted">This branch is there already</p>}
+      {!props.goesOn && from !== undefined && isNew && (
         <button
           type="button"
           data-item
@@ -225,6 +240,32 @@ const Choices = (props: {
   )
 }
 
+/** Takes a chat with its conversation to a new worktree, once nothing would be left behind in its folder. */
+const GoOn = (props: { readonly thread: Thread; readonly onCreate: OnCreate }) => {
+  const { thread } = props
+  const result = useAtomValue(useChangesAtom(placeOf(thread.projectId, thread.id), 'uncommitted'))
+  const [naming, setNaming] = useState(false)
+  if (naming)
+    return (
+      <div className="w-80 max-w-full">
+        <NewWorktree thread={thread} initial="" goesOn onCreate={props.onCreate} />
+      </div>
+    )
+  const changes = AsyncResult.isSuccess(result) ? result.value : null
+  const isClean =
+    changes?._tag === 'Repository' && changes.conflicts.length === 0 && totalOf(changes.groups).files === 0
+  const why = isActive(thread.state) ? 'After this turn' : changes && !isClean ? 'Commit or stash first' : undefined
+  return (
+    <Item
+      icon="plus"
+      name="Go on in a new worktree…"
+      detail={why}
+      disabled={changes === null || why !== undefined}
+      onPick={() => setNaming(true)}
+    />
+  )
+}
+
 /** The folder a thread works in. It can be chosen until the agent has a conversation, which belongs to its folder. */
 export const WherePicker = ({
   thread,
@@ -278,6 +319,11 @@ export const WherePicker = ({
       ),
     )
   }
+  const create = async (wanted: { readonly branch: string; readonly base?: string; readonly from?: ThreadId }) => {
+    const started = await onChange((client) => client('CreateWorktree', { threadId: thread.id, ...wanted }))
+    if (started) close()
+    return started
+  }
   const inside: ReactNode = free ? (
     <Choices
       thread={thread}
@@ -286,12 +332,7 @@ export const WherePicker = ({
         close()
         void onChange((client) => client('MoveThread', { threadId: thread.id, path }))
       }}
-      onCreate={async (branch, base) => {
-        const wanted = { threadId: thread.id, branch, ...(base !== null && { base }) }
-        const started = await onChange((client) => client('CreateWorktree', wanted))
-        if (started) close()
-        return started
-      }}
+      onCreate={(branch, base) => create({ branch, ...(base !== null && { base }) })}
     />
   ) : (
     <>
@@ -300,6 +341,9 @@ export const WherePicker = ({
         <span className="block">{labelOf(head)}</span>
       </p>
       <Item icon="plus" name="New chat here" onPick={newChat} />
+      {open && head?._tag !== 'Gone' && (
+        <GoOn thread={thread} onCreate={(branch) => create({ branch, from: thread.id })} />
+      )}
       <Item
         icon="folder"
         name="Open the folder"

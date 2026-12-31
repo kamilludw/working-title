@@ -12,7 +12,7 @@ import {
 } from '../../shared/rpc/worktrees.ts'
 import { nameSome } from '../../shared/transcript.ts'
 import { Exec } from '../Exec.ts'
-import { requireRoot } from '../git/changes.ts'
+import { isDirty, requireRoot } from '../git/changes.ts'
 import { findStart, layStart } from '../git/forks.ts'
 import { git } from '../git/git.ts'
 import { inTurn } from '../git/turns.ts'
@@ -134,6 +134,7 @@ export const worktreeHandlers = Effect.fnUntraced(function* ({ packages, setUp }
     >,
     /** Always runs, also when the thread is deleted before its turn. */
     after: Effect.Effect<unknown> = Effect.void,
+    goesOn = false,
   ) {
     let stopped = false
     /** The user can stop it. What comes after it goes on. */
@@ -187,12 +188,15 @@ export const worktreeHandlers = Effect.fnUntraced(function* ({ packages, setUp }
       Effect.andThen(new Rejected({ message: 'This chat no longer exists.' })),
     )
     const forget = Effect.sync(() => stops.delete(threadId))
-    yield* threads.prepareWorktree(threadId, (at) =>
-      make(at).pipe(
-        Effect.provideService(Exec, stoppable),
-        Effect.raceFirst(deleted),
-        Effect.ensuring(Effect.all([others, forget, after])),
-      ),
+    yield* threads.prepareWorktree(
+      threadId,
+      (at) =>
+        make(at).pipe(
+          Effect.provideService(Exec, stoppable),
+          Effect.raceFirst(deleted),
+          Effect.ensuring(Effect.all([others, forget, after])),
+        ),
+      goesOn,
     )
   })
 
@@ -291,7 +295,11 @@ export const worktreeHandlers = Effect.fnUntraced(function* ({ packages, setUp }
       const branch = yield* Repo.branchFrom(project.path, input).pipe(run)
       if (!from) yield* Repo.requireStart(project.path).pipe(run)
       const folder = from ? yield* threads.folderOf({ projectId: project.id, threadId: from }) : null
-      const files = folder === null ? null : yield* findStart(folder, threadId).pipe(run)
+      const goesOn = from === threadId
+      if (folder !== null && goesOn && (yield* isDirty(folder).pipe(run)))
+        return yield* new Rejected({ message: 'Commit or stash first.' })
+      // As a fork it had others when it began.
+      const files = folder === null || goesOn ? null : yield* findStart(folder, threadId).pipe(run)
       const start: Repo.StartAt | null =
         folder === null
           ? base === undefined
@@ -329,6 +337,7 @@ export const worktreeHandlers = Effect.fnUntraced(function* ({ packages, setUp }
             }
           }),
         release,
+        goesOn,
       ).pipe(Effect.onError(() => release))
     }),
 

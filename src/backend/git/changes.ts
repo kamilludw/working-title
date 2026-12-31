@@ -75,11 +75,16 @@ export const parseStatus = (output: string) => {
   }
 }
 
-export const readStatus = (root: string, env: Record<string, string> = {}) =>
+const askStatus = (root: string, env: Record<string, string> = {}) =>
   git(['status', '--porcelain=v2', '--branch', '-z', '-uall', '--no-renames', '--ignore-submodules=dirty'], {
     cwd: root,
     env,
-  }).pipe(Effect.map(parseStatus))
+  })
+export const readStatus = (root: string, env: Record<string, string> = {}) =>
+  askStatus(root, env).pipe(Effect.map(parseStatus))
+/** Whether the repo has anything that isn't committed, new files too. */
+export const isDirty = (folder: string) =>
+  askStatus(folder).pipe(Effect.map((output) => output.split('\0').some((line) => /^[12u] |^\? .*[^/]$/s.test(line))))
 
 /** The top folder of the repo that `folder` is in, null when it is in none. */
 export const findRoot = Effect.fnUntraced(function* (folder: string) {

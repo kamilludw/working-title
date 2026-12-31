@@ -772,6 +772,9 @@ export const addWorktree = Effect.fnUntraced(function* (
     isLocal || !(yield* hasOrigin(cwd)) ? [] : yield* Effect.forEach(wanted, (name) => fetchBranch(cwd, name))
   const problem = failed.find((reason) => reason !== null)
   const isRemote = yield* exists(cwd, `${REMOTE}origin/${branch}`)
+  // Its files would be others than those that the chat goes on with.
+  if (from?._tag === 'Commit' && (isLocal || isRemote))
+    return yield* new Rejected({ message: `The branch ${branch} is there already. Choose another name.` })
   const chosen = from?._tag === 'Branch' && !isLocal && !isRemote ? yield* readStart(cwd, from.name) : null
   const base = chosen?.base ?? (yield* baseOf(cwd, branch))
   const baseRef = base === null ? null : ((yield* branchRef(cwd, base)) ?? base)

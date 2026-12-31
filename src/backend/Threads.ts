@@ -523,8 +523,8 @@ export class Threads extends Context.Service<
     /** Runs before a chat goes to another project or folder, for what the user set for it in the old one. */
     readonly beforeLeaving: (tidy: Leaver) => Effect.Effect<void>
     /**
-     * Moves a thread without a conversation to a worktree that has yet to be made. Messages are queued until then.
-     * `make` calls `at` once there is a folder, which nobody can remove from then on. `stopped`: the user cut something
+     * Moves a thread to a worktree that has yet to be made. Messages are queued until then. One with a conversation only
+     * when it `goesOn` with that there, and what its agent left running ends. `make` calls `at` once there is a folder, which nobody can remove from then on. `stopped`: the user cut something
      * off, so messages go on waiting.
      */
     readonly prepareWorktree: (
@@ -535,6 +535,7 @@ export class Threads extends Context.Service<
         { readonly worktree: Worktree; readonly notices: ReadonlyArray<string>; readonly stopped?: boolean },
         Rejected
       >,
+      goesOn?: boolean,
     ) => Effect.Effect<void, Rejected>
     readonly isPreparing: (id: ThreadId) => Effect.Effect<boolean>
     /** Whether the app itself works on something for a thread that is idle: a worktree that is being made, or `underway`. */
@@ -3531,11 +3532,14 @@ export class Threads extends Context.Service<
         }),
         beforeLeaving: (tidy) => Effect.sync(() => void leavers.push(tidy)),
 
-        prepareWorktree: Effect.fn('Threads.prepareWorktree')(function* (id, make) {
+        prepareWorktree: Effect.fn('Threads.prepareWorktree')(function* (id, make, goesOn = false) {
           const thread = yield* open(id)
           if (preparing.has(id)) return yield* beingMade
-          if (thread.row.providerThreadOf !== null || isActive(stateOf(id)))
+          if (isActive(stateOf(id))) return yield* new Rejected({ message: 'This chat is still working.' })
+          if (thread.row.providerThreadOf !== null && !goesOn)
             return yield* new Rejected({ message: 'This chat already works in a folder.' })
+          /** They wait for the user, who only sends what comes after this. */
+          const waiting = new Set(goesOn ? thread.row.queue.map(({ id }) => id) : [])
           const ready = yield* Deferred.make<void, Rejected>()
           preparing.set(id, { ready, path: null })
           const at = (path: string) => Effect.sync(() => preparing.set(id, { ready, path }))
@@ -3547,12 +3551,19 @@ export class Threads extends Context.Service<
               ? Effect.ignoreCause(addItem(thread, { _tag: 'Notice', text }, status), { log: 'Error' })
               : Effect.void
           yield* savePreparing.pipe(
+            // First, as what it left running can wake it, and it would work in the old folder then.
+            Effect.andThen(goesOn ? drop(thread, 'Going to its worktree ended') : Effect.void),
             Effect.andThen(make(at)),
             Effect.flatMap(
               Effect.fnUntraced(function* ({ notices, stopped = false, worktree }) {
                 if (!isThere()) return stopped
-                yield* drop(thread, 'Going to its worktree ended')
-                yield* update(thread, { worktree }, choose)
+                if (goesOn) {
+                  yield* goTo(thread, { projectId: thread.row.projectId, worktree }, { line: null })
+                  yield* say(`${WORKS_IN}${basename(worktree.path)}. What came before can’t be undone from here.`)
+                } else {
+                  yield* drop(thread, 'Going to its worktree ended')
+                  yield* update(thread, { worktree }, choose)
+                }
                 for (const text of notices) yield* say(text)
                 return stopped
               }),
@@ -3573,9 +3584,14 @@ export class Threads extends Context.Service<
             }),
             Effect.andThen(
               // The user may have archived it meanwhile, and a message would bring it back.
-              Effect.suspend(() =>
-                isThere() && !thread.row.archived && thread.row.queue.length > 0 ? sendFirst(thread) : Effect.void,
-              ),
+              Effect.suspend(() => {
+                if (!isThere() || thread.row.archived) return Effect.void
+                if (waiting.size === 0) return thread.row.queue.length > 0 ? sendFirst(thread) : Effect.void
+                const sent = thread.row.queue.find(({ id }) => !waiting.has(id))
+                return sent
+                  ? Effect.andThen(claimTurn(thread), orGiveUp(thread, beginQueued(thread, sent)))
+                  : Effect.void
+              }),
             ),
             underway,
             Effect.forkIn(scope),
