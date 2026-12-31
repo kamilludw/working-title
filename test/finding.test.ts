@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { finderFor } from '../src/renderer/finding.ts'
 import { RowView } from '../src/renderer/ItemView.tsx'
 import { type Item, type ItemContent, ItemId, type ItemStatus, ThreadId } from '../src/shared/domain.ts'
+import { REVIEW_TOOL } from '../src/shared/secondOpinion.ts'
 import { SUMMARISED, WAITING } from '../src/shared/transcript.ts'
 
 // It needs a window.
@@ -113,6 +114,13 @@ it.each<[word: string, count: number, status: ItemStatus, content: ItemContent]>
   const item: Item = { id: ItemId.make('a'), status, content }
   expect(finderFor(word).lookIn([item]).count).toBe(count)
   expect(pageOf(item).split(word).length - 1).toBe(count)
+})
+
+it('finds nothing in a call for a review that its line stands for, but in one that failed', () => {
+  const content = { _tag: 'Tool', name: `hearthside · ${REVIEW_TOOL}`, input: '', output: 'parseOrder' } as const
+  const item = (status: ItemStatus): Item => ({ id: ItemId.make('a'), status, content })
+  const count = (status: ItemStatus) => finderFor('parseOrder').lookIn([item(status)]).count
+  expect([count('running'), count('completed'), count('failed')]).toEqual([0, 0, 1])
 })
 
 it.each<ItemStatus>(['running', 'completed', 'failed', 'declined'])(

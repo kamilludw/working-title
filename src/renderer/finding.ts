@@ -1,4 +1,4 @@
-import { didText, isInStep } from '../shared/did.ts'
+import { didText } from '../shared/did.ts'
 import { type Item, type ItemId, lineInstead } from '../shared/domain.ts'
 import { nowText, splitRows } from '../shared/examples.ts'
 import { type Finding, findingsIn, placeOf } from '../shared/findings.ts'
@@ -9,6 +9,7 @@ import { reviewedText, thrownAwayText } from '../shared/transcript.ts'
 import { drawnText } from './drawnText.ts'
 import { nameOf } from './files/tabs.ts'
 import { partsOf } from './ownText.ts'
+import { isSilent } from './rows.ts'
 
 /** What Markdown writes differently from how it looks. Without it, the same text is found in both. */
 const LEFT_OUT = /[\s*_`~#]/
@@ -68,7 +69,7 @@ const textOf = ({ content, status }: Item): string => {
     case 'Sent':
       return [content.on, content.title, content.text, content.url].filter(Boolean).join('\n')
     case 'Did':
-      return isInStep(content) ? '' : didText(content)
+      return didText(content)
     case 'ThrownAway':
       return thrownAwayText(content)
     case 'FilesRestored':
@@ -97,7 +98,7 @@ const textOf = ({ content, status }: Item): string => {
 /** Items never change, only get replaced. */
 const known = new WeakMap<Item, string>()
 const searchable = (item: Item) => {
-  const text = known.get(item) ?? lettersOf(textOf(item))
+  const text = known.get(item) ?? (isSilent(item) ? '' : lettersOf(textOf(item)))
   known.set(item, text)
   return text
 }

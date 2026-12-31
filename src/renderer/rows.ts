@@ -13,7 +13,8 @@ export interface Row {
   readonly items: readonly [Item, ...ReadonlyArray<Item>]
 }
 
-const isSilent = (item: Item) => {
+/** Not drawn at all, so nothing is found in it either. */
+export const isSilent = (item: Item) => {
   const { content } = item
   return (
     isReviewCall(item) ||
