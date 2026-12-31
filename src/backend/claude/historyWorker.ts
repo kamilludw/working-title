@@ -1,7 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { deleteSession } from '@anthropic-ai/claude-agent-sdk'
 import type { Question } from './askHistory.ts'
-import { adopt, copyUpTo, hear, listConversations } from './history.ts'
+import { adopt, copyUpTo, hear, keep, listConversations } from './history.ts'
 
 const tell = (answer: unknown) => parentPort?.postMessage(answer)
 const answer = async (question: Question) => {
@@ -14,6 +14,8 @@ const answer = async (question: Question) => {
       return tell(await copyUpTo(question.cut))
     case 'Forget':
       return tell(await deleteSession(question.id))
+    case 'Keep':
+      return tell(await keep(question.ids, question.quietSince))
     case 'Hear':
       for (const id of question.ids) tell(await hear(id))
   }

@@ -40,6 +40,7 @@ import { versionHandlers } from './git/versions.ts'
 import { gitHubHandlers } from './github/handlers.ts'
 import { healthHandlers } from './health.ts'
 import { Images } from './Images.ts'
+import { KeepConversations } from './keepConversations.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { Lookouts } from './Lookouts.ts'
 import { languageHandlers } from './language/handlers.ts'
@@ -238,6 +239,7 @@ const runtime = ManagedRuntime.make(
     Announcements.layer(process.parentPort),
     Continuations,
     Shortening,
+    KeepConversations,
     agentTools,
     sleeps,
     DailyBackup(join(dataDir, 'data.db')),

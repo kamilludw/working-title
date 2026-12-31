@@ -11,6 +11,7 @@ export type Question =
   | { readonly _tag: 'Adopt'; readonly places: Places; readonly id: ConversationId }
   | { readonly _tag: 'Copy'; readonly cut: Cut }
   | { readonly _tag: 'Forget'; readonly id: string }
+  | { readonly _tag: 'Keep'; readonly ids: ReadonlyArray<string>; readonly quietSince: number }
   /** Answers once for each, in this order. */
   | { readonly _tag: 'Hear'; readonly ids: ReadonlyArray<ConversationId> }
 
@@ -50,6 +51,9 @@ export const copyUpTo = (cut: Cut, env: Env) =>
   )
 
 export const forget = (id: string, env: Env) => askHistory<void>({ _tag: 'Forget', id }, env)
+
+export const keep = (ids: ReadonlyArray<string>, quietSince: number, env: Env) =>
+  askHistory<void>({ _tag: 'Keep', ids, quietSince }, env)
 
 const PATIENCE = 60_000
 

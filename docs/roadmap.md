@@ -28,7 +28,7 @@ Known limits, then
 Everything it does: [FEATURES.md](../FEATURES.md).
 
 Known limits
-- Claude deletes old conversations (30 days by default); such a thread continues without its earlier messages, with a notice.
+- Claude deletes conversations that were quiet for 30 days. The app keeps those of its chats, unless you set `cleanupPeriodDays` or don't open the app for that long. Such a chat goes on with the messages that the app has, but not all that commands returned, and says so.
 - Commands Claude was running survive if it crashes or is force-killed.
 - When a refused answer is retried on another model, a notice says so but the refused text stays.
 

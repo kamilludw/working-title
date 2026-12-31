@@ -340,6 +340,12 @@ export interface ProviderDriver {
   readonly copyUpTo: (cut: Cut, cwd: string, home: Home) => Effect.Effect<string, ProviderError>
   /** Deletes a conversation that the app itself began. */
   readonly forget?: (providerThreadId: string, home: Home) => Effect.Effect<void, ProviderError>
+  /** Keeps the agent from deleting those of these conversations that were quiet since then. */
+  readonly keep?: (
+    providerThreadIds: ReadonlyArray<string>,
+    quietSince: number,
+    home: Home,
+  ) => Effect.Effect<void, ProviderError>
   readonly status: (home: Home) => Effect.Effect<AccountStatus, ProviderError>
   /** Without limits when the account has no plan with any. Costs nothing, but may have to start the agent. */
   readonly usage: (home: Home) => Effect.Effect<PlanUse, ProviderError>

@@ -7,17 +7,20 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Layer, Queue, Stream } from 'effect'
 import { bringInHandlers } from '../src/backend/bringIn/handlers.ts'
 import { placeOf } from '../src/backend/bringIn/places.ts'
 import { allSaid, hear, placeOfWords } from '../src/backend/bringIn/said.ts'
 import { shorten } from '../src/backend/bringIn/shorten.ts'
-import { listConversations as askForConversations, forget } from '../src/backend/claude/askHistory.ts'
+import { listConversations as askForConversations, forget, keep } from '../src/backend/claude/askHistory.ts'
 import * as Claude from '../src/backend/claude/history.ts'
 import { makeSearch } from '../src/backend/claude/search.ts'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
@@ -225,6 +228,36 @@ describe('Claude', () => {
         [copy, whole].map((file) => existsSync(file ?? '')),
         [false, true],
       )
+    }),
+  )
+
+  it.live('keeps a conversation that was quiet for long, unless the user says for how long', () =>
+    Effect.gen(function* () {
+      const home = yield* folder
+      const shop = join(home, 'shop')
+      mkdirSync(join(shop, '.claude'), { recursive: true })
+      const env = { PATH: process.env.PATH ?? '', HOME: home, CLAUDE_CONFIG_DIR: home }
+      const now = Date.now()
+      const DAY = 86_400_000
+      const daysOld = (file: string) => Math.abs(Math.round((now - statSync(file).mtimeMs) / DAY))
+      const files = [25, 5, 25].map((days, at) => {
+        const file = write(home, shop, at + 1, [user('hello'), claude(text('hi'))])
+        utimesSync(file, (now - days * DAY) / 1000, (now - days * DAY) / 1000)
+        return file
+      })
+      const ids = [uuid(1), uuid(2), uuid(9)]
+      for (const settings of [join(home, 'settings.json'), join(shop, '.claude', 'settings.json')]) {
+        writeFileSync(settings, '{ "cleanupPeriodDays": 30 }')
+        yield* keep(ids, now - 20 * DAY, env)
+        assert.deepStrictEqual(files.map(daysOld), [25, 5, 25])
+        rmSync(settings)
+      }
+      yield* keep(ids, now - 20 * DAY, env)
+      // The last one is of no chat.
+      assert.deepStrictEqual(files.map(daysOld), [0, 5, 25])
+      yield* homeIs(home)
+      const items = Claude.itemsOf(yield* Effect.promise(() => getSessionMessages(uuid(1))))
+      assert.deepStrictEqual(summary(items), ['UserMessage completed hello', 'AgentMessage completed hi'])
     }),
   )
 

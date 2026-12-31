@@ -6,6 +6,7 @@ import {
   getSessionInfo,
   getSessionMessages,
   listSessions,
+  resolveSettings,
   type SDKMessage,
   type SDKSessionInfo,
   type SessionMessage,
@@ -87,6 +88,20 @@ const copy = async (id: string, upToMessageId: string) => {
   const { sessionId } = await forkSession(id, { upToMessageId })
   await tagSession(sessionId, TAG)
   return sessionId
+}
+
+/**
+ * Gives those that were quiet since then a new date, as Claude deletes by that. Not where the user has said how long
+ * Claude keeps them. One that is gone or can't be read doesn't hold up the others.
+ */
+export const keep = async (ids: ReadonlyArray<string>, quietSince: number) => {
+  for (const id of ids)
+    try {
+      const info = await getSessionInfo(id)
+      if (!info || info.lastModified > quietSince) continue
+      const { effective } = await resolveSettings({ cwd: info.cwd ?? homedir() })
+      if (effective.cleanupPeriodDays === undefined) await tagSession(id, TAG)
+    } catch {}
 }
 
 /** What Claude Code itself puts in the user's messages, for Claude to read. */

@@ -930,6 +930,7 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
       adopt: (id, places, home) => Effect.flatMap(login, (env) => History.adopt(id, places, envOf(env, home))),
       copyUpTo: (cut, _cwd, home) => Effect.flatMap(login, (env) => History.copyUpTo(cut, envOf(env, home))),
       forget: (id, home) => Effect.flatMap(login, (env) => History.forget(id, envOf(env, home))),
+      keep: (ids, quietSince, home) => Effect.flatMap(login, (env) => History.keep(ids, quietSince, envOf(env, home))),
       signIn: (home, codes) =>
         Stream.unwrap(
           Effect.gen(function* () {
