@@ -2,20 +2,25 @@ import { Effect } from 'effect'
 import { isRefusal, type ThreadId } from '../../shared/domain.ts'
 import { rowsText } from '../../shared/examples.ts'
 import { heldIn } from '../claude/held.ts'
-import { type Example, Examples } from '../examples/Examples.ts'
+import { type Example, Examples, MOST } from '../examples/Examples.ts'
+import { makeForPullRequest } from '../examples/forPullRequest.ts'
 import { Lookouts } from '../Lookouts.ts'
 import { Threads } from '../Threads.ts'
 import type { Tool } from './mcpServer.ts'
 
-const MOST = 12
-
 export const BEFORE_AND_NOW: Tool = {
   name: 'before_and_now',
   description:
-    'Shows the user what your change does: has the app run a few examples on the files from before their message and on those now, and puts both results in a small table below your reply. It runs them on the new files again when your turn ends. You see the results, and may call it again: the last call counts. An example that fails on the old files, or prints something else there each time, is left out.',
+    'Shows the user what your change does: has the app run a few examples on the files from before their message and on those now, and puts both results in a small table below your reply. It runs them on the new files again when your turn ends. You see the results, and may call it again: the last call counts. An example that fails on the old files, or prints something else there each time, is left out. With `since: "branch"` it compares where the branch began with its last commit instead, on the examples of this chat, and returns Markdown for the description of a pull request.',
   inputSchema: {
     type: 'object',
     properties: {
+      since: {
+        type: 'string',
+        enum: ['branch'],
+        description:
+          'Before you open a pull request, once all is committed. `examples` are then only needed for new ones',
+      },
       examples: {
         type: 'array',
         minItems: 1,
@@ -35,21 +40,21 @@ export const BEFORE_AND_NOW: Tool = {
         },
       },
     },
-    required: ['examples'],
   },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 }
 
 /** Null when it isn't what was asked for. */
 const examplesIn = (input: Readonly<Record<string, unknown>>): ReadonlyArray<Example> | null => {
-  if (!Array.isArray(input.examples) || input.examples.length === 0 || input.examples.length > MOST) return null
-  const examples = input.examples.flatMap((one): ReadonlyArray<Example> => {
+  const { examples: given = input.since === 'branch' ? [] : null, since } = input
+  if (!Array.isArray(given) || (given.length === 0 && since !== 'branch') || given.length > MOST) return null
+  const examples = given.flatMap((one): ReadonlyArray<Example> => {
     const { command, label } = Object(one)
     if (typeof command !== 'string' || typeof label !== 'string') return []
     const said = { label: label.replace(/\s+/g, ' ').trim().slice(0, 120), command: command.trim() }
     return said.label === '' || said.command === '' ? [] : [said]
   })
-  return examples.length === input.examples.length ? examples : null
+  return examples.length === given.length ? examples : null
 }
 
 /** Lets an agent show what its change does, by examples that the app runs on the old and the new files. */
@@ -57,6 +62,7 @@ export const makeBeforeAndNow = Effect.gen(function* () {
   const shown = yield* Examples
   const lookouts = yield* Lookouts
   const threads = yield* Threads
+  const forPullRequest = yield* makeForPullRequest
   return Effect.fnUntraced(function* (threadId: ThreadId, input: Readonly<Record<string, unknown>>) {
     const examples = examplesIn(input)
     if (examples === null) return `Error: give 1 to ${MOST} examples, each with a label and a command.`
@@ -69,13 +75,19 @@ export const makeBeforeAndNow = Effect.gen(function* () {
       if (held !== null)
         return `Error: \`${held}\` may reach others or delete something. An example only prints a result.`
     }
-    const answer = yield* shown.compare(threadId, examples)
+    const answer = yield* input.since === 'branch'
+      ? forPullRequest(threadId, examples)
+      : shown.compare(threadId, examples)
     if (answer === null)
       return 'Error: the user was not asked, as they aren’t there or this chat’s turn had ended, so nothing ran.'
     if (isRefusal(answer)) return `The user declined this and said: ${answer.because}`
     if (typeof answer === 'string') return 'The user said no. Don’t ask again unless they want it.'
-    const { leftOut, rows } = answer
-    const left = leftOut.map(({ label, why }) => `\n- ${label}: ${why}`).join('')
+    const left = answer.leftOut.map(({ label, why }) => `\n- ${label}: ${why}`).join('')
+    if ('text' in answer)
+      return answer.text === ''
+        ? `There is no example for the description.${left && `\n\nLeft out:${left}`}`
+        : `End the description with this, as it is:\n\n${answer.text}${left && `\n\nNot in it, and not to be mentioned there. You may call this again with other examples:${left}`}`
+    const { rows } = answer
     if (rows.length === 0) return `Error: there is nothing to show.${left}`
     return `${rowsText(rows)}${left && `\n\nLeft out:${left}`}\n\nThe user gets this as a table below your reply, so don’t repeat it there.`
   })

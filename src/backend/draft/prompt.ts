@@ -32,6 +32,7 @@ const GENERATED =
 /** Files that tend to hold secrets. Their names say enough. */
 const SECRET =
   /(^|\/)([^/]*\.env|\.env[.-][^/]*|\.envrc|\.npmrc|\.netrc|\.pgpass|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|[^/]*(secrets?|credentials?)(\.[^/]+)?|[^/]+\.(pem|key|p8|p12|pfx|jks|keystore|tfvars(\.json)?|tfstate(\.[^/]*)?|kdbx))$/i
+export const isLockfile = (path: string) => LOCKFILES.test(path)
 /** Whether the content of a file helps to say what changed, and may leave for that. */
 export const isTelling = (path: string) => ![LOCKFILES, GENERATED, SECRET].some((pattern) => pattern.test(path))
 

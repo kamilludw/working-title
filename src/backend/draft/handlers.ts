@@ -1,8 +1,10 @@
 import { Effect } from 'effect'
-import type { Place } from '../../shared/domain.ts'
+import type { Place, ThreadId } from '../../shared/domain.ts'
+import { withoutExamples } from '../../shared/markdown.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { DraftRpc } from '../../shared/rpc/draft.ts'
 import type { Exec } from '../Exec.ts'
+import { makeForPullRequest } from '../examples/forPullRequest.ts'
 import { readStatus, requireRoot } from '../git/changes.ts'
 import { Threads } from '../Threads.ts'
 import { readBranchChange, readCommit, readConventions, readRules, readTemplate } from './material.ts'
@@ -17,6 +19,14 @@ export const draftHandlers = Effect.gen(function* () {
   const rootOf = (place: Place) => Effect.flatMap(threads.folderOf(place), requireRoot)
 
   const write = yield* makeWriter
+  const forPullRequest = yield* makeForPullRequest
+  /** Nothing when they can't run: the text matters more. It never asks, as all of them ran before. */
+  const examplesOf = (id: ThreadId, began: string) =>
+    forPullRequest(id, [], began).pipe(
+      Effect.map((it) => (it !== null && typeof it === 'object' && 'text' in it ? it.text : '')),
+      Effect.timeoutOrElse({ duration: '75 seconds', orElse: () => Effect.succeed('') }),
+      Effect.catch(({ message }) => Effect.as(Effect.logWarning('no examples for a pull request', message), '')),
+    )
 
   return DraftRpc.of({
     DraftCommitMessage: ({ all, amend, hint, place }) =>
@@ -29,11 +39,17 @@ export const draftHandlers = Effect.gen(function* () {
     DraftPullRequest: ({ base, hint, place }) =>
       Effect.gen(function* () {
         const root = yield* rootOf(place)
-        const { change, commits, ref } = yield* readBranchChange(root, base)
+        const { change, commits, ref, start } = yield* readBranchChange(root, base)
         const { branch } = yield* readStatus(root)
         const conventions = yield* readConventions(root, ref, branch)
         const template = yield* readTemplate(root)
-        return splitTitle(yield* write(place, pullRequestRequest(conventions, change, { commits, hint, template })))
+        const request = pullRequestRequest(conventions, change, { commits, hint: withoutExamples(hint), template })
+        const [text, examples] = yield* Effect.all(
+          [write(place, request), place.threadId === null ? Effect.succeed('') : examplesOf(place.threadId, start)],
+          { concurrency: 2 },
+        )
+        const { body, title } = splitTitle(text)
+        return { title, body: [body, examples].filter((part) => part !== '').join('\n\n') }
       }).pipe(Effect.provideContext(services)),
     EditCode: Effect.fnUntraced(function* ({ place, ...edit }) {
       const refusal = refusalOf(edit)

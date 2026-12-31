@@ -19,13 +19,15 @@ import {
   splitTitle,
 } from '../src/backend/draft/prompt.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import { Examples } from '../src/backend/examples/Examples.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Lookouts } from '../src/backend/Lookouts.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { AccountId, type Model, UNSET } from '../src/shared/domain.ts'
+import { AccountId, ItemId, type Model, UNSET } from '../src/shared/domain.ts'
 import { Commit } from '../src/shared/rpc/git.ts'
 
 const model = (id: string, efforts: ReadonlyArray<string> = []): Model => ({
@@ -154,7 +156,9 @@ const setup = Effect.gen(function* () {
     })),
   ).pipe(Layer.provide(fakeDriver.layer))
   const context = yield* Layer.build(
-    Threads.layer.pipe(
+    Examples.layer.pipe(
+      Layer.provideMerge(Lookouts.layer),
+      Layer.provideMerge(Threads.layer),
       Layer.provideMerge(Accounts.layer(join(dir, 'accounts'))),
       Layer.provideMerge(drivers),
       Layer.provide(
@@ -275,6 +279,36 @@ describe('a pull request', () => {
       assert.deepStrictEqual(yield* ask('main'), { title: 'SHOP-9: More', body: '## Why\nChristmas' })
       for (const part of ['## Why', 'Because of Christmas', '+two', 'be nice', 'Open the shop (#1)'])
         assert.include(asked[0]?.text, part)
+    }))
+  test('ends with what the examples of the chat give on both ends of the branch', (it) =>
+    Effect.gen(function* () {
+      const { answer, asked, draft, git, threads, write } = it
+      write('price', '1.26\n')
+      git('add', '.')
+      git('commit', '-qm', 'Shop')
+      git('switch', '-qc', 'round')
+      write('price', '1.25\n')
+      git('commit', '-qam', 'Round per order')
+      const { id } = yield* threads.createThread(it.place.projectId)
+      const place = { ...it.place, threadId: id }
+      const rows = [{ label: '3 pens', before: '€9', now: '€9', command: 'printf €; cat price' }]
+      yield* threads.putItem(id, {
+        ...{ id: ItemId.make('table'), status: 'completed', content: { _tag: 'Examples', rows } },
+      })
+      answer.text = 'Round\n\nPer order.'
+      const table =
+        '**Before and now**\n\n| Example | Before | Now |\n| --- | --- | --- |\n| 3 pens | `€1.26` | `€1.25` |'
+      const first = yield* draft.DraftPullRequest({ place, base: 'main', hint: '' })
+      assert.deepStrictEqual(first, { title: 'Round', body: `Per order.\n\n${table}` })
+      // The next time what is there so far is a hint, but not the table.
+      const hint = [first.title, first.body].join('\n\n')
+      assert.deepStrictEqual(yield* draft.DraftPullRequest({ place, base: 'main', hint }), first)
+      assert.include(asked[1]?.text, 'Per order.')
+      assert.notInclude(asked[1]?.text, 'Before and now')
+      // Without one that runs, the text comes alone.
+      git('rm', '-q', 'price')
+      git('commit', '-qm', 'No price')
+      assert.strictEqual((yield* draft.DraftPullRequest({ place, base: 'main', hint: '' })).body, 'Per order.')
     }))
 })
 

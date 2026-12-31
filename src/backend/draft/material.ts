@@ -156,5 +156,5 @@ export const readBranchChange = Effect.fnUntraced(function* (root: string, base:
     cwd: root,
   })
   if (commits.trim() === '') return yield* new Rejected({ message: `Nothing is committed yet that ${base} lacks.` })
-  return { ref, commits: commits.trim().slice(0, 8_000), change: yield* readChange(root, [start, 'HEAD'], []) }
+  return { ref, start, commits: commits.trim().slice(0, 8_000), change: yield* readChange(root, [start, 'HEAD'], []) }
 })

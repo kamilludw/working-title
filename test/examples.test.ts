@@ -1,13 +1,21 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { Exec } from '../src/backend/Exec.ts'
 import type { Example } from '../src/backend/examples/Examples.ts'
+import { makeIsPrivate } from '../src/backend/examples/privacy.ts'
+import { LoginEnv } from '../src/backend/LoginEnv.ts'
 import { ItemId, type Permission, type ThreadId } from '../src/shared/domain.ts'
 import { rowsText, sameText, splitRows } from '../src/shared/examples.ts'
-import { toMarkdown } from '../src/shared/markdown.ts'
+import { examplesForGitHub, toMarkdown, withoutExamples } from '../src/shared/markdown.ts'
 import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
 import { pretending } from './agents.ts'
 import { setupWith } from './careSetup.ts'
@@ -49,11 +57,13 @@ const chat = Effect.fnUntraced(function* (app: App, permission: Permission = 'fu
 })
 const show = (
   examples: ReadonlyArray<Example>,
-  more: { readonly write?: object; readonly later?: object; readonly says?: string } = {},
+  more: { readonly write?: object; readonly later?: object; readonly says?: string; readonly since?: 'branch' } = {},
 ) => `example ${JSON.stringify({ examples, write: { 'packages/tax/index.js': PER_ORDER }, ...more })}`
 const tables = (app: App, id: ThreadId) =>
   Effect.map(app.itemsOf(id), (all) =>
-    all.flatMap(({ content }) => (content._tag === 'Examples' ? [content.rows] : [])),
+    all.flatMap(({ content }) =>
+      content._tag === 'Examples' ? [content.rows.map(({ command: _, ...row }) => row)] : [],
+    ),
   )
 const heard = (app: App, id: ThreadId) =>
   Effect.map(app.itemsOf(id), (all) => {
@@ -270,6 +280,76 @@ EOF`
       assert.isTrue(existsSync(join(folder, '.env')))
     }))
 
+  test('are run again for a pull request, on where the branch began and on its last commit', ({ folder, git }, app) =>
+    Effect.gen(function* () {
+      const commit = (text: string, message: string) => {
+        writeFileSync(join(folder, 'packages/tax/index.js'), text)
+        git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qam', message)
+      }
+      git('branch', 'main')
+      const id = yield* chat(app)
+      const gone = { label: 'Gone', command: `node -p "require('@acme/tax').old(1)"` }
+      const pull = (more: ReadonlyArray<Example> = []) => work(app, id, show(more, { since: 'branch', write: {} }))
+      yield* pull()
+      assert.include(yield* heard(app, id), 'nothing is committed on this branch yet')
+
+      commit(`${PER_ITEM}exports.old = () => 'here'\n`, 'One')
+      // Of the first of three commits, and what is only true of that.
+      yield* work(app, id, show([THREE, ONE, gone], { write: { 'packages/tax/index.js': PER_ORDER } }))
+      yield* pull()
+      assert.include(yield* heard(app, id), '\n\nSame on 2 examples.\n\nNot in it')
+      assert.include(yield* heard(app, id), '- Gone: failed on the old files: TypeError')
+      yield* work(app, id, show([THREE, ONE], { write: { 'packages/tax/index.js': PER_ORDER } }))
+      commit(PER_ORDER, 'Two')
+      writeFileSync(join(folder, 'package-lock.json'), '{}')
+      git('add', 'package-lock.json')
+      commit(TAX('(n * 2).toFixed(2)'), 'Three')
+      // Not committed.
+      writeFileSync(join(folder, 'packages/tax/index.js'), TAX("'9.99'"))
+      const before = (yield* tables(app, id)).length
+      yield* pull([
+        { label: 'Nobody', command: 'echo "a|b\\`c @name"' },
+        { label: 'Home', command: 'echo "$HOME/shop"' },
+        { label: 'Slow', command: 'sleep 30; echo done' },
+      ])
+      const told = yield* heard(app, id)
+      assert.include(told, 'End the description with this, as it is:\n\n**Before and now**\n\n| Example |')
+      assert.include(told, '\n| 3 pens | `€1.26` | `€6.00` |\n| One pen | `€0.42` | `€2.00` |\n')
+      assert.include(told, '\n\nSame on 1 more.\n\nBoth ran with the packages installed now.\n\nNot in it')
+      assert.include(told, '- Slow: failed on the old files: takes more than 20 seconds')
+      assert.include(told, '- Home: shows a path, name or key of this computer')
+      assert.notInclude(told, homedir())
+      assert.notInclude(told, '9.99')
+      assert.lengthOf(yield* tables(app, id), before)
+      assert.include(git('status', '--porcelain'), ' M packages/tax/index.js')
+    }))
+
+  test('ask for a pull request only about what never ran in the chat', ({ folder, git }, app) =>
+    Effect.gen(function* () {
+      git('branch', 'main')
+      const id = yield* chat(app)
+      yield* work(app, id, show([THREE]))
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qam', 'Per order')
+      yield* app.threads.setPermission(id, 'edit')
+      const pull = (more: ReadonlyArray<Example> = []) => show(more, { since: 'branch', write: {} })
+      yield* work(app, id, pull())
+      assert.include(yield* heard(app, id), '| 3 pens | `€1.26` | `€1.25` |')
+      yield* app.threads.sendTurn(id, pull([ONE]))
+      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'AwaitingApproval')
+      const [approval] = (yield* app.threads.peek(id))?.approvals ?? []
+      if (approval?._tag !== 'Action') return assert.fail('no question')
+      assert.strictEqual(approval.detail, `# One pen\n${SUM} 1`)
+      yield* app.threads.respond(id, approval.id, 'accept')
+      yield* app.settled
+      assert.include(yield* heard(app, id), 'Same on 1 more.')
+      yield* work(app, id, pull([ONE]))
+      assert.include(yield* heard(app, id), 'Same on 1 more.')
+      yield* app.store.saveNeverRule({ id: NeverRuleId.make('r'), projectId: null, command: 'node', instead: '' })
+      yield* work(app, id, pull())
+      assert.include(yield* heard(app, id), 'never run “node”')
+      assert.isTrue(existsSync(folder))
+    }))
+
   test('go with a quit in the middle', (_, app) =>
     Effect.gen(function* () {
       const id = yield* chat(app)
@@ -308,3 +388,95 @@ it('are a table in Markdown, whatever is in them', () => {
   const text = toMarkdown({ title: 'x', items }, { full: false })
   assert.include(text, '| Example | Before | Now |\n| --- | --- | --- |\n| a\\|b | \\<i\\> | fails: \\* |')
 })
+
+describe('in the description of a pull request', () => {
+  const row = (label: string, before: string, now = before) => ({ label, before, now })
+  /** The cells of its rows, and what in them is code, as GitHub reads it. */
+  const read = (text: string) => {
+    const html = renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm] }, text))
+    const plain = (part: string) =>
+      part.replace(/&(\w+|#x27);/g, (_, name) => ({ lt: '<', gt: '>', amp: '&', quot: '"' })[name as 'lt'] ?? "'")
+    return {
+      html,
+      rows: [...html.matchAll(/<tr>(.*?)<\/tr>/gs)]
+        .slice(1)
+        .map(([, cells = '']) =>
+          [...cells.matchAll(/<td>(.*?)<\/td>/gs)].map(([, cell = '']) =>
+            cell.startsWith('<code>') ? [plain(cell.replace(/<\/?code>/g, ''))] : plain(cell),
+          ),
+        ),
+    }
+  }
+  it('every value stays in its cell, and mentions nobody', () => {
+    const values = ['a|b', '|', '`', '``a`', '`a|', 'a\\\\|b', '\\', '@name', '#12', '<b>x</b>', '*a*', 'x'.repeat(200)]
+    const { html, rows } = read(
+      examplesForGitHub(
+        values.map((value) => row('One', value, `${value}!`)),
+        false,
+      ),
+    )
+    assert.deepStrictEqual(
+      rows,
+      values.map((value) => ['One', [value], [`${value}!`]]),
+    )
+    assert.notInclude(html, '<b>')
+    // This one can only be told with one more backslash.
+    assert.lengthOf(read(examplesForGitHub([row('One', 'a\\|b', '2')], false)).rows[0] ?? [], 3)
+    const labels = ['for @name', 'as in #12', 'a|b', '*a* <i>', 'Plain']
+    assert.deepStrictEqual(
+      read(
+        examplesForGitHub(
+          labels.map((label) => row(label, '1', '2')),
+          false,
+        ),
+      ).rows.map(([label]) => label),
+      [['for @name'], ['as in #12'], ['a|b'], '*a* <i>', 'Plain'],
+    )
+  })
+  it('only the number stands there when nothing differs, and nothing without examples', () => {
+    assert.strictEqual(examplesForGitHub([], true), '')
+    const same = Array.from({ length: 12 }, () => row('a', '1'))
+    assert.strictEqual(examplesForGitHub(same, false), '**Before and now**\n\nSame on 12 examples.')
+  })
+  it('is taken out again, and nothing else', () => {
+    const all = [[row('a', '1')], [row('a|b', '1', '2')], [row('a', '1', '2'), row('b', '1')]]
+    for (const rows of all)
+      for (const newPackages of [true, false]) {
+        const text = examplesForGitHub(rows, newPackages)
+        assert.strictEqual(withoutExamples(`Round it.\n\n${text}`), 'Round it.')
+        assert.strictEqual(withoutExamples(text), '')
+        assert.strictEqual(withoutExamples(`Round it.\n\n${text}\n\nMore.`), 'Round it.\n\n\nMore.')
+      }
+    assert.strictEqual(
+      withoutExamples('It is **Before and now**\n\nas before'),
+      'It is **Before and now**\n\nas before',
+    )
+  })
+})
+
+it.effect('what must not go public is told by paths, names, keys and variables of the user', () =>
+  Effect.gen(function* () {
+    const env = { HOME: '/Volumes/ana', SHOP_TOKEN: 'correct-horse', SHORT: 'pens', LANG: 'en_GB.UTF-8' }
+    const isPrivate = yield* makeIsPrivate('/').pipe(
+      Effect.provide(Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(env))))),
+    )
+    const secret = [
+      ...['/Users/ben/shop', 'file:///home/ben/x', '/volumes/ANA/x', homedir(), 'at /private/var/folders/ab/x'],
+      ...[`by ${userInfo().username}`, `on ${hostname()}`, 'is correct-horse!'],
+      ...['ghp_abcdefgh12345678', 'sk-ant-api03-abcdef', 'eyJhbGciOiJIUzI1NiJ9.x', 'a1'.repeat(16)],
+    ]
+    const fine = [
+      '€1.25',
+      '3 pens, 19% tax',
+      'src/users.ts:3',
+      'en_GB.UTF-8',
+      '2026-12-31T10:00:00.000Z',
+      'task-list-of-ana',
+    ]
+    assert.deepStrictEqual(
+      secret.filter((it) => !isPrivate(it)),
+      [],
+    )
+    assert.deepStrictEqual(fine.filter(isPrivate), [])
+  }),
+)

@@ -9,7 +9,7 @@ import {
   type PlanStep,
   WRONG,
 } from './domain.ts'
-import { type ExampleRow, nowText } from './examples.ts'
+import { type ExampleRow, nowText, sameText, splitRows } from './examples.ts'
 import { listOf, readable } from './findings.ts'
 import { sleptText } from './obstacleText.ts'
 import { printed } from './printed.ts'
@@ -36,11 +36,13 @@ const block = (text: string, language = 'text') => {
   const ticks = ticksAround(text, 3)
   return `${ticks}${language}\n${text.replace(/\n$/, '')}\n${ticks}`
 }
+const asCode = (line: string) => {
+  const ticks = ticksAround(line, 1)
+  return line.includes('`') ? `${ticks} ${line} ${ticks}` : `${ticks}${line}${ticks}`
+}
 const code = (text: string) => {
   const line = text.replace(/\s+/g, ' ').trim()
-  const short = line.length > LONGEST ? `${line.slice(0, LONGEST).toWellFormed()}…` : line
-  const ticks = ticksAround(short, 1)
-  return short.includes('`') ? `${ticks} ${short} ${ticks}` : `${ticks}${short}${ticks}`
+  return asCode(line.length > LONGEST ? `${line.slice(0, LONGEST).toWellFormed()}…` : line)
 }
 /** Ends a code block that the text leaves open, as one that was stopped does, or what comes after would be in it. */
 const closed = (text: string) => {
@@ -62,14 +64,45 @@ const closed = (text: string) => {
 }
 /** Text in a cell, in which nothing counts as Markdown. */
 const cell = (text: string) => text.replace(/[\\`*_~<>[\]|]/g, '\\$&')
-const exampleTable = (rows: ReadonlyArray<ExampleRow>) =>
-  [
-    ['Example', 'Before', 'Now'],
-    ['---', '---', '---'],
-    ...rows.map((row) => [row.label, row.before, nowText(row)].map(cell)),
-  ]
+/** The same as code, in which GitHub neither mentions anybody nor makes a link. */
+const codeCell = (text: string) =>
+  // A pipe is only kept in after an odd number of backslashes.
+  asCode(text).replace(/(\\*)\|/g, (_, before) => `${before}${before.length % 2 ? '\\\\' : '\\'}|`)
+const exampleTable = (
+  rows: ReadonlyArray<ExampleRow>,
+  cellsOf = (row: ExampleRow) => [row.label, row.before, nowText(row)].map(cell),
+) =>
+  [['Example', 'Before', 'Now'], ['---', '---', '---'], ...rows.map(cellsOf)]
     .map((cells) => `| ${cells.join(' | ')} |`)
     .join('\n')
+
+const TITLE = '**Before and now**'
+const SAME_PACKAGES = 'Both ran with the packages installed now.'
+/** What the description of a pull request ends with. Empty without examples. */
+export const examplesForGitHub = (rows: ReadonlyArray<ExampleRow>, newPackages: boolean) => {
+  if (rows.length === 0) return ''
+  const split = splitRows(rows)
+  const cellsOf = (row: ExampleRow) => [
+    /[|@#]/.test(row.label) ? codeCell(row.label) : cell(row.label),
+    codeCell(row.before),
+    codeCell(nowText(row)),
+  ]
+  return [
+    TITLE,
+    ...(split.changed.length > 0 ? [exampleTable(split.changed, cellsOf)] : []),
+    ...(split.same.length > 0 ? [`${sameText(split)}.`] : []),
+    ...(newPackages ? [SAME_PACKAGES] : []),
+  ].join('\n\n')
+}
+/** A description without that, as it is made anew. */
+export const withoutExamples = (text: string) =>
+  text
+    .replace(
+      /(^|\n)\*\*Before and now\*\*\n(\n\| Example \|.*(\n\|.*)*\n?)?(\nSame on \d+ (more|examples?)\.\n?)?(\nBoth ran with the packages installed now\.\n?)?/,
+      '$1',
+    )
+    .trimEnd()
+
 const quote = (text: string) => text.trim().replace(/^/gm, '> ')
 export const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
 

@@ -8,7 +8,7 @@ export const APP_SERVER = 'hearthside'
 
 export const APP_INTRO = `When something can only be checked later, such as a nightly run, offer to come back to it. When the user wants the same thing looked at again later, or until it is over, use the ${APP_SERVER} tool keep_checking: the app then looks by itself, also when this session has ended. When looking needs your judgement, use the ${APP_SERVER} tool follow_up. Not a timer of your own, a sleep or a watch: those end with this session. The user is asked each time, by the tool.
 
-When you have changed or rewritten logic whose result a command can print, such as a calculation or a parser, use the ${APP_SERVER} tool before_and_now last, before your reply: the user then sees what the change does. Not for texts, looks, or code that needs the rest of the app running.
+When you have changed or rewritten logic whose result a command can print, such as a calculation or a parser, use the ${APP_SERVER} tool before_and_now last, before your reply: the user then sees what the change does. Not for texts, looks, or code that needs the rest of the app running. If you used it in this chat, commit, then call it with since: "branch" before you open a pull request, and end the description with what it returns.
 
 When only the user can run a command, such as a sign-in or one that asks for a secret, write it as inline code that starts with \`! \`, for example \`! gh auth login\`. A click and Enter run it in the terminal of this chat, and you get how it ended and the end of its output, but never what was typed at a hidden prompt.`
 

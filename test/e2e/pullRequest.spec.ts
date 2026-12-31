@@ -122,6 +122,52 @@ test('an agent writes the title and the description of a new pull request', asyn
   await expect(panel.getByLabel('Description')).toHaveValue('## Why\n')
 })
 
+test('a new pull request ends with what the examples of the chat give, once each time it is written', async ({
+  gitHub: _,
+  hearthside,
+}) => {
+  const { app, page } = hearthside
+  const git = (...args: ReadonlyArray<string>) => hearthside.git('-c', 'user.name=t', '-c', 'user.email=t@e', ...args)
+  const examples = [
+    { label: '3 pens at €0.35 | 19% tax', command: 'if [ -e price.sh ]; then bash price.sh; else echo €1.26; fi' },
+    { label: 'The shop', command: 'echo open' },
+  ]
+  const write = { 'price.sh': 'echo €1.25\n' }
+  await hearthside.send(`example ${JSON.stringify({ examples, write, says: 'Rounded per order.' })}`)
+  const card = page.getByRole('region', { name: 'Run 2 examples, before and now?' })
+  await card.getByRole('button', { name: /^(Yes|Allow once)$/ }).click()
+  await expect(hearthside.transcript().getByRole('region', { name: 'Before and now' })).toBeVisible()
+  git('add', '.')
+  git('commit', '-qm', 'Round per order')
+
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  const body = panel.getByLabel('Description')
+  const table =
+    '**Before and now**\n\n| Example | Before | Now |\n| --- | --- | --- |\n| `3 pens at €0.35 \\| 19% tax` | `€1.26` | `€1.25` |\n\nSame on 1 more.'
+  for (const _ of ['first', 'again']) {
+    await panel.getByRole('button', { name: 'Let the agent write it' }).click()
+    await expect(body).toHaveValue(/^Written by /)
+    const text = await body.inputValue()
+    expect([text.split(table).length, text.endsWith(`\n\n${table}`)]).toEqual([2, true])
+    await body.fill(`Mine. ${text}`)
+  }
+  const shot = async (name: string) => {
+    if (!process.env.HEARTHSIDE_SHOTS) return
+    for (const width of [1440, 1100, 640]) {
+      await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 900), width)
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme })
+        await page.screenshot({ path: `${process.env.HEARTHSIDE_SHOTS}/${name}-${width}-${colorScheme}.png` })
+      }
+    }
+  }
+  await shot('pull-request-form')
+  await body.press('Meta+Enter')
+  await expect(panel.getByRole('row')).toHaveText(['ExampleBeforeNow', '3 pens at €0.35 | 19% tax€1.26€1.25'])
+  await shot('pull-request-table')
+})
+
 test('create a pull request from the branch, as a draft', async ({ gitHub, hearthside }) => {
   gitHub.set({ template: '## Why\n' })
   await hearthside.panel('Pull request')

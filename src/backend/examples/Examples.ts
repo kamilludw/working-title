@@ -17,6 +17,9 @@ import { envFor, makeFolder, type Ran, runIn, type Side, sweep } from './sandbox
 
 /** So many commands run at once. */
 const AT_ONCE = 3
+/** What a pull request waits for its examples, in milliseconds, and how many it has. */
+const PATIENCE = 60_000
+export const MOST = 12
 
 export interface Example {
   /** In the user's words. */
@@ -37,6 +40,11 @@ interface Kept {
   /** The commands that the user said yes to. */
   readonly agreed: ReadonlySet<string>
 }
+
+/** What came of one. */
+type Tried =
+  | { readonly example: Example; readonly why: string; readonly row?: undefined }
+  | { readonly example: Example; readonly row: ExampleRow; readonly why?: undefined }
 
 const none = (message: string) => Effect.fail(new Rejected({ message }))
 
@@ -59,6 +67,17 @@ export class Examples extends Context.Service<
       id: ThreadId,
       examples: ReadonlyArray<Example>,
     ) => Effect.Effect<Compared | 'decline' | Refusal | null, Rejected>
+    /** The newest that ran in a chat, each command once. */
+    readonly recent: (id: ThreadId) => Effect.Effect<ReadonlyArray<Example>, Rejected>
+    /**
+     * Runs them on two commits, and leaves out what fails on either. Before one that never ran in this chat the user is
+     * asked, as in `compare`.
+     */
+    readonly onCommits: (
+      id: ThreadId,
+      examples: ReadonlyArray<Example>,
+      commits: { readonly before: string; readonly now: string },
+    ) => Effect.Effect<Compared | 'decline' | Refusal | null, Rejected>
     /** Puts the last ones below the reply of a chat that is done, as they are on the files that it left. */
     readonly show: (id: ThreadId) => Effect.Effect<void, Rejected>
   }
@@ -72,6 +91,8 @@ export class Examples extends Context.Service<
       const folderEnv = yield* FolderEnv
       const scope = yield* Effect.scope
       const kept = new Map<ThreadId, Kept>()
+      /** What the user agreed to for a pull request, which no table has. */
+      const agreedTo = new Map<ThreadId, ReadonlySet<string>>()
       const turn = yield* Semaphore.make(1)
 
       /** Ends with the app at the latest, which then waits until nothing is left of it. */
@@ -83,12 +104,33 @@ export class Examples extends Context.Service<
           return yield* Fiber.join(working).pipe(Effect.onInterrupt(() => Fiber.interrupt(working)))
         })
 
-      const requestOf = Effect.fnUntraced(function* (id: ThreadId) {
+      const itemsOf = Effect.fnUntraced(function* (id: ThreadId): Effect.fn.Return<ReadonlyArray<Item>, Rejected> {
         const first = Option.getOrUndefined(yield* Stream.runHead(threads.watch(id)))
-        const items: ReadonlyArray<Item> = first?._tag === 'Snapshot' ? first.items : []
-        return items.reduce(asking, [])[0] ?? []
+        return first?._tag === 'Snapshot' ? first.items : []
+      })
+      const requestOf = (id: ThreadId) => Effect.map(itemsOf(id), (items) => items.reduce(asking, [])[0] ?? [])
+      /** All that ran in a chat, the newest first. Those of this turn have no table yet. */
+      const ranIn = Effect.fnUntraced(function* (id: ThreadId) {
+        const tables = (yield* itemsOf(id)).flatMap(({ content }) =>
+          content._tag === 'Examples' ? [content.rows] : [],
+        )
+        const shown = tables
+          .toReversed()
+          .flat()
+          .flatMap(({ command, label }) => (command === undefined ? [] : [{ label, command }]))
+        return [...(kept.get(id)?.examples ?? []), ...shown]
       })
       const permissionOf = (id: ThreadId) => Effect.map(threads.findThread(id), ({ permission }) => permission)
+
+      const ask = (id: ThreadId, examples: ReadonlyArray<Example>, where: string) =>
+        threads.askUser(id, {
+          title:
+            examples.length === 1
+              ? 'Run an example, before and now?'
+              : `Run ${examples.length} examples, before and now?`,
+          detail: examples.map(({ command, label }) => `# ${label}\n${command}`).join('\n\n'),
+          reason: `${where} Without network, and they can only write to a temporary folder.`,
+        })
 
       /** What a command there gets. A stranger's code must not run by itself. */
       const envIn = Effect.fnUntraced(function* (cwd: string) {
@@ -101,37 +143,50 @@ export class Examples extends Context.Service<
 
       const compareIn = Effect.fnUntraced(function* (
         cwd: string,
-        then: Checkpoint,
+        then: Pick<Checkpoint, 'commit' | 'root'>,
         examples: ReadonlyArray<Example>,
+        /** A commit in place of the files as they are. */
+        instead: string | null = null,
       ): Effect.fn.Return<Compared & Pick<Kept, 'examples'>, Rejected, Exec> {
+        const end = performance.now() + PATIENCE
         return yield* Effect.gen(function* () {
           const env = yield* envIn(cwd)
           const root = yield* Effect.promise(() => realpath(then.root))
           const folder = yield* makeFolder
-          const old = join(folder, 'old')
-          yield* Effect.promise(() => mkdir(old))
           const libraries = yield* findLibraries(root)
-          yield* layOut({ commit: then.commit, root }, libraries, old)
-          const before: Side = {
-            cwd: join(old, relative(root, cwd)),
-            root: old,
-            closed: { folder: root, but: libraries.map((path) => join(root, path)) },
-          }
-          const now: Side = { cwd, root, closed: null }
+          const lay = Effect.fnUntraced(function* (name: string, commit: string) {
+            const side = join(folder, name)
+            yield* Effect.promise(() => mkdir(side))
+            yield* layOut({ commit, root }, libraries, side)
+            const closed = { folder: root, but: libraries.map((path) => join(root, path)) }
+            return { cwd: join(side, relative(root, cwd)), root: side, closed } satisfies Side
+          })
+          const before = yield* lay('old', then.commit)
+          const now: Side = instead === null ? { cwd, root, closed: null } : yield* lay('new', instead)
           if (!existsSync(before.cwd)) return yield* none('this folder wasn’t there before.')
           const all = yield* Effect.forEach(
             examples,
-            Effect.fnUntraced(function* (example, at) {
-              const on = (side: Side, name: string) => runIn(side, example.command, env, join(folder, `${name}${at}`))
-              const first = yield* on(before, 'a')
-              // Not again after a failure: nothing can come of it.
-              const was = beforeOf(first, first._tag === 'Printed' ? yield* on(before, 'b') : first)
-              if (was.text === undefined) return { example, why: was.why }
-              const ran = yield* on(now, 'c')
-              const is = nowOf(ran)
-              if (is === null) return { example, why: `${ran._tag === 'Unfit' && ran.why}, on the files now` }
-              return { example, row: { label: example.label, before: was.text, now: is } }
-            }),
+            Effect.fnUntraced(
+              function* (example, at): Effect.fn.Return<Tried, never, Exec> {
+                const on = (side: Side, name: string) => runIn(side, example.command, env, join(folder, `${name}${at}`))
+                const first = yield* on(before, 'a')
+                // Not again after a failure: nothing can come of it.
+                const was = beforeOf(first, first._tag === 'Printed' ? yield* on(before, 'b') : first)
+                if (was.text === undefined) return { example, why: was.why }
+                const ran = yield* on(now, 'c')
+                const is = nowOf(ran)
+                if (is === null) return { example, why: `${ran._tag === 'Unfit' && ran.why}, on the files now` }
+                if (instead !== null && typeof is !== 'string') return { example, why: `fails now: ${is.fails}` }
+                return { example, row: { label: example.label, before: was.text, now: is } }
+              },
+              (trying, example) =>
+                instead === null
+                  ? trying
+                  : Effect.timeoutOrElse(trying, {
+                      duration: Math.max(0, end - performance.now()),
+                      orElse: () => Effect.succeed<Tried>({ example, why: 'not done within a minute' }),
+                    }),
+            ),
             { concurrency: AT_ONCE },
           )
           return {
@@ -151,7 +206,7 @@ export class Examples extends Context.Service<
           ({ before, command, label }, at) =>
             Effect.map(runIn({ cwd, root, closed: null }, command, env, join(folder, String(at))), (ran) => {
               const now = nowOf(ran)
-              return now === null ? [] : [{ label, before, now }]
+              return now === null ? [] : [{ label, before, now, command }]
             }),
           { concurrency: AT_ONCE },
         )
@@ -182,15 +237,11 @@ export class Examples extends Context.Service<
           const last = kept.get(id)
           const agreed = new Set(last?.request === request ? last.agreed : [])
           if ((yield* permissionOf(id)) !== 'full' && !examples.every(({ command }) => agreed.has(command))) {
-            const answer = yield* threads.askUser(id, {
-              title:
-                examples.length === 1
-                  ? 'Run an example, before and now?'
-                  : `Run ${examples.length} examples, before and now?`,
-              detail: examples.map(({ command, label }) => `# ${label}\n${command}`).join('\n\n'),
-              reason:
-                'On the files from before your message and on those now, and again when the turn ends. Without network, and they can only write to a temporary folder.',
-            })
+            const answer = yield* ask(
+              id,
+              examples,
+              'On the files from before your message and on those now, and again when the turn ends.',
+            )
             if (answer !== 'accept') return answer
             for (const { command } of examples) agreed.add(command)
           }
@@ -198,6 +249,29 @@ export class Examples extends Context.Service<
           const { examples: fit, ...compared } = yield* run(cwd, compareIn(cwd, then, examples))
           kept.set(id, { request, cwd, examples: fit, agreed })
           return compared
+        }),
+        recent: (id) =>
+          Effect.map(ranIn(id), (all) =>
+            all.filter((it, at) => all.findIndex(({ command }) => command === it.command) === at).slice(0, MOST),
+          ),
+        onCommits: Effect.fn('Examples.onCommits')(function* (id, examples, { before, now }) {
+          const { projectId } = yield* threads.findThread(id)
+          const folder = yield* threads.folderOf({ projectId, threadId: id })
+          const cwd = yield* Effect.promise(() => realpath(folder))
+          const root = (yield* findRoot(cwd).pipe(Effect.provideService(Exec, exec))) ?? cwd
+          const ran = new Set([...(yield* ranIn(id)).map(({ command }) => command), ...(agreedTo.get(id) ?? [])])
+          const added = examples.filter(({ command }) => !ran.has(command))
+          if (added.length > 0 && (yield* permissionOf(id)) !== 'full') {
+            const answer = yield* ask(
+              id,
+              added,
+              'On the files where the branch began and on its last commit, for the description of a pull request.',
+            )
+            if (answer !== 'accept') return answer
+            agreedTo.set(id, new Set([...(agreedTo.get(id) ?? []), ...added.map(({ command }) => command)]))
+          }
+          const { leftOut, rows } = yield* run(cwd, compareIn(cwd, { commit: before, root }, examples, now))
+          return { rows, leftOut }
         }),
         show: Effect.fn('Examples.show')(function* (id) {
           const last = kept.get(id)

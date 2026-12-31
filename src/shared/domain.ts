@@ -637,6 +637,8 @@ export const ItemContent = Schema.Union([
         label: Schema.String,
         before: Schema.String,
         now: Schema.Union([Schema.String, Schema.Struct({ fails: Schema.String })]),
+        /** Missing in older ones. */
+        command: Schema.optionalKey(Schema.String),
       }),
     ),
   }),

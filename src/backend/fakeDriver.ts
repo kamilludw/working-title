@@ -486,14 +486,14 @@ const driver = (provider: Provider): ProviderDriver => ({
               case 'example': {
                 if (!tools) return yield* finish('There are no tools.')
                 const name = 'before_and_now'
-                const { examples, later = {}, says, write = {} } = JSON.parse(message.slice('example '.length))
+                const { examples, later = {}, says, since, write = {} } = JSON.parse(message.slice('example '.length))
                 const writeAll = (files: Readonly<Record<string, string>>) => {
                   for (const [path, text] of Object.entries(files)) writeFileSync(join(cwd, path), text)
                 }
                 writeAll(write)
                 const show = Effect.gen(function* () {
                   const output = yield* Effect.promise((signal) =>
-                    callTool(tools, name, { examples }, signal).catch(String),
+                    callTool(tools, name, { examples, since }, signal).catch(String),
                   )
                   const input = JSON.stringify({ examples }, null, 2)
                   const content = { _tag: 'Tool', name: `${APP_SERVER} · ${name}`, input, output } as const
