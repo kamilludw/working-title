@@ -127,7 +127,9 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
         return true
       case 'GiveUp':
         yield* switchOff
-        yield* threads.tell(id, `${name} is no longer looked after: ${MESSAGES} messages, and it still isn’t done.`)
+        yield* threads.tell(id, `${name} is no longer looked after: ${MESSAGES} messages, and it still isn’t done.`, {
+          waits: true,
+        })
         return false
       case 'Over': {
         yield* switchOff
@@ -166,7 +168,7 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
         if (error && failures > 1 && FOR_USER.has(error.reason)) {
           const text = `Pull request #${care.number} can’t be looked after for now. ${error.message}`
           const isTold = told === undefined ? says(yield* checks.itemsOf(id), text) : told === text
-          if (!isTold) yield* threads.tell(id, text)
+          if (!isTold) yield* threads.tell(id, text, { waits: true })
           told = text
         }
         yield* Effect.sleep(backOff(failures, error?.reason ?? null))

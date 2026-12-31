@@ -244,7 +244,7 @@ describe('what the user hears about', () => {
           threadId: id,
           title: `${basename(dir)} · seen`,
           body: 'Echo: unseen',
-          sound: false,
+          sound: null,
           approvalId: null,
           canReply: true,
         },
@@ -632,6 +632,49 @@ describe('what the user hears about', () => {
     assert.isNull(told('Hello. '.repeat(100)).approvalId)
   })
 
+  it('knocks when it waits for you, and clicks when it is done', () => {
+    const item = (content: Item['content'], status: Item['status'] = 'completed'): Item => ({
+      id: ItemId.make('i'),
+      status,
+      content,
+    })
+    const soundOf = (state: Thread['state'], items: ReadonlyArray<Item>, isOn = true) => {
+      const thread = { id: ThreadId.make('t'), title: 't', provider: 'claude', state } as Thread
+      return Announcements.notification(thread, null, { items, approvals: [] }, isOn).sound
+    }
+    const said = (text: string) => item({ _tag: 'AgentMessage', text })
+    const told = (text: string, waits: boolean) =>
+      item({ _tag: 'Notice', text, news: true, ...(waits && { waits: true }) })
+    const idle = { _tag: 'Idle' } as const
+    const check = item({ _tag: 'Check', command: 'pnpm test', output: '' }, 'failed')
+    const asks = [{ id: 'q', text: 'Which', options: [], many: false, open: true, secret: false }]
+    const waiting: ReadonlyArray<readonly [Thread['state'], ...ReadonlyArray<Item>]> = [
+      [{ _tag: 'AwaitingApproval', since: 1, approvalId: ApprovalId.make('a') }],
+      [idle, said('It is ready.\n\nShall I push? It takes a minute.')],
+      [idle, said(`Shall I push? ${'It takes a while. '.repeat(20)}`)],
+      [idle, item({ _tag: 'AgentMessage', text: 'Which', asks })],
+      [idle, item({ _tag: 'Proposal', text: 'First this.' })],
+      [{ _tag: 'Failed', reason: 'It broke.' }, said('Done.')],
+      [idle, said('All pass.'), check],
+      [idle, told('Failed: pnpm build', true)],
+      [idle, item({ _tag: 'Notice', text: 'It has news.', news: true, newsOf: 3 })],
+      [idle, item({ _tag: 'Notice', text: 'The app quit.', news: true, obstacle: { _tag: 'CutOff' } })],
+    ]
+    for (const [state, ...items] of waiting) {
+      assert.strictEqual(soundOf(state, items), 'knock', JSON.stringify([state, items.at(-1)]))
+      assert.isNull(soundOf(state, items, false))
+    }
+    for (const last of [
+      said('All 212 tests pass.'),
+      said('Why did it fail? A race.\n\nIt is mended.'),
+      said('See https://x.y/?a=b for more.'),
+      told('Pull request #3: all checks passed.', false),
+    ]) {
+      assert.strictEqual(soundOf(idle, [last]), 'click', JSON.stringify(last))
+      assert.isNull(soundOf(idle, [last], false))
+    }
+  })
+
   it('takes a reply only when it shows the agent’s own last words', () => {
     const item = (content: Item['content'], status: Item['status'] = 'completed'): Item => ({
       id: ItemId.make('i'),
@@ -900,7 +943,7 @@ describe('what the user hears about', () => {
       yield* preferences.set({ notifications: { finished: true, needsYou: true, sound: true } })
       yield* threads.sendTurn(crashed, 'crash')
       yield* until(() => news().length > 0)
-      assert.deepInclude(news()[0], { threadId: crashed, body: 'The fake agent crashed.', sound: true })
+      assert.deepInclude(news()[0], { threadId: crashed, body: 'The fake agent crashed.', sound: 'knock' })
 
       // From a newer version, or nonsense.
       yield* store.saveSetting('later', '{"a":1}')

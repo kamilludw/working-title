@@ -3,6 +3,8 @@ productName: Hearthside
 directories: { output: dist }
 # Everything else is bundled into `out`.
 files: [out, package.json, "!**/node_modules/node-pty/{src,deps,third_party,scripts,build}/**", "!**/node_modules/node-pty/prebuilds/{win32,linux}-*/**", "!**/*.map"]
+# For notifications: macOS looks for their sounds only there.
+extraResources: [{ from: src/main/sounds, to: . }]
 asarUnpack: ["**/node_modules/node-pty/**"]
 npmRebuild: false
 electronLanguages: [en]

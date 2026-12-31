@@ -20,7 +20,7 @@ export const Continuations = Layer.effectDiscard(
       const { archived, queue, state } = yield* threads.findThread(id)
       // The user was faster, and has put it away, sent it or taken it back.
       if (archived || isActive(state) || queue[0]?.id !== message) return
-      yield* threads.tell(id, `This chat could not go on. ${why}`)
+      yield* threads.tell(id, `This chat could not go on. ${why}`, { waits: true })
     })
     /** What a chat goes on with now, if it does. */
     const dueIn = (thread: Thread, now: number) => {

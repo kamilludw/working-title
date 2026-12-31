@@ -120,11 +120,12 @@ export class FollowUps extends Context.Service<
         yield* remove(threadId)
         // Nobody looks in the archive.
         if ((yield* threads.findThread(threadId)).archived) yield* threads.archive(threadId, false)
-        if (isLate) return yield* threads.tell(threadId, missedText('follow-up was not sent', at, text))
+        if (isLate)
+          return yield* threads.tell(threadId, missedText('follow-up was not sent', at, text), { waits: true })
         yield* send(followUp).pipe(
           Effect.catchCause((cause) => {
             const { message } = Option.getOrElse(Cause.findErrorOption(cause), () => ({ message: '' }))
-            return threads.tell(threadId, `This follow-up could not be sent. ${message}\n\n${text}`)
+            return threads.tell(threadId, `This follow-up could not be sent. ${message}\n\n${text}`, { waits: true })
           }),
         )
         // A quit in between would lose it. This way the chat has it, and says that it was cut off.

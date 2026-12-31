@@ -42,18 +42,23 @@ export const lastWords = (markdown: string) => {
   return [lastParagraph(text), instead].filter((part) => part !== '').join(' ')
 }
 const lastParagraph = (markdown: string) => {
+  const text = wholeParagraph(markdown)
+  if (text.length <= LONGEST) return text
+  const end = text.slice(-LONGEST)
+  return `…${end.slice(end.indexOf(' ') + 1)}`
+}
+const wholeParagraph = (markdown: string) => {
   const paragraphs = markdown.split(/\n\s*\n/).filter((paragraph) => /[\p{L}\p{N}]/u.test(paragraph))
-  const text = (paragraphs.at(-1) ?? '')
+  return (paragraphs.at(-1) ?? '')
     .replace(/^\s*```.*$/gm, '')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^\s*(?:#+|>|[-*+]|\d+\.)\s+/gm, '')
     .replace(/\*\*|__|`/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-  if (text.length <= LONGEST) return text
-  const end = text.slice(-LONGEST)
-  return `…${end.slice(end.indexOf(' ') + 1)}`
 }
+/** Not the one in an address. */
+const hasQuestion = (markdown: string) => /[?？](?!\w)/.test(wholeParagraph(withoutBlock(markdown).text))
 
 export const checkFailed = (command: string) => `Check failed: ${command}`
 
@@ -162,12 +167,33 @@ const isStep = ({ background, provider, state }: Thread, items: Transcript['item
   return !items.some(({ at, content }) => ['UserMessage', 'Answers'].includes(content._tag) && (at ?? 0) >= wokenAt)
 }
 
+/** Whether a chat goes no further without the user, or only has to tell something. */
+const waits = (thread: Thread, items: Transcript['items']) => {
+  const { state } = thread
+  if (state._tag === 'AwaitingApproval' || state._tag === 'Failed') return true
+  if (askedAtWork(state) !== null || needsModel(thread)) return true
+  const last = lastIn(items)
+  switch (last?._tag) {
+    case 'AgentMessage':
+      return last.asks !== undefined || hasQuestion(last.text)
+    case 'Notice':
+      return last.waits === true || last.newsOf !== undefined || last.obstacle !== undefined
+    // Only told when it failed.
+    case 'Check':
+    case 'Proposal':
+      return true
+    default:
+      return false
+  }
+}
+
 export const notification = (
   thread: Thread,
   project: string | null,
   { approvals, items }: Pick<Transcript, 'approvals' | 'items'>,
-  sound: boolean,
+  isLoud: boolean,
 ): Extract<ToMain, { _tag: 'Notify' }> => {
+  const sound = isLoud ? (waits(thread, items) ? 'knock' : 'click') : null
   const about = { _tag: 'Notify', threadId: thread.id, title: fullTitle(project, thread.title), sound } as const
   const { state } = thread
   if (state._tag === 'AwaitingApproval') {
@@ -430,7 +456,7 @@ export const layer = (main: MainPort) =>
           .queueMessage(threadId, { text, images: [] }, 'afterTurn')
           .pipe(
             Effect.catch(({ message }) =>
-              threads.tell(threadId, `Your reply could not be sent. ${message}\n\n${text}`),
+              threads.tell(threadId, `Your reply could not be sent. ${message}\n\n${text}`, { waits: true }),
             ),
           )
 

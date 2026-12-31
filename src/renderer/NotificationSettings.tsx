@@ -13,7 +13,11 @@ const SWITCHES: ReadonlyArray<{
 }> = [
   { key: 'finished', label: 'Finished', about: 'When an agent is done with what you asked, or failed.' },
   { key: 'needsYou', label: 'Needs you', about: 'When an agent waits for a permission or an answer.' },
-  { key: 'sound', label: 'Sound', about: 'Plays the sound of macOS with either of these. Without it they are silent.' },
+  {
+    key: 'sound',
+    label: 'Sound',
+    about: 'A knock: it waits for you. A soft click: it is done. Without it they are silent.',
+  },
 ]
 
 export const NotificationSettings = ({ call }: { readonly call: (request: Call) => Promise<boolean> }) => {

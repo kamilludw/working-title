@@ -87,8 +87,9 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
 
   const tellWhy = Effect.fnUntraced(function* (id: ThreadId, going: Going, why: Why, more = '') {
     const text = endText(why, roundsIn(yield* itemsOf(id), going.since), yield* Clock.currentTimeMillis) + more
+    const isFailure = why === 'limit' || why === 'failed'
     // The user has heard of the first failure already.
-    if (going.tries > 0 || (why !== 'limit' && why !== 'failed')) return yield* threads.tell(id, text)
+    if (going.tries > 0 || !isFailure) return yield* threads.tell(id, text, isFailure ? { waits: true } : undefined)
     yield* threads.putItem(id, {
       id: ItemId.make(randomUUID()),
       status: 'completed',

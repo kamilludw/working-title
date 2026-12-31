@@ -225,7 +225,7 @@ export class Schedules extends Context.Service<
                     status: 'failed',
                     content: { _tag: 'Notice', text },
                   })
-                : threads.tell(id, text)
+                : threads.tell(id, text, { waits: true })
             return Effect.andThen(Effect.ignore(say), PubSub.publish(unstarted, { threadId: id, why: message }))
           }),
         )
@@ -269,7 +269,8 @@ export class Schedules extends Context.Service<
         const taken = yield* take(id, now)
         if (taken === null) return
         const { due, recent, schedule } = taken
-        const tell = (id: ThreadId) => threads.tell(id, missedText('schedule was not started', due, schedule.message))
+        const tell = (id: ThreadId) =>
+          threads.tell(id, missedText('schedule was not started', due, schedule.message), { waits: true })
         yield* start(schedule, true, recent === null ? tell : undefined).pipe(
           Effect.catchCause((cause) => Effect.logError('a schedule could not start', cause)),
         )

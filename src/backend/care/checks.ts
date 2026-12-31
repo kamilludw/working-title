@@ -133,7 +133,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore, setUp: 
       )
   })
 
-  const giveUp = (id: ThreadId, why: string) => threads.tell(id, stoppedLine(why))
+  const giveUp = (id: ThreadId, why: string) => threads.tell(id, stoppedLine(why), { waits: true })
 
   const send = (id: ThreadId, items: ReadonlyArray<Item>, text: string, by: 'check' | 'gone', since: number) => {
     // Or the pull request would never get what mends it.
@@ -296,7 +296,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore, setUp: 
     yield* put('interrupted', `\nStopped after ${MINUTES} minutes.`)
     const why = `check took more than ${MINUTES} minutes`
     if (store.of(threadId).fixingSince !== null) yield* giveUp(threadId, `the ${why}`)
-    else yield* threads.tell(threadId, `The ${why}.`)
+    else yield* threads.tell(threadId, `The ${why}.`, { waits: true })
     return 'interrupted'
   })
 
@@ -454,7 +454,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore, setUp: 
     threads.findThread(id).pipe(
       Effect.flatMap(({ queue }) =>
         besideSignIn(queue).length > 0
-          ? threads.tell(id, 'The check could not run, so what is queued waits.')
+          ? threads.tell(id, 'The check could not run, so what is queued waits.', { waits: true })
           : Effect.void,
       ),
       Effect.ignore,

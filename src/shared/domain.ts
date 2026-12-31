@@ -687,6 +687,8 @@ export const ItemContent = Schema.Union([
     obstacle: Schema.optionalKey(Obstacle),
     /** Set when the user should also hear about it elsewhere. */
     news: Schema.optionalKey(Schema.Literal(true)),
+    /** Set on news of what the app or the agent couldn't do, so that nothing goes on without the user. */
+    waits: Schema.optionalKey(Schema.Literal(true)),
     /** The pull request whose news waits until the user says that the agent goes on. */
     newsOf: Schema.optionalKey(Schema.Int),
     /** The pull request that is no longer looked after, as it is over. The agent hears of it with the next message. */

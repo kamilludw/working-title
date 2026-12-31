@@ -41,7 +41,8 @@ export type ToMain =
       readonly threadId: ThreadId
       readonly title: string
       readonly body: string
-      readonly sound: boolean
+      /** A knock when the chat goes no further without the user. Null for none. */
+      readonly sound: 'knock' | 'click' | null
     } & (
       | {
           /** Set when the notification itself can answer. */

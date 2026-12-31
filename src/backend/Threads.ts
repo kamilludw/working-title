@@ -697,7 +697,9 @@ export class Threads extends Context.Service<
     readonly tell: (
       id: ThreadId,
       text: string,
-      about?: Pick<Extract<Item['content'], { readonly _tag: 'Notice' }>, 'chat' | 'newsOf' | 'over'>,
+      about?: Pick<Extract<Item['content'], { readonly _tag: 'Notice' }>, 'chat' | 'newsOf' | 'over'> & {
+        readonly waits?: true
+      },
     ) => Effect.Effect<void, Rejected>
     /**
      * Only while the thread is idle. `by` when it isn't the user who sends it. A turn that ended after `since` is one
@@ -1857,7 +1859,13 @@ export class Threads extends Context.Service<
             const wasLeft = before?.status === 'completed' && thread.row.provider !== 'claude'
             if (content._tag !== 'Command' || !wasLeft || (status !== 'completed' && status !== 'failed')) return
             const text = `${status === 'failed' ? 'Failed' : 'Done'}: ${firstLine(content.command)}`
-            yield* addItem(thread, { _tag: 'Notice', text, news: true, ended: item.id })
+            yield* addItem(thread, {
+              _tag: 'Notice',
+              text,
+              news: true,
+              ended: item.id,
+              ...(status === 'failed' && { waits: true }),
+            })
             // The end of a turn says so itself.
             return yield* isActive(stateOf(thread.row.id)) ? Effect.void : Effect.ignore(markUnread(thread.row.id))
           }
@@ -3785,7 +3793,12 @@ export class Threads extends Context.Service<
               isActive(stateOf(id))
                 ? Effect.succeed(true)
                 : Effect.as(
-                    addItem(thread, { _tag: 'Notice', text: `What is queued waits. ${message}`, news: true }),
+                    addItem(thread, {
+                      _tag: 'Notice',
+                      text: `What is queued waits. ${message}`,
+                      news: true,
+                      waits: true,
+                    }),
                     false,
                   ),
             ),

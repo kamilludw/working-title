@@ -62,7 +62,9 @@ export const makeAttention = (app: {
     const notification = new Notification({
       title,
       body,
-      silent: !sound,
+      silent: sound === null,
+      // In the app's `Contents/Resources`.
+      ...(sound && { sound: `${sound}.wav` }),
       hasReply: 'canReply' in message,
       actions: approvalId === null ? [] : DECISIONS.map(({ text }) => ({ type: 'button', text })),
     })
