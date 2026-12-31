@@ -1,6 +1,7 @@
 import { bugText } from './bugSearch.ts'
 import type { BugFind, Item, ItemId } from './domain.ts'
 import { ASK_FOR_FINDINGS, type Finding, findingsIn, listOf } from './findings.ts'
+import { asShown } from './hiddenText.ts'
 import { isOwnWords } from './limits.ts'
 import { askingIn, questionsIn } from './openQuestions.ts'
 import { botsIn, type Check, linesOf, type PullRequest, type ReviewThread } from './pullRequest.ts'
@@ -251,7 +252,7 @@ export const discussionOf = ({ code, comments, leftOut }: ReviewThread) =>
   quoted(
     [
       ...(code === '' ? [] : [`The end of its diff:\n${code}`]),
-      ...comments.map(({ author, body }) => `@${author}: ${body.trim()}`),
+      ...comments.map(({ author, body }) => `@${author}: ${asShown(body)}`),
       ...(leftOut > 0
         ? [`(GitHub has ${leftOut} more ${leftOut === 1 ? 'comment' : 'comments'} in this discussion.)`]
         : []),

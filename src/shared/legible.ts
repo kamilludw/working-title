@@ -9,3 +9,7 @@ const UNSEEN = new RegExp(
 /** Writes those out, as they can change the order in which a command is shown, or what seems to belong together. */
 export const legible = (text: string) =>
   text.replace(UNSEEN, (it, emoji?: string) => emoji ?? `\\u{${it.codePointAt(0)?.toString(16)}}`)
+
+/** Leaves them out, but for unusual spaces. */
+export const withoutUnseen = (text: string) =>
+  text.replace(UNSEEN, (it, emoji?: string) => emoji ?? (/\p{Z}/u.test(it) ? it : ''))
