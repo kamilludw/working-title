@@ -144,7 +144,7 @@ export const makeNews = Effect.fnUntraced(function* ({
       if (mayGo && !(yield* isKept(before))) yield* threads.deleteThread(before.id)
     }
     const first = isBlind ? yield* Effect.orElseSucceed(threads.findThread(told.threadId), () => null) : null
-    if (first && !isActive(first.state)) yield* threads.setUnread(first.id)
+    if (first && !isActive(first.state)) yield* threads.setUnread(first.id, false)
   })
 
   const compare = Effect.fnUntraced(function* (id: ThreadId, said: Said, { schedule, told }: Run) {
