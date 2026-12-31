@@ -1,19 +1,24 @@
-import { useAtom, useAtomSet } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomSet } from '@effect/atom-react'
 import { Cause, Effect } from 'effect'
 import { Atom } from 'effect/reactivity'
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import { type RefObject, useContext, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { PROVIDER_NAMES, type SideAnswer, type Thread, type ThreadId } from '../shared/domain.ts'
+import { asksHere } from './askFrom.ts'
 import { Backend } from './backend.ts'
 import { messageOf } from './call.ts'
 import { useAppCommands } from './commands.ts'
 import { IconButton } from './Icon.tsx'
 import { once } from './once.ts'
 import { Prose } from './Prose.tsx'
+import { withLines } from './review.ts'
 import { forgetSelection, selectedNow } from './selection.ts'
 import { revealChatAtom } from './ui.ts'
 
 interface Side {
   readonly typed: string
+  /** The lines of a diff that it was opened with, by what stands for them in a question. */
+  readonly lines: Readonly<Record<string, string>>
   /** What was answered before the newest question, oldest first. */
   readonly earlier: ReadonlyArray<SideAnswer>
   readonly asked: {
@@ -21,27 +26,34 @@ interface Side {
     readonly outcome: 'waiting' | { readonly answer: string } | { readonly why: string }
   } | null
 }
-const NOTHING: Side = { typed: '', earlier: [], asked: null }
+const NOTHING: Side = { typed: '', lines: {}, earlier: [], asked: null }
 
 /** What a chat's agent is asked beside the conversation. Null while that is closed. Gone after a restart. */
 const sideAtom = Atom.family((_: ThreadId) => Atom.make<Side | null>(null).pipe(Atom.keepAlive))
+
+/** Another chat may have written them. */
+const NOT_KNOWN = 'If the reason isn’t in this conversation, say so.'
 
 /** One at a time: the next question calls off the one before. */
 const askAtom = Atom.family((threadId: ThreadId) =>
   Backend.runtime
     .fn((question: string, get) => {
-      const { asked, earlier: before } = get(sideAtom(threadId)) ?? NOTHING
+      const { asked, earlier: before, lines } = get(sideAtom(threadId)) ?? NOTHING
       const isAnswered = asked !== null && typeof asked.outcome === 'object' && 'answer' in asked.outcome
-      const earlier = isAnswered ? [...before, { question: asked.question, answer: asked.outcome.answer }] : before
+      const earlier = isAnswered
+        ? [...before, { question: withLines(asked.question, lines), answer: asked.outcome.answer }]
+        : before
       const tell = (outcome: NonNullable<Side['asked']>['outcome']) =>
         get.set(sideAtom(threadId), {
           // The user may type the next one already.
-          typed: (get(sideAtom(threadId)) ?? NOTHING).typed,
+          ...(get(sideAtom(threadId)) ?? NOTHING),
           earlier,
           asked: { question, outcome },
         })
       tell('waiting')
-      return Backend.use((client) => client('AskSide', { threadId, question, earlier })).pipe(
+      const full = withLines(question, lines)
+      const payload = { threadId, question: full === question ? full : `${full}\n\n${NOT_KNOWN}`, earlier }
+      return Backend.use((client) => client('AskSide', payload)).pipe(
         Effect.matchCause({
           onSuccess: (answer) => tell({ answer }),
           onFailure: (cause) => Cause.hasInterruptsOnly(cause) || tell({ why: messageOf(cause) }),
@@ -50,6 +62,26 @@ const askAtom = Atom.family((threadId: ThreadId) =>
     })
     .pipe(Atom.keepAlive),
 )
+
+const FIELD = 'Ask on the side'
+/** Opens the questions of a chat with lines of a diff, for the user to say what about them. */
+export const useAskAbout = () => {
+  const registry = useContext(RegistryContext)
+  return (threadId: ThreadId, place: string, quote: string) => {
+    // Drawn at once, or what is typed next would get lost until the field has the focus.
+    flushSync(() => {
+      registry.update(sideAtom(threadId), (side) => {
+        const { typed, ...now } = side ?? NOTHING
+        const before = typed === '' || /\s$/.test(typed) ? typed : `${typed} `
+        return { ...now, typed: `${before}${place} `, lines: { ...now.lines, [place]: quote } }
+      })
+      registry.set(revealChatAtom, undefined)
+    })
+    const field = document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${FIELD}"]`)
+    field?.focus()
+    field?.setSelectionRange(field.value.length, field.value.length)
+  }
+}
 
 /** What the user selected, as a quote to ask about. */
 const quoted = (text: string) => {
@@ -89,6 +121,8 @@ export const useSideQuestions = (threadId: ThreadId): SideQuestions => {
     {
       id: 'side-question',
       run: () => {
+        const here = document.activeElement && asksHere.get(document.activeElement)
+        if (here) return here()
         reveal(undefined)
         open(quoted(selectedNow()))
         forgetSelection()
@@ -121,7 +155,7 @@ export const SideQuestion = (props: {
 }) => {
   const { ask, close, field, side, type } = props.questions
   if (side === null) return null
-  const { asked, typed } = side
+  const { asked, lines, typed } = side
   const next = typed.trim() || asked?.question
   const leave = () => {
     close()
@@ -158,7 +192,7 @@ export const SideQuestion = (props: {
           <textarea
             ref={field}
             rows={1}
-            aria-label="Ask on the side"
+            aria-label={FIELD}
             placeholder={asked ? 'Ask on…' : `Ask ${PROVIDER_NAMES[props.provider]} on the side`}
             className="field-sizing-content max-h-40 min-w-0 flex-1 resize-none rounded border border-line bg-bg px-2 py-1"
             value={typed}
@@ -177,7 +211,7 @@ export const SideQuestion = (props: {
             title="Goes into the chat, for what needs a look at the files"
             className="rounded border border-line px-3 py-1 hover:bg-panel disabled:opacity-40"
             onClick={once(async () => {
-              if (next && (await props.onSend(next))) leave()
+              if (next && (await props.onSend(withLines(next, lines)))) leave()
             })}
           >
             Send as message

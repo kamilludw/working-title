@@ -80,24 +80,45 @@ export const toLineComment = ({ file, line, path, quote, removed, text }: Review
 })
 
 /** What comes after the path of a file to say where in it. */
-export const whereIn = ({ changed, removed, whole }: ReviewComment, first: number, last = first) => {
+export const whereIn = (
+  { changed, removed, whole }: Pick<ReviewComment, 'changed' | 'removed' | 'whole'>,
+  first: number,
+  last = first,
+) => {
   if (whole) return ''
   const range = first === last ? `${first}` : `${first}-${last}`
   if (changed) return ` (was line${first === last ? '' : 's'} ${range}, changed since)`
   return `:${range}${removed ? ' (removed)' : ''}`
 }
 
+/** Which lines it is about, for an agent that works in the folder `prefix`. */
+export const placeOfLines = (comment: Omit<ReviewComment, 'id' | 'text'>, prefix: string) => {
+  const { commit, line, path, quote } = comment
+  const what = commit === undefined ? '' : ` (in ${commit.slice(0, 7)})`
+  return `${seenFrom(prefix, path)}${whereIn(comment, line, line + quote.split('\n').length - 1)}${what}`
+}
+
+/** An agent takes only so much on the side, and a line of a built file can be all of it. */
+const MAX_LINE = 200
+/** A question with the lines that it names, by their `placeOfLines`. */
+export const withLines = (question: string, lines: Readonly<Record<string, string>>) => {
+  const named = Object.entries(lines).filter(([place]) => question.includes(place))
+  const quotes = named.map(([place, quote]) => {
+    const cut = cutQuote(quote).map((it) => (it.length > MAX_LINE ? `${it.slice(0, MAX_LINE).toWellFormed()}…` : it))
+    return [`${place}:`, ...cut.map((it) => `> ${it}`)].join('\n')
+  })
+  return [question, ...quotes].join('\n\n')
+}
+
 const listed = (comments: ReadonlyArray<ReviewComment>, prefix: string) =>
   comments
     .toSorted((a, b) => (a.path === b.path ? a.line - b.line : a.path < b.path ? -1 : 1))
     .map((comment) => {
-      const { commit, found, line, path, quote, text } = comment
+      const { found, quote, text } = comment
       // Those of an agent can be about no line.
       const code = found && quote === '' ? [] : cutQuote(quote).map((it) => `> ${it}`)
-      const where = whereIn(comment, line, line + quote.split('\n').length - 1)
-      const what = commit === undefined ? '' : ` (in ${commit.slice(0, 7)})`
       const body = [...code, ...text.trim().split('\n')]
-      const [first, ...others] = path === '' ? body : [`${seenFrom(prefix, path)}${where}${what}`, ...body]
+      const [first, ...others] = comment.path === '' ? body : [placeOfLines(comment, prefix), ...body]
       return [`- ${first}`, ...others.map((it) => `  ${it}`)].join('\n')
     })
 

@@ -1,7 +1,7 @@
-import { getChunks, getOriginalDoc } from '@codemirror/merge'
 import { StateEffect, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView } from '@codemirror/view'
 import type { Lines, MovedLines } from '../shared/rpc/parts.ts'
+import { linesInBlock } from './parts.ts'
 
 type Moved = Pick<MovedLines, 'added' | 'removed'>
 const NONE: Moved = { added: [], removed: [] }
@@ -59,19 +59,8 @@ export const movedLines = (isOld: boolean) => {
       const [last, count] = marked.get(block) ?? [NONE, 0]
       if (moved === last && (moved === NONE || count === block.childElementCount)) continue
       marked.set(block, [moved, block.childElementCount])
-      const at = view.posAtDOM(block)
-      const chunk = getChunks(view.state)?.chunks.find(({ fromB }) => fromB === at)
-      if (!chunk || chunk.fromA >= chunk.toA) continue
-      const before = getOriginalDoc(view.state)
-      const [first, end] = [before.lineAt(chunk.fromA).number - 1, before.lineAt(chunk.endA).number]
-      const lines = [...block.querySelectorAll('.cm-deletedLine')]
-      // Of very many, those in the middle are folded.
-      const fold = block.querySelector('.cm-collapsedLines')
-      const above = fold ? lines.filter((line) => line.compareDocumentPosition(fold) & 4).length : lines.length
-      lines.forEach((line, index) => {
-        const number = index < above ? first + index : end - (lines.length - index)
-        line.classList.toggle('moved', has(moved.removed, number))
-      })
+      for (const { element, number } of linesInBlock(view, block))
+        element.classList.toggle('moved', has(moved.removed, number - 1))
     }
   })
   return [field, theme, mark]

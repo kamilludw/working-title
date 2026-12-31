@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom'
 import type { Finding } from '../shared/findings.ts'
 import { byLine } from '../shared/lineDiff.ts'
 import type { MovedLines } from '../shared/rpc/parts.ts'
+import { askFrom } from './askFrom.ts'
 import { codeTheme } from './codeTheme.ts'
 import { isCommand } from './commands.ts'
 import { isFinishKey } from './finishKey.ts'
@@ -24,7 +25,7 @@ import { IconButton } from './Icon.tsx'
 import { languages } from './languages.ts'
 import { movedLines, showMoved } from './movedLines.ts'
 import { changeButton, changeButtons, makePartControls, type PartActions } from './partControls.ts'
-import { removedIn, roomAt } from './parts.ts'
+import { removedIn, roomAt, watchRemoved } from './parts.ts'
 import { cutQuote, findQuote, follow, isWritten, type ReviewComment } from './review.ts'
 import { type FoundAt, spotOf } from './reviewFindings.ts'
 import { enterIn, goToChange, type Step, stepIn } from './steps.ts'
@@ -155,6 +156,8 @@ export interface Review {
   /** And for the one where the branch began, when that is what it is compared with. */
   readonly base: string | null
   readonly add: (comment: Pick<ReviewComment, 'line' | 'quote' | 'removed'>) => void
+  /** Asks the agent on the side. */
+  readonly ask: (about: Pick<ReviewComment, 'line' | 'quote' | 'removed'>) => void
   readonly change: (
     id: string,
     change: Partial<Pick<ReviewComment, 'changed' | 'file' | 'isOnly' | 'line' | 'text'>>,
@@ -267,18 +270,22 @@ const LoadedDiff = ({
   latestSteps.current = steps
 
   useLayoutEffect(() => {
-    /** Comments on the selected lines, or on `line` when that is none of them. */
-    const comment = ({ state }: EditorView, line?: number) => {
+    /** The selected lines, or `line` when that is none of them. */
+    const chosen = ({ state }: EditorView, line?: number) => {
       const { from, to } = state.selection.main
       let [first, last] = [state.doc.lineAt(from).number, state.doc.lineAt(to).number]
       if (line !== undefined && (from === to || line < first || line > last)) first = last = line
       // Selecting whole lines ends at the start of the next.
       else if (last > first && state.doc.line(last).from === to) last--
       const quote = state.sliceDoc(state.doc.line(first).from, state.doc.line(last).to)
+      return { line: first, quote, ...(after === null && { removed: true as const }) }
+    }
+    const comment = (view: EditorView, line?: number) => {
       made.current = true
-      latest.current?.add({ line: first, quote, ...(after === null && { removed: true }) })
+      latest.current?.add(chosen(view, line))
       return true
     }
+    const ask = (view: EditorView) => latest.current?.ask(chosen(view))
     const removedButton = () => {
       const look = { icon: 'chat', label: 'Comment on the removed lines', title: 'Comment' } as const
       const button = changeButton(look, ({ state }, change) => {
@@ -314,7 +321,12 @@ const LoadedDiff = ({
     const tooltip = (state: EditorState) => {
       const { main } = state.selection
       const buttons = [
-        ...(latest.current ? [{ name: 'Comment', run: (view: EditorView) => comment(view) }] : []),
+        ...(latest.current
+          ? [
+              { name: 'Comment', run: (view: EditorView) => comment(view) },
+              { name: 'Ask', run: ask },
+            ]
+          : []),
         ...(parts?.forSelection(state) ?? []),
       ]
       if (main.empty || buttons.length === 0) return null
@@ -388,6 +400,14 @@ const LoadedDiff = ({
         ],
       }),
     })
+    if (latest.current) {
+      const removedLine = watchRemoved(created)
+      askFrom(created.contentDOM, () => {
+        const removed = removedLine()
+        if (removed) latest.current?.ask({ ...removed, removed: true })
+        else ask(created)
+      })
+    }
     setView(created)
     return () => created.destroy()
   }, [])

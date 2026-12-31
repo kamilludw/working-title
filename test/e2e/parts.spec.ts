@@ -33,7 +33,7 @@ test('stage, unstage and discard parts of a file', async ({ hearthside }) => {
   // Only one of the new lines, by its number and with the keyboard.
   const content = panel.locator('.cm-content')
   await panel.locator('.cm-line', { hasText: 'twenty and a half' }).click({ clickCount: 3 })
-  await expect(panel.locator('.cm-tooltip').getByRole('button')).toHaveText(['Comment', 'Stage', 'Discard'])
+  await expect(panel.locator('.cm-tooltip').getByRole('button')).toHaveText(['Comment', 'Ask', 'Stage', 'Discard'])
   await page.keyboard.press('s')
   await expect.poll(staged).toBe('-line 3,+three,-line 20,+twenty and a half')
   await expect(content).toBeFocused()

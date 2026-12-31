@@ -123,6 +123,72 @@ test('ask on the side about selected words', async ({ hearthside }) => {
   await fromPalette()
 })
 
+test('ask about lines of a diff, without a message in the chat', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('queue.ts', 'const once = 1\nconst old = 2\nconst older = 3\nlast()\n')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Queue')
+  hearthside.write('queue.ts', 'const once = 1\nawait retry(send, 3)\nawait done()\nlast()\n')
+  await hearthside.send('hold on')
+  await expect(stop(hearthside)).toBeVisible()
+  await expect(hearthside.transcript().getByRole('status')).not.toHaveText(/Starting/)
+  await hearthside.panel('Changes')
+  await page.getByRole('button', { name: 'queue.ts', expanded: false }).click()
+  const diff = page.getByLabel('Diff of queue.ts')
+  const known = 'If the reason isn’t in this conversation, say so.'
+
+  await diff.getByText('retry').click()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await expect(field(hearthside)).toBeFocused()
+  await page.keyboard.type('why three times?')
+  await expect(field(hearthside)).toHaveValue('queue.ts:2-3 why three times?')
+  await page.keyboard.press('Enter')
+  await expect(answer(hearthside)).toHaveText(
+    /Aside 1: queue.ts:2-3 why three times\?\s*queue.ts:2-3:\s*await retry\(send, 3\)\s*await done\(\)/,
+  )
+  await expect(answer(hearthside)).toContainText(known)
+  await expect(card(hearthside).getByText('queue.ts:2-3 why three times?', { exact: true })).toBeVisible()
+
+  // By key, the line with the cursor. And one that is gone.
+  await diff.getByText('last').click()
+  await page.keyboard.press('Meta+;')
+  await expect(field(hearthside)).toHaveValue('queue.ts:4 ')
+  await field(hearthside).fill('')
+  await diff.locator('.cm-deletedLine', { hasText: 'older' }).click()
+  await page.keyboard.press('Meta+;')
+  await expect(field(hearthside)).toHaveValue('queue.ts:3 (removed) ')
+  await page.keyboard.type('why?')
+  await page.keyboard.press('Enter')
+  await expect(answer(hearthside)).toContainText('const older = 3')
+
+  // In a commit.
+  await field(hearthside).press('Escape')
+  await page.getByRole('toolbar', { name: 'Show' }).getByRole('button', { name: 'History' }).click()
+  await page.getByRole('button', { name: /^Queue/ }).click()
+  await page.getByRole('button', { name: 'queue.ts', expanded: false }).click()
+  await diff.getByText('older').click()
+  await page.keyboard.press('Meta+;')
+  await expect(field(hearthside)).toHaveValue(`queue.ts:3 (in ${hearthside.git('rev-parse', 'HEAD').slice(0, 7)}) `)
+  await field(hearthside).press('Escape')
+  await expect(hearthside.transcript()).not.toContainText(/Aside|three times/)
+
+  // Where there is no chat, nobody could be asked.
+  hearthside.goOn()
+  await expect(stop(hearthside)).toBeHidden()
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await page.getByRole('toolbar', { name: 'Show' }).getByRole('button', { name: 'Uncommitted' }).click()
+  await page.getByRole('button', { name: 'queue.ts', expanded: false }).click()
+  await diff.getByText('retry').click()
+  await page.keyboard.press('Shift+ArrowDown')
+  await expect(page.getByRole('button', { name: 'Stage', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeHidden()
+  await page.keyboard.press('Meta+;')
+  await expect(card(hearthside)).toBeHidden()
+})
+
 test('see why there is no answer, and send it as a message', async ({ hearthside }) => {
   const { page } = hearthside
   const asMessage = card(hearthside).getByRole('button', { name: 'Send as message' })

@@ -92,8 +92,9 @@ import { sizeOf } from './healthReport.ts'
 import { commitAtom, type ShownCommit, shownCommitAtom, stashesAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { openFile } from './openFile.ts'
-import { isWritten, type ReviewComment, toMessage, whereIn } from './review.ts'
+import { isWritten, placeOfLines, type ReviewComment, toMessage, whereIn } from './review.ts'
 import { type FoundAt, pathsFor } from './reviewFindings.ts'
+import { useAskAbout } from './SideQuestion.tsx'
 import { Squash, SquashButton } from './Squash.tsx'
 import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
 import { useSecondOpinion } from './secondOpinion.ts'
@@ -162,6 +163,7 @@ const Note = ({ children }: { readonly children: ReactNode }) => (
 const useReview = (
   threadId: ThreadId | null,
   path: string,
+  prefix: string,
   comparison: Comparison,
   ids: Extract<Diff, { _tag: 'Text' }>['ids'] | null,
 ): Review | null => {
@@ -169,6 +171,7 @@ const useReview = (
   const commit = comparison._tag === 'InCommit' ? comparison.commit : null
   const [all, setAll] = useAtom(commentsAtom(threadId))
   const drop = useDropComment(threadId)
+  const askAbout = useAskAbout()
   const tour = useTour(threadId)
   if (threadId === null) return null
   // Its own box says the same.
@@ -191,6 +194,8 @@ const useReview = (
           text: '',
         },
       ]),
+    ask: (about) =>
+      askAbout(threadId, placeOfLines({ ...about, path, ...(commit !== null && { commit }) }, prefix), about.quote),
     change: (id, change) => setAll((now) => now.map((it) => (it.id === id ? { ...it, ...change } : it))),
     remove: drop,
   }
@@ -273,11 +278,13 @@ const FileDiff = ({
   place,
   comparison,
   file,
+  prefix,
   local,
 }: {
   readonly place: Place
   readonly comparison: Comparison
   readonly file: ChangedFile
+  readonly prefix: string
   /** Its path in the editor, null when it can't be opened there. */
   readonly local: string | null
 }) => {
@@ -291,7 +298,7 @@ const FileDiff = ({
   const ids = diff?._tag === 'Text' ? diff.ids : null
   const movedIn = Option.getOrNull(AsyncResult.value(useAtomValue(movedAtom(movedKey(place, folder, comparison)))))
   const moved = movedIn?.find(({ after, before }) => before === ids?.before && after === ids?.after) ?? null
-  const review = useReview(place.threadId, path, comparison, ids)
+  const review = useReview(place.threadId, path, prefix, comparison, ids)
   const note = useNote(place.threadId, path, comparison)
   const { actions, ref } = usePartActions(place, comparison, file, diff)
   const key = openKey(comparison, path)
@@ -449,7 +456,7 @@ const FileRow = memo(
         </div>
         {open && (
           <div className="border-b border-line">
-            <FileDiff place={place} comparison={comparison} file={file} local={local} />
+            <FileDiff place={place} comparison={comparison} file={file} prefix={prefix} local={local} />
           </div>
         )}
       </li>

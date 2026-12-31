@@ -1,5 +1,6 @@
 import { getChunks, getOriginalDoc } from '@codemirror/merge'
 import type { EditorState, Text } from '@codemirror/state'
+import type { EditorView } from '@codemirror/view'
 import type { Lines, Part } from '../shared/rpc/parts.ts'
 
 /** What a diff shows: a file that changed, or all of one that came or went. */
@@ -68,6 +69,41 @@ export const removedIn = (state: EditorState, change: number) => {
   if (!chunk || chunk.fromA === chunk.toA) return null
   const before = getOriginalDoc(state)
   return { line: before.lineAt(chunk.fromA).number, quote: before.sliceString(chunk.fromA, chunk.endA) }
+}
+/** The lines of the old text that are drawn in a block of removed ones, with their numbers from 1. */
+export const linesInBlock = (view: EditorView, block: HTMLElement) => {
+  const at = view.posAtDOM(block)
+  const chunk = getChunks(view.state)?.chunks.find(({ fromB }) => fromB === at)
+  if (!chunk || chunk.fromA >= chunk.toA) return []
+  const before = getOriginalDoc(view.state)
+  const [first, last] = [before.lineAt(chunk.fromA).number, before.lineAt(chunk.endA).number]
+  const lines = [...block.querySelectorAll('.cm-deletedLine')]
+  // Of very many, those in the middle are folded.
+  const fold = block.querySelector('.cm-collapsedLines')
+  const above = fold
+    ? lines.filter((line) => line.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).length
+    : lines.length
+  return lines.map((element, index) => ({
+    element,
+    number: index < above ? first + index : last + 1 - (lines.length - index),
+  }))
+}
+const MODIFIERS = ['Alt', 'Control', 'Meta', 'Shift']
+/** Gives the removed line that was clicked last, null once the user went on from there. The cursor can't be in one. */
+export const watchRemoved = (view: EditorView) => {
+  let clicked: Element | null = null
+  view.contentDOM.addEventListener('mousedown', ({ target }) => {
+    clicked = target instanceof Element ? target.closest('.cm-deletedLine') : null
+  })
+  view.contentDOM.addEventListener('keydown', ({ key }) => {
+    if (!MODIFIERS.includes(key)) clicked = null
+  })
+  return () => {
+    const block = clicked?.closest<HTMLElement>('.cm-deletedChunk')
+    if (!block || !view.contentDOM.contains(block)) return null
+    const line = linesInBlock(view, block).find(({ element }) => element === clicked)?.number
+    return line === undefined ? null : { line, quote: getOriginalDoc(view.state).line(line).text }
+  }
 }
 /** Where there is room for something about a line of the old text: below the old lines of its change, or below itself. */
 export const roomAt = (state: EditorState, oldLine: number) => {

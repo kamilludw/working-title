@@ -5,9 +5,11 @@ import {
   findQuote,
   follow,
   forPullRequest,
+  placeOfLines,
   type ReviewComment,
   toLineComment,
   toMessage,
+  withLines,
 } from '../src/renderer/review.ts'
 import { askedFor, askToReviewAgain, askToReviewChanges, lastReviewIn, reminderOf } from '../src/shared/asks.ts'
 import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
@@ -149,6 +151,22 @@ Codex found these. Fix the ones you are sure of; say which you left, and why.
   it('keeps what ends it at the end, once', () => {
     expect(addToDraft('', 'x', 'Push.')).toBe('x\n\nPush.\n\n')
     expect(addToDraft(addToDraft('', 'x', 'Push.'), 'y', 'Push.')).toBe('x\n\ny\n\nPush.\n\n')
+  })
+})
+
+describe('a question about lines of a diff', () => {
+  const commit = 'abcdef0123'.repeat(4)
+  it('names them as a comment does', () => {
+    expect(placeOfLines(comment({ line: 41 }), 'src/')).toBe('a.ts:41')
+    expect(placeOfLines(comment({ line: 2, quote: 'a\nb', removed: true }), '')).toBe('src/a.ts:2-3 (removed)')
+    expect(placeOfLines(comment({ line: 7, commit }), '')).toBe('src/a.ts:7 (in abcdef0)')
+  })
+  it('has them below it, for as long as it names them, and not too much', () => {
+    const lines = { 'a.ts:41': 'retry(3)', 'b.ts:1-9': `${'1\n'.repeat(8)}9`, 'c.js:1': 'x'.repeat(100_000) }
+    expect(withLines('a.ts:41 why three times?', lines)).toBe('a.ts:41 why three times?\n\na.ts:41:\n> retry(3)')
+    expect(withLines('b.ts:1-9 why?', lines)).toBe('b.ts:1-9 why?\n\nb.ts:1-9:\n> 1\n> 1\n> 1\n> 1\n> 1\n> …')
+    expect(withLines('c.js:1 why?', lines).length).toBeLessThan(300)
+    expect(withLines('And now?', lines)).toBe('And now?')
   })
 })
 
