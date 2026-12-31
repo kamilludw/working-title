@@ -61,7 +61,7 @@ const dismissedIn = (items: ReadonlyArray<Item>, decisionsOf: (item: ItemId) => 
 /**
  * Has the other agent look at the changes in a chat's folder, with the request in the message box: `anew` in a new chat
  * there, `again` in the one with its last review. `base` is what a whole branch is compared with, `size` how much is
- * shown.
+ * shown: without any there is nothing to begin with, but what was committed since can still be looked at `again`.
  */
 export const useSecondOpinion = ({ threadId }: Place, base: string | null, size: DiffSize) => {
   const workspace = useAtomValue(workspaceAtom)
@@ -106,7 +106,7 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null, size:
         const first = Option.getOrUndefined(yield* Stream.runHead(client('WatchThread', { threadId: id })))
         const last = lastReviewIn(first?._tag === 'Snapshot' ? first.items : [])
         const since = last && (yield* client('SeeSinceReview', { threadId: id, since: last.start }))
-        if (since?._tag === 'Same') return
+        if (since?._tag === 'Same' || (since?._tag !== 'New' && size.files === 0)) return
         const text =
           last && since?._tag === 'New'
             ? askToReviewAgain(
@@ -121,7 +121,7 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null, size:
     )
   }
   return {
-    anew: other && { name: PROVIDER_NAMES[other.account.provider], ask: () => askAnew(other) },
+    anew: other && size.files > 0 ? { name: PROVIDER_NAMES[other.account.provider], ask: () => askAnew(other) } : null,
     again: review && { name: PROVIDER_NAMES[review.provider], ask: () => askAgain(review) },
   }
 }

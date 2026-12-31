@@ -143,3 +143,47 @@ test('reviewing again goes on in the same chat, with only what is new', async ({
   await expect(box).toHaveValue(/^Review the changes in this folder/)
   await expect(chats).toHaveCount(2)
 })
+
+test('fixes are reviewed again after they were committed', async ({ hearthside }) => {
+  const { page } = hearthside
+  const box = page.getByLabel('Message', { exact: true })
+  const review = page.getByRole('heading', { level: 1, name: 'Review: hello there', exact: true })
+  const again = page.getByRole('button', { name: 'Review again with Codex' })
+  const back = () => hearthside.sidebar().getByText('hello there', { exact: true }).click()
+  const commit = () => {
+    hearthside.git('add', '.')
+    hearthside.git('commit', '-qm', 'Work')
+  }
+  hearthside.write('one.txt', 'one\n')
+  await hearthside.send('hello there')
+  await expect(hearthside.transcript()).toContainText('Echo: hello there')
+  await hearthside.panel('Changes')
+  await page.getByRole('button', { name: 'Review with Codex' }).click()
+  await expect(review).toBeVisible()
+  await box.press('Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: Review the changes')
+
+  await back()
+  hearthside.write('one.txt', 'better\n')
+  commit()
+  await expect(page.getByText('No changes', { exact: true })).toBeVisible()
+  await again.click()
+  await expect(review).toBeVisible()
+  await expect(box).toHaveValue(/^The files were worked on since your review\. `git diff \w+ \w+`/)
+  await box.press('Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: The files were worked on')
+
+  // With work of others in between it can only ask for all that is listed, and that is nothing.
+  await back()
+  hearthside.git('switch', '-qc', 'theirs')
+  hearthside.write('theirs.txt', 'theirs\n')
+  commit()
+  hearthside.git('switch', '-q', '-')
+  hearthside.git('merge', '-q', '--no-ff', '--no-edit', 'theirs')
+  await expect(page.getByText('No changes', { exact: true })).toBeVisible()
+  await again.click()
+  await expect(review).toBeVisible()
+  await hearthside.send('what else?')
+  await expect(hearthside.transcript()).toContainText('Echo: what else?')
+  await expect(box).toHaveValue('')
+})

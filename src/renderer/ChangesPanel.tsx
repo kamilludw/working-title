@@ -1417,8 +1417,9 @@ const RepositoryView = ({
   }, [isFilterable, filter])
   const found = matching(all, filter)
   const tour = useTour(place.threadId)
+  const isReviewable = scope !== 'history' && !shown && conflicts.length === 0
   /** The files that are listed. The first of two groups when some are staged. */
-  const reviewed = scope !== 'history' && !shown && conflicts.length === 0 ? found[0] : undefined
+  const reviewed = isReviewable ? found[0] : undefined
   const wanted = useAtomValue(shownConflictAtom(place))
   const conflict =
     scope === 'uncommitted' && stopped && wanted !== null && conflicts.includes(wanted)
@@ -1449,7 +1450,7 @@ const RepositoryView = ({
         <BranchMenu place={place} repository={repository} />
         {upstream && <DistanceText distance={upstream} />}
         <div className="ml-auto flex shrink-0">
-          {reviewed && scope !== 'turn' && (
+          {isReviewable && scope !== 'turn' && (
             <SecondOpinion
               place={place}
               base={scope === 'branch' ? (base?.from ?? null) : null}
