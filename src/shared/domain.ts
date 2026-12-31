@@ -522,7 +522,8 @@ const Deed = Schema.Union([
   /** By its whole path, outside the checkout, or in it where git ignores it. */
   Schema.TaggedStruct('Wrote', {
     path: Schema.String,
-    ignored: Schema.optionalKey(Schema.Literal(true)),
+    /** The checkout whose own changes do show it, once the chat goes there. */
+    shownIn: Schema.optionalKey(Schema.String),
     deleted: Schema.optionalKey(Schema.Literal(true)),
   }),
 ])

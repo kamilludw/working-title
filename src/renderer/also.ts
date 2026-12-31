@@ -51,7 +51,7 @@ export const alsoIn = (items: ReadonlyArray<Item>, top: string): ReadonlyArray<A
   for (const { content, id } of items) {
     if (content._tag !== 'Did') continue
     const { deed, step } = content
-    if (deed._tag === 'Wrote' && !deed.ignored && isIn(deed.path)) continue
+    if (deed._tag === 'Wrote' && deed.shownIn === top) continue
     const key = deed._tag === 'Wrote' ? deed.path : `${deed.how} ${deed.ref}`
     newest.delete(key)
     newest.set(key, { deed, at: step ?? id })

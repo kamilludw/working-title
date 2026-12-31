@@ -72,12 +72,12 @@ describe('a file that no diff shows', () => {
       writeFileSync(join(root, '.env'), 'x')
       symlinkSync(root, join(dir, 'link'))
       const find = (path: string, folder = root) => deedsOf(folder, { _tag: 'Edit', files: [{ path }], step: null })
-      const ignored = [{ _tag: 'Wrote' as const, path: join(root, '.env'), ignored: true as const }]
+      const ignored = [{ _tag: 'Wrote' as const, path: join(root, '.env') }]
       assert.deepStrictEqual(yield* find(join(root, '.env')), ignored)
       assert.deepStrictEqual(yield* find('../.env', join(root, 'src')), ignored)
       assert.deepStrictEqual(yield* find(join(dir, 'link/.env')), ignored)
       assert.deepStrictEqual(yield* find(join(root, '.git/hooks/pre-push')), [
-        { _tag: 'Wrote', path: join(root, '.git/hooks/pre-push'), ignored: true },
+        { _tag: 'Wrote', path: join(root, '.git/hooks/pre-push') },
       ])
       const elsewhere = join(homedir(), 'no such folder/a.ts')
       assert.deepStrictEqual(yield* find(elsewhere), [{ _tag: 'Wrote', path: elsewhere }])
@@ -107,6 +107,30 @@ describe('a file that no diff shows', () => {
   )
 })
 
+describe('a file in a worktree in a folder that git ignores', () => {
+  it.effect('is named until the chat goes there, unless it is ignored there too', () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'unseen-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      const git = (...args: ReadonlyArray<string>) =>
+        execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@e', ...args], { cwd: root })
+      git('init', '-q')
+      writeFileSync(join(root, '.gitignore'), '.env\n.claude/worktrees/\n')
+      git('add', '.')
+      git('commit', '-qm', 'first')
+      const tree = join(root, '.claude/worktrees/x')
+      git('worktree', 'add', '-q', tree)
+      const files = ['a.ts', '.env'].map((name) => ({ path: join(tree, name) }))
+      const items = (yield* deedsOf(root, { _tag: 'Edit', files, step: null })).map((deed) => did(deed))
+      const namedIn = (top: string) => alsoIn(items, top).flatMap(({ links }) => links.map(({ about }) => about))
+      assert.deepStrictEqual(namedIn(root), [join(tree, 'a.ts'), join(tree, '.env')])
+      assert.deepStrictEqual(namedIn(tree), [join(tree, '.env')])
+    }).pipe(Effect.provide(layer)),
+  )
+})
+
 let count = 0
 const item = (content: ItemContent): Item => ({ id: ItemId.make(`i${count++}`), status: 'completed', content })
 const step = ItemId.make('step')
@@ -118,7 +142,7 @@ const top = '/Users/me/shop'
 
 describe('the line above the changes', () => {
   it('names what was pushed and where was written, and counts texts and what is a lot', () => {
-    const env = did({ _tag: 'Wrote', path: `${top}/.env`, ignored: true })
+    const env = did({ _tag: 'Wrote', path: `${top}/.env` })
     const items = [
       wrote('/Users/me/.zshrc'),
       comment('a'),
@@ -150,7 +174,8 @@ describe('the line above the changes', () => {
 
   it('says what became of a file last, and nothing of one that the diff shows since the chat went there', () => {
     const [path, file] = ['/etc/a', '/Users/me/other/a.ts']
-    const items = [wrote(path), did({ _tag: 'Wrote', path, deleted: true }), wrote(file)]
+    const there = did({ _tag: 'Wrote', path: file, shownIn: '/Users/me/other' })
+    const items = [wrote(path), did({ _tag: 'Wrote', path, deleted: true }), there]
     assert.strictEqual(alsoText(alsoIn(items, top)), 'wrote ~/other/a.ts, deleted /etc/a')
     assert.strictEqual(alsoText(alsoIn(items, '/Users/me/other')), 'deleted /etc/a')
   })
