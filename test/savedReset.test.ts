@@ -103,12 +103,18 @@ const wentOn = Effect.fnUntraced(function* (id: ThreadId) {
   const items = (yield* (yield* Threads).peek(id))?.items ?? []
   return items.filter(({ content }) => content._tag === 'UserMessage' && content.text === GO_ON.text).length
 })
-/** Lets the time pass that it gives a reset to show. */
-const using = Effect.fnUntraced(function* (id: ThreadId) {
-  const saved = yield* makeSavedReset
-  const fiber = yield* Effect.forkChild(Effect.exit(saved.use(id)))
-  yield* TestClock.adjust('10 seconds')
+/** Lets the time pass that it gives a reset to show, whenever it comes to wait for it. */
+const inTime = Effect.fnUntraced(function* <A, E, R>(use: Effect.Effect<A, E, R>) {
+  const fiber = yield* Effect.forkChild(Effect.exit(use))
+  while (!fiber.pollUnsafe()) {
+    yield* TestClock.adjust('1 second')
+    // Slowly, or the limit would end by its own time first.
+    yield* Effect.promise(() => new Promise((next) => setTimeout(next, 5)))
+  }
   return yield* Effect.flatten(Fiber.join(fiber))
+})
+const using = Effect.fnUntraced(function* (id: ThreadId) {
+  return yield* inTime((yield* makeSavedReset).use(id))
 })
 const on = (
   plan: Plan,
@@ -323,9 +329,8 @@ describe('a saved reset of Codex', () => {
       Effect.gen(function* () {
         const ids = [yield* stopped(dir), yield* stopped(dir)]
         const saved = yield* makeSavedReset
-        const both = yield* Effect.forkChild(Effect.forEach(ids, saved.use, { concurrency: 2 }))
-        yield* TestClock.adjust('10 seconds')
-        assert.deepStrictEqual(yield* Fiber.join(both), ['goesOn', 'goesOn'])
+        const both = yield* inTime(Effect.forEach(ids, saved.use, { concurrency: 2 }))
+        assert.deepStrictEqual(both, ['goesOn', 'goesOn'])
         assert.lengthOf(plan.tries, 1)
       }),
     )
