@@ -333,10 +333,16 @@ describe('Claude edge cases', () => {
         ...OPTIONS.settings,
         permissions: { allow: [...OPTIONS.settings.permissions.allow, ...allow] },
       })
-      const decided = Effect.fnUntraced(function* (options: Partial<Options>, isAlone = false) {
-        const { launcher, say, sent } = scripted(undefined, '', { set_permission_mode: () => ({ mode: 'auto' }) })
-        const session = yield* openSession({ ...OPTIONS, cwd: '/', ...options }, launcher, null, [])
-        if (isAlone) yield* session.sendTurn('one', UNSET, [], [], false, undefined, false, true)
+      const decided = Effect.fnUntraced(function* (
+        options: Partial<Options>,
+        alone?: { mode: string; isStrange?: boolean },
+      ) {
+        const { launcher, say, sent } = scripted(undefined, '', { set_permission_mode: () => ({ mode: alone?.mode }) })
+        const session = yield* openSession(
+          ...([{ ...OPTIONS, cwd: '/', ...options }, launcher, null, [], undefined, undefined] as const),
+          alone?.isStrange,
+        )
+        if (alone) yield* session.sendTurn('one', UNSET, [], [], false, undefined, false, true)
         const about = { hook_event_name: 'PreToolUse', tool_use_id: 't', cwd: '/' }
         const use = (request_id: string, callback_id: string, tool_name: string, tool_input: object) =>
           say({
@@ -362,8 +368,9 @@ describe('Claude edge cases', () => {
       ])
       assert.isEmpty(yield* decided({ settings: settings(['Edit(//fixture/memory/**)']) }))
       assert.isEmpty(yield* decided({ permissionMode: 'bypassPermissions' }))
-      // Nobody could answer, so Claude judges, or a schedule could note nothing.
-      assert.isEmpty(yield* decided({}, true))
+      // Nobody could answer, so a card would stop a schedule, also where Claude has no auto mode.
+      for (const alone of [{ mode: 'auto' }, { mode: 'default' }, { mode: 'auto', isStrange: true }])
+        assert.isEmpty(yield* decided({}, alone), JSON.stringify(alone))
     }).pipe(Effect.scoped),
   )
 

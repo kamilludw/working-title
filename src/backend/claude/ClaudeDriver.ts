@@ -346,7 +346,7 @@ export const openSession = Effect.fnUntraced(function* (
                 if (after) afters.set(told.tool_use_id, after)
                 if (held) return { hookSpecificOutput: { hookEventName, ...held } }
                 // Claude lets this through too, but only with the folder's name as it knows it.
-                if (memoryDir !== null && way !== 'auto' && mayFillFile(command) && command.includes(memoryDir))
+                if (memoryDir !== null && !isUnwatched() && mayFillFile(command) && command.includes(memoryDir))
                   return { hookSpecificOutput: { hookEventName, ...askForMemory } }
                 // To Claude that is an edit, so a yes to those would cover it, although a plan changes nothing yet.
                 if (way !== 'plan' || told.tool_name !== 'Bash' || !mayFillFile(command)) return {}
@@ -371,7 +371,7 @@ export const openSession = Effect.fnUntraced(function* (
             matcher: EDITS.source,
             hooks: [
               async (told) => {
-                if (told.hook_event_name !== 'PreToolUse' || memoryDir === null || way === 'auto') return {}
+                if (told.hook_event_name !== 'PreToolUse' || memoryDir === null || isUnwatched()) return {}
                 const { file_path, notebook_path = file_path } = Object(told.tool_input)
                 if (typeof notebook_path !== 'string' || !isInside(memoryDir, await realOf(notebook_path))) return {}
                 const { hook_event_name: hookEventName } = told
