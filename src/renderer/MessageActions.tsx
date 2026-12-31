@@ -28,8 +28,10 @@ export const MessageActions = (props: {
   readonly during?: boolean | undefined
   /** What to say above the files when it is not about all that changed since. */
   readonly only?: string | undefined
+  /** What the arrow does, where it isn't below what it undoes. */
+  readonly label?: string | undefined
 }) => {
-  const { during = false, itemId, message, only, threadId, working } = props
+  const { during = false, itemId, label = 'Undo this', message, only, threadId, working } = props
   const call = useCall()
   const open = useAtomSet(openedAtom)
   const setDraft = useAtomSet(draftsAtom)
@@ -77,7 +79,7 @@ export const MessageActions = (props: {
               during
                 ? 'Sent while the agent worked. Put the files back at the message before'
                 : message === null
-                  ? 'Undo this'
+                  ? label
                   : 'Put the files back to how they were here'
             }
             disabled={working || during}

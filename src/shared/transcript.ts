@@ -123,6 +123,22 @@ export const checkIn = (items: ReadonlyArray<Item>) => {
   return last?.content._tag === 'Check' ? { ...last, content: last.content } : null
 }
 
+/**
+ * Of the newest check, when it failed: `at` which moment the same command last passed, and the `next` message, whose
+ * files are those that it passed on, with what the user changed by hand since. Null without one.
+ */
+export const lastPass = (items: ReadonlyArray<Item>) => {
+  const end = items.findLastIndex(({ content }) => content._tag === 'Check')
+  const check = items[end]
+  if (check?.content._tag !== 'Check' || check.status !== 'failed') return null
+  const { command } = check.content
+  const start = items.findLastIndex(
+    ({ content, status }) => content._tag === 'Check' && content.command === command && status === 'completed',
+  )
+  const [at, next] = [items[start]?.at, items.slice(start + 1, end).find(beginsTurn)]
+  return at === undefined || !next ? null : { check: check.id, at, next: next.id }
+}
+
 /** The notice since the newest message that a pull request has news, which waits for the user. */
 export const waitingNews = (items: ReadonlyArray<Item>) => {
   const last = items.findLast(

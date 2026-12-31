@@ -1,4 +1,5 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { AsyncResult, Atom } from 'effect/reactivity'
 import { createContext, type MouseEvent, memo, type ReactNode, type RefCallback, useContext, useMemo } from 'react'
 import { flushSync } from 'react-dom'
 import { askToFixBug } from '../shared/asks.ts'
@@ -21,10 +22,11 @@ import { commandsIn } from '../shared/neverRun.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { newestLine, printed } from '../shared/printed.ts'
 import { capital, firstWords, kindOf, labelOf, type Sent } from '../shared/sent.ts'
-import { isWaiting, numbered, reviewedText, thrownAwayText } from '../shared/transcript.ts'
+import { empty, isWaiting, lastPass, numbered, reviewedText, thrownAwayText } from '../shared/transcript.ts'
 import { progressOf } from '../shared/workflow.ts'
 import { AgentText, BUTTON, FindingsCard } from './AgentText.tsx'
 import { timeOf } from './ages.ts'
+import { transcriptAtom } from './backend.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
@@ -375,53 +377,80 @@ const BugSearchView = (props: {
   )
 }
 
+const lastPassAtom = Atom.family((id: ThreadId) =>
+  Atom.make((get) => lastPass(AsyncResult.getOrElse(get(transcriptAtom(id)), () => empty).items)),
+)
+/** Below a check that failed: when it last passed, and the way back there. */
+const LastPass = (props: { readonly threadId: ThreadId; readonly check: ItemId; readonly working: boolean }) => {
+  const { check, threadId, working } = props
+  const today = useAtomValue(todayAtom)
+  const last = useAtomValue(lastPassAtom(threadId))
+  if (last?.check !== check) return null
+  return (
+    <div data-repeated className="flex flex-wrap items-center gap-1 pl-3 text-muted">
+      <p>Passed last at {timeOf(last.at, today)}</p>
+      <MessageActions
+        threadId={threadId}
+        itemId={last.next}
+        message={null}
+        working={working}
+        label="Put the files back to how they were then"
+      />
+    </div>
+  )
+}
+
 /** The project's check command after a turn. */
 const CheckView = (props: {
   readonly item: Item
   readonly content: Extract<Item['content'], { _tag: 'Check' }>
   readonly revealed: boolean
   readonly threadId: ThreadId
+  readonly working: boolean
 }) => {
-  const { content, item, revealed, threadId } = props
+  const { content, item, revealed, threadId, working } = props
   const call = useCall()
   return (
-    <div className="flex items-start gap-2">
-      <div className="min-w-0 flex-1">
-        <Details
-          status={item.status}
-          of={[item.id]}
-          revealed={revealed}
-          className="px-3 py-2"
-          summary={
-            <>
-              <span data-repeated className="shrink-0 text-muted">
-                Check
-              </span>
-              <Code repeated>{content.command}</Code>
-              {item.status === 'completed' && (
-                <span data-repeated className="text-good">
-                  passed
-                </span>
-              )}
-              {isWaiting(content.output) && (
+    <>
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <Details
+            status={item.status}
+            of={[item.id]}
+            revealed={revealed}
+            className="px-3 py-2"
+            summary={
+              <>
                 <span data-repeated className="shrink-0 text-muted">
-                  {content.output}
+                  Check
                 </span>
-              )}
-            </>
-          }
-        >
-          <Output>{`$ ${content.command}\n${content.output}`}</Output>
-        </Details>
+                <Code repeated>{content.command}</Code>
+                {item.status === 'completed' && (
+                  <span data-repeated className="text-good">
+                    passed
+                  </span>
+                )}
+                {isWaiting(content.output) && (
+                  <span data-repeated className="shrink-0 text-muted">
+                    {content.output}
+                  </span>
+                )}
+              </>
+            }
+          >
+            <Output>{`$ ${content.command}\n${content.output}`}</Output>
+          </Details>
+        </div>
+        {item.status === 'running' && (
+          <IconButton
+            icon="stop"
+            label="Stop the check"
+            onClick={() => void call((client) => client('StopCheck', { threadId }))}
+          />
+        )}
       </div>
-      {item.status === 'running' && (
-        <IconButton
-          icon="stop"
-          label="Stop the check"
-          onClick={() => void call((client) => client('StopCheck', { threadId }))}
-        />
-      )}
-    </div>
+      {item.status === 'failed' && <LastPass threadId={threadId} check={item.id} working={working} />}
+    </>
   )
 }
 
@@ -723,7 +752,7 @@ const ItemView = ({
       )
     }
     case 'Check':
-      return <CheckView item={item} content={content} revealed={revealed} threadId={threadId} />
+      return <CheckView item={item} content={content} revealed={revealed} threadId={threadId} working={working} />
     case 'Command':
       return (
         <Details

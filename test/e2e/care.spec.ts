@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { GO_ON } from '../../src/shared/limits.ts'
@@ -77,6 +77,51 @@ test('a check after a turn fails, goes to the agent, and passes', async ({ heart
   await expect(passed).toBeVisible()
   writeFileSync(join(hearthside.project, 'a.txt'), 'broken now')
   await expect(passed).toBeHidden()
+})
+
+test('a failed check says when it last passed, and leads back there', async ({ hearthside }) => {
+  const { page } = hearthside
+  const there = (name: string) => existsSync(join(hearthside.project, name))
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Check')
+  await page.getByLabel('Check command').fill('test ! -e bad.txt')
+  await page.getByLabel('Check command').press('Enter')
+  await hearthside.newThread()
+  const chat = hearthside.transcript()
+  const line = chat.getByText('Passed last at')
+
+  await hearthside.send('write bad.txt')
+  await expect(chat.getByRole('button', { name: 'Fix until it passes' })).toBeVisible()
+  await expect(line).toHaveCount(0)
+  rmSync(join(hearthside.project, 'bad.txt'))
+  await hearthside.send('write good.txt')
+  await expect(chat.getByText('passed', { exact: true })).toBeVisible()
+  await hearthside.send('write bad.txt')
+  await expect(line).toHaveText(/^Passed last at \d\d:\d\d$/)
+  await expect(line).toBeInViewport()
+  const shots = process.env.HEARTHSIDE_SHOTS
+  if (shots)
+    for (const width of [1440, 1100, 640])
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme })
+        await page.setViewportSize({ width, height: 800 })
+        await page.screenshot({ path: join(shots, `passed-last-${width}-${colorScheme}.png`) })
+      }
+
+  await chat.getByRole('button', { name: 'Put the files back to how they were then' }).click()
+  const question = page.getByRole('region', { name: 'Put files back' })
+  await expect(question.getByRole('listitem')).toHaveText(['bad.txtgoes'])
+  if (shots) await page.screenshot({ path: join(shots, 'passed-last-list.png') })
+  await question.getByRole('button', { name: 'Put back 1 file' }).click()
+  await expect.poll(() => there('bad.txt')).toBe(false)
+  expect(there('good.txt')).toBe(true)
+
+  // The fake agent only echoes what it is told of that.
+  await hearthside.send('hello')
+  await expect(chat).toContainText('Echo: <files_restored>')
+  await hearthside.send('write better.txt')
+  await expect(chat.getByRole('group').last()).toContainText('passed')
+  await expect(line).toHaveCount(0)
 })
 
 test('a check that passes as a file is gone says so, in the chat and the overview', async ({ hearthside }) => {
