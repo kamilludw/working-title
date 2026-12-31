@@ -215,7 +215,7 @@ flowchart LR
 - Not a goal for now (ADR 20). Terminal bridge (design A in [research](research/shared-context.md#designs-considered)) parked in roadmap Later.
 
 ### Parity gaps (accepted v1)
-- Instructions: Codex never loads AGENTS.md above the repo root, shows `@path` literally; Claude does both. Below cwd Codex loads none, and Claude only when it opens a file there with its own Read tool, so both are told where there are some (`src/backend/context/nestedInstructions.ts`, ADR 204). It gets no `.claude/rules` with `paths`. Keep repo AGENTS.md single-file, import-free.
+- Instructions: Codex never loads AGENTS.md above the repo root, shows `@path` literally; Claude does both. Below cwd Codex loads none, and Claude only when it opens a file there with its own Read tool, so both are told where there are some (`src/backend/context/nestedInstructions.ts`, ADR 204). Of `.claude/rules` with `paths` it is told only where they are and for which files (`rulesForSome` in `claudeMd.ts`, ADR 478). Keep repo AGENTS.md single-file, import-free.
 - Native user files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) and the user's native MCP configs still load per tool: "same" means the shared layer and what the project has. Claude puts `${NAME}` of a project's server in as it stands, as its environment has only basic variables; `${NAME:-default}` works there and not in Codex.
 - Skill behaviour: Claude-only frontmatter features, see canonical layout.
 - Windows: bridge symlinks need Developer Mode; junctions untested.

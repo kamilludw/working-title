@@ -35,7 +35,7 @@ import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import { whoseCode } from '../worktrees/heldBack.ts'
 import * as AppServer from './AppServer.ts'
-import { skippedInstructions } from './claudeMd.ts'
+import { rulesForSome, skippedInstructions } from './claudeMd.ts'
 import {
   aloneParams,
   draftParams,
@@ -798,12 +798,13 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     const { notices: wrong, ...shared } = yield* SharedContext.load(cwd, isNew).pipe(Effect.provideContext(services))
     const skipped = leavesOut ? '' : yield* Effect.promise(() => skippedInstructions(cwd))
     const nested = leavesOut ? '' : yield* nestedInstructions(cwd).pipe(Effect.provideContext(services))
+    const some = leavesOut ? '' : yield* Effect.promise(() => rulesForSome(cwd))
     const { named, unnamed } = yield* Effect.promise(() =>
       askedOnlyInClaude(leavesOut ? null : cwd, homedir(), home === null),
     )
     // Codex has no setting for this that keeps `/name` working.
     const restraint = named.length > 0 && `Use these skills only when the user names them: ${named.join(', ')}.`
-    const instructions = [shared.instructions, restraint, nested, skipped].filter(Boolean).join('\n\n')
+    const instructions = [shared.instructions, restraint, nested, some, skipped].filter(Boolean).join('\n\n')
     const context = { ...shared, instructions }
     // It isn't told of any skill where it leaves out the project's.
     const notices = (leavesOut ? [] : unnamed).map(
