@@ -28,13 +28,27 @@ import { Ports } from '../src/backend/worktrees/Ports.ts'
 import { pathsIn, placesIn } from '../src/renderer/terminal/text.ts'
 import { type Message, type Place, ProjectId, ThreadId, type Workspace } from '../src/shared/domain.ts'
 import { inCodeBlock } from '../src/shared/failure.ts'
-import type { Command, Terminal, TerminalEvent, TerminalId } from '../src/shared/rpc/terminal.ts'
+import { type Command, type Terminal, type TerminalEvent, TerminalId, terminalsAt } from '../src/shared/rpc/terminal.ts'
 import { pretending } from './agents.ts'
 
 const SIZE = { cols: 80, rows: 24 }
 const output = (data: string) => ({ _tag: 'Output', data }) as const
 const LIVE = { _tag: 'Live' } as const
 const RESTARTED = { _tag: 'Restarted', ...SIZE } as const
+
+it('a chat keeps its terminals, also when they tell before it does that it moved to another project', () => {
+  const [shop, till] = [ProjectId.make('shop'), ProjectId.make('till')]
+  const chat = ThreadId.make('chat')
+  const terminal = (id: string, projectId: ProjectId, threadId: ThreadId | null) => ({
+    ...{ id: TerminalId.make(id), place: { projectId, threadId }, root: '/', command: null, name: id },
+    state: { _tag: 'Running' as const },
+  })
+  const all = [terminal('moved', till, chat), terminal('till’s', till, null), terminal('shop’s', shop, null)]
+  const namesAt = (place: Place) => terminalsAt(all, place).map(({ name }) => name)
+  assert.deepStrictEqual(namesAt({ projectId: shop, threadId: chat }), ['moved'])
+  assert.deepStrictEqual(namesAt({ projectId: till, threadId: chat }), ['moved'])
+  assert.deepStrictEqual(namesAt({ projectId: shop, threadId: null }), ['shop’s'])
+})
 
 describe('output log', () => {
   const readAll = (reader: { next: () => TerminalEvent | null }) => {

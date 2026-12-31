@@ -4,7 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import { failureAsText, inCodeBlock } from '../shared/failure.ts'
-import type { Command, Terminal, TerminalId } from '../shared/rpc/terminal.ts'
+import { type Command, type Terminal, type TerminalId, terminalsAt } from '../shared/rpc/terminal.ts'
 import { walkTabs } from './arrows.ts'
 import { useAppCommands, withKeys } from './commands.ts'
 import { FindBar } from './FindBar.tsx'
@@ -163,9 +163,7 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
   const opening = useRef(false)
 
   const loaded = AsyncResult.isSuccess(result)
-  const terminals = loaded
-    ? result.value.filter((one) => one.place.projectId === place.projectId && one.place.threadId === place.threadId)
-    : []
+  const terminals = loaded ? terminalsAt(result.value, place) : []
   const active = terminals.find(({ id }) => id === activeId) ?? terminals.at(-1)
   const view = active && viewOf(active.id, place, run)
 

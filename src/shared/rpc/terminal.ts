@@ -66,6 +66,10 @@ export const Terminal = Schema.Struct({
 })
 export type Terminal = typeof Terminal.Type
 
+/** A chat takes its own along to another project, and they may tell of that before the chat does. */
+export const terminalsAt = (all: ReadonlyArray<Terminal>, { projectId, threadId }: Place) =>
+  all.filter(({ place }) => place.threadId === threadId && (threadId !== null || place.projectId === projectId))
+
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_000 }))
 const Size = { cols: Side, rows: Side }
 
