@@ -123,6 +123,7 @@ test('see whether Claude takes a step again', async ({ hearthside }) => {
   const pick = 'Would It Do This Again?'
   const ask = () => chooseFrom(hearthside, pick, () => steps(transcript).first().click({ button: 'right' }))
   await run('gh pr create')
+  await expect(transcript.getByText('Working…')).toBeHidden()
   const said = await transcript.innerText()
   const again = page.getByRole('region', { name: 'Once more' })
   const slow = join(hearthside.home, 'slow-again')

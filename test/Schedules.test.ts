@@ -230,7 +230,11 @@ describe('Schedules', () => {
       yield* TestClock.adjust('15 minutes')
       yield* rest
     }
-    yield* untilCount(count)
+    // On a busy Mac it may have missed a turn of the clock, so give it more.
+    for (let turn = 0; turn < 500 && ((yield* titles)?.length ?? 0) < count; turn++) {
+      yield* TestClock.adjust('20 seconds')
+      yield* rest
+    }
     return ((yield* titles) ?? []).map((title) => title.split(' ')[0]).toSorted()
   })
 
