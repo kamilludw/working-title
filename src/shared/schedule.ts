@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { AccountId, askedAt, isActive, mayGoOn, ProjectId, type Thread, ThreadId, type UsageLimit } from './domain.ts'
-import { isAhead, isTimed, LATE, weekOf } from './limits.ts'
+import { besideSignIn, isAhead, isTimed, LATE, weekOf } from './limits.ts'
 import { momentOf } from './obstacleText.ts'
 
 export const ScheduleId = Schema.String.pipe(Schema.brand('ScheduleId'))
@@ -105,13 +105,20 @@ export const nextRun = (when: When, since: number): number | null => {
   return null
 }
 
+/** After that, or once its moment passed in the archive, a message only goes when the user sends it. */
+const goesItself = (queue: Thread['queue'], now: number) =>
+  isTimed({ queue: queue.filter(({ at = now, missed }) => !missed && now - at <= LATE) })
+
+/** Whether a run goes on by itself once its plan has room, so that another would do the same work beside it. */
+export const waitsForPlan = ({ archived, queue }: Pick<Thread, 'archived' | 'queue'>, now: number) =>
+  !archived && goesItself(besideSignIn(queue), now)
+
 /** Whether a run still works, waits for the user, or for its plan. */
 export const isTakenUp = ({ archived, queue, state, timer }: Thread, now: number) =>
   !archived &&
   (isActive(state) ||
     mayGoOn(state) ||
     askedAt(state) !== null ||
-    // After that, or once its moment passed in the archive, it only goes when the user sends it.
-    isTimed({ queue: queue.filter(({ at = now, missed }) => !missed && now - at <= LATE) }) ||
+    goesItself(queue, now) ||
     isAhead(timer, now) ||
     (state._tag === 'Failed' && state.obstacle?._tag === 'Limit' && (state.obstacle.resetsAt ?? 0) > now))

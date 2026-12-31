@@ -413,6 +413,42 @@ describe('Schedules', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('don’t start another run while the last one waits for its plan', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      yield* TestClock.setTime(at('2026-12-22T09:00'))
+      yield* Effect.gen(function* () {
+        const [schedules, threads] = [yield* Schedules, yield* Threads]
+        const { id: projectId } = yield* threads.addProject(dir)
+        const daily = { _tag: 'Weekly', days: [0, 1, 2, 3, 4, 5, 6], time: '09:30' } as const
+        const account = AccountId.make('codex')
+        const look = { id: null, projectId, account, permission: 'ask', on: true, when: daily } as const
+        yield* schedules.save({ ...look, name: 'Look', message: 'limit 2026-12-25T06:00' })
+        yield* TestClock.adjust('31 minutes')
+        const [chat] = Option.getOrThrow(
+          yield* Stream.runHead(
+            threads.workspace.pipe(
+              Stream.map((all) => all.threads),
+              Stream.filter(([first]) => first?.state._tag === 'Failed'),
+            ),
+          ),
+        )
+        if (!chat) return assert.fail('no chat')
+        yield* threads.continueAfterLimit(chat.id, 'limit')
+        yield* TestClock.adjust('2 days')
+        yield* rest
+        assert.lengthOf((yield* titles) ?? [], 1)
+        const [waiting] = (yield* threads.findThread(chat.id)).queue
+        yield* threads.unqueueMessage(chat.id, waiting?.id ?? assert.fail())
+        yield* TestClock.adjust('1 day')
+        yield* untilCount(2)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('wait after a sleep until the Mac is there to stay', () =>
     Effect.gen(function* () {
       const dir = yield* Effect.acquireRelease(

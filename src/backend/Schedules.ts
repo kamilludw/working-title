@@ -30,6 +30,7 @@ import {
   ScheduleId,
   STARTED_BECAUSE,
   When,
+  waitsForPlan,
 } from '../shared/schedule.ts'
 import { dayOf } from '../shared/usage.ts'
 import { works } from './Announcements.ts'
@@ -244,9 +245,13 @@ export class Schedules extends Context.Service<
           return null
         }
         if (due > now) return null
-        if (schedule.when._tag === 'Hourly' && schedule.last) {
-          const run = yield* Effect.option(threads.findThread(schedule.last.threadId))
-          if (Option.isSome(run) && isTakenUp(run.value, now)) {
+        if (schedule.when._tag !== 'Once' && schedule.last) {
+          const run = Option.getOrNull(yield* Effect.option(threads.findThread(schedule.last.threadId)))
+          const isLeftOut =
+            schedule.when._tag === 'Hourly'
+              ? run && isTakenUp(run, now)
+              : run?.account === schedule.account && waitsForPlan(run, now)
+          if (isLeftOut) {
             yield* write({ ...schedule, since: now })
             return null
           }
