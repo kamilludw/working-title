@@ -79,6 +79,7 @@ import {
   placeAtom,
   placeOf,
   revealAtom,
+  revealChatAtom,
   sentAtom,
   settingsAtom,
   showPanelAtom,
@@ -263,6 +264,7 @@ export const App = () => {
     const write = (id: ThreadId) => {
       registry.set(addToDraftAtom, { id, text })
       showChat(id)
+      registry.set(revealChatAtom, undefined)
       setTimeout(focusMessage)
     }
     const chat =

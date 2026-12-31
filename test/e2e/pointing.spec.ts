@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Locator } from '@playwright/test'
-import { expect, type Hearthside, test } from './harness.ts'
+import { expect, type Hearthside, SOL, test } from './harness.ts'
 
 /** Takes a folder of the test for the app's own source, which is a folder of whoever runs this. */
 const takeAsSource = async ({ page, project }: Hearthside, folder = project) => {
@@ -86,6 +86,18 @@ test('a click puts the place in the message box, and does nothing else', async (
   await pointAt(hearthside, hearthside.transcript().getByText('Echo: Fix the login'))
   await click(hearthside)
   await expect(message(hearthside)).toHaveValue(/^“Echo: Fix the login”, src\/renderer\/\w+\.tsx:\d+\n/)
+})
+
+test('a click beside a comparison leads to the message box of the open chat', async ({ hearthside }) => {
+  await takeAsSource(hearthside)
+  await hearthside.compare('say hello')
+  await expect(hearthside.side(SOL)).toContainText('hello')
+  await expect(message(hearthside)).toHaveCount(0)
+  await press(hearthside)
+  await pointAt(hearthside, hearthside.side(SOL).getByRole('button', { name: /^Keep / }))
+  await click(hearthside)
+  await expect(message(hearthside)).toBeFocused()
+  await expect(message(hearthside)).toHaveValue(/^“Keep /)
 })
 
 test('works over a dialog, in a menu, in Settings and on what is off', async ({ hearthside }) => {
