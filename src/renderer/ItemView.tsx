@@ -558,6 +558,17 @@ const ItemView = ({
     case 'Examples':
       return <ExamplesTable id={item.id} rows={content.rows} revealed={revealed} />
     case 'Notice': {
+      if (content.summary)
+        return (
+          <Details {...details} summary={<span className="flex-1 text-muted">{content.text}</span>}>
+            {content.summary.keptLast && (
+              <p data-repeated className="text-muted">
+                Claude also keeps the last messages before this, word for word.
+              </p>
+            )}
+            <Prose keepsLines text={content.summary.text} />
+          </Details>
+        )
       const text = (
         <p className={`whitespace-pre-wrap ${status === 'failed' && !content.obstacle ? 'text-bad' : 'text-muted'}`}>
           {content.text}

@@ -32,7 +32,7 @@ import {
   type TokenUse,
 } from '../../shared/domain.ts'
 import { toFindings } from '../../shared/findings.ts'
-import { newestLine } from '../../shared/printed.ts'
+import { newestLine, printed } from '../../shared/printed.ts'
 import { ended as endedSubagent } from '../../shared/subagent.ts'
 import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
 import { ended as endedWorkflow } from '../../shared/workflow.ts'
@@ -190,6 +190,17 @@ const contentOf = (name: string, raw: unknown): ItemContent => {
   const input = (raw ?? {}) as Readonly<Record<string, unknown>>
   return { _tag: 'Tool', name: toolName(name, input), input: JSON.stringify(input, null, 2), output: '' }
 }
+
+/** Enough for some five times the longest seen. */
+const MAX_SUMMARY = 100_000
+/** Without what Claude thought on the way, and what nobody sees. */
+const summaryIn = (text: string) =>
+  printed(text.replace(/^\s*<analysis>[\s\S]*?<\/analysis>/, ''))
+    .replace(/^\s*<summary>|<\/summary>\s*$/g, '')
+    .replace(/(?![\n\t])\p{Cc}/gu, '')
+    .slice(0, MAX_SUMMARY)
+    .toWellFormed()
+    .trim()
 
 /** Of what a command in the background printed. */
 const LONGEST_LINE = 300
@@ -424,6 +435,8 @@ export const makeConversation = (
   let isPlanning = false
   /** The other model that Claude planned with, as the user was told. */
   let planner: string | null = null
+  /** What Claude goes on with, until it says that it does. Empty when it didn't tell. */
+  let summary = ''
   /** Everything the newest request and its answer had in them. */
   let used: number | null = null
   /** Another one each time that `used` is final for a request, so that what is asked about it can come too late. */
@@ -493,7 +506,7 @@ export const makeConversation = (
     return { _tag: 'ItemUpdated', item } satisfies ProviderEvent
   }
   const planned = (id: string) => updated(id, 'running', { _tag: 'Plan', steps: plan.steps() })
-  const notice = (text: string): ProviderEvent => ({ _tag: 'Notice', text })
+  const notice = (text: string) => ({ _tag: 'Notice', text }) satisfies ProviderEvent
   const STARTED_OVER = { _tag: 'StartedOver', readsMemory: true } as const
 
   const contextUsed = (): ReadonlyArray<ProviderEvent> => {
@@ -773,9 +786,13 @@ export const makeConversation = (
       case 'status':
         if (message.status === 'compacting') return [{ _tag: 'Retrying', retry: { _tag: 'Shortening' } }]
         return message.compact_result === undefined ? [] : [{ _tag: 'Retrying', retry: null }]
-      case 'compact_boundary':
+      case 'compact_boundary': {
         used = message.compact_metadata.post_tokens ?? null
-        return [notice(SUMMARISED.claude), STARTED_OVER, ...(used === null ? [contextUnknown()] : contextUsed())]
+        const keptLast = (message.compact_metadata.preserved_messages?.uuids.length ?? 0) > 0
+        const told = { ...notice(SUMMARISED.claude), ...(summary !== '' && { summary: { text: summary, keptLast } }) }
+        summary = ''
+        return [told, STARTED_OVER, ...(used === null ? [contextUnknown()] : contextUsed())]
+      }
       case 'api_retry': {
         const { attempt, error_status, max_retries: of, no_response, retry_delay_ms, usage_limit } = message
         const retrying = (retry: Retry) => {
@@ -932,6 +949,9 @@ export const makeConversation = (
     /** So that a declined tool isn't shown as failed. */
     declined: (id: ApprovalId) => void declined.add(id),
     /** The same for one that never came to a question. */
+    summarised: (text: string) => {
+      summary = summaryIn(text)
+    },
     refused: (id: string, why: string) => void refused.set(id, why),
     held: (id: string, what: string) => {
       // One that a rule refused doesn't wait for anybody.

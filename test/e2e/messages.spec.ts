@@ -549,6 +549,26 @@ test('a to-do list opens when what you look for is in it', async ({ hearthside }
   await expect.poll(marks).toBe(1)
 })
 
+test('the summary that Claude goes on with opens, also for what you look for in it', async ({ hearthside }) => {
+  await hearthside.send('shorten this')
+  const line = 'Claude summarised the conversation so far to free up space.'
+  await expect(hearthside.transcript()).toContainText(line)
+  await expect(hearthside.transcript()).toContainText('Shortened.')
+  await expect(hearthside.transcript()).not.toContainText('SQLite')
+  await hearthside.transcript().getByText(line).click()
+  await expect(hearthside.transcript()).toContainText('Claude also keeps the last messages before this, word for word.')
+  await expect(hearthside.transcript()).toContainText('Move the invoices to SQLite')
+  await hearthside.restart()
+  const { page } = hearthside
+  await expect(hearthside.transcript()).toContainText(line)
+  await expect(hearthside.transcript()).not.toContainText('SQLite')
+  await page.keyboard.press('Meta+f')
+  await page.getByRole('textbox', { name: 'Find in chat' }).fill('sqlite')
+  await expect(page.getByText('1 of 1', { exact: true })).toBeVisible()
+  await expect(hearthside.transcript().getByText('Move the invoices to SQLite')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => CSS.highlights.get('find')?.size)).toBe(1)
+})
+
 test('find counts the words of a link, not its address, and marks each of them', async ({ hearthside }) => {
   const { page } = hearthside
   await say(

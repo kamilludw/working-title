@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { finderFor } from '../src/renderer/finding.ts'
 import { RowView } from '../src/renderer/ItemView.tsx'
 import { type Item, type ItemContent, ItemId, type ItemStatus, ThreadId } from '../src/shared/domain.ts'
-import { WAITING } from '../src/shared/transcript.ts'
+import { SUMMARISED, WAITING } from '../src/shared/transcript.ts'
 
 // It needs a window.
 vi.mock('../src/renderer/Diagram.tsx', () => ({ Diagram: ({ code }: { code: string }) => code }))
@@ -55,6 +55,11 @@ const workflow: ItemContent = {
     },
   ],
 }
+const shortened: ItemContent = {
+  _tag: 'Notice',
+  text: SUMMARISED.claude,
+  summary: { text: '1. Request:\n   Move it to **SQLite**', keptLast: true },
+}
 const change = { path: 'a.ts', kind: 'update', diff: '@@ -1 +1 @@\n-failed\n+Change' } as const
 it.each<[word: string, count: number, status: ItemStatus, content: ItemContent]>([
   ['failed', 1, 'failed', command],
@@ -94,6 +99,9 @@ it.each<[word: string, count: number, status: ItemStatus, content: ItemContent]>
   ['broke', 1, 'failed', { ...workflow, error: 'It broke' }],
   ['file', 1, 'completed', { _tag: 'FilesRestored', to: 'fix the file', changes: [change] }],
   ['back', 0, 'completed', { _tag: 'FilesRestored', to: null, changes: [change] }],
+  ['free up', 1, 'completed', shortened],
+  ['sqlite', 1, 'completed', shortened],
+  ['word for word', 0, 'completed', shortened],
   ['skipped', 1, 'completed', { _tag: 'Answers', answers: [{ question: 'Which are skipped?', answer: null }] }],
   [
     'skipped',

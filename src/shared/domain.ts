@@ -540,6 +540,14 @@ const Deed = Schema.Union([
 ])
 export type Deed = typeof Deed.Type
 
+/** What an agent goes on with once it made its conversation shorter. */
+export const Summary = Schema.Struct({
+  text: Schema.String,
+  /** Whether it still has the last messages before that word for word. The summary doesn't know of those. */
+  keptLast: Schema.Boolean,
+})
+export type Summary = typeof Summary.Type
+
 export const ItemContent = Schema.Union([
   Schema.TaggedStruct('UserMessage', {
     text: Schema.String,
@@ -622,6 +630,7 @@ export const ItemContent = Schema.Union([
     chat: Schema.optionalKey(ThreadId),
     /** Whoever does something from here on. Older notices only say so. */
     joined: Schema.optionalKey(Joined),
+    summary: Schema.optionalKey(Summary),
   }),
   /** What a review found, handed over by a tool. A block of them in a message is part of that. */
   Schema.TaggedStruct('Findings', { findings: Schema.Array(Finding) }),

@@ -23,6 +23,7 @@ import {
   type SideAnswer,
   type SignInStep,
   type Skill,
+  type Summary,
   type Timer,
   type TokenUse,
 } from '../shared/domain.ts'
@@ -151,7 +152,7 @@ export type ProviderEvent =
   | { readonly _tag: 'Retrying'; readonly retry: Retry | null }
   /** The agent itself went to another folder for the rest of the conversation: a worktree, or back from one. */
   | { readonly _tag: 'Moved'; readonly path: string }
-  | { readonly _tag: 'Notice'; readonly text: string }
+  | { readonly _tag: 'Notice'; readonly text: string; readonly summary?: Summary }
 
 /** Begins the line with what waits for the user after a turn without them. */
 export const HELD_BACK = 'Held back: '

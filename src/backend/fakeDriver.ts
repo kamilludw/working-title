@@ -20,6 +20,7 @@ import {
 } from '../shared/domain.ts'
 import { toFindings } from '../shared/findings.ts'
 import { refusal, refusedBy } from '../shared/neverRun.ts'
+import { SUMMARISED } from '../shared/transcript.ts'
 import type { Workflow } from '../shared/workflow.ts'
 import { APP_SERVER, type AppAccess } from './appTools/access.ts'
 import { placeOf } from './bringIn/places.ts'
@@ -308,6 +309,13 @@ const driver = (provider: Provider): ProviderDriver => ({
               case 'slow':
                 yield* Effect.forkIn(Effect.delay(finish('Done at last.'), '1 second'), scope)
                 return
+              case 'shorten':
+                yield* emit({
+                  _tag: 'Notice',
+                  text: SUMMARISED.claude,
+                  summary: { text: SUMMARY, keptLast: true },
+                })
+                return yield* finish('Shortened.')
               case 'think':
               case 'rethink':
               case 'hold': {
@@ -1103,6 +1111,15 @@ const CATALOGS: Record<Provider, Catalog> = {
   },
 }
 /** As an agent's MCP client does it. */
+const SUMMARY = `1. Primary Request and Intent:
+   Move the invoices to SQLite, without new dependencies.
+
+2. Files and Code Sections:
+   - \`src/invoices.ts\`: reads and writes them
+
+7. Pending Tasks:
+   - Tests for the import`
+
 export const callTool = async (
   { token, url }: AppAccess,
   name: string,

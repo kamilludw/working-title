@@ -854,6 +854,41 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('keeps the summary that Claude goes on with, but not that of a subagent', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const events = yield* listen(yield* openSession(OPTIONS, launcher, null, []))
+      const [, callback_id] = /"PostCompact":\[\{"hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+      const hook = (compact_summary: string, more: object = {}) => {
+        const input = { hook_event_name: 'PostCompact', trigger: 'auto', compact_summary, ...more }
+        return {
+          type: 'control_request',
+          request_id: `h${compact_summary.length}`,
+          request: { subtype: 'hook_callback', callback_id, input },
+        }
+      }
+      const boundary = (more: object = {}) =>
+        system('compact_boundary', { compact_metadata: { trigger: 'auto', pre_tokens: 90, post_tokens: 20, ...more } })
+      const told = Effect.fnUntraced(function* (...lines: ReadonlyArray<object>) {
+        events.length = 0
+        say(...lines)
+        yield* settle
+        return events.flatMap((event) => (event._tag === 'Notice' ? [event.summary] : []))
+      })
+      const kept = { preserved_messages: { anchor_uuid: 'a', uuids: ['b'] } }
+      const said = '<analysis>Hm</analysis>\n\n<summary>\n1. Intent:\n   \u001b[1mMove\u001b[0m\u0000 it\n</summary>\n'
+      assert.deepStrictEqual(yield* told(hook(said), boundary(kept)), [
+        { text: '1. Intent:\n   Move it', keptLast: true },
+      ])
+      // Of the one before nothing is left.
+      assert.deepStrictEqual(yield* told(boundary(kept)), [undefined])
+      assert.deepStrictEqual(yield* told(hook('Bare'), boundary()), [{ text: 'Bare', keptLast: false }])
+      assert.deepStrictEqual(yield* told(hook('<summary> </summary>'), boundary()), [undefined])
+      assert.deepStrictEqual(yield* told(hook('Its own', { agent_id: 'a' })), [])
+      assert.deepStrictEqual(yield* told(boundary()), [undefined])
+    }),
+  )
+
   /** What it answers changes with the test. */
   const measured = Effect.fnUntraced(function* (resume: string | null = null) {
     const answer = { totalTokens: 12, rawMaxTokens: 200, categories: [], mcpTools: [], memoryFiles: [] }

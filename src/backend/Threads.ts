@@ -1826,7 +1826,7 @@ export class Threads extends Context.Service<
             // The project was deleted meanwhile.
             return yield* Effect.ignore(follow(thread, event.path))
           case 'Notice':
-            return yield* addItem(thread, { _tag: 'Notice', text: event.text })
+            return yield* addItem(thread, event)
           case 'StartedOver':
             return yield* saveRow(thread, {
               sharedSeen: afterStartingOver(thread.row.sharedSeen, event.readsMemory),

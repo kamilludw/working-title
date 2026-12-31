@@ -86,8 +86,8 @@ const textOf = ({ content, status }: Item): string => {
     case 'Proposal':
     case 'Reasoning':
       return drawnText(content.text)
-    default:
-      return content.text
+    case 'Notice':
+      return content.summary ? `${content.text}\n${drawnText(content.summary.text)}` : content.text
   }
 }
 /** Items never change, only get replaced. */

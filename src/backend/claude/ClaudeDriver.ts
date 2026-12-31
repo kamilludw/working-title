@@ -362,6 +362,18 @@ export const openSession = Effect.fnUntraced(function* (
         ],
         PostToolUse: [...(aroundCommand ? [onOver] : []), onCalled],
         PostToolUseFailure: [...(aroundCommand ? [onOver] : []), onCalled],
+        PostCompact: [
+          {
+            hooks: [
+              async (told) => {
+                // After that of a subagent no line follows.
+                if (told.hook_event_name === 'PostCompact' && told.agent_id === undefined)
+                  conversation.summarised(told.compact_summary)
+                return {}
+              },
+            ],
+          },
+        ],
       },
       onElicitation: async ({ message, serverName }) => {
         const asked = message.replace(/\s+/g, ' ').trim()
