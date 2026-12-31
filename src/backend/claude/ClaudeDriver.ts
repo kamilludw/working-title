@@ -23,7 +23,6 @@ import {
   ItemId,
   isRefusal,
   isRewritten,
-  isUnanswered,
   type Timer,
   UNSET,
 } from '../../shared/domain.ts'
@@ -689,7 +688,7 @@ export const openSession = Effect.fnUntraced(function* (
         const waiting = asks.get(id)
         if (!waiting) return
         asks.delete(id)
-        const isNo = answer === 'decline' || isRefusal(answer) || isUnanswered(answer)
+        const isNo = answer === 'decline' || isRefusal(answer) || answer === 'unanswered'
         if (isNo) afters.delete(id)
         if (isRewritten(answer)) rewritten.add(id)
         waiting.resolve(waiting.ask.answer(answer))

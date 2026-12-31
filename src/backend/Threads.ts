@@ -48,7 +48,6 @@ import {
   isRefusal,
   isRestoring,
   isRewritten,
-  isUnanswered,
   isWords,
   type Message,
   type MoveAnswer,
@@ -2759,7 +2758,7 @@ export class Threads extends Context.Service<
         const message = isRefusal(answer) && !asked && thread.row.provider !== 'claude' ? answer.because : null
         const said =
           approval._tag === 'Questions'
-            ? isUnanswered(answer)
+            ? answer === 'unanswered'
               ? openItem(approval, state._tag === 'AwaitingApproval' ? state.since : now, now)
               : answeredItem(approval, answer)
             : isRefusal(answer) && message === null
@@ -2809,7 +2808,7 @@ export class Threads extends Context.Service<
         const isUntouched = () =>
           thread.transcript.approvals.some((it) => it.id === approvalId && it._tag === 'Questions' && it.clock)
         return within(Effect.sleep('1 second').pipe(Effect.repeat({ while: isUntouched })), ms, () =>
-          Effect.ignore(respond(thread.row.id, approvalId, does === 'skip' ? 'decline' : { _tag: 'Unanswered' })),
+          Effect.ignore(respond(thread.row.id, approvalId, does === 'skip' ? 'decline' : 'unanswered')),
         ).pipe(underway)
       }
 

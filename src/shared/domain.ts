@@ -756,16 +756,13 @@ export const Rewritten = Schema.TaggedStruct('Rewritten', { text: Schema.String 
 export type Rewritten = typeof Rewritten.Type
 export const isRewritten = Schema.is(Rewritten)
 /** Nobody was there to answer the questions, which stay open while Claude goes on. */
-export const Unanswered = Schema.TaggedStruct('Unanswered', {})
-export const isUnanswered = Schema.is(Unanswered)
+export const Unanswered = Schema.Literal('unanswered')
 /** For questions, anything but answers, words and no answer means that the user skips them. */
 export const Answer = Schema.Union([Decision, Refusal, Words, Rewritten, Unanswered, Answers])
 export type Answer = typeof Answer.Type
 /** What was given to each question. Null when they were skipped, or answered in words. */
 export const answersIn = (answer: Answer): Answers | null =>
-  typeof answer === 'string' || isRefusal(answer) || isWords(answer) || isRewritten(answer) || isUnanswered(answer)
-    ? null
-    : answer
+  typeof answer === 'string' || isRefusal(answer) || isWords(answer) || isRewritten(answer) ? null : answer
 
 /** The subagent that asks, by its task. Without it, it is the agent itself or not known. */
 const by = Schema.optionalKey(Schema.String)

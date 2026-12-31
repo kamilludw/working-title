@@ -650,7 +650,7 @@ export const translateRequest = (
   ): Ask => ({
     _tag: 'Ask',
     approval: { _tag: 'Action', id: ApprovalId.make(String(id)), reason: null, options, ...approval },
-    answer: (given) => answer(typeof given === 'string' ? given : 'decline'),
+    answer: (given) => answer(typeof given === 'string' && given !== 'unanswered' ? given : 'decline'),
   })
 
   switch (method) {

@@ -1,6 +1,8 @@
 import { assert, describe, it } from '@effect/vitest'
+import { Schema } from 'effect'
 import { answeredItem } from '../src/backend/questions.ts'
 import {
+  Answer,
   ApprovalId,
   ImageId,
   type Item,
@@ -101,4 +103,9 @@ it('takes a plain message for the answer to a card of Claude’s', () => {
   )
   assert.isUndefined(answeredBy({ ...words, text: '/compact' }, 'claude', [card]))
   assert.strictEqual(answeredBy({ ...words, text: '/tmp/a.txt' }, 'claude', [card]), card)
+})
+
+it('sends answers as they are, though the app fills in what a request leaves out', () => {
+  const answers = { layout: ['Beside'] }
+  assert.deepStrictEqual(Schema.Struct({ answer: Answer }).make({ answer: answers }), { answer: answers })
 })

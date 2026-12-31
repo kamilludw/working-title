@@ -24,7 +24,6 @@ import {
   type ItemStatus,
   isRefusal,
   isRewritten,
-  isUnanswered,
   isWords,
   type Obstacle,
   type Printed,
@@ -1197,7 +1196,7 @@ export const translateAsk = (
     answer: (answer) => {
       // It takes the place of the answers, so Claude would see nothing of those.
       if (isWords(answer)) return { behavior: 'allow', updatedInput: { ...input, answers: {}, response: answer.text } }
-      if (isUnanswered(answer)) return { behavior: 'deny', message: GO_ON_ALONE }
+      if (answer === 'unanswered') return { behavior: 'deny', message: GO_ON_ALONE }
       const given = answersIn(answer)
       if (given === null)
         return { behavior: 'deny', message: 'The user skipped these questions. Use your own judgement.' }
