@@ -3,6 +3,7 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 import { Place, ProjectId, Thread, ThreadId } from '../domain.ts'
 import { GitHubError } from '../pullRequest.ts'
 import { Rejected } from '../rejected.ts'
+import { DiffSize } from './git.ts'
 
 /** What a folder has checked out. */
 export const Head = Schema.Union([
@@ -160,6 +161,7 @@ export const WorktreesRpc = RpcGroup.make(
       url: Schema.String,
       /** What to compare it with there, such as `origin/main`. */
       base: Schema.String,
+      size: DiffSize,
     }),
     error: Schema.Union([Rejected, GitHubError]),
   }),

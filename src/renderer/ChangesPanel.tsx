@@ -20,7 +20,9 @@ import {
   Commit,
   type Comparison,
   type Diff,
+  type DiffSize,
   type Distance,
+  diffSizeOf,
   endsInFiles,
   type Picture,
   type Repository,
@@ -1364,8 +1366,16 @@ const CommitFiles = ({
 }
 
 /** Has the other agent review what is shown. */
-const SecondOpinion = ({ place, base }: { readonly place: Place; readonly base: string | null }) => {
-  const opinion = useSecondOpinion(place, base)
+const SecondOpinion = ({
+  place,
+  base,
+  size,
+}: {
+  readonly place: Place
+  readonly base: string | null
+  readonly size: DiffSize
+}) => {
+  const opinion = useSecondOpinion(place, base, size)
   const label = `Review with ${opinion?.name}`
   useAppCommands(opinion ? [{ id: 'second-opinion', title: label, run: () => void opinion.ask() }] : [])
   if (!opinion) return null
@@ -1433,7 +1443,11 @@ const RepositoryView = ({
         {upstream && <DistanceText distance={upstream} />}
         <div className="ml-auto flex shrink-0">
           {reviewed && scope !== 'turn' && (
-            <SecondOpinion place={place} base={scope === 'branch' ? (base?.from ?? null) : null} />
+            <SecondOpinion
+              place={place}
+              base={scope === 'branch' ? (base?.from ?? null) : null}
+              size={diffSizeOf(all)}
+            />
           )}
           {sync.map(({ action, disabled, icon, title }) => (
             <IconButton

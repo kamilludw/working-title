@@ -234,6 +234,7 @@ export const makeGitHub = () => {
       ...{ number, title: raw.title, url: raw.url, author: raw.author?.login ?? 'ghost' },
       base: raw.baseRefName,
       head: raw.headRefName,
+      size: { files: raw.changedFiles, lines: raw.additions + raw.deletions },
       isFork: raw.headRepository?.nameWithOwner.toLowerCase() !== baseRepo,
       /** The branch that has it, when that is checked out in `cwd`. */
       here: isFrom(branch, raw) ? (branch?.name ?? null) : null,

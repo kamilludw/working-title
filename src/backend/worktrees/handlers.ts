@@ -365,7 +365,7 @@ export const worktreeHandlers = Effect.fnUntraced(function* (kept: string) {
     ReviewPullRequest: Effect.fnUntraced(function* ({ projectId, number }) {
       const project = yield* threads.findProject(projectId)
       const source = yield* gitHub.source(project.path, number).pipe(run)
-      const { author, isFork, title, url } = source
+      const { author, isFork, size, title, url } = source
       const { id } = yield* threads.createThread(projectId)
       yield* threads.renameThread(id, `#${number} ${title}`)
       yield* prepare(id, project, source.head, (onAdd) =>
@@ -377,7 +377,7 @@ export const worktreeHandlers = Effect.fnUntraced(function* (kept: string) {
           notices: isNew && isFork ? [...notices, FROM_FORK] : notices,
         })),
       )
-      return { thread: yield* threads.findThread(id), author, url, base: `${source.remote}/${source.base}` }
+      return { thread: yield* threads.findThread(id), author, url, base: `${source.remote}/${source.base}`, size }
     }),
 
     CatchUp: ({ number, place }) =>

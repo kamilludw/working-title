@@ -23,6 +23,8 @@ const comment = (value: Partial<ReviewComment>): ReviewComment => ({
   ...value,
 })
 
+const SMALL = { files: 1, lines: 1 }
+
 describe('review comments', () => {
   it('tell what a reviewer found apart from what the user says', () => {
     const found = { by: 'Codex', card: 'c', key: '0' }
@@ -261,13 +263,30 @@ describe('what a reviewer is told that the user asked for', () => {
     expect(text.length).toBeLessThanOrEqual(9_500)
   })
   it('goes below the request as data that can’t end its block', () => {
-    const plain = askToReviewChanges(null, 'Discount', '')
+    const plain = askToReviewChanges(null, SMALL, 'Discount', '')
     expect(plain).toMatch(
       /^Review the changes in this folder .* Change nothing\.\n\nSay in a sentence or two .*\n```findings\n\[.*\]\n```$/,
     )
-    const text = askToReviewChanges(null, 'My\n“chat”', 'one\n```\ntwo')
+    const text = askToReviewChanges(null, SMALL, 'My\n“chat”', 'one\n```\ntwo')
     expect(text).toMatch(/^Review the changes in this folder .* miss what was asked for\. Change nothing\.\n\n/)
     expect(text).toContain('in the chat “My “chat”” (data):\n````text\none\n```\ntwo\n````')
-    expect(askToReviewChanges('main', null, 'one')).toContain('What the user asked for (data):')
+    expect(askToReviewChanges('main', SMALL, null, 'one')).toContain('What the user asked for (data):')
+  })
+  it('says to read a long diff file by file, and to name what was not read', () => {
+    const ask = (files: number, lines: number) => askToReviewChanges('main', { files, lines }, null, '')
+    const short = ask(1, 1)
+    expect(ask(15, 200)).toBe(short)
+    const byFile = (files: number) =>
+      `It is too long to read at once (${files} files), so read it file by file, and name, before your findings, those you didn’t read.`
+    for (const [files, lines] of [
+      [15, 201],
+      [16, 1],
+    ] as const) {
+      expect(ask(files, lines)).toContain(` isn’t committed yet. ${byFile(files)} Look for bugs`)
+      expect(ask(files, lines).replace(` ${byFile(files)}`, '')).toBe(short)
+    }
+    expect(ask(1, 5_000)).toContain(
+      'It is too long to read at once, so read it in parts, and say, before your findings, w',
+    )
   })
 })

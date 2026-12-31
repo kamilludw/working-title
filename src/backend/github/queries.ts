@@ -33,7 +33,7 @@ const THREADS = `${EARLIER} nodes {
 
 const PULL_REQUEST = `fragment All on PullRequest {
   id number url title body state isDraft author { login }
-  baseRefName headRefName headRefOid headRepository { nameWithOwner }
+  baseRefName headRefName headRefOid headRepository { nameWithOwner } additions deletions changedFiles
   mergeable mergeStateStatus isInMergeQueue viewerDidAuthor viewerCanUpdate viewerCanEnableAutoMerge autoMergeRequest { mergeMethod }
   reviewDecision
   reviewRequests(first: 20) { nodes { requestedReviewer {
@@ -250,6 +250,9 @@ const RawPullRequest = Struct({
   headRefName: Text,
   headRefOid: Text,
   headRepository: NullOr(Struct({ nameWithOwner: Text })),
+  additions: Int,
+  deletions: Int,
+  changedFiles: Int,
   mergeable: Text,
   mergeStateStatus: Text,
   isInMergeQueue: Flag,

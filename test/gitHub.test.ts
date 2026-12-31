@@ -1026,7 +1026,14 @@ describe('the pull request of a branch', () => {
         const source = (number: number) => makeGitHub().source(folder, number)
         assert.deepStrictEqual(yield* source(12), {
           ...{ number: 12, title: 'Add a basket', url: 'https://github.com/acme/shop/pull/12', author: 'ana' },
-          ...{ base: 'main', head: 'basket', isFork: false, here: null, remote: 'origin' },
+          ...{
+            base: 'main',
+            head: 'basket',
+            isFork: false,
+            size: { files: 1, lines: 4 },
+            here: null,
+            remote: 'origin',
+          },
         })
         git('checkout', '-qb', 'basket')
         assert.deepStrictEqual([(yield* source(12)).here, (yield* source(13)).here], ['basket', null])

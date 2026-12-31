@@ -12,7 +12,7 @@ import {
   pathsOf,
   spotIn,
 } from '../src/renderer/changedFiles.ts'
-import { type ChangedFile, Commit, type Comparison, totalOf } from '../src/shared/rpc/git.ts'
+import { type ChangedFile, Commit, type Comparison, diffSizeOf, totalOf } from '../src/shared/rpc/git.ts'
 
 const file = (path: string, value: Partial<ChangedFile> = {}): ChangedFile => ({
   ...{ path, from: null, status: 'modified', submodule: false, lines: { added: 1, removed: 0 } },
@@ -32,6 +32,17 @@ describe('a changed file in the editor', () => {
     expect(editable(unstaged, file('a.ts', { status: 'deleted' }), '')).toBeNull()
     expect(editable(unstaged, file('lib', { submodule: true }), '')).toBeNull()
     expect(editable({ _tag: 'InCommit', commit, parent: null }, file('a.ts'), '')).toBeNull()
+  })
+})
+
+describe('how much there is to read', () => {
+  it('has a file once that is staged and changed again, with the lines of both', () => {
+    const lines = { added: 2, removed: 1 }
+    const both = [
+      group(staged, file('a.ts', { lines }), file('b.png', { lines: null })),
+      { ...group(unstaged, file('a.ts', { lines })), unlisted: 4 },
+    ]
+    expect(diffSizeOf(both)).toEqual({ files: 6, lines: 6 })
   })
 })
 

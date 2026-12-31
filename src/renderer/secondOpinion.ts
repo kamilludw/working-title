@@ -13,6 +13,7 @@ import {
   type Workspace,
   withoutExtras,
 } from '../shared/domain.ts'
+import type { DiffSize } from '../shared/rpc/git.ts'
 import { transcriptAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { reviewedAtom } from './tour.ts'
@@ -28,9 +29,9 @@ export const otherAgent = ({ accounts, threads }: Workspace, provider: Provider 
 
 /**
  * Has the other agent look at the changes in a chat's folder: a new chat there, with the request in its message box.
- * Null without another agent. `base` is what a whole branch is compared with.
+ * Null without another agent. `base` is what a whole branch is compared with, `size` how much is shown.
  */
-export const useSecondOpinion = ({ threadId }: Place, base: string | null) => {
+export const useSecondOpinion = ({ threadId }: Place, base: string | null, size: DiffSize) => {
   const workspace = useAtomValue(workspaceAtom)
   const registry = useContext(RegistryContext)
   const call = useCall()
@@ -48,7 +49,7 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null) => {
       Effect.gen(function* () {
         const transcript = registry.get(transcriptAtom(thread.id))
         const asked = AsyncResult.isSuccess(transcript) ? askedFor(transcript.value.items) : ''
-        const text = askToReviewChanges(base, name, asked)
+        const text = askToReviewChanges(base, size, name, asked)
         const { id } = yield* client('CreateThread', { projectId, path: worktree?.path ?? null, aside: true })
         if (title !== null) yield* client('RenameThread', { threadId: id, title })
         yield* client('ConfigureThread', { threadId: id, accountId: account.id, settings })

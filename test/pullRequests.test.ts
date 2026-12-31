@@ -276,9 +276,22 @@ describe('asking for a review', () => {
   it('names the pull request and what to compare it with', () => {
     const text = askToReview({
       ...{ number: 12, author: 'ana' },
-      ...{ url: 'https://github.com/acme/shop/pull/12', base: 'origin/main' },
+      ...{ url: 'https://github.com/acme/shop/pull/12', base: 'origin/main', size: { files: 15, lines: 200 } },
     })
     assert.match(text, /^Review pull request #12 by @ana: https:\S+\/12\n\n/)
     assert.include(text, '`git diff origin/main...HEAD`')
+    assert.notInclude(text, 'too long')
+  })
+  it('says to read a long one file by file', () => {
+    const ask = (files: number, lines: number) =>
+      askToReview({ number: 12, author: 'ana', url: 'https://x', base: 'origin/main', size: { files, lines } })
+    for (const [files, lines] of [
+      [15, 201],
+      [16, 200],
+    ] as const)
+      assert.include(
+        ask(files, lines),
+        `shows its changes. It is too long to read at once (${files} files), so read it file by file, and name at the end those you didn’t read. Look for`,
+      )
   })
 })

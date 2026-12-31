@@ -65,6 +65,18 @@ export const totalOf = (groups: ReadonlyArray<ChangedGroup>): DiffTotals => {
   }
 }
 
+/** How much there is to read. A file that is binary or too large to count has no lines. */
+export const DiffSize = Schema.Struct({ files: Schema.Number, lines: Schema.Number })
+export type DiffSize = typeof DiffSize.Type
+/** A file with changes that are staged and others that aren't is one file. */
+export const diffSizeOf = (groups: ReadonlyArray<ChangedGroup>): DiffSize => {
+  const listed = groups.flatMap(({ files }) => files)
+  return {
+    files: new Set(listed.map(({ path }) => path)).size + groups.reduce((sum, { unlisted }) => sum + unlisted, 0),
+    lines: listed.reduce((sum, { lines }) => sum + (lines ? lines.added + lines.removed : 0), 0),
+  }
+}
+
 /** How many commits a branch and another one don't share. */
 export const Distance = Schema.Struct({ from: Schema.String, ahead: Schema.Number, behind: Schema.Number })
 export type Distance = typeof Distance.Type
