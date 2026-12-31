@@ -337,6 +337,21 @@ describe('shared docs', () => {
       }).pipe(Effect.scoped),
   )
 
+  it.effect('become Claude’s with each rule below its own heading, or below one of its own', () =>
+    Effect.gen(function* () {
+      const { claudes, ours, read, use, write } = yield* apart
+      write(`${claudes}/tea.md`, 'tea')
+      write(`${claudes}/MEMORY.md`, '## Always\n- run the tests\n- be brief\n\n## Never\n- ask twice\n')
+      write(`${ours}/MEMORY.md`, '- ask twice\n\n## Never\n- run the tests\n- push\n\n## Always\n- be brief\n')
+      yield* use
+      // The folder is joined twice, which adds nothing twice.
+      assert.strictEqual(
+        read(`${claudes}/MEMORY.md`),
+        '## Always\n- run the tests\n- be brief\n\n## Never\n- ask twice\n# Memory\n- ask twice\n## Never\n- run the tests\n- push\n',
+      )
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('become Claude’s with links as links, and with capitals as Claude has them', () =>
     Effect.gen(function* () {
       const { claudes, dir, ours, read, repo, use, write } = yield* apart

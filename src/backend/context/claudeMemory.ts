@@ -201,17 +201,27 @@ const isKnown = (line: string, known: ReadonlySet<string>) => {
   return links.length > 0 && links.every((name) => known.has(name))
 }
 
+/** The lines of an index by the heading they stand below. Those before the first one get a heading too. */
+const sectionsOf = (index: string) =>
+  index.split(/^(?=#)/m).map((part) => {
+    const [first = '', ...rest] = part.split('\n')
+    return part.startsWith('#') ? { title: first.trim(), lines: rest } : { title: '# Memory', lines: [first, ...rest] }
+  })
+
 /**
- * What an index says that another one doesn't. A heading comes along when something other than a note stands below it:
- * without “Never”, a rule could say the opposite.
+ * What an index says that another one doesn't. Anything other than a note counts, and comes along, with its heading:
+ * below another one than “Never”, a rule could say the opposite.
  */
 const newIn = (index: string, other: string) => {
-  const [lines, known] = [new Set(other.split('\n').map((line) => line.trim())), new Set(linkedIn(other))]
-  return index.split(/^(?=#)/m).flatMap((part) => {
-    const isTitled = part.startsWith('#')
-    const [title = '', ...rest] = isTitled ? part.split('\n') : ['', ...part.split('\n')]
-    const fresh = rest.filter((line) => line.trim() !== '' && !lines.has(line.trim()) && !isKnown(line, known))
-    return isTitled && fresh.some((line) => linkedIn(line).length === 0) ? [title, ...fresh] : fresh
+  const keyOf = (title: string, line: string) => `${title}\n${line.trim()}`
+  const [known, theirs] = [new Set(linkedIn(other)), sectionsOf(other)]
+  const said = new Set(theirs.flatMap(({ lines, title }) => lines.map((line) => keyOf(title, line))))
+  let last = theirs.at(-1)?.title
+  return sectionsOf(index).flatMap(({ lines, title }) => {
+    const fresh = lines.filter((line) => line.trim() !== '' && !said.has(keyOf(title, line)) && !isKnown(line, known))
+    if (title === last || fresh.every((line) => linkedIn(line).length > 0)) return fresh
+    last = title
+    return [title, ...fresh]
   })
 }
 
