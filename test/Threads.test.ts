@@ -2949,9 +2949,16 @@ describe('Threads', () => {
       yield* emit({ _tag: 'TurnStarted' })
       yield* emit({ _tag: 'TurnEnded', failure: null })
       yield* stateIs(threads, id, 'Idle')
+      // What a command changed has a step of its own here, which Claude knows only as the command.
+      const diff = [{ path: 'a.ts', kind: 'update', diff: '' }] as const
+      yield* emit({ _tag: 'CommandChanged', command: ItemId.make('sed'), changes: diff })
+      yield* snapshotIs(threads, id, ({ items }) => items.some(({ content }) => content._tag === 'FileChange'))
       const before = yield* snapshot(threads, id)
       assert.deepStrictEqual(yield* threads.askAgain(id, step), [DID])
       assert.match(calls.at(-1) ?? '', /^claude again \S+ step own opus$/)
+      const changes = before.items.find(({ content }) => content._tag === 'FileChange')
+      yield* threads.askAgain(id, changes?.id ?? step)
+      assert.match(calls.at(-1) ?? '', /^claude again \S+ sed own opus$/)
       assert.strictEqual(yield* why('gone'), 'No such step.')
       assert.deepStrictEqual(yield* snapshot(threads, id), before)
     }),

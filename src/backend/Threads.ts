@@ -275,6 +275,9 @@ const fromHere = (moves: Moves | null, items: ReadonlyArray<Item>): Moves => ({
 
 const notMoved = 'This chat could not go to its new worktree. It works where it did unless you choose another folder.'
 
+/** Ends the id of the step with what a command changed, after that of the command. */
+const CHANGES = '/changes'
+
 /** What a thread would lose with its agent although its turn is over. Null for nothing. */
 const leftIn = ({ background, provider, state, timer }: Thread, now: number) => {
   const names = background.map(({ name }) => firstLine(name)).join(', ')
@@ -1939,7 +1942,7 @@ export class Threads extends Context.Service<
             if (!isAlone) return
             // As of then, as it may have committed them itself.
             return yield* putItem(thread, {
-              id: ItemId.make(`${event.command}/changes`),
+              id: ItemId.make(event.command + CHANGES),
               status: 'completed',
               content: { _tag: 'FileChange', changes: event.changes },
               at: began,
@@ -4104,7 +4107,9 @@ export class Threads extends Context.Service<
             const looksBack = whose !== 'strange' && !row.isReview && projectId !== SCRATCH
             const ownTools = yield* tools.admit(id, row.provider, looksBack)
             return yield* askAgain({
-              ...{ cwd, whose, home, grants, title, providerThreadId, step, settings },
+              ...{ cwd, whose, home, grants, title, providerThreadId, settings },
+              // The agent knows only the command.
+              step: step.endsWith(CHANGES) ? ItemId.make(step.slice(0, -CHANGES.length)) : step,
               tools: ownTools,
             })
           }).pipe(
