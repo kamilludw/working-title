@@ -151,10 +151,12 @@ export const WorktreesRpc = RpcGroup.make(
   /** The bytes it takes on the disk. */
   Rpc.make('MeasureWorktree', { payload: ofWorktree, success: Schema.Number, error: Rejected }),
   /**
-   * For a thread without a conversation, or with itself as `from`: it goes on there with the one it has. Goes on in the
-   * background; `WatchFolders` tells how far it is. A new branch starts at the last commit of the folder that the thread
-   * `from` works in, for a fork with its files as they were then, at the branch `base`, named as in `ListBranches`, or
-   * else at the default branch.
+   * For a thread without a conversation. Goes on in the background; `WatchFolders` tells how far it is. A new branch
+   * starts at the last commit of the folder that the thread `from` works in, for a fork with its files as they were then,
+   * at the branch `base`, named as in `ListBranches`, or else at the default branch.
+   *
+   * With the thread itself as `from`, one with a conversation goes on with it, from the last commit of its folder. One
+   * without starts from the files that `HasStart` tells of, if there are any.
    */
   Rpc.make('CreateWorktree', {
     payload: {
@@ -165,6 +167,8 @@ export const WorktreesRpc = RpcGroup.make(
     },
     error: Rejected,
   }),
+  /** Whether a thread from an earlier message has the files from before that. */
+  Rpc.make('HasStart', { payload: { threadId: ThreadId }, success: Schema.Boolean, error: Rejected }),
   /** Ends the checkout, the copying or the setup of the worktree that is being made. If there is a folder the thread gets it, but what is queued waits. */
   Rpc.make('StopWorktree', { payload: { threadId: ThreadId } }),
   /** Lets a thread work in another folder: a worktree, or the project's when `path` is null. */

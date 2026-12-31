@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { expect, test, withHeldGit } from './harness.ts'
 
 test('put files back, undo that, and start a new thread from an earlier message', async ({ hearthside }) => {
@@ -34,6 +34,32 @@ test('put files back, undo that, and start a new thread from an earlier message'
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue('write a.txt second')
   await expect(hearthside.transcript()).toContainText('write a.txt first')
   await expect(hearthside.transcript()).not.toContainText('write a.txt second')
+})
+
+test('a new chat from a message can start from the files before it', async ({ hearthside }) => {
+  const { page, project } = hearthside
+  hearthside.write('mine.txt', 'mine')
+  await hearthside.send('write attempt.txt')
+  await expect(hearthside.transcript()).toContainText('Wrote it.')
+  await page.getByRole('button', { name: 'New chat from here' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/· fork$/)
+  await page.getByRole('button', { name: /^Works in/ }).click()
+  const menu = page.getByRole('dialog', { name: 'Where to work' })
+  await menu.getByRole('button', { name: 'New worktree…' }).click()
+  const from = menu.getByRole('button', { name: /^From / })
+  await expect(from).toHaveText('From the files before your message')
+  await from.click()
+  await page.getByLabel('Search branches').fill('main')
+  await page.keyboard.press('Enter')
+  await expect(from).toHaveText('From main')
+  await from.click()
+  await menu.getByRole('button', { name: 'The files before your message' }).click()
+  await page.getByLabel('Branch', { exact: true }).fill('again')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: /^Works in/ })).toHaveText('again')
+  const folder = join(dirname(project), 'shop-again')
+  await expect.poll(() => existsSync(join(folder, 'mine.txt'))).toBe(true)
+  expect([existsSync(join(folder, 'attempt.txt')), existsSync(join(project, 'attempt.txt'))]).toEqual([false, true])
 })
 
 test('brings back what a git command threw away, and leaves the rest', async ({ hearthside }) => {

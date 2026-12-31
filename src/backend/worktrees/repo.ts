@@ -732,8 +732,16 @@ export const isStrange = Effect.fnUntraced(function* (folder: string) {
   return yield* hasForksCode(folder, branch.slice(LOCAL.length))
 })
 
+/** Whether a commit of the past is a stranger's: no server has it, nor any branch of the user's own. */
+export const isStrangeCommit = Effect.fnUntraced(function* (cwd: string, commit: string) {
+  const listed = yield* git(['for-each-ref', `--contains=${commit}`, '--format=%(refname)', LOCAL, REMOTE], { cwd })
+  for (const ref of listed.split('\n').filter((ref) => ref !== ''))
+    if (!ref.startsWith(LOCAL) || !(yield* hasForksCode(cwd, ref.slice(LOCAL.length)))) return false
+  return true
+})
+
 /**
- * The same for agents, which start in any folder. When git can't say, what was known before counts. Without that it is a
+ * The same as `isStrange` for agents, which start in any folder. When git can't say, what was known before counts. Without that it is a
  * stranger's: the agent then only lacks the project's own settings.
  */
 export const seemsStrange = (folder: string, before = true) => Effect.orElseSucceed(isStrange(folder), () => before)

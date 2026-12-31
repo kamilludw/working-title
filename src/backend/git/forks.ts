@@ -31,14 +31,26 @@ export const keepStart = Effect.fn('keepStart')(function* (cwd: string, forks: R
   for (const fork of forks) yield* git([...QUIET, 'update-ref', refOf(fork, START), commit], { cwd: place.root })
 })
 
+/** The same with how they were before a message of another thread, if that was kept. */
+export const keepBefore = Effect.fn('keepBefore')(function* (
+  cwd: string,
+  thread: ThreadId,
+  message: ItemId,
+  fork: ThreadId,
+) {
+  const kept = yield* tryGit(['rev-parse', '--verify', '--quiet', refOf(thread, message)], { cwd })
+  if (kept.code === 0) yield* git([...QUIET, 'update-ref', refOf(fork, START), kept.stdout.trim()], { cwd })
+})
+
 /** What a fork began with: `head` is the commit that was checked out. Null for any other thread. */
 export const findStart = Effect.fnUntraced(function* (cwd: string, fork: ThreadId) {
   const args = ['log', '-1', '--no-show-signature', '--format=%H%n%P%n%B', refOf(fork, START), '--']
   const { code, stdout } = yield* tryGit(args, { cwd })
   if (code !== 0) return null
   const [commit = '', head = '', ...about] = stdout.split('\n')
-  const { leftOut } = yield* Effect.orDie(readAbout(about.join('\n').trimEnd()))
-  return { commit, head, leftOut }
+  // An older build kept less of it.
+  const known = yield* Effect.orElseSucceed(readAbout(about.join('\n').trimEnd()), () => null)
+  return known && { commit, head, leftOut: known.leftOut }
 })
 type Start = NonNullable<Effect.Success<ReturnType<typeof findStart>>>
 
@@ -46,6 +58,13 @@ type Start = NonNullable<Effect.Success<ReturnType<typeof findStart>>>
 export const layStart = Effect.fnUntraced(function* (root: string, { commit, head }: Start) {
   yield* writeFiles(root, commit, yield* changesBetween(root, head, commit))
   yield* Effect.promise(() => markStart(root, commit))
+})
+
+/** Whether a fork works in the folder that was made for it with these files. */
+export const isWhereItBegan = Effect.fnUntraced(function* (cwd: string, fork: ThreadId) {
+  const place = yield* placeOf(cwd)
+  const start = place && (yield* findStart(place.root, fork))
+  return start !== null && (yield* Effect.promise(() => beganWith(place?.root ?? cwd, start.commit)))
 })
 
 /** The files after a three-way merge. Fails when both sides changed the same lines. */

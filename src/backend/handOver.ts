@@ -151,6 +151,9 @@ export const toTell = (
 export const FILES_AS_NOW =
   '<files>\nThe files are as they are now, and may have changes from after this point.\n</files>'
 
+/** The same where they were put into a new worktree for it. */
+export const FILES_OF_THEN = '<files>\nThe files are as they were at this point, in a folder of their own.\n</files>'
+
 /** Most of what an agent is told of messages that never reached it, in characters, and of one of them if they are more. */
 const MAX_MISSED = 60_000
 const MAX_MESSAGE = 10_000

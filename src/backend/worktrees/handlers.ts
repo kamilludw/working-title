@@ -293,23 +293,33 @@ export const worktreeHandlers = Effect.fnUntraced(function* ({ packages, setUp }
     CreateWorktree: Effect.fnUntraced(function* ({ threadId, base, branch: input, from }) {
       const project = yield* projectOf(threadId)
       const branch = yield* Repo.branchFrom(project.path, input).pipe(run)
-      if (!from) yield* Repo.requireStart(project.path).pipe(run)
-      const folder = from ? yield* threads.folderOf({ projectId: project.id, threadId: from }) : null
-      const goesOn = from === threadId
+      const { providerThreadOf } = yield* threads.findThread(threadId)
+      const goesOn = from === threadId && providerThreadOf !== null
+      const before = from === threadId && !goesOn ? yield* findStart(project.path, threadId).pipe(run) : null
+      const folder =
+        from !== undefined && (from !== threadId || goesOn)
+          ? yield* threads.folderOf({ projectId: project.id, threadId: from })
+          : null
       if (folder !== null && goesOn && (yield* isDirty(folder).pipe(run)))
         return yield* new Rejected({ message: 'Commit or stash first.' })
-      // As a fork it had others when it began.
-      const files = folder === null || goesOn ? null : yield* findStart(folder, threadId).pipe(run)
+      if (folder === null && before === null) yield* Repo.requireStart(project.path).pipe(run)
+      const files = folder === null || goesOn ? before : yield* findStart(folder, threadId).pipe(run)
       const start: Repo.StartAt | null =
-        folder === null
-          ? base === undefined
-            ? null
-            : { _tag: 'Branch', name: base }
-          : {
+        folder !== null
+          ? {
               _tag: 'Commit',
               commit: files?.head ?? (yield* git(['rev-parse', 'HEAD'], { cwd: folder }).pipe(run)).trim(),
               isFork: yield* Repo.isStrange(folder).pipe(run),
             }
+          : before !== null
+            ? {
+                _tag: 'Commit',
+                commit: before.head,
+                isFork: yield* Repo.isStrangeCommit(project.path, before.head).pipe(run),
+              }
+            : base === undefined
+              ? null
+              : { _tag: 'Branch', name: base }
       const reservation = `${project.path}\0${branch}`
       if (reserved.has(reservation))
         return yield* new Rejected({ message: `${branch} is being made for another chat.` })
@@ -339,6 +349,11 @@ export const worktreeHandlers = Effect.fnUntraced(function* ({ packages, setUp }
         release,
         goesOn,
       ).pipe(Effect.onError(() => release))
+    }),
+
+    HasStart: Effect.fnUntraced(function* ({ threadId }) {
+      const { path } = yield* projectOf(threadId)
+      return (yield* findStart(path, threadId).pipe(run)) !== null
     }),
 
     ReviewPullRequest: Effect.fnUntraced(function* ({ projectId, number }) {

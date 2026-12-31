@@ -276,6 +276,115 @@ describe('a chat with a conversation', () => {
   )
 })
 
+describe('a second attempt in a new worktree', () => {
+  /** A chat whose second message changed files, and one from that message. */
+  const begin = Effect.fnUntraced(function* (app: Effect.Success<typeof setup>, account = CLAUDE) {
+    const { answered, git, shop, threads } = app
+    for (const name of ['changed.txt', 'deleted.txt']) writeFileSync(join(shop, name), 'old\n')
+    git(shop, 'add', '.')
+    git(shop, 'commit', '-qm', 'Old')
+    const { id: projectId } = yield* threads.addProject(shop)
+    const { id } = yield* threads.createThread(projectId)
+    yield* threads.configureThread(id, account, UNSET)
+    yield* threads.setPermission(id, 'full')
+    yield* threads.sendTurn(id, 'first')
+    yield* answered(id)
+    writeFileSync(join(shop, 'changed.txt'), 'mine\n')
+    rmSync(join(shop, 'deleted.txt'))
+    writeFileSync(join(shop, 'new.txt'), 'mine\n')
+    yield* threads.sendTurn(id, 'write attempt.txt')
+    yield* answered(id)
+    git(shop, 'add', '.')
+    git(shop, 'commit', '-qm', 'Attempt')
+    writeFileSync(join(shop, 'changed.txt'), 'later\n')
+    const messages = Effect.map(Stream.runHead(threads.watch(id)), (first) =>
+      (Option.getOrThrow(first) as Extract<ThreadEvent, { _tag: 'Snapshot' }>).items.filter(
+        ({ content }) => content._tag === 'UserMessage',
+      ),
+    )
+    const second = (yield* messages)[1]?.id ?? assert.fail('no message')
+    const { id: again } = yield* threads.forkThread(id, second)
+    return { first: id, second, again }
+  })
+  const filesIn = (folder: string) =>
+    ['changed.txt', 'deleted.txt', 'new.txt', 'attempt.txt'].map((name) =>
+      existsSync(join(folder, name)) ? readFileSync(join(folder, name), 'utf8').trim() : null,
+    )
+
+  for (const account of [CLAUDE, CODEX])
+    it.live(`starts from the files before the message, with ${account} and without the first chat`, () =>
+      Effect.gen(function* () {
+        const app = yield* setup
+        const { answered, git, said, shop, threads, until, worktrees } = app
+        const { again, first, second } = yield* begin(app, account)
+        assert.isTrue(yield* worktrees.HasStart({ threadId: again }))
+        yield* threads.deleteThread(first)
+        const status = git(shop, 'status', '--porcelain')
+        yield* worktrees.CreateWorktree({ threadId: again, branch: 'again', from: again })
+        const { worktree } = yield* until(again, ({ worktree }) => worktree !== null)
+        const folder = worktree?.path ?? ''
+        assert.deepStrictEqual(filesIn(folder), ['mine', null, 'mine', null])
+        assert.strictEqual(git(folder, 'log', '-1', '--format=%s'), 'Old')
+        assert.deepStrictEqual(filesIn(shop), ['later', null, 'mine', filesIn(shop)[3] ?? assert.fail()])
+        assert.strictEqual(git(shop, 'status', '--porcelain'), status)
+
+        yield* threads.sendTurn(again, 'instead')
+        yield* answered(again)
+        const told = (yield* said(again)).at(-1) ?? ''
+        assert.include(told, '<files>\nThe files are as they were at this point, in a folder of their own.\n</files>')
+        // Claude goes on with a copy of its conversation.
+        assert.strictEqual(told.includes('User: first'), account === CODEX)
+        assert.strictEqual(told.startsWith('Resumed'), account === CLAUDE)
+        yield* threads.sendTurn(again, 'write attempt.txt')
+        yield* answered(again)
+        const last = Effect.map(Stream.runHead(threads.watch(again)), (first) =>
+          (Option.getOrThrow(first) as Extract<ThreadEvent, { _tag: 'Snapshot' }>).items.findLast(
+            ({ content }) => content._tag === 'UserMessage',
+          ),
+        )
+        const message = (yield* last)?.id ?? second
+        const { changes } = yield* threads.previewRestore(again, message)
+        yield* threads.restoreFiles(again, message, changes)
+        assert.deepStrictEqual(filesIn(folder), ['mine', null, 'mine', null])
+        assert.strictEqual(git(shop, 'status', '--porcelain'), status)
+      }).pipe(Effect.scoped),
+    )
+
+  it.live('starts at main when they were not kept, or when that is chosen', () =>
+    Effect.gen(function* () {
+      const app = yield* setup
+      const { git, shop, threads, until, worktrees } = app
+      const { again, first, second } = yield* begin(app)
+      yield* worktrees.CreateWorktree({ threadId: again, branch: 'chosen', base: 'main' })
+      const chosen = yield* until(again, ({ worktree }) => worktree !== null)
+      assert.strictEqual(git(chosen.worktree?.path ?? '', 'log', '-1', '--format=%s'), 'Attempt')
+      git(shop, 'update-ref', '-d', `refs/hearthside/${first}/${Buffer.from(second).toString('hex')}`)
+      const { id: other } = yield* threads.forkThread(first, second)
+      assert.isFalse(yield* worktrees.HasStart({ threadId: other }))
+      yield* worktrees.CreateWorktree({ threadId: other, branch: 'other', from: other })
+      const { worktree } = yield* until(other, ({ worktree }) => worktree !== null)
+      assert.strictEqual(git(worktree?.path ?? '', 'log', '-1', '--format=%s'), 'Attempt')
+      assert.strictEqual(git(worktree?.path ?? '', 'status', '--porcelain'), '')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('takes a stranger’s code for that, also once the folder has other code', () =>
+    Effect.gen(function* () {
+      const app = yield* setup
+      const { git, notices, shop, until, worktrees } = app
+      git(shop, 'switch', '-qc', 'theirs')
+      git(shop, 'config', 'branch.theirs.hearthside-fork', 'true')
+      const { again } = yield* begin(app)
+      git(shop, 'stash', '-q')
+      git(shop, 'switch', '-q', 'main')
+      yield* worktrees.CreateWorktree({ threadId: again, branch: 'again', from: again })
+      yield* until(again, ({ worktree }) => worktree !== null)
+      const said = yield* Effect.repeat(notices(again), { until: (all) => all.length > 0 })
+      assert.include(said.join(), 'fork')
+    }).pipe(Effect.scoped),
+  )
+})
+
 describe('commands that never run', () => {
   it.live('are refused in the chats of their project, or in all, without a question', () =>
     Effect.gen(function* () {

@@ -4268,7 +4268,11 @@ describe('going back', () => {
         yield* threads.sendTurn(own.id, 'there')
         yield* stateIs(threads, own.id, 'Running')
         const [there] = (yield* snapshot(threads, own.id)).items
-        if (there) assert.deepStrictEqual((yield* threads.forkThread(own.id, there.id)).worktree, worktree)
+        if (!there) return assert.fail('no message')
+        const beside = yield* threads.forkThread(own.id, there.id)
+        assert.deepStrictEqual(beside.worktree, worktree)
+        // It has files of its own to start from.
+        yield* threads.deleteThread(beside.id)
         yield* threads.deleteThread(own.id)
         const texts = (yield* snapshot(threads, fork.id)).items.map(({ content }) =>
           'text' in content ? content.text : '',

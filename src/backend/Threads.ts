@@ -131,7 +131,7 @@ import {
   saveCheckpoint,
 } from './git/checkpoints.ts'
 import { deedsOf } from './git/deeds.ts'
-import { mergeFork } from './git/forks.ts'
+import { isWhereItBegan, keepBefore, mergeFork } from './git/forks.ts'
 import { keepLost, lostSince, mayThrowAway, seeUncommitted } from './git/thrownAway.ts'
 import { findWritten, unseen } from './github/written.ts'
 import { grantsThatCount } from './grants.ts'
@@ -139,6 +139,7 @@ import {
   BACK_IN_PROJECT,
   cutAt,
   FILES_AS_NOW,
+  FILES_OF_THEN,
   hasMissed,
   lastKnown,
   missedBefore,
@@ -2177,8 +2178,10 @@ export class Threads extends Context.Service<
         const { account: id, copyOf, providerThreadOf } = thread.row
         // It began a conversation of its own when there was no copy, and would go on with that one.
         if (thread.session) return
-        if (copyOf === null || providerThreadOf !== null || copyOf.account !== id || copyOf.cwd !== cwd) return
+        if (copyOf === null || providerThreadOf !== null || copyOf.account !== id) return
         const account = yield* accounts.find(id)
+        const isElsewhere = copyOf.cwd !== cwd
+        if (isElsewhere && account.provider !== 'claude') return
         const home = yield* accounts.home(account)
         const copy = yield* drivers[account.provider].copyUpTo(copyOf, cwd, home).pipe(
           Effect.timeoutOrElse({
@@ -2187,7 +2190,12 @@ export class Threads extends Context.Service<
           }),
           Effect.catchCause((cause) => Effect.as(Effect.logWarning('conversation not copied', cause), null)),
         )
-        if (copy !== null) yield* update(thread, { providerThreadId: copy, providerThreadOf: id })
+        if (copy === null) return
+        const { moves } = thread.row
+        yield* update(thread, {
+          ...{ providerThreadId: copy, providerThreadOf: id },
+          ...(isElsewhere && { moves: { ...NO_MOVES, ...moves, isConversationLeft: true } }),
+        })
       })
 
       /** For undo, which is not worth holding up the message for. */
@@ -2353,9 +2361,15 @@ export class Threads extends Context.Service<
           if (isCalledOff()) return yield* endTurn(thread, null)
           const missed = history === null && message ? missedBefore(unknown, message, !goesOn || isBack) : null
           const isCopy = (before === null || copyOf !== null) && (history !== null || goesOn)
+          const isOfThen = isCopy
+            ? yield* isWhereItBegan(cwd, row.id).pipe(
+                Effect.provideService(Exec, exec),
+                Effect.orElseSucceed(() => false),
+              )
+            : false
           const told = [
             history?.text ?? null,
-            isCopy ? FILES_AS_NOW : null,
+            isCopy ? (isOfThen ? FILES_OF_THEN : FILES_AS_NOW) : null,
             ...(missed?.texts ?? []),
             message ? overBefore(thread.transcript.items, message) : null,
             isNew ? null : news,
@@ -3079,6 +3093,8 @@ export class Threads extends Context.Service<
           const kept = items.map((item) => item.id)
           if (cwd !== null)
             yield* copyCheckpoints(cwd, id, fork.id, kept).pipe(
+              // Not in the chat, as its message isn't.
+              Effect.andThen(message === null ? Effect.void : keepBefore(cwd, id, message, fork.id)),
               Effect.provideService(Exec, exec),
               Effect.catchCause((cause) => Effect.logWarning('checkpoints not copied', cause)),
             )

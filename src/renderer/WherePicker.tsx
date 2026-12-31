@@ -1,6 +1,6 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
-import { AsyncResult } from 'effect/reactivity'
+import { AsyncResult, Atom } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { isActive, type Project, type ProjectId, SCRATCH, type Thread, type ThreadId } from '../shared/domain.ts'
 import type { Branch } from '../shared/rpc/branches.ts'
@@ -8,7 +8,7 @@ import { totalOf } from '../shared/rpc/git.ts'
 import { branchIn, type Head, mayHang } from '../shared/rpc/worktrees.ts'
 import { age } from './ages.ts'
 import { MenuSearch, onMenuKey } from './BranchMenu.tsx'
-import type { Call } from './backend.ts'
+import { Backend, type Call } from './backend.ts'
 import { useBranches } from './branches.ts'
 import { errorAtom, useCall } from './call.ts'
 import { useChangesAtom } from './changes.ts'
@@ -66,7 +66,15 @@ const Item = (props: {
 
 const shortOf = (branch: string) => branch.replace(/^origin\//, '')
 
-const PickBranch = (props: { readonly branches: ReadonlyArray<Branch>; readonly onPick: (branch: Branch) => void }) => {
+/** What a chat from an earlier message can start from. */
+const BEFORE = 'the files before your message'
+
+const PickBranch = (props: {
+  readonly branches: ReadonlyArray<Branch>
+  readonly onPick: (branch: Branch) => void
+  /** Null when no files were kept. */
+  readonly onFiles: (() => void) | null
+}) => {
   const [query, setQuery] = useState('')
   const search = useRef<HTMLInputElement>(null)
   useEffect(() => search.current?.focus(), [])
@@ -81,6 +89,7 @@ const PickBranch = (props: { readonly branches: ReadonlyArray<Branch>; readonly 
         onEnter={() => found[0] && props.onPick(found[0])}
       />
       <div className="max-h-72 overflow-y-auto">
+        {props.onFiles && query === '' && <Item icon="undo" name={`T${BEFORE.slice(1)}`} onPick={props.onFiles} />}
         {found.map((branch) => (
           <Item
             key={branch.name}
@@ -95,7 +104,11 @@ const PickBranch = (props: { readonly branches: ReadonlyArray<Branch>; readonly 
   )
 }
 
+/** Null for what a chat starts from by itself: the files before its message, or else the default branch. */
 type OnCreate = (branch: string, base: string | null) => Promise<boolean>
+const hasStartAtom = Atom.family((threadId: ThreadId) =>
+  Backend.runtime.atom(Backend.use((client) => client('HasStart', { threadId }))),
+)
 
 const NewWorktree = (props: {
   readonly thread: Thread
@@ -108,7 +121,7 @@ const NewWorktree = (props: {
   const result = useBranches(placeOf(projectId, null))
   const suggested = useSuggestedBranch(placeOf(projectId, id), result)
   const { input, name, setName } = useBranchName(props.initial, suggested)
-  /** Null for the default one. */
+  const hasStart = AsyncResult.getOrElse(useAtomValue(hasStartAtom(id)), () => false)
   const [base, setBase] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -118,7 +131,8 @@ const NewWorktree = (props: {
     if (name === suggested) input.current?.select()
   }, [picking])
   const branches = AsyncResult.isSuccess(result) ? result.value : []
-  const from = base ?? branches.find(({ isDefault }) => isDefault)?.name
+  const branch = base ?? branches.find(({ isDefault }) => isDefault)?.name
+  const from = base === null && hasStart ? BEFORE : branch && shortOf(branch)
   // It has a start already.
   const isNew = !branches.some((branch) => shortOf(branch.name) === shortOf(name.trim()))
   const submit = async (event: FormEvent) => {
@@ -133,9 +147,17 @@ const NewWorktree = (props: {
       <PickBranch
         branches={branches}
         onPick={(branch) => {
-          setBase(branch.isDefault ? null : branch.name)
+          setBase(branch.isDefault && !hasStart ? null : branch.name)
           setPicking(false)
         }}
+        onFiles={
+          hasStart
+            ? () => {
+                setBase(null)
+                setPicking(false)
+              }
+            : null
+        }
       />
     )
   return (
@@ -168,7 +190,7 @@ const NewWorktree = (props: {
           className="flex max-w-full items-center gap-1 rounded px-1 text-muted hover:text-text"
           onClick={() => setPicking(true)}
         >
-          <span className="truncate">From {shortOf(from)}</span>
+          <span className="truncate">From {from}</span>
           <Icon name="chevron" className="rotate-90" />
         </button>
       )}
@@ -332,7 +354,7 @@ export const WherePicker = ({
         close()
         void onChange((client) => client('MoveThread', { threadId: thread.id, path }))
       }}
-      onCreate={(branch, base) => create({ branch, ...(base !== null && { base }) })}
+      onCreate={(branch, base) => create({ branch, ...(base === null ? { from: thread.id } : { base }) })}
     />
   ) : (
     <>
