@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Effect, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 import {
+  askedAt,
   type HostedProvider,
   type Item,
   ItemId,
@@ -217,7 +218,10 @@ export const makeReview = Effect.gen(function* () {
           thread.projectId === main.projectId &&
           thread.worktree?.path === main.worktree?.path &&
           !isActive(thread.state) &&
-          thread.queue.length === 0,
+          thread.queue.length === 0 &&
+          // Its next turn would take from the user what they have yet to see or answer.
+          thread.unread === null &&
+          askedAt(thread.state) === null,
       )
       // One that was deleted can still come back.
       const chat = found && !(yield* threads.isLeaving(found.id)) ? found : undefined

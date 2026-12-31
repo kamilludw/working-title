@@ -17,7 +17,16 @@ import {
   type SessionConfig,
 } from '../src/backend/Driver.ts'
 import { callTool } from '../src/backend/fakeDriver.ts'
-import { AccountId, ApprovalId, type Item, type ItemContent, ItemId, ThreadId, UNSET } from '../src/shared/domain.ts'
+import {
+  AccountId,
+  ApprovalId,
+  askedAt,
+  type Item,
+  type ItemContent,
+  ItemId,
+  ThreadId,
+  UNSET,
+} from '../src/shared/domain.ts'
 import { mayGoOnAlone } from '../src/shared/limits.ts'
 import type { Rejected } from '../src/shared/rejected.ts'
 import { REVIEW_TOOL, reviewRequest } from '../src/shared/secondOpinion.ts'
@@ -29,6 +38,7 @@ const item = (content: ItemContent, status: Item['status'] = 'completed'): Item 
   status,
   content,
 })
+const ASKS = { id: 'r', text: 'The refunds too?', options: [], many: false, open: true, secret: false }
 const said = (text: string): ItemContent => ({ _tag: 'AgentMessage', text })
 
 describe('reviews for one message', () => {
@@ -517,6 +527,34 @@ describe('a review that the agent asks for', () => {
       )
     }),
   )
+  for (const [what, reply, isRead] of [
+    ['an answer that the user hasn’t read', said('It is covered.'), false],
+    ['a question to the user', { ...said('The refunds too?'), asks: [ASKS] }, true],
+  ] as const)
+    run(
+      `leaves ${what} as it is, and looks again in another chat`,
+      Effect.gen(function* () {
+        const { agent, app, call, count, firstly, reviewers, say, write } = yield* play
+        yield* say('fix it')
+        yield* firstly
+        yield* app().until(reviewers, ([review]) => review?.archived === true)
+        const [{ id } = assert.fail('no review')] = yield* reviewers
+        agent.next = [reply as ItemContent]
+        yield* app().threads.sendTurn(id, 'thanks')
+        yield* app().until(count, (all) => all === 2)
+        yield* app().until(app().threads.findThread(id), ({ unread }) => unread !== null)
+        if (isRead) yield* app().threads.look([id], true)
+        yield* app().threads.look([], true)
+        const before = yield* app().threads.findThread(id)
+        agent.next = [said('One point.')]
+        write('two.ts')
+        assert.include(yield* call, 'One point.')
+        const { state, unread } = yield* app().threads.findThread(id)
+        assert.deepStrictEqual({ state, unread }, { state: before.state, unread: before.unread })
+        assert.strictEqual(askedAt(state) !== null, isRead)
+        assert.strictEqual((yield* reviewers).length, 2)
+      }),
+    )
   run(
     'counts for the account of the reviewer',
     Effect.gen(function* () {
