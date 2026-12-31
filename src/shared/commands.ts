@@ -16,6 +16,7 @@ const GROUPS = {
     overview: { title: 'Overview', keys: '⌘⇧D', overDialog: true },
     back: { title: 'Back', keys: '⌘[' },
     forward: { title: 'Forward', keys: '⌘]' },
+    point: { title: 'Point at a part of Hearthside', keys: '⌘⇧C', overDialog: true },
     'next-area': { title: 'Next part of the window', keys: 'F6', hidden: true },
     'previous-area': { title: 'Previous part of the window', keys: '⇧F6', hidden: true },
     settings: { title: 'Settings', keys: '⌘,' },

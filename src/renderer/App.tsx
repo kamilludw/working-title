@@ -8,6 +8,7 @@ import {
   type Project,
   type ProjectId,
   SCRATCH,
+  type Thread,
   type ThreadId,
   type Workspace,
 } from '../shared/domain.ts'
@@ -48,9 +49,11 @@ import { IconButton } from './Icon.tsx'
 import { Farewells, useDeleteThread } from './Leaving.tsx'
 import { Overview } from './overview/Overview.tsx'
 import { topAtom } from './overview/state.ts'
+import { Pointer } from './Pointer.tsx'
 import { ProjectView } from './ProjectView.tsx'
 import { PullRequestInbox } from './PullRequestInbox.tsx'
 import { Panel } from './panels.tsx'
+import { SOURCE } from './pointing.ts'
 import { Settings, SettingsSidebar } from './Settings.tsx'
 import { Shortcuts } from './Shortcuts.tsx'
 import { Sidebar } from './Sidebar.tsx'
@@ -65,6 +68,7 @@ import { TerminalCommands } from './terminal/TerminalCommands.tsx'
 import { goAlong, type Stop, type Trail, visit } from './trail.ts'
 import { UsageRefresh } from './Usage.tsx'
 import {
+  addToDraftAtom,
   answeringAtom,
   draftAtom,
   groupsAtom,
@@ -203,19 +207,22 @@ export const App = () => {
   }, [known])
   // Read here, as most pages don't show them.
   const followUps = useAtomValue(followUpsAtom)
+  /** Whether nothing is on its way in a chat that looks unused. */
+  const isQuiet = (thread: Thread) =>
+    !registry.get(sentAtom).has(thread.id) &&
+    !registry.get(makingsAtom)?.some(({ threadId }) => threadId === thread.id) &&
+    !AsyncResult.getOrElse(followUps, () => []).some(({ threadId }) => threadId === thread.id) &&
+    // Its agent is about to hear how a command ended.
+    !AsyncResult.getOrElse(registry.get(terminalsAtom), () => []).some(
+      ({ command, place }) => command?.kind === 'line' && place.threadId === thread.id,
+    )
   /** One that was never used, so that they don't pile up. One with a draft or a follow-up is in use. */
   const emptyChatIn = (projectId: ProjectId) =>
     AsyncResult.getOrElse(workspace, () => ({ threads: [] })).threads.find(
       (thread) =>
         thread.projectId === projectId &&
         isAsNew(thread) &&
-        !registry.get(sentAtom).has(thread.id) &&
-        !registry.get(makingsAtom)?.some(({ threadId }) => threadId === thread.id) &&
-        !AsyncResult.getOrElse(followUps, () => []).some(({ threadId }) => threadId === thread.id) &&
-        // Its agent is about to hear how a command ended.
-        !AsyncResult.getOrElse(registry.get(terminalsAtom), () => []).some(
-          ({ command, place }) => command?.kind === 'line' && place.threadId === thread.id,
-        ) &&
+        isQuiet(thread) &&
         registry.get(unsentAtom(thread.id)) === null,
     )
   /** Null for one without a project. */
@@ -241,6 +248,31 @@ export const App = () => {
       ),
     )
     if (!isCreated) typing.cancel()
+  }
+
+  /** The project with the app's own source. */
+  const own = known?.find(({ path }) => path === SOURCE.folder)
+  /** Whether the next click takes a part of the app instead of using it. */
+  const [isPointing, setPointing] = useState(false)
+  /** Several places come together in one message: in the open chat, or else in the newest that nothing was sent in. */
+  const askAbout = (projectId: ProjectId, text: string) => {
+    setPointing(false)
+    // It would take the focus back.
+    document.querySelector<HTMLElement>('[popover=auto]:popover-open')?.hidePopover()
+    const { threads } = AsyncResult.getOrElse(workspace, () => ({ threads: [] }))
+    const write = (id: ThreadId) => {
+      registry.set(addToDraftAtom, { id, text })
+      showChat(id)
+      setTimeout(focusMessage)
+    }
+    const chat =
+      openedThread?.projectId === projectId
+        ? openedThread
+        : threads.find((it) => it.projectId === projectId && !it.archived && isUnused(it) && isQuiet(it))
+    if (chat) return write(chat.id)
+    void call((client) =>
+      client('CreateThread', { projectId }).pipe(Effect.tap(({ id }) => Effect.sync(() => write(id)))),
+    )
   }
 
   const openedProject = useAtomValue(openedProjectAtom)
@@ -300,6 +332,14 @@ export const App = () => {
     { id: 'overview', run: showOverview },
     { id: 'back', run: () => go('back') },
     { id: 'forward', run: () => go('forward') },
+    ...(own
+      ? [
+          {
+            id: 'point' as const,
+            run: () => setPointing(!isPointing),
+          },
+        ]
+      : []),
     { id: 'next-area', run: () => goToArea(1) },
     { id: 'previous-area', run: () => goToArea(-1) },
     { id: 'context-menu', when: hasMenuFocus, run: openMenu },
@@ -398,6 +438,7 @@ export const App = () => {
   return (
     <div className="flex h-full" data-bare={(!sidebar || isFirstRun) && settings === null && !fullScreen}>
       <Farewells />
+      {isPointing && own && <Pointer onPick={(text) => askAbout(own.id, text)} onEnd={() => setPointing(false)} />}
       {accounts.map((account) => (
         <UsageRefresh
           key={account.id}

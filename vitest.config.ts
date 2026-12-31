@@ -13,7 +13,10 @@ const withRealGit = () => {
 }
 
 export default defineConfig({
-  define: { __COMMIT__: JSON.stringify('0dd301f, 24 Dec') },
+  define: {
+    __COMMIT__: JSON.stringify('0dd301f, 24 Dec'),
+    __SOURCE__: JSON.stringify({ commit: '0dd301f1', folder: '/hearthside' }),
+  },
   test: {
     include: ['test/*.test.ts'],
     // Starting git takes seconds on a busy Mac.
