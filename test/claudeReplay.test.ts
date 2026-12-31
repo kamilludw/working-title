@@ -1535,13 +1535,19 @@ describe('Claude edge cases', () => {
 
   describe('with nobody there', () => {
     /** Claude with these options, and what it was asked for: modes, and rules other than those of its model. */
-    const unwatched = Effect.fnUntraced(function* (given: { mode?: () => object; isStrange?: boolean } = {}) {
+    const unwatched = Effect.fnUntraced(function* (
+      given: { mode?: () => object; isStrange?: boolean; where?: () => string } = {},
+    ) {
       const answers = {
         set_permission_mode: given.mode ?? (() => ({ mode: 'auto' })),
       }
       const claude = scripted(undefined, '', answers)
       const options = { ...OPTIONS, cwd: '/shop', permissionMode: 'bypassPermissions' as const }
-      const session = yield* openSession(options, claude.launcher, null, [], undefined, undefined, given.isStrange)
+      const where = Effect.sync(given.where ?? (() => '/shop'))
+      const session = yield* openSession(
+        ...([options, claude.launcher, null, [], undefined, undefined, given.isStrange, false, undefined] as const),
+        where,
+      )
       const events = yield* listen(session)
       const wants = () =>
         claude.sent.flatMap(({ request }) => {
@@ -1550,7 +1556,11 @@ describe('Claude edge cases', () => {
           if (request?.subtype !== 'apply_flag_settings' || !settings.permissions) return []
           const { allow, denyInsteadOfPrompting = false } = settings.permissions
           return [
-            { denies: denyInsteadOfPrompting, edits: allow.includes('Edit(//shop/**)'), judge: settings.autoMode },
+            {
+              denies: denyInsteadOfPrompting,
+              edits: allow.includes(`Edit(/${Effect.runSync(where)}/**)`),
+              judge: settings.autoMode,
+            },
           ]
         })
       const [, commands] =
@@ -1644,6 +1654,48 @@ describe('Claude edge cases', () => {
         refuses = false
         yield* session.sendTurn('two', UNSET, [])
         assert.strictEqual(wants().at(-1), 'bypassPermissions')
+      }),
+    )
+
+    it.effect(
+      'the folder is that of the chat, also once it moved while Claude goes on, or where Claude just went',
+      () =>
+        Effect.gen(function* () {
+          let folder = '/shop'
+          const { alone, say, use } = yield* unwatched({ where: () => folder })
+          yield* alone('one')
+          const held = Effect.fnUntraced(function* (id: string) {
+            const all: Array<string> = []
+            for (const name of ['shop', 'till', 'try-it'])
+              if (yield* use(`${id}-${name}`, 'Bash', { command: `rm -rf /${name}/generated` })) all.push(name)
+            return all
+          })
+          say(running)
+          assert.deepStrictEqual(yield* held('a'), ['till', 'try-it'])
+          folder = '/till'
+          assert.deepStrictEqual(yield* held('b'), ['shop', 'try-it'])
+          // The chat follows, but only a moment later.
+          yield* use('enter', 'EnterWorktree', { name: 'try-it' })
+          say({
+            ...{ type: 'user', parent_tool_use_id: null, session_id: 's', uuid: 'entered' },
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'enter', content: 'Created' }] },
+            tool_use_result: { worktreePath: '/try-it' },
+          })
+          assert.deepStrictEqual(yield* held('c'), ['shop', 'till'])
+          say(idle)
+          yield* settle
+          folder = '/shop'
+          assert.deepStrictEqual(yield* held('d'), ['till', 'try-it'])
+        }),
+    )
+
+    it.effect('it edits only where the chat is by then', () =>
+      Effect.gen(function* () {
+        let folder = '/shop'
+        const { alone, wants } = yield* unwatched({ isStrange: true, where: () => folder })
+        folder = '/till'
+        yield* alone('one')
+        assert.deepStrictEqual(wants(), [{ denies: false, edits: true, judge: null }, 'default'])
       }),
     )
 

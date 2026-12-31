@@ -1957,6 +1957,9 @@ export class Threads extends Context.Service<
               // Of where the chat is by then: its agent may go on while it moves.
               all.filter((rule) => rule.projectId === null || rule.projectId === thread.row.projectId),
             ),
+            where: Effect.suspend(() => folderOf({ projectId: thread.row.projectId, threadId: thread.row.id })).pipe(
+              Effect.orElseSucceed(() => cwd),
+            ),
             aroundCommand: (command) => (mayThrowAway(command) ? watchLoss(thread, command) : Effect.succeed(null)),
             reminder: Effect.sync(() => reminderOf(thread.transcript.items)),
             env: { ...(yield* ports.envOf(projectId, cwd)), HEARTHSIDE_CHAT: thread.row.id },

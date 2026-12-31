@@ -195,6 +195,7 @@ export const openSession = Effect.fnUntraced(function* (
   isStrange = false,
   isFromElsewhere = false,
   mayGuess: Effect.Effect<boolean> = Effect.succeed(true),
+  where: Effect.Effect<string> = Effect.succeed(options.cwd),
 ) {
   const scope = yield* Effect.scope
   // As a copy: Claude looks for a conversation in its folder, and would go back to the worktree that it was in.
@@ -241,8 +242,9 @@ export const openSession = Effect.fnUntraced(function* (
   /** `auto` and `edits` are for when nobody is there. Null while it changes, or when that failed. */
   let way: 'own' | 'plan' | 'auto' | 'edits' | null = 'own'
   const isUnwatched = () => way !== 'own' && way !== 'plan'
-  /** Where Claude itself went, such as to a worktree. */
-  let folder = options.cwd
+  /** Where Claude itself went in this turn, such as to a worktree. The chat follows a moment later. */
+  let entered: string | null = null
+  const folderNow = Effect.suspend(() => (entered === null ? where : Effect.succeed(entered)))
   /** Has a call wait for the user, who may not be there to ask. */
   const hold = (id: string, what: string) => {
     if (way === 'edits') {
@@ -318,7 +320,7 @@ export const openSession = Effect.fnUntraced(function* (
                   const permissionDecisionReason = refusal(rule, 'The user’s')
                   return { hookSpecificOutput: { hookEventName, permissionDecision: 'deny', permissionDecisionReason } }
                 }
-                const what = isUnwatched() ? await heldIn(command, told.cwd, folder) : null
+                const what = isUnwatched() ? await heldIn(command, told.cwd, await Effect.runPromise(folderNow)) : null
                 const held = what === null ? null : hold(told.tool_use_id, what)
                 if (held?.permissionDecision === 'deny') return { hookSpecificOutput: { hookEventName, ...held } }
                 const after = aroundCommand && (await Effect.runPromise(aroundCommand(command)))
@@ -454,7 +456,7 @@ export const openSession = Effect.fnUntraced(function* (
   })
   const editOnly = Effect.gen(function* () {
     way = null
-    const edits = editsIn(options.cwd)
+    const edits = editsIn(yield* folderNow)
     const allow = [...(permissions.allow ?? []), ...(edits === null ? [] : [`Edit(${edits})`])]
     yield* applyFlags({ permissions: { ...permissions, allow }, autoMode: null })
     yield* setMode('default')
@@ -528,11 +530,12 @@ export const openSession = Effect.fnUntraced(function* (
         const received: ReadonlyArray<ProviderEvent> = yield* receive(message, yield* endOfOutput(message))
         hasSetOne ||= received.some(setsTimer)
         emit(received)
-        for (const event of received) if (event._tag === 'Moved') folder = event.path
+        for (const event of received) if (event._tag === 'Moved') entered = event.path
         const filled = conversation.filled()
         if (filled !== null && filled !== before) yield* Effect.forkIn(tellContext(filled), scope)
         if (received.some((event) => event._tag === 'TurnEnded')) {
           sent = stopWanted = false
+          entered = null
           folders.clear()
           // Of a command that was stopped Claude may not say that it is over.
           for (const id of [...afters.keys()]) yield* Effect.forkIn(finish(id), scope)
@@ -723,6 +726,7 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
       resume,
       title,
       tools,
+      where,
     }: Parameters<ProviderDriver['start']>[0]) {
       const env = yield* login
       const binary = yield* locate(CLAUDE, env)
@@ -770,6 +774,7 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
         isStrange,
         isFromElsewhere,
         mayGuess,
+        where,
       ).pipe(
         Effect.mapError((error) =>
           resume !== null && error.message.startsWith('No conversation found')

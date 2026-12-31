@@ -223,6 +223,8 @@ export interface SessionConfig {
   readonly grants: ReadonlyArray<Grant>
   /** What it may never run, whatever the permission says. Asked before each command, as the user can change them any time. */
   readonly neverRules?: NeverRules
+  /** Where the chat works by now: it can move while its agent goes on. */
+  readonly where?: Effect.Effect<string>
   /**
    * What each command line waits for before it runs. The answer is what to do once it is over, or null for nothing. Only
    * from agents that tell of both.

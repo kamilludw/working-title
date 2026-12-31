@@ -4,12 +4,15 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
+import { Drivers, type ProviderDriver } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import { layer as fakeDriver } from '../src/backend/fakeDriver.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { findWork, mostlyIn, stepsIn } from '../src/backend/workElsewhere.ts'
 import { AccountId, type Item, type ItemContent, ItemId, type ThreadId } from '../src/shared/domain.ts'
 import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
-import { setup } from './careSetup.ts'
+import { pretending } from './agents.ts'
+import { setupWith } from './careSetup.ts'
 import { checkRun, checksOf, rawPullRequest } from './fakeGh.ts'
 
 let count = 0
@@ -90,7 +93,27 @@ describe('the work of a chat', () => {
 
 describe('a chat whose work went on in another repo', () => {
   const start = Effect.fnUntraced(function* () {
-    const { folder, git, gitHub, launch } = yield* setup
+    /** Where each agent was told that its chat is. */
+    const places: Array<Effect.Effect<string> | undefined> = []
+    const { folder, git, gitHub, launch } = yield* setupWith((dir) =>
+      pretending(
+        dir,
+        Layer.effect(
+          Drivers,
+          Effect.gen(function* () {
+            const spied = (driver: ProviderDriver): ProviderDriver => ({
+              ...driver,
+              start: (config) => {
+                places.push(config.where)
+                return driver.start(config)
+              },
+            })
+            const { claude, codex, local } = yield* Drivers
+            return { claude: spied(claude), codex: spied(codex), local: spied(local) }
+          }),
+        ).pipe(Layer.provide(fakeDriver)),
+      ),
+    )
     const till = join(folder, '../till')
     mkdirSync(till)
     execFileSync('git', ['init', '-qb', 'main'], { cwd: till })
@@ -107,7 +130,7 @@ describe('a chat whose work went on in another repo', () => {
     ]
     execFileSync('git', commit, { cwd: till })
     const app = yield* launch
-    return { app, folder, git, gitHub, launch, till }
+    return { app, folder, git, gitHub, launch, places, till }
   })
   type App = Effect.Success<ReturnType<typeof start>>['app']
   const thread = (app: App, id: ThreadId) => app.threads.findThread(id)
@@ -243,7 +266,7 @@ describe('a chat whose work went on in another repo', () => {
 
   it.live('follows the rules of its new project, and tells a fork nothing of it', () =>
     Effect.gen(function* () {
-      const { app, till } = yield* start()
+      const { app, places, till } = yield* start()
       const { idle, itemsOf, projectId, store, threads } = app
       const { id: other } = yield* threads.addProject(till)
       const rule = (line: string, of: typeof other) =>
@@ -255,6 +278,7 @@ describe('a chat whose work went on in another repo', () => {
       // With the process that still has the server.
       yield* threads.sendTurn(id, `elsewhere ${till} a serving`)
       yield* isAt(app, id, 'Moved')
+      assert.strictEqual(yield* places[0] ?? Effect.succeed(''), till)
       const fork = yield* threads.forkThread(id, null)
       assert.deepStrictEqual([fork.projectId, fork.moveLine], [other, null])
       yield* threads.sendTurn(id, 'approve run make new')
