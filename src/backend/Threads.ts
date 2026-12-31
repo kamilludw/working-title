@@ -449,6 +449,8 @@ export interface Finished extends Work {
   readonly ended: 'done' | 'cut' | 'failed'
 }
 
+/** What the window has to know of those. */
+const ofMoves = (moves: Moves | null) => ({ moveLine: moves?.line ?? null, cameAfter: moves?.since ?? null })
 /** A thread's row without what only the backend needs. The window gets all threads at every change of one. */
 const forWindow = <Row extends Partial<ThreadRow>>({
   sharedSeen: _,
@@ -461,7 +463,7 @@ const forWindow = <Row extends Partial<ThreadRow>>({
   ...row
 }: Row) => ({
   ...row,
-  ...(moves !== undefined && { moveLine: moves?.line ?? null }),
+  ...(moves !== undefined && ofMoves(moves)),
   ...(row.context && { context: { used: row.context.used, size: row.context.size } }),
   ...(row.away && {
     away: Object.fromEntries(Object.entries(row.away).map(([account, { upTo }]) => [account, { upTo }])),
@@ -995,7 +997,7 @@ export class Threads extends Context.Service<
           const state = stateAtStart(row, (stopped.get(row.id) ?? []).map(failIfUnsent), lastCut)
           return {
             ...forWindow(row),
-            moveLine: row.moves?.line ?? null,
+            ...ofMoves(row.moves),
             state,
             ...NOTHING_LEFT,
             handed: [],
@@ -2595,6 +2597,7 @@ export class Threads extends Context.Service<
             | 'permission'
             | 'planning'
             | 'worktree'
+            | 'moves'
             | 'providerThreadId'
             | 'context'
             | 'upTo'
@@ -2925,7 +2928,7 @@ export class Threads extends Context.Service<
           if (aside) yield* store.setAside(row.id)
           const thread: Thread = {
             ...row,
-            moveLine: null,
+            ...ofMoves(null),
             state: { _tag: 'Idle' },
             ...NOTHING_LEFT,
             handed: [],
@@ -3100,7 +3103,7 @@ export class Threads extends Context.Service<
           ])
           const thread: Thread = {
             ...forWindow(fork),
-            moveLine: null,
+            ...ofMoves(fork.moves),
             state: idleOf(fork),
             ...NOTHING_LEFT,
             handed: [],
@@ -3246,7 +3249,7 @@ export class Threads extends Context.Service<
           )
           const thread: Thread = {
             ...row,
-            moveLine: null,
+            ...ofMoves(null),
             state: idleOf({ ...row, asks }),
             ...NOTHING_LEFT,
             handed: [],
@@ -3502,12 +3505,14 @@ export class Threads extends Context.Service<
         moveThread: Effect.fn('Threads.moveThread')(function* (id, worktree) {
           const thread = yield* open(id)
           if (preparing.has(id)) return yield* beingMade
-          if (thread.row.providerThreadOf === null) return yield* change(thread, { worktree })
+          const { items } = thread.transcript
+          const there = { worktree, ...(items.length > 0 && { moves: fromHere(thread.row.moves, items) }) }
+          if (thread.row.providerThreadOf === null) return yield* change(thread, there)
           if (!thread.row.worktree || (yield* isFolder(thread.row.worktree.path)))
             return yield* new Rejected({
               message: 'This chat’s history belongs to its folder. Start a new chat instead.',
             })
-          yield* change(thread, { worktree, ...ELSEWHERE })
+          yield* change(thread, { ...there, ...ELSEWHERE })
         }),
 
         answerMove: Effect.fn('Threads.answerMove')(function* (id, answer) {

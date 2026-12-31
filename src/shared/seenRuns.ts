@@ -1,7 +1,7 @@
-import type { Item } from './domain.ts'
+import type { Item, ItemId } from './domain.ts'
 import { outcomeOf } from './hiddenFailure.ts'
 import { commandsIn } from './shellLine.ts'
-import { nameSome } from './transcript.ts'
+import { itemsAfter, nameSome } from './transcript.ts'
 
 /** The newest run of a command that is worth a line. */
 interface Run {
@@ -80,10 +80,12 @@ const changedIn = (items: ReadonlyArray<Item>, folder: string) => [
 
 /**
  * What a reviewer should know of a chat's tests, type checks and linters, as far as their output says it: what failed
- * last, and what passed before more files in `folder` were changed. It names too few rather than a wrong one.
+ * last, and what passed before more files in `folder` were changed. It names too few rather than a wrong one. The chat
+ * `cameAfter` an item to that folder.
  */
-export const seenRuns = (items: ReadonlyArray<Item>, folder: string): ReadonlyArray<string> =>
-  lastRuns(items, folder)
+export const seenRuns = (all: ReadonlyArray<Item>, folder: string, cameAfter: ItemId | null): ReadonlyArray<string> => {
+  const items = itemsAfter(all, cameAfter)
+  return lastRuns(items, folder)
     .toSorted((a, b) => b.at - a.at)
     .flatMap(({ at, command, passed }) => {
       if (!passed) return [`${shown(command)} failed when it last ran.`]
@@ -93,3 +95,4 @@ export const seenRuns = (items: ReadonlyArray<Item>, folder: string): ReadonlyAr
         : [`${shown(command)} passed, but these files were changed after that: ${nameSome(changed)}.`]
     })
     .slice(0, MOST)
+}

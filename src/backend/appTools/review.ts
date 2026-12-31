@@ -112,7 +112,7 @@ export const makeReview = Effect.gen(function* () {
 
   /** Null when there is nothing that can be reviewed. A branch with commits of its own is reviewed whole. */
   const changesOf = Effect.fnUntraced(
-    function* ({ id, projectId, title, worktree }: Thread, items: Items) {
+    function* ({ cameAfter, id, projectId, title, worktree }: Thread, items: Items) {
       const folder = yield* threads.folderOf({ projectId, threadId: id })
       const read = (scope: 'uncommitted' | 'branch') => readChanges(folder, worktree?.base ?? null, scope)
       const now = yield* read('uncommitted')
@@ -121,7 +121,7 @@ export const makeReview = Effect.gen(function* () {
       const base = now.base !== null && now.base.ahead > 0 ? now.base.from : null
       const all = base === null ? now : yield* read('branch')
       const size = diffSizeOf(all._tag === 'Repository' ? all.groups : [])
-      return { title, items, folder, base, size } satisfies Reviewable
+      return { title, items, folder, cameAfter, base, size } satisfies Reviewable
     },
     Effect.provideService(Exec, exec),
   )

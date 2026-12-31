@@ -2,6 +2,7 @@ import { Effect } from 'effect'
 import { askedFor, askToReviewAgain, askToReviewChanges, lastReviewIn } from './asks.ts'
 import {
   type Item,
+  type ItemId,
   NEW_REVIEW,
   NEW_THREAD,
   ownerOf,
@@ -44,8 +45,9 @@ export const isUsedIn = (
 export interface Reviewable {
   readonly title: string
   readonly items: ReadonlyArray<Item>
-  /** Where its agent works. */
+  /** Where its agent works, and since when: as `Thread.cameAfter`. */
   readonly folder: string
+  readonly cameAfter: ItemId | null
   /** What a whole branch is compared with. Null for what isn't committed. */
   readonly base: string | null
   readonly size: DiffSize
@@ -59,8 +61,8 @@ export const reviewTitle = (title: string) => {
   return name === null ? null : `Review: ${name.replace(/^Review: /, '')}`
 }
 
-export const reviewRequest = ({ base, folder, items, size, title }: Reviewable) =>
-  askToReviewChanges(base, size, nameOf(title), askedFor(items), seenRuns(items, folder))
+export const reviewRequest = ({ base, cameAfter, folder, items, size, title }: Reviewable) =>
+  askToReviewChanges(base, size, nameOf(title), askedFor(items), seenRuns(items, folder, cameAfter))
 
 /**
  * What the agent that looked before, in a chat with these items, is asked now: only about what is new since, where `see`
@@ -81,7 +83,7 @@ export const nextReviewRequest = <E>(
         since,
         askedFor(of.items, since.at ?? last.at),
         dismissedIn(last.later),
-        seenRuns(of.items, of.folder),
+        seenRuns(of.items, of.folder, of.cameAfter),
       )
     return of.size.files === 0 ? null : reviewRequest(of)
   })

@@ -11,6 +11,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { findWork, mostlyIn, stepsIn } from '../src/backend/workElsewhere.ts'
 import { AccountId, type Item, type ItemContent, ItemId, type ThreadId } from '../src/shared/domain.ts'
 import { NeverRuleId } from '../src/shared/rpc/neverRun.ts'
+import { seenRuns } from '../src/shared/seenRuns.ts'
 import { pretending } from './agents.ts'
 import { setupWith } from './careSetup.ts'
 import { checkRun, checksOf, rawPullRequest } from './fakeGh.ts'
@@ -342,6 +343,46 @@ describe('a chat whose work went on in another repo', () => {
         }
         assert.isNull((yield* thread(app, fork.id)).moveLine)
       }).pipe(Effect.scoped),
+  )
+
+  it.live('has no runs to tell of from before it came to its folder', () =>
+    Effect.gen(function* () {
+      const { app, folder, git, till } = yield* start()
+      const { care, idle, itemsOf, newThread, projectId, threads } = app
+      yield* threads.addProject(till)
+      yield* care.SetCheckCommand({ projectId, command: 'test -e never' })
+      const say = (id: ThreadId, text: string) =>
+        Effect.gen(function* () {
+          yield* threads.sendTurn(id, text)
+          yield* idle(id)
+          yield* app.settled
+        })
+      const runsOf = Effect.fnUntraced(function* (id: ThreadId) {
+        const { cameAfter, projectId } = yield* thread(app, id)
+        return seenRuns(yield* itemsOf(id), yield* threads.folderOf({ projectId, threadId: id }), cameAfter)
+      })
+      const red = ['`test -e never` failed when it last ran.']
+
+      const id = yield* newThread
+      yield* threads.setPermission(id, 'full')
+      yield* say(id, 'write one')
+      assert.deepStrictEqual(yield* runsOf(id), red)
+      yield* say(id, `elsewhere ${till} two`)
+      assert.strictEqual((yield* thread(app, id)).moveLine?._tag, 'Moved')
+      assert.deepStrictEqual(yield* runsOf(id), [])
+
+      // One whose worktree is gone.
+      git('worktree', 'add', '-q', '../shop-two')
+      const two = join(folder, '../shop-two')
+      const lost = yield* newThread
+      yield* threads.moveThread(lost, { path: two, base: null })
+      yield* say(lost, 'write three')
+      assert.deepStrictEqual(yield* runsOf(lost), red)
+      git('worktree', 'remove', '--force', '../shop-two')
+      yield* threads.moveThread(lost, null)
+      assert.deepStrictEqual(yield* runsOf(lost), [])
+      yield* app.quit
+    }).pipe(Effect.scoped),
   )
 
   const refsOf = (cwd: string) =>

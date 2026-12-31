@@ -16,7 +16,7 @@ const ran = (command: string, output = '', status?: ItemStatus) => item({ _tag: 
 const check = (status: ItemStatus, output = '') => item({ _tag: 'Check', command: 'pnpm check', output }, status)
 const edit = (...paths: ReadonlyArray<string>) =>
   item({ _tag: 'FileChange', changes: paths.map((path) => ({ path, kind: 'update', diff: '' })) })
-const seen = (...items: ReadonlyArray<Item>) => seenRuns(items, '/shop')
+const seen = (...items: ReadonlyArray<Item>) => seenRuns(items, '/shop', null)
 
 describe('what the app saw of a chat’s test runs', () => {
   it('names a failed one, also behind a pipe, until a later one passes', () => {
@@ -38,6 +38,13 @@ describe('what the app saw of a chat’s test runs', () => {
     expect(seen(green, { ...edit('/shop/a.ts'), status: 'declined' })).toEqual([])
     // Something in the line went wrong.
     expect(seen(ran('pnpm test; pnpm lint', GREEN, 'failed'), edit('/shop/a.ts'))).toEqual([])
+  })
+  it('starts over once the chat came to another folder', () => {
+    const [red, moved] = [check('failed'), item({ _tag: 'AgentMessage', text: 'I went to the shop.' })]
+    const all = [red, ran('pnpm lint', 'src/a.ts(1,1): error TS2322: No.', 'failed'), moved, edit('/shop/a.ts')]
+    expect(seenRuns(all, '/shop', null)).toHaveLength(2)
+    expect(seenRuns(all, '/shop', moved.id)).toEqual([])
+    expect(seenRuns([...all, check('failed')], '/shop', moved.id)).toEqual(['`pnpm check` failed when it last ran.'])
   })
   it('takes no notice of a run in another folder', () => {
     const at = (cwd: string, command: string, output: string, status?: ItemStatus) =>

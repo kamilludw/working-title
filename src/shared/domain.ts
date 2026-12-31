@@ -393,6 +393,8 @@ export const Thread = Schema.Struct({
   /** Null when it works in the project's folder. */
   worktree: Schema.NullOr(Worktree),
   moveLine: Schema.NullOr(MoveLine),
+  /** The last item from before it came to its folder, or of a fork merged into it: what ran until then says nothing of it. */
+  cameAfter: Schema.NullOr(ItemId),
   /** In the order they are sent. While the thread is idle they wait for the user. */
   queue: Schema.Array(QueuedMessage),
   /** Those in the queue that the agent has but didn't read yet, so they can't be changed. */

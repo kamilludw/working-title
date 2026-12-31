@@ -67,7 +67,8 @@ export const useSecondOpinion = (place: Place, base: string | null, size: DiffSi
   const changes = (): Reviewable => {
     const transcript = registry.get(transcriptAtom(thread.id))
     const items = AsyncResult.isSuccess(transcript) ? transcript.value.items : []
-    return { title: thread.title, items, folder: registry.get(folderAtom(place)), base, size }
+    const { cameAfter, title } = thread
+    return { title, items, folder: registry.get(folderAtom(place)), cameAfter, base, size }
   }
   const show = (id: ThreadId) => {
     registry.set(openedAtom, id)

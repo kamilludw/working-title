@@ -225,6 +225,7 @@ describe('a review that the agent asks for', () => {
         title: 'Orders',
         items,
         folder,
+        cameAfter: null,
         base: null,
         size: { files: 1, lines: 1 },
       })
@@ -262,6 +263,7 @@ describe('a review that the agent asks for', () => {
         title: 'Orders',
         items,
         folder,
+        cameAfter: null,
         base: 'main',
         size: { files: 1, lines: 1 },
       })
