@@ -100,6 +100,25 @@ describe('what is new since a review', () => {
     }),
   )
   live(
+    'has no work of others while a merge or a picked commit is not finished',
+    Effect.gen(function* () {
+      const { commit, git, see, write } = yield* reviewed
+      git('switch', '-q', 'main')
+      commit('mine.txt', 'theirs\n')
+      git('switch', '-q', 'mine')
+      for (const step of [
+        ['merge', '-q', 'main'],
+        ['cherry-pick', 'main'],
+      ]) {
+        assert.throws(() => git(...step))
+        write('mine.txt', 'both\n')
+        git('add', 'mine.txt')
+        assert.strictEqual((yield* see())._tag, 'Unsure', step[0])
+        git('reset', '-q', '--hard')
+      }
+    }),
+  )
+  live(
     'is still told after an amend, on another branch from there, and on main after a push',
     Effect.gen(function* () {
       const { commit, dir, git, seen } = yield* reviewed

@@ -4,6 +4,7 @@ import { Commit, diffSizeOf, type ReviewStart, type SinceReview } from '../../sh
 import { parseDiff } from './changes.ts'
 import { findCheckpoint, keepFor, placeOf, QUIET, readAbout, refOf, snapshot } from './checkpoints.ts'
 import { git, tryGit } from './git.ts'
+import { readStopped } from './stopped.ts'
 
 const UNSURE: SinceReview = { _tag: 'Unsure' }
 /** What the snapshots for the reviewer are kept under, next to those of the chat's messages. */
@@ -27,6 +28,8 @@ const findStart = Effect.fnUntraced(function* (root: string, thread: ThreadId, s
  * with the main branch says the same after a rebase onto it, but on the main branch it moves with each push too.
  */
 const isOwnWork = Effect.fnUntraced(function* (root: string, start: string, head: string) {
+  // What a merge brings is in the folder before it is in the log.
+  if (yield* readStopped(root, { branch: null, commit: head, conflicted: [] })) return false
   if (start === head) return true
   const args = ['log', '-g', `-n${MOST_STEPS}`, '--no-show-signature', '--format=%H %gs', 'HEAD', '--']
   const { stdout } = yield* tryGit(args, { cwd: root })
