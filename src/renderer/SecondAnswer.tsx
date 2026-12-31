@@ -4,11 +4,11 @@ import { AsyncResult, Atom } from 'effect/reactivity'
 import { askedAt, type Item, isActive, isChecking, PROVIDER_NAMES, type Thread } from '../shared/domain.ts'
 import type { SecondAnswer } from '../shared/rpc/care.ts'
 import { answeredLast } from '../shared/secondAnswer.ts'
+import { otherAgent } from '../shared/secondOpinion.ts'
 import { Backend, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
 import { WithPlace } from './LookBack.tsx'
-import { otherAgent } from './secondOpinion.ts'
 
 const watchedAtom = Backend.runtime
   .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchSecondAnswers', undefined)))))

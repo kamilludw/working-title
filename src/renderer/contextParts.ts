@@ -52,6 +52,7 @@ export const estimateParts = (items: ReadonlyArray<Item>, used: number): Readonl
               'LeftOut',
               'Examples',
               'BugSearch',
+              'Reviewed',
               'Slept',
             ].includes(content._tag),
         )?.content._tag !== 'UserMessage'

@@ -7,6 +7,7 @@ import {
   type Item,
   type ItemContent,
   type ItemId,
+  type ItemStatus,
   type Joined,
   PROVIDER_NAMES,
   type Printed,
@@ -58,6 +59,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Examples':
     case 'BugSearch':
     case 'Findings':
+    case 'Reviewed':
     case 'Slept':
       return content
   }
@@ -222,6 +224,11 @@ export const nameSome = (paths: ReadonlyArray<string>) => {
   const more = paths.length - MAX_NAMED
   return `${paths.slice(0, MAX_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
 }
+export const reviewedText = ({ by }: Extract<ItemContent, { _tag: 'Reviewed' }>, status: ItemStatus) => {
+  const agent = PROVIDER_NAMES[by]
+  if (status === 'running') return `${agent} is reviewing the changes…`
+  return status === 'completed' ? `${agent} reviewed the changes` : `${agent} did not finish its review`
+}
 export const thrownAwayText = ({ paths }: Extract<ItemContent, { _tag: 'ThrownAway' }>) =>
   `Threw away changes that were in no commit: ${nameSome(paths)}`
 
@@ -316,6 +323,8 @@ const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArr
       return `${agent} had left out of its reply:\n${numbered(content.lines)}`
     case 'BugSearch':
       return content.find && `Another agent looked for a bug in the changes.\n${bugText(content.find)}`
+    // The call says it.
+    case 'Reviewed':
     case 'Reasoning':
     case 'Notice':
     case 'Slept':

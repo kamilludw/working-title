@@ -26,7 +26,6 @@ import { markedIn, matching } from '../src/renderer/matching.ts'
 import { nextRival } from '../src/renderer/nextRival.ts'
 import { aboutPermission, aboutPlanning } from '../src/renderer/permissions.ts'
 import { afterReply, replyAtEnd } from '../src/renderer/rows.ts'
-import { otherAgent } from '../src/renderer/secondOpinion.ts'
 import { resolve, withModel } from '../src/renderer/settings.ts'
 import { nextZoom, smallestHeight, ZOOMS } from '../src/shared/appearance.ts'
 import {
@@ -46,6 +45,7 @@ import {
 import { legible } from '../src/shared/legible.ts'
 import { askToTidy, fullness, sizeOf, unseenNotice } from '../src/shared/memoryIndex.ts'
 import type { Rival } from '../src/shared/rpc/start.ts'
+import { otherAgent } from '../src/shared/secondOpinion.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 import { clearedBy, handOver as handOverTo, imagesToHandOver, TOOK_OVER } from '../src/shared/transcript.ts'
 

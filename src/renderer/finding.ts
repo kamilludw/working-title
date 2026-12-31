@@ -5,7 +5,7 @@ import { type Finding, findingsIn, placeOf } from '../shared/findings.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { printed } from '../shared/printed.ts'
 import { fold, wordsIn } from '../shared/search.ts'
-import { thrownAwayText } from '../shared/transcript.ts'
+import { reviewedText, thrownAwayText } from '../shared/transcript.ts'
 import { drawnText } from './drawnText.ts'
 import { nameOf } from './files/tabs.ts'
 import { partsOf } from './ownText.ts'
@@ -61,6 +61,8 @@ const textOf = ({ content, status }: Item): string => {
     }
     case 'BugSearch':
       return content.find ? [content.find.line, content.find.should, content.find.why].join('\n') : ''
+    case 'Reviewed':
+      return reviewedText(content, status)
     case 'Slept':
       return sleptText(content)
     case 'Sent':

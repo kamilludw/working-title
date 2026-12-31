@@ -90,6 +90,7 @@ import {
   GO_ON,
   idleOf,
   isAhead,
+  isAskedToReview,
   isGoingOn,
   isLifted,
   isTimed,
@@ -314,6 +315,9 @@ const quitDuring = (approvals: ReadonlyArray<Approval>) => {
   return ['The app was quit while this waited for your answer:', ...asked].join('\n')
 }
 
+/** A reviewer writes nothing, not even what every other agent may. One list, as a session is kept for the same one. */
+const NO_GRANTS: ReadonlyArray<Grant> = []
+
 /** The setting that has the threads with a turn, so that a crash doesn't go unnoticed. */
 const WORKING = 'working'
 /** One of those, with the first message since it was idle. Older builds had only the id. */
@@ -487,6 +491,8 @@ export class Threads extends Context.Service<
       options?: {
         readonly worktree?: Worktree | null | undefined
         readonly aside?: 'review' | 'schedule' | undefined
+        /** The chat whose agent has its changes reviewed in this one. */
+        readonly reviewOf?: ThreadId | undefined
         readonly like?: ThreadId | undefined
       },
     ) => Effect.Effect<Thread, Rejected>
@@ -856,7 +862,13 @@ export class Threads extends Context.Service<
             )
             const chat = SubscriptionRef.getUnsafe(workspace).threads.find(({ id }) => id === row.id)
             const lost = chat && leftIn(chat, Date.now())
-            if (workingSince !== null) yield* saveCutOff(row, quitDuring(transcript.approvals), { _tag: 'CutOff' })
+            if (workingSince !== null && isAskedToReview(transcript.items)) {
+              // The chat that waited for it says what was cut off.
+              thread.workingSince = null
+              yield* store.saveThread({ ...row, archived: true })
+              yield* patchThread(row.id, { archived: true, state: { _tag: 'Idle' } })
+            } else if (workingSince !== null)
+              yield* saveCutOff(row, quitDuring(transcript.approvals), { _tag: 'CutOff' })
             else if (lost) yield* saveLost(row, 'Quitting ended', lost)
             // Or it would say so again once its agent has stopped.
             yield* patchThread(row.id, NOTHING_LEFT)
@@ -907,9 +919,16 @@ export class Threads extends Context.Service<
       const lost = working.flatMap((it) => (typeof it === 'string' ? [it] : it[2] === 'quit' ? [] : [it[0]]))
       // Read once: with a big memory that takes most of the start. So each is saved here too, or the next one undoes it.
       const rows = new Map((yield* store.threads).map((row) => [row.id, row]))
-      const crashed = [...rows.values()].filter(({ id }) => lost.includes(id))
-      for (const row of crashed)
+      const crashed: Array<ThreadRow> = []
+      for (const row of [...rows.values()].filter(({ id }) => lost.includes(id))) {
+        if (row.reviewOf !== null && isAskedToReview(yield* store.items(row.id))) {
+          rows.set(row.id, { ...row, archived: true })
+          yield* store.saveThread({ ...row, archived: true })
+          continue
+        }
         rows.set(row.id, yield* saveCutOff(row, 'The app stopped while the agent was working.', { _tag: 'CutOff' }))
+        crashed.push(row)
+      }
       if (working.length > 0) yield* saveWorking([])
       const left = new Map<ThreadId, Left>(settingOf(LEFT))
       for (const row of rows.values()) {
@@ -1393,7 +1412,10 @@ export class Threads extends Context.Service<
         thread.endedAt = yield* Clock.currentTimeMillis
         // Whoever stops a message right after sending it knows.
         const isNews =
-          !(stopped && Date.now() - startedAt < 5_000) && !(failure !== null && isKnown(thread.row)) && isMissed(thread)
+          !isAskedToReview(items) &&
+          !(stopped && Date.now() - startedAt < 5_000) &&
+          !(failure !== null && isKnown(thread.row)) &&
+          isMissed(thread)
         if (stopped) seen.delete(id)
         // What was cut off is no reply yet: that comes with the turn that goes on.
         if (isNews && failure === null && !stopped && thread.row.unreadFrom === null) {
@@ -1452,7 +1474,10 @@ export class Threads extends Context.Service<
 
       const noteAsks = (thread: Live, rests = false) =>
         Effect.suspend(() => {
-          const asks = askedLast(thread.transcript.items, waitingOf(thread), rests)
+          // Nobody is to answer a reviewer, who goes on without it.
+          const asks = isAskedToReview(thread.transcript.items)
+            ? null
+            : askedLast(thread.transcript.items, waitingOf(thread), rests)
           return asks === thread.row.asks ? Effect.void : saveRow(thread, { asks })
         })
       /** Not beside a plan, which has buttons of its own. */
@@ -1869,6 +1894,9 @@ export class Threads extends Context.Service<
             return yield* store.countTokens({ threadId, turn: message.id, account, provider, projectId }, event)
           }
           case 'ApprovalRequested': {
+            // The user may be away, and a review needs no more than to read.
+            if (isAskedToReview(thread.transcript.items) && thread.session)
+              return yield* Effect.ignore(thread.session.api.respond(event.approval.id, 'decline'))
             const asked = yield* withProject(thread, event)
             if (asked === null) return
             const { turn } = thread
@@ -1945,7 +1973,9 @@ export class Threads extends Context.Service<
       const connect = Effect.fnUntraced(function* (thread: Live, turn: Turn, wasStrange: boolean, memoryDir: string) {
         const orCalledOff = <A, E>(wait: Effect.Effect<A, E>) =>
           Effect.raceFirst(wait, Effect.as(Deferred.await(turn.calledOff), null))
-        const { grants } = SubscriptionRef.getUnsafe(workspace)
+        const grants = isAskedToReview(thread.transcript.items)
+          ? NO_GRANTS
+          : SubscriptionRef.getUnsafe(workspace).grants
         const { moves, projectId, permission, providerThreadId, providerThreadOf } = thread.row
         const cwd = yield* folderOf({ projectId, threadId: thread.row.id })
         const port = yield* ports.portOf(projectId, cwd)
@@ -2742,7 +2772,10 @@ export class Threads extends Context.Service<
 
         addProject,
 
-        createThread: Effect.fn('Threads.createThread')(function* (projectId, { aside, like, worktree = null } = {}) {
+        createThread: Effect.fn('Threads.createThread')(function* (
+          projectId,
+          { aside, like, reviewOf = null, worktree = null } = {},
+        ) {
           yield* findProject(projectId)
           const known = new Set((yield* accounts.all).map((account) => account.id))
           // An agent that was only asked something, or a schedule, says nothing about what the user works with.
@@ -2777,6 +2810,7 @@ export class Threads extends Context.Service<
             unreadFrom: null,
             worked: null,
             away: {},
+            reviewOf,
           }
           yield* store.saveThread({
             ...row,
@@ -2922,6 +2956,7 @@ export class Threads extends Context.Service<
             worked: null,
             asks: askedLast(items, { queue: [], handed: [] }, true),
             isReview: row.isReview || isUnseen,
+            reviewOf: null,
           }
           yield* images.copyAll(id, fork.id)
           const kept = items.map((item) => item.id)
@@ -3092,6 +3127,7 @@ export class Threads extends Context.Service<
               asks,
               moves: null,
               isReview: false,
+              reviewOf: null,
             },
             items.map(interruptIfRunning),
           )
@@ -3726,7 +3762,7 @@ export class Threads extends Context.Service<
 
         askUser: Effect.fn('Threads.askUser')(function* (id, question) {
           const thread = yield* open(id)
-          if (!isActive(stateOf(id)) || isAlone(thread)) return null
+          if (!isActive(stateOf(id)) || isAlone(thread) || isAskedToReview(thread.transcript.items)) return null
           const approval = {
             _tag: 'Action',
             id: ApprovalId.make(randomUUID()),

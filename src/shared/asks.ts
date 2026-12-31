@@ -185,13 +185,13 @@ const hasFindings = ({ content }: Item) =>
   content._tag === 'Findings' || (content._tag === 'AgentMessage' && findingsIn(content.text) !== null)
 
 /**
- * The last review that the user asked for in a chat and got, as far as its agent still knows of it. Null without one.
+ * The last review that the user, or another agent, asked for in a chat and got, as far as its agent still knows of it. Null without one.
  * One that was stopped first covers nothing, unless its findings came later.
  */
 export const lastReviewIn = (items: ReadonlyArray<Item>) => {
   const known = items.slice(items.findLastIndex(isCleared) + 1)
   const sent = known.flatMap(({ at = 0, content, id, status }) =>
-    content._tag === 'UserMessage' && status === 'completed' && isOwnWords(content)
+    content._tag === 'UserMessage' && status === 'completed' && (isOwnWords(content) || content.by === 'review')
       ? [{ id, at, text: content.text }]
       : [],
   )

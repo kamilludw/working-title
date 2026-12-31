@@ -97,6 +97,8 @@ export const unsentIn = (items: ReadonlyArray<Item>): (Message & { readonly by?:
   const { by, images = [], ran, text, upTo } = last.content
   // What a check or a pull request had to say may no longer be so, and a round has the time in it.
   if (by === 'check' || by === 'gone' || by === 'pullRequest' || by === 'keepGoing') return null
+  // Whoever asked for it no longer waits.
+  if (by === 'review') return null
   return { text, images, ...(upTo !== undefined && { upTo }), ...(by && { by }), ...(ran && { ran }) }
 }
 
@@ -160,7 +162,7 @@ export const mayGoOnAlone = (
   now: number,
 ) => {
   const limit = limitOf(thread)
-  if (!limit || thread.archived || resumesAt(thread) !== undefined) return false
+  if (!limit || thread.archived || resumesAt(thread) !== undefined || isAskedToReview(items)) return false
   if (limit.resetsAt <= now || limit.resetsAt - now > LONGEST) return false
   const since = items.slice(
     items.findLastIndex(({ content }) => content._tag === 'UserMessage' && content.by === undefined) + 1,
@@ -213,6 +215,11 @@ const APPS_WORDS = [GO_ON.text, SIGNED_IN.text]
 /** Whether a message says what the user wants. Going on only takes a click, and how their command ended is no wish. */
 export const isOwnWords = ({ by, ran, text }: Pick<Message, 'ran' | 'text'> & { readonly by?: Errand }) =>
   by === undefined && ran === undefined && !APPS_WORDS.includes(text)
+/** Whether another agent asked for what a chat does now, or did last, and waits for it. */
+export const isAskedToReview = (items: ReadonlyArray<Item>) => {
+  const last = items.findLast(({ content }) => content._tag === 'UserMessage')
+  return last?.content._tag === 'UserMessage' && last.content.by === 'review'
+}
 /** Whether a message only makes the agent go on with what it was asked before, by itself or by a click. */
 export const isGoingOn = ({ by, text }: { readonly by?: Errand; readonly text: string }) =>
   by === 'limit' || by === 'signIn' || (by === undefined && APPS_WORDS.includes(text))

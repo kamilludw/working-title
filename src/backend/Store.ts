@@ -82,6 +82,8 @@ const ThreadRow = Schema.Struct({
   worked: Schema.NullOr(Schema.fromJsonString(Worked)),
   /** Whether its agent can't look up earlier chats: it reviews another one, or answers what that did too, or is a fork of such a one. */
   isReview: Schema.BooleanFromBit,
+  /** The chat whose agent had its changes reviewed here. */
+  reviewOf: Schema.NullOr(ThreadId),
   /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
   providerThreadOf: Schema.NullOr(AccountId),
@@ -511,6 +513,17 @@ const MIGRATIONS = {
   '0081_bots': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE projects ADD COLUMN bots TEXT NOT NULL DEFAULT '[]'`
+  }),
+  '0102_review_of': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN reviewOf TEXT`
+  }),
+  '0103_reviewers': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE reviewers (
+      projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, provider TEXT NOT NULL,
+      PRIMARY KEY (projectId, provider)
+    )`
   }),
 }
 

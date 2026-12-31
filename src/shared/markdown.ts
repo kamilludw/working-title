@@ -15,7 +15,7 @@ import { listOf, readable } from './findings.ts'
 import { sleptText } from './obstacleText.ts'
 import { printed } from './printed.ts'
 import { firstWords, labelOf } from './sent.ts'
-import { numbered, thrownAwayText } from './transcript.ts'
+import { numbered, reviewedText, thrownAwayText } from './transcript.ts'
 import { agentsIn, progressOf } from './workflow.ts'
 
 /** Of a command or a tool, when the rest is left out. */
@@ -153,6 +153,8 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
       return agent(quote(content.find ? bugText(content.find) : bugSearchLine(content, status)))
     case 'Notice':
       return agent(content.text.trim() && quote(content.text))
+    case 'Reviewed':
+      return agent(quote(reviewedText(content, status)))
     case 'Slept':
       return agent(quote(sleptText(content)))
     case 'Command':

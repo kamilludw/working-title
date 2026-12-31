@@ -24,14 +24,21 @@ export const cardOf = (threadId: ThreadId, itemId: ItemId) => `${threadId} ${ite
 /** What the user decided in a card, by its `cardOf`. */
 export const decisionsAtom = Atom.family((card: string) => saved(`findings-${card}`, UNDECIDED))
 
-/** The chat whose changes a chat was made to review. */
+/** The chat whose changes a chat was made to review by the user. */
 export const reviewedAtom = Atom.family((review: ThreadId) => saved<ThreadId | null>(`reviewed-${review}`, null))
+/** The same, also when that chat's agent asked for it. */
+export const reviewedChatAtom = Atom.family((review: ThreadId) =>
+  Atom.make((get) => {
+    const { threads } = AsyncResult.getOrElse(get(workspaceAtom), () => ({ threads: [] as ReadonlyArray<Thread> }))
+    return threads.find(({ id }) => id === review)?.reviewOf ?? get(reviewedAtom(review))
+  }),
+)
 /** Where the findings in a chat are dealt with: in the one that it reviews, or else in itself. */
 const chatOfAtom = Atom.family((id: ThreadId) =>
   Atom.make((get): Thread | null => {
     const { threads } = AsyncResult.getOrElse(get(workspaceAtom), () => ({ threads: [] as ReadonlyArray<Thread> }))
     const main = get(mainOfAtom(id))
-    const reviewed = get(reviewedAtom(id)) ?? (main && get(reviewedAtom(main.id)))
+    const reviewed = get(reviewedChatAtom(id)) ?? (main && get(reviewedChatAtom(main.id)))
     const find = (wanted: ThreadId | null) => threads.find((thread) => thread.id === wanted)
     const chat = find(reviewed)
     return (chat?.archived === false ? chat : find(id)) ?? null

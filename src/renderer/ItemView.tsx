@@ -21,7 +21,7 @@ import { commandsIn } from '../shared/neverRun.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { newestLine, printed } from '../shared/printed.ts'
 import { capital, firstWords, kindOf, labelOf, type Sent } from '../shared/sent.ts'
-import { isWaiting, numbered, thrownAwayText } from '../shared/transcript.ts'
+import { isWaiting, numbered, reviewedText, thrownAwayText } from '../shared/transcript.ts'
 import { progressOf } from '../shared/workflow.ts'
 import { AgentText, BUTTON, FindingsCard } from './AgentText.tsx'
 import { timeOf } from './ages.ts'
@@ -655,6 +655,12 @@ const ItemView = ({
     }
     case 'BugSearch':
       return <BugSearchView item={item} content={content} revealed={revealed} threadId={threadId} />
+    case 'Reviewed':
+      return (
+        <WithPlace place={{ threadId: content.chat, itemId: null }}>
+          <p className="text-muted">{reviewedText(content, status)}</p>
+        </WithPlace>
+      )
     case 'Slept':
       return <p className="text-muted">{sleptText(content)}</p>
     case 'Sent':

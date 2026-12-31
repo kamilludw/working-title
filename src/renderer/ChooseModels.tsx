@@ -11,12 +11,12 @@ import {
   withoutExtras,
 } from '../shared/domain.ts'
 import { MOST_COMPARED, type Rival } from '../shared/rpc/start.ts'
+import { otherAgent } from '../shared/secondOpinion.ts'
 import { ModelChoice } from './AgentPicker.tsx'
 import { type Call, catalogsAtom, workspaceAtom } from './backend.ts'
 import { isFinishKey } from './finishKey.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { nextRival } from './nextRival.ts'
-import { otherAgent } from './secondOpinion.ts'
 import { resolve } from './settings.ts'
 import { comparedAtom, rivalsAtom } from './startAtoms.ts'
 import { openedAtom } from './ui.ts'

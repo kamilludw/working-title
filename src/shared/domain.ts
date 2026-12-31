@@ -384,6 +384,8 @@ export const Thread = Schema.Struct({
   /** Those in the queue that the agent has but didn't read yet, so they can't be changed. */
   handed: Schema.Array(QueuedId),
   title: Schema.String,
+  /** The chat whose agent had its changes reviewed here. */
+  reviewOf: Schema.optionalKey(Schema.NullOr(ThreadId)),
   /** Kept above the others of its project. */
   pinned: Schema.Boolean,
   /** Out of the way, with its agent stopped, until the next message. */
@@ -464,7 +466,16 @@ export const WorkflowPhase = Schema.Struct({
 })
 
 /** What the app itself sends an agent a message about, when the user switched that on or agreed to it. */
-export const Errand = Schema.Literals(['check', 'gone', 'pullRequest', 'followUp', 'limit', 'signIn', 'keepGoing'])
+export const Errand = Schema.Literals([
+  'check',
+  'gone',
+  'pullRequest',
+  'followUp',
+  'limit',
+  'signIn',
+  'keepGoing',
+  'review',
+])
 export type Errand = typeof Errand.Type
 const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> = {
   check: {
@@ -494,6 +505,10 @@ const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> 
   keepGoing: {
     sent: 'Went on with what is left',
     lost: 'Could not go on with what is left',
+  },
+  review: {
+    sent: 'Asked for a review of the changes',
+    lost: 'The request for a review did not reach the agent',
   },
 }
 /** What became of it. Its message is `interrupted` when the user stopped it before the agent had it. */
@@ -674,6 +689,8 @@ export const ItemContent = Schema.Union([
    * early, unless the user did that.
    */
   Schema.TaggedStruct('BugSearch', { find: Schema.NullOr(BugFind), why: Schema.optionalKey(Schema.String) }),
+  /** The agent had the other one review the changes, in `chat`. It runs for as long as that. */
+  Schema.TaggedStruct('Reviewed', { by: Provider, chat: ThreadId }),
   /** The Mac slept while the agent was at work, in milliseconds. */
   Schema.TaggedStruct('Slept', { from: Schema.Number, until: Schema.Number }),
   /** A git command of the agent's threw away changes that were in no commit. `paths` can be put back. */

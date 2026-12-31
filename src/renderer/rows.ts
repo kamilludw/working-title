@@ -1,6 +1,7 @@
 import { isInStep } from '../shared/did.ts'
 import { type Item, type ItemId, type ItemStatus, lineInstead } from '../shared/domain.ts'
 import { isLookBack } from '../shared/earlierChats.ts'
+import { isReviewCall } from '../shared/secondOpinion.ts'
 import { type Sent, wroteOf } from '../shared/sent.ts'
 import { beginsTurn } from '../shared/transcript.ts'
 import { alsoIn, alsoText } from './also.ts'
@@ -12,10 +13,15 @@ export interface Row {
   readonly items: readonly [Item, ...ReadonlyArray<Item>]
 }
 
-const isSilent = ({ content }: Item) =>
-  ((content._tag === 'Reasoning' || content._tag === 'AgentMessage') && content.text === '') ||
-  (content._tag === 'Plan' && content.steps.length === 0) ||
-  (content._tag === 'Did' && isInStep(content))
+const isSilent = (item: Item) => {
+  const { content } = item
+  return (
+    isReviewCall(item) ||
+    ((content._tag === 'Reasoning' || content._tag === 'AgentMessage') && content.text === '') ||
+    (content._tag === 'Plan' && content.steps.length === 0) ||
+    (content._tag === 'Did' && isInStep(content))
+  )
+}
 /** Whatever went wrong or still runs stays in sight. */
 const isFoldable = ({ content, status }: Item) =>
   status === 'completed' && ['Command', 'Tool', 'Reasoning'].includes(content._tag)

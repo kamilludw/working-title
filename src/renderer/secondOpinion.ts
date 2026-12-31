@@ -2,37 +2,23 @@ import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { Effect, Option, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext } from 'react'
-import { askedFor, askToReviewAgain, askToReviewChanges, lastReviewIn } from '../shared/asks.ts'
 import {
   type Item,
   type ItemId,
   isActive,
-  NEW_REVIEW,
-  NEW_THREAD,
   type Place,
   PROVIDER_NAMES,
-  type Provider,
   type Thread,
   type ThreadId,
-  UNSET,
-  type Workspace,
-  withoutExtras,
 } from '../shared/domain.ts'
 import { findingsIn } from '../shared/findings.ts'
 import type { DiffSize } from '../shared/rpc/git.ts'
+import { nextReviewRequest, otherAgent, type Reviewable, reviewRequest, reviewTitle } from '../shared/secondOpinion.ts'
 import { transcriptAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { type Decisions, stateOf } from './reviewFindings.ts'
-import { cardOf, decisionsAtom, reviewedAtom } from './tour.ts'
+import { cardOf, decisionsAtom, reviewedAtom, reviewedChatAtom } from './tour.ts'
 import { draftsAtom, openedAtom, revealAtom, unsentAtom } from './ui.ts'
-
-/** The other of the two agents, as it was used last. Null without one. A local model is no match for either. */
-export const otherAgent = ({ accounts, threads }: Workspace, provider: Provider | undefined) => {
-  const others = accounts.filter((account) => account.provider !== 'local' && account.provider !== provider)
-  const latest = threads.find(({ account }) => others.some(({ id }) => id === account))
-  const account = others.find(({ id }) => id === latest?.account) ?? others[0]
-  return account ? { account, settings: withoutExtras(latest?.settings ?? UNSET) } : null
-}
 
 /** The chat with the newest review of a chat, in the same folder. Null until something was asked there. */
 const reviewOfAtom = Atom.family((id: ThreadId | null) =>
@@ -40,9 +26,13 @@ const reviewOfAtom = Atom.family((id: ThreadId | null) =>
     const { threads } = AsyncResult.getOrElse(get(workspaceAtom), () => ({ threads: [] as ReadonlyArray<Thread> }))
     const chat = threads.find((thread) => thread.id === id)
     if (!chat) return null
-    const isBeside = ({ archived, projectId, providerThreadOf, worktree }: Thread) =>
-      !archived && providerThreadOf !== null && projectId === chat.projectId && worktree?.path === chat.worktree?.path
-    return threads.find((thread) => isBeside(thread) && get(reviewedAtom(thread.id)) === id) ?? null
+    // The app archives one that it asked for itself.
+    const isBeside = ({ archived, projectId, providerThreadOf, reviewOf, worktree }: Thread) =>
+      (!archived || reviewOf != null) &&
+      providerThreadOf !== null &&
+      projectId === chat.projectId &&
+      worktree?.path === chat.worktree?.path
+    return threads.find((thread) => isBeside(thread) && get(reviewedChatAtom(thread.id)) === id) ?? null
   }),
 )
 
@@ -72,11 +62,10 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null, size:
   const thread = workspace.value.threads.find(({ id }) => id === threadId)
   if (!thread) return null
   const other = otherAgent(workspace.value, thread.provider)
-  // Its request always begins the same, so an agent could only give every review one name.
-  const name = [NEW_THREAD, NEW_REVIEW].includes(thread.title) ? null : thread.title
-  const itemsHere = () => {
+  const changes = (): Reviewable => {
     const transcript = registry.get(transcriptAtom(thread.id))
-    return AsyncResult.isSuccess(transcript) ? transcript.value.items : []
+    const items = AsyncResult.isSuccess(transcript) ? transcript.value.items : []
+    return { title: thread.title, items, base, size }
   }
   const show = (id: ThreadId) => {
     registry.set(openedAtom, id)
@@ -86,10 +75,10 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null, size:
     call((client) =>
       Effect.gen(function* () {
         const { projectId, worktree } = thread
-        const text = askToReviewChanges(base, size, name, askedFor(itemsHere()))
+        const text = reviewRequest(changes())
+        const title = reviewTitle(thread.title)
         const { id } = yield* client('CreateThread', { projectId, path: worktree?.path ?? null, aside: true })
-        if (name !== null)
-          yield* client('RenameThread', { threadId: id, title: `Review: ${name.replace(/^Review: /, '')}` })
+        if (title !== null) yield* client('RenameThread', { threadId: id, title })
         yield* client('ConfigureThread', { threadId: id, accountId: account.id, settings })
         registry.set(reviewedAtom(id), thread.id)
         registry.set(draftsAtom, { id, message: { text, images: [] } })
@@ -97,24 +86,20 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null, size:
       }),
     )
   const askAgain = ({ id, queue, state }: Thread) => {
-    const items = itemsHere()
+    const of = changes()
     const isFree = () => registry.get(unsentAtom(id)) === null
     show(id)
     if (!isFree() || isActive(state) || queue.length > 0) return
     return call((client) =>
       Effect.gen(function* () {
         const first = Option.getOrUndefined(yield* Stream.runHead(client('WatchThread', { threadId: id })))
-        const last = lastReviewIn(first?._tag === 'Snapshot' ? first.items : [])
-        const since = last && (yield* client('SeeSinceReview', { threadId: id, since: last.start }))
-        if (since?._tag === 'Same' || (since?._tag !== 'New' && size.files === 0)) return
-        const text =
-          last && since?._tag === 'New'
-            ? askToReviewAgain(
-                since,
-                askedFor(items, since.at ?? last.at),
-                dismissedIn(last.later, (item) => registry.get(decisionsAtom(cardOf(id, item)))),
-              )
-            : askToReviewChanges(base, size, name, askedFor(items))
+        const text = yield* nextReviewRequest(
+          of,
+          first?._tag === 'Snapshot' ? first.items : [],
+          (since) => client('SeeSinceReview', { threadId: id, since }),
+          (items) => dismissedIn(items, (item) => registry.get(decisionsAtom(cardOf(id, item)))),
+        )
+        if (text === null) return
         // The user may have begun to write there meanwhile.
         if (isFree()) registry.set(draftsAtom, { id, message: { text, images: [] } })
       }),
