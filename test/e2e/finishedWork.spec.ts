@@ -1,6 +1,7 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { ItemId } from '../../src/shared/domain.ts'
+import { ImageId, ItemId } from '../../src/shared/domain.ts'
 import { expect, type Hearthside, test } from './harness.ts'
 import { type Said, store } from './stored.ts'
 
@@ -253,4 +254,31 @@ test('what the changes name of finished work opens the line that it is folded in
   await expect(change).toBeHidden()
   await hearthside.page.getByRole('button', { name: '~/.zshrc', exact: true }).click()
   await expect(change).toBeInViewport()
+})
+
+test('the last picture shows on the line of finished work, while that is closed', async ({ hearthside }) => {
+  const id = ImageId.make(`${'0'.repeat(36)}.png`)
+  const looked: Said = [{ _tag: 'Tool', name: 'look', input: '', output: '', images: [id] }]
+  const failing = [failed('make a'), failed('make b')]
+  await store(hearthside, [asked('Look'), looked, ...failing, said('Done.'), asked('Thanks'), said('Good.')])
+  const { home, page } = hearthside
+  const images = join(home, 'data', 'images')
+  const db = new DatabaseSync(join(home, 'data', 'data.db'), { readOnly: true })
+  const folder = join(images, String(db.prepare('SELECT id FROM threads').get()?.id))
+  db.close()
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, id), await page.screenshot())
+  await page.reload()
+
+  const work = 'Ran 2 commands, used 1 tool'
+  const picture = hearthside.transcript().getByRole('button', { name: 'Enlarge image' })
+  await expect(line(hearthside, work)).toBeVisible()
+  await picture.click()
+  await expect(page.getByRole('dialog', { name: 'Image' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(line(hearthside, work)).toBeVisible()
+  await line(hearthside, work).click()
+  // On the line of the step now.
+  await expect(picture).toHaveCount(1)
+  await expect(hearthside.transcript().locator('summary').getByRole('button', { name: 'Enlarge image' })).toHaveCount(1)
 })

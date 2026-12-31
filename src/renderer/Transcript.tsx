@@ -619,7 +619,7 @@ export const Transcript = ({
                 <Fragment key={row.key}>
                   {isWork(row) ? (
                     <div data-key={row.key}>
-                      <WorkLine work={row} onToggle={toggle} />
+                      <WorkLine work={row} threadId={threadId} onToggle={toggle} />
                     </div>
                   ) : (
                     <LazyRow

@@ -43,7 +43,7 @@ import { nowAtom, todayAtom } from './now.ts'
 import { useOpen } from './opened.ts'
 import { partsOf, startOf } from './ownText.ts'
 import { PassOn } from './PassOn.tsx'
-import { Picture } from './Picture.tsx'
+import { LastPicture, Picture } from './Picture.tsx'
 import { PlanView } from './PlanView.tsx'
 import { Prose } from './Prose.tsx'
 import { ReplyContext } from './RunLink.tsx'
@@ -76,6 +76,8 @@ const Details = (props: {
   readonly of: ReadonlyArray<ItemId>
   readonly revealed: boolean
   readonly className: string
+  /** At the end of the line, while that is closed. */
+  readonly picture?: ReactNode
   readonly children: ReactNode
 }) => {
   const [open, toggle] = useOpen(props.of, props.revealed)
@@ -104,6 +106,7 @@ const Details = (props: {
             {status}
           </span>
         )}
+        {!open && props.picture}
       </summary>
       {open && <div className={`border-t border-line ${props.className}`}>{props.children}</div>}
     </details>
@@ -838,7 +841,11 @@ const ItemView = ({
     case 'Tool': {
       const look = lookIn(content)
       const step = (
-        <Details {...details} summary={<StepLine content={content} />}>
+        <Details
+          {...details}
+          summary={<StepLine content={content} />}
+          picture={<LastPicture threadId={threadId} items={[item]} />}
+        >
           {content.input && <Output>{content.input}</Output>}
           {content.output && <Output>{content.output}</Output>}
           {content.images && <Pictures threadId={threadId} ids={content.images} />}
@@ -900,6 +907,7 @@ export const RowView = memo(
             of={items.map(({ id }) => id)}
             revealed={revealed !== null}
             className="space-y-2 p-2"
+            picture={<LastPicture threadId={threadId} items={items} />}
           >
             {views}
           </Details>

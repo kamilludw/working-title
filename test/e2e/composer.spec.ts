@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Locator } from '@playwright/test'
@@ -823,6 +823,65 @@ test('see what a tool returned', async ({ hearthside }) => {
   await expect(picture.locator('img')).toHaveJSProperty('naturalWidth', 1)
   await picture.click()
   await expect(hearthside.page.getByRole('dialog', { name: 'Image' }).locator('img')).toBeVisible()
+})
+
+test('the last picture shows on the line of its steps, and leads to the others of the turn', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  await hearthside.send('screenshot 1')
+  await expect(log).toContainText('I saw it.')
+  await hearthside.send('screenshot 3')
+  const line = log.locator('summary', { hasText: '3' })
+  const picture = line.getByRole('button', { name: 'Enlarge image' })
+  await expect(picture).toHaveCount(1)
+  const { height, width } = (await picture.locator('img').boundingBox()) ?? { height: 0, width: 0 }
+  expect([height, width <= 72]).toEqual([40, true])
+
+  const dialog = page.getByRole('dialog', { name: 'Image' })
+  const place = dialog.getByRole('status')
+  // By key and by click. Neither opens the line, nor does closing it again.
+  for (const [open, close] of [
+    [() => picture.click(), () => dialog.getByRole('button', { name: 'Close' }).click()],
+    [() => picture.press('Enter'), () => page.keyboard.press('Enter')],
+    [() => picture.press('Space'), () => page.keyboard.press('Escape')],
+  ] as const) {
+    await open()
+    await expect(place).toHaveText(/3 of 3/)
+    await close()
+    await expect(dialog).toHaveCount(0)
+    await expect(line.locator('..')).not.toHaveAttribute('open')
+  }
+  await picture.click()
+  const image = dialog.locator('img')
+  const before = await image.boundingBox()
+  await page.keyboard.press('ArrowRight')
+  await expect(place).toHaveText(/3 of 3/)
+  await page.keyboard.press('ArrowLeft')
+  await expect(place).toHaveText(/2 of 3/)
+  expect(await image.boundingBox()).toEqual(before)
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await expect(place).toHaveText(/1 of 3/)
+  await page.keyboard.press('Escape')
+
+  // One alone has it too. Opened, a line shows what is in it instead.
+  await log.locator('summary', { hasText: 'screenshot' }).getByRole('button', { name: 'Enlarge image' }).click()
+  await expect(dialog.locator('img')).toBeVisible()
+  await expect(place).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await line.click({ position: { x: 20, y: 20 } })
+  await expect(line.locator('..')).toHaveAttribute('open')
+  await expect(picture).toHaveCount(0)
+  await line.click({ position: { x: 20, y: 10 } })
+  await expect(picture).toHaveCount(1)
+
+  // Without a frame once they are deleted.
+  rmSync(join(hearthside.home, 'data', 'images'), { recursive: true })
+  await page.reload()
+  await expect(log.getByText('I saw it.')).toHaveCount(2)
+  await expect(log.locator('summary')).toHaveCount(2)
+  await expect(log.locator('summary span.h-10')).toHaveCount(0)
+  await expect(log.getByRole('button', { name: 'Enlarge image' })).toHaveCount(0)
 })
 
 test('a click beside a dialog closes it, and does nothing to what is behind', async ({ hearthside }) => {
