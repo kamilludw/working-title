@@ -95,7 +95,10 @@ const ownWordsIn = (all: ReadonlyArray<Item>) => {
   const items = all.map(
     (item, at): Item => (isCopy(all, at) ? { ...item, content: { _tag: 'Notice', text: '' } } : item),
   )
-  return items.flatMap(({ at: began = 0, content }, at) => {
+  let began = 0
+  return items.flatMap(({ at: said = 0, content }, at) => {
+    // What a merged fork brought is older than the line above it, but only counts here from then on.
+    began = Math.max(began, said)
     if (content._tag === 'Answers')
       return content.answers.flatMap(({ answer, question }) =>
         answer ? [{ question: oneLine(question), text: answer, began }] : [],

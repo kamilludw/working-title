@@ -23,6 +23,7 @@ const comment = (value: Partial<ReviewComment>): ReviewComment => ({
   ...value,
 })
 
+const JOINED = { from: 'claude', to: 'claude', since: null } as const
 const SMALL = { files: 1, lines: 1 }
 
 describe('review comments', () => {
@@ -352,6 +353,15 @@ describe('a review that goes on', () => {
       expect(startOf(first, reply(), next, begun, stopped, other, found)).toEqual(atNext)
       expect(startOf(first, reply(), next, found, stopped)).toEqual(atNext)
     }
+  })
+  it('has what was said in a fork from when that was merged', () => {
+    const [before, inFork, review, merged] = ['Before', 'Round the total', 'Look at this', ''].map((text) =>
+      said(text),
+    ) as [Item, Item, Item, Item]
+    const line: Item = { ...merged, content: { _tag: 'Merged', with: 'Opus', changes: [], joined: JOINED } }
+    const items = [before, line, inFork, said('Thanks')]
+    expect(askedFor(items, review.at)).toBe('Round the total\n\nThanks')
+    expect(askedFor(items, merged.at)).toBe('Thanks')
   })
   it('names the two snapshots, what was asked for since then, and what was dismissed', () => {
     expect(again).toMatch(
