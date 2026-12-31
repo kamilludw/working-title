@@ -42,6 +42,7 @@ import { scratchHandlers } from '../src/backend/scratch.ts'
 import { Threads, UndoPatience } from '../src/backend/Threads.ts'
 import { Watch } from '../src/backend/Watch.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
+import { agreeTo, listHeldBack, type Whose } from '../src/backend/worktrees/heldBack.ts'
 import {
   AccountId,
   type AccountStatus,
@@ -100,8 +101,8 @@ const setup = Effect.gen(function* () {
   const alone: Array<boolean> = []
   const permissions: Array<Permission> = []
   const granted: Array<ReadonlyArray<Grant>> = []
-  /** Whether each agent was started for a stranger's code. */
-  const strange: Array<boolean> = []
+  /** Whose code each agent was started for. */
+  const whoseCodes: Array<Whose> = []
   /** Whether it may look in earlier chats. */
   const looksBack: Array<boolean | undefined> = []
   /** The same for what each message was checked against. */
@@ -204,14 +205,14 @@ const setup = Effect.gen(function* () {
         calls.push(`${name}${folderOf(home)}usage`)
         return { limits: [], allowed: true }
       }),
-    start: ({ aroundCommand, env, grants, home, isStrange, permission, reminder, resume }) =>
+    start: ({ aroundCommand, env, grants, home, permission, reminder, resume, whose }) =>
       Effect.gen(function* () {
         environments.push(env)
         if (reminder) reminders.push(reminder)
         around.command = aroundCommand
         permissions.push(permission)
         granted.push(grants)
-        strange.push(isStrange)
+        whoseCodes.push(whose)
         calls.push(`${name}${folderOf(home)}start ${resume}`)
         yield* Effect.addFinalizer(() => {
           const close = Effect.sync(() => calls.push('closed'))
@@ -267,9 +268,9 @@ const setup = Effect.gen(function* () {
           ),
           Layer.provide(
             Layer.succeed(Memory, {
-              check: (_, seen, began, isStrange) =>
+              check: (_, seen, began, leavesOut) =>
                 Effect.gen(function* () {
-                  checked.push(isStrange)
+                  checked.push(leavesOut)
                   if (memory.slow) yield* Deferred.await(memory.slow)
                   memory.began = began
                   memory.seen = seen
@@ -345,7 +346,7 @@ const setup = Effect.gen(function* () {
     alone,
     permissions,
     granted,
-    strange,
+    whoseCodes,
     looksBack,
     environments,
     checked,
@@ -1213,7 +1214,7 @@ describe('Threads', () => {
 
   it.live('starts the agent anew when the project folder goes to a fork’s branch, or back', () =>
     Effect.gen(function* () {
-      const { calls, checked, conversation, dir, emit, launch, looksBack, ready, strange } = yield* setup
+      const { calls, checked, conversation, dir, emit, launch, looksBack, ready, whoseCodes } = yield* setup
       yield* Deferred.succeed(ready, undefined)
       const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
       const { threads } = yield* launch
@@ -1237,7 +1238,7 @@ describe('Threads', () => {
       yield* send('still theirs')
       git('switch', '-q', 'main')
       yield* send('own again')
-      assert.deepStrictEqual(strange, [false, true, false])
+      assert.deepStrictEqual(whoseCodes, ['own', 'strange', 'own'])
       assert.deepStrictEqual(checked, [false, false, true, true, false])
       assert.deepStrictEqual(
         calls.filter((call) => call.startsWith('start')),
@@ -1251,8 +1252,53 @@ describe('Threads', () => {
       yield* Effect.sleep(1_000)
       git('switch', '-q', 'theirs')
       yield* Fiber.join(sending)
-      assert.deepStrictEqual(strange, [false, true, false, true])
+      assert.deepStrictEqual(whoseCodes, ['own', 'strange', 'own', 'strange'])
       assert.deepStrictEqual(looksBack, [true, false, true, false])
+    }),
+  )
+
+  it.live('leaves out the project’s settings while somebody else’s change of them waits for the user’s yes', () =>
+    Effect.gen(function* () {
+      const { checked, dir, emit, granted, launch, looksBack, ready, whoseCodes } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const as = ['-c', 'user.name=a', '-c', 'user.email=a@b.c']
+      const git = (...args: ReadonlyArray<string>) =>
+        execFileSync('git', [...as, ...args], { cwd: dir, encoding: 'utf8' }).trim()
+      git('init', '-q', '-b', 'main')
+      git('commit', '-q', '--allow-empty', '-m', 'x')
+      git('switch', '-qc', 'theirs')
+      /** A commit that git's log here doesn't have as made, as one that came from elsewhere. */
+      const theirs = (text: string) => {
+        writeFileSync(join(dir, '.mcp.json'), text)
+        git('add', '.mcp.json')
+        git('reset', '-q', git('commit-tree', git('write-tree'), '-p', 'HEAD', '-m', 'x'))
+      }
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const send = Effect.fnUntraced(function* (text: string) {
+        yield* threads.sendTurn(id, text)
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      })
+      const agree = Effect.flatMap(listHeldBack(dir), (files) => agreeTo(dir, files)).pipe(
+        Effect.provide(Exec.layer),
+        Effect.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))),
+      )
+      yield* threads.setGrant('chrome', true)
+      theirs('1')
+      yield* send('before the yes')
+      yield* send('still before')
+      yield* agree
+      yield* send('after it')
+      theirs('2')
+      yield* send('another change')
+      assert.deepStrictEqual(whoseCodes, ['changed', 'own', 'changed'])
+      assert.deepStrictEqual(checked, [true, true, false, true])
+      // Nothing else goes, unlike with a stranger's code.
+      assert.deepStrictEqual(looksBack, [true, true, true])
+      assert.deepStrictEqual(granted, [['chrome'], ['chrome'], ['chrome']])
     }),
   )
 

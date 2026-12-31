@@ -59,7 +59,7 @@ import { CLAUDE, locate } from '../locate.ts'
 import { tellSignIn, withSignIn } from '../ownSignIn.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
-import { seemsStrange } from '../worktrees/repo.ts'
+import { whoseCode } from '../worktrees/heldBack.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
 import { changeAhead } from './changeAhead.ts'
@@ -775,7 +775,6 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
       grants,
       home,
       isFromElsewhere,
-      isStrange,
       neverRules,
       permission,
       reminder,
@@ -783,7 +782,9 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
       title,
       tools,
       where,
+      whose,
     }: Parameters<ProviderDriver['start']>[0]) {
+      const isStrange = whose === 'strange'
       const env = yield* login
       const binary = yield* locate(CLAUDE, env)
       const context = yield* SharedContext.load(cwd, resume === null)
@@ -795,13 +796,13 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
         ...queryOptions({
           cwd,
           context,
-          nested: isStrange ? '' : yield* nestedInstructions(cwd),
+          nested: whose !== 'own' ? '' : yield* nestedInstructions(cwd),
           bridge,
           askedOnly: yield* Effect.promise(() => askedOnlyInCodex(folders)),
           mcpServers: mcp.servers,
           permission,
           grants,
-          isStrange,
+          whose,
           tools,
         }),
         hooks: {
@@ -873,7 +874,7 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
       const env = yield* login
       const binary = yield* locate(CLAUDE, env)
       const launcher = yield* makeLauncher
-      const settings = settingsFor(yield* seemsStrange(cwd))
+      const settings = settingsFor(yield* whoseCode(cwd))
       return yield* listModels(
         { cwd, env: envOf(env, home), pathToClaudeCodeExecutable: binary, ...settings },
         launcher,
@@ -885,7 +886,7 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
       const { bridge } = yield* shareSkills(env, cwd, home)
       const options = {
         ...{ cwd, additionalDirectories: [bridge], env: envOf(env, home), pathToClaudeCodeExecutable },
-        ...settingsFor(yield* seemsStrange(cwd)),
+        ...settingsFor(yield* whoseCode(cwd)),
       }
       const commands = yield* askClaude(options, yield* makeLauncher, 'list its skills', (claude) =>
         claude.supportedCommands(),

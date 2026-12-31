@@ -168,7 +168,7 @@ export const threadParams = (
   permission: Permission,
   grants: ReadonlyArray<Grant>,
   runtime: Runtime | null = null,
-  isStrange = false,
+  leavesOut = false,
 ) => {
   const { approvalPolicy, sandbox } = PERMISSIONS[permission]
   const profile = canWriteOnlyMemory(permission, grants) ? memoryOnly(context.memoryDir) : null
@@ -191,9 +191,9 @@ export const threadParams = (
       // the first to be left out. A local model may have too little room for more.
       ...(runtime ? runtimeConfig(runtime) : { project_doc_max_bytes: 1_000_000 }),
       sandbox_workspace_write: { writable_roots: [context.memoryDir] },
-      // The user trusted the folder when adding it, but not a stranger's code. Saying so here keeps Codex from writing
+      // The user trusted the folder when adding it, but not what somebody else brought since. Saying so here keeps Codex from writing
       // it to config.toml.
-      projects: { [cwd]: { trust_level: isStrange ? 'untrusted' : 'trusted' } },
+      projects: { [cwd]: { trust_level: leavesOut ? 'untrusted' : 'trusted' } },
     },
   }
 }

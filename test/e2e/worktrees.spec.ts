@@ -1024,3 +1024,36 @@ test('the project page shows worktrees at once, and names what is empty', async 
   await openProject(hearthside)
   await expect(rows).toHaveText(['Directory', 'Agents', 'Worktrees', 'Elsewhere', 'Nothing yet'])
 })
+
+test('the agent leaves out what somebody else’s branch starts by itself, until you say so', async ({ hearthside }) => {
+  const { page, project } = hearthside
+  const theirs = sibling(hearthside, 'theirs')
+  execFileSync('git', ['clone', '-q', project, theirs])
+  const bring = (path: string, text: string) => {
+    mkdirSync(dirname(join(theirs, path)), { recursive: true })
+    writeFileSync(join(theirs, path), text)
+    commit(theirs, 'more.txt')
+    hearthside.git('pull', '-q', '--ff-only', theirs, 'theirs')
+  }
+  execFileSync('git', ['switch', '-qc', 'theirs'], { cwd: theirs })
+  hearthside.git('switch', '-qc', 'theirs')
+  const line = page.getByRole('region', { name: 'Left out' })
+  await hearthside.send('greet me')
+  await expect(hearthside.transcript()).toContainText('Echo: greet me')
+  await expect(line).toBeHidden()
+
+  bring('.claude/settings.json', '{}')
+  await hearthside.send('whose code')
+  await expect(hearthside.transcript()).toContainText('Resumed echo: whose code')
+  await expect(line).toContainText('This branch changes .claude/settings.json. The agent works without')
+  await line.getByRole('button', { name: 'Use them' }).click()
+  await expect(line).toBeHidden()
+
+  bring('.mcp.json', '{}')
+  hearthside.git('switch', '-q', 'main')
+  await hearthside.send('and here')
+  await expect(hearthside.transcript()).toContainText('Resumed echo: and here')
+  await expect(line).toBeHidden()
+  hearthside.git('switch', '-q', 'theirs')
+  await expect(line).toContainText('This branch changes .mcp.json. The agent')
+})

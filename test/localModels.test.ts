@@ -124,7 +124,7 @@ const codexWith = (url: string) =>
       Effect.provide(
         driver.start({
           cwd: dir,
-          isStrange: false,
+          whose: 'own' as const,
           home,
           resume,
           title: 'Mend it',

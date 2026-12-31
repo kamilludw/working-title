@@ -120,6 +120,10 @@ export const TicketPlace = Schema.Struct({
 })
 export type TicketPlace = typeof TicketPlace.Type
 
+/** A file of the branch that starts commands with an agent, somebody else's, and git's hash of what is in it. */
+export const HeldBack = Schema.Struct({ path: Schema.String, version: Schema.String })
+export type HeldBack = typeof HeldBack.Type
+
 const ofWorktree = { projectId: ProjectId, path: Schema.String }
 
 /** Folders with their own checkout of a project's repo, and which of them a thread works in. */
@@ -220,6 +224,10 @@ export const WorktreesRpc = RpcGroup.make(
   /** The command that prepares every new worktree. Null when there is none. */
   Rpc.make('ReadSetup', { payload: { projectId: ProjectId }, success: Schema.NullOr(Schema.String), error: Rejected }),
   Rpc.make('SetSetup', { payload: { projectId: ProjectId, command: Schema.String }, error: Rejected }),
+  /** What keeps an agent there from using the project's settings, instructions and skills. */
+  Rpc.make('ListHeldBack', { payload: { place: Place }, success: Schema.Array(HeldBack), error: Rejected }),
+  /** Uses them, for just these versions. */
+  Rpc.make('AgreeTo', { payload: { place: Place, files: Schema.Array(HeldBack) }, error: Rejected }),
   Rpc.make('WatchPorts', { success: WorktreePorts, stream: true }),
   Rpc.make('SetPorts', { payload: { projectId: ProjectId, on: Schema.Boolean }, error: Rejected }),
 )

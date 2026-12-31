@@ -199,10 +199,10 @@ const hashesOf = async (cwd: string): Promise<Hashes> => {
   return Object.fromEntries(files)
 }
 
-/** A stranger's code tells an agent nothing, so the chat goes on knowing what it knew. */
-const projectSeen = async (cwd: string, seen: Seen | null, isStrange: boolean): Promise<Seen> => {
+/** An agent that leaves out the project's instructions isn't told of them, so the chat goes on knowing what it knew. */
+const projectSeen = async (cwd: string, seen: Seen | null, leavesOut: boolean): Promise<Seen> => {
   const { [PROJECT]: before, [PROJECT_AT_FIRST]: first, [WHERE]: where } = seen ?? {}
-  if (isStrange)
+  if (leavesOut)
     return before === undefined || first === undefined
       ? {}
       : { [PROJECT]: before, [PROJECT_AT_FIRST]: first, ...(where !== undefined && { [WHERE]: where }) }
@@ -224,13 +224,13 @@ export class Memory extends Context.Service<
   {
     /**
      * `seen` is what the last call returned, null for a new conversation. `began`: when the chat did, null when nobody
-     * knows. `isStrange`: whether the code in the folder is a stranger's. `dir` is where the memory is now.
+     * knows. `leavesOut`: whether the agent gets nothing of the project's own. `dir` is where the memory is now.
      */
     readonly check: (
       cwd: string,
       seen: Seen | null,
       began: number | null,
-      isStrange: boolean,
+      leavesOut: boolean,
     ) => Effect.Effect<{ readonly dir: string; readonly seen: Seen; readonly news: string | null }, ProviderError>
     /** `seen` for a chat that goes on in another project than that of `cwd`. */
     readonly leave: (cwd: string, seen: Seen) => Effect.Effect<Seen, ProviderError>
@@ -249,7 +249,7 @@ export class Memory extends Context.Service<
       dirOf: (cwd) => Effect.mapError(findMemory(cwd), ({ message }) => new Rejected({ message })),
       useClaudes,
       leave: (cwd, seen) => Effect.map(findMemory(cwd), (memory) => afterLeaving(seen, { folder: cwd, memory })),
-      check: Effect.fn('Memory.check')(function* (cwd, seen, began, isStrange) {
+      check: Effect.fn('Memory.check')(function* (cwd, seen, began, leavesOut) {
         const dir = yield* findMemory(cwd)
         return yield* Effect.tryPromise({
           try: async () => {
@@ -263,7 +263,7 @@ export class Memory extends Context.Service<
               ...Object.fromEntries(files.flatMap(([name, at]) => (at === undefined ? [] : [[name, at]]))),
               ...(index !== null && { [INDEX]: index }),
               [INSTRUCTIONS]: await readInstructions(),
-              ...(await projectSeen(cwd, seen, isStrange)),
+              ...(await projectSeen(cwd, seen, leavesOut)),
             }
             const changedAt = began === null ? undefined : (await stat(instructionsFile()).catch(() => null))?.mtimeMs
             const isOlder = began !== null && changedAt !== undefined && changedAt < began

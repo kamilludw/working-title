@@ -51,6 +51,7 @@ import { FileDiff } from './Diff.tsx'
 import { Since } from './FinishLine.tsx'
 import { FollowUpLine } from './FollowUp.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
+import { HeldBackLine } from './HeldBackLine.tsx'
 import { IconButton } from './Icon.tsx'
 import { AskedContext } from './ItemView.tsx'
 import { LookoutLine } from './Lookout.tsx'
@@ -792,6 +793,7 @@ export const ThreadView = ({
                 <span className="text-xs text-muted">or say something else</span>
               </section>
             )}
+            <HeldBackLine active={active} thread={thread} />
             <MoveLineView active={active} thread={thread} />
             <SecondAnswerLine items={items} thread={thread} />
             <LookoutLine active={active} thread={thread} />

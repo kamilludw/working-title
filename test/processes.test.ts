@@ -35,6 +35,7 @@ import { afterStartingOver, asFilesAtFirst, Memory, type Seen } from '../src/bac
 import { readProjectContext } from '../src/backend/projectContext.ts'
 import { runSignIn } from '../src/backend/runSignIn.ts'
 import { load, memoryKey, repoRoot } from '../src/backend/SharedContext.ts'
+import type { Whose } from '../src/backend/worktrees/heldBack.ts'
 import { type Grant, ItemId, UNSET } from '../src/shared/domain.ts'
 import { ConversationId } from '../src/shared/rpc/bringIn.ts'
 import { soon } from './soon.ts'
@@ -816,7 +817,7 @@ esac; done`,
       assert.deepStrictEqual(yield* codex.status(null), { _tag: 'SignedOut', command: 'codex login' })
       assert.deepStrictEqual(yield* codex.status(home), { _tag: 'SignedOut', command: null })
       const config = {
-        ...{ cwd: dir, isStrange: false, resume: null, title: 'Mend it' },
+        ...{ cwd: dir, whose: 'own' as const, resume: null, title: 'Mend it' },
         ...{ permission: 'ask' as const, grants: [], tools: null },
       }
       const start = (home: string | null) =>
@@ -914,12 +915,12 @@ esac; done`,
       const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
       const codex = yield* CodexDriver.make(null)
       const config = { cwd, home: null, resume: null, title: 'x', permission: 'ask' as const, grants: [], tools: null }
-      const seen = Effect.fnUntraced(function* (isStrange: boolean) {
+      const seen = Effect.fnUntraced(function* (whose: Whose) {
         for (const name of ['claude.log', 'claude.heard', 'codex.log']) rmSync(join(dir, name), { force: true })
-        yield* Effect.flip(Effect.scoped(claude.start({ ...config, isStrange })))
+        yield* Effect.flip(Effect.scoped(claude.start({ ...config, whose })))
         yield* Effect.flip(claude.models(cwd, null))
         yield* Effect.flip(claude.skills(cwd, null))
-        yield* Effect.scoped(codex.start({ ...config, isStrange }))
+        yield* Effect.scoped(codex.start({ ...config, whose }))
         yield* codex.adopt(id, { own: [cwd], worktrees: [], others: [] }, null)
         const cut = { providerThreadId: 'a', message: ItemId.make('m') }
         assert.strictEqual(yield* codex.copyUpTo({ ...cut, reply: ItemId.make('turn-2/b') }, cwd, null), 'copy')
@@ -942,17 +943,28 @@ esac; done`,
           ),
         }
       })
-      assert.deepStrictEqual(yield* seen(false), {
+      assert.deepStrictEqual(yield* seen('own'), {
         claude: [null, null, null],
         codex: ['trusted', 'trusted', 'trusted'],
         below: [true, true],
       })
       git('config', 'branch.main.merge', 'refs/pull/7/head')
-      assert.deepStrictEqual(yield* seen(true), {
+      const without = {
         claude: ['user', 'user', 'user'],
         codex: ['untrusted', 'untrusted', 'untrusted'],
         below: [false, false],
-      })
+      }
+      assert.deepStrictEqual(yield* seen('strange'), without)
+      git('config', '--unset', 'branch.main.merge')
+      const as = ['-c', 'user.name=a', '-c', 'user.email=a@b.c']
+      git(...as, 'commit', '-qm', 'x')
+      git('switch', '-qc', 'theirs')
+      writeFileSync(join(cwd, '.mcp.json'), '{}')
+      git('add', '.')
+      const tree = `${git('write-tree')}`.trim()
+      // Git's log here doesn't have it as made, as one that came from elsewhere.
+      git('reset', '-q', `${git(...as, 'commit-tree', tree, '-p', 'HEAD', '-m', 'x')}`.trim())
+      assert.deepStrictEqual(yield* seen('changed'), without)
     }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 
@@ -992,7 +1004,7 @@ esac; done`,
       const config = { cwd, home: null, resume: null, title: 'x', permission: 'ask' as const, grants: [], tools: null }
       const seen = Effect.fnUntraced(function* (isStrange: boolean) {
         rmSync(join(dir, 'codex.log'), { force: true })
-        const session = codex.start({ ...config, isStrange })
+        const session = codex.start({ ...config, whose: isStrange ? 'strange' : 'own' })
         yield* Effect.scoped(Effect.flatMap(session, ({ sendTurn }) => sendTurn('/review $HOME', UNSET, [])))
         yield* codex.copyUpTo(
           { providerThreadId: 'a', message: ItemId.make('m'), reply: ItemId.make('turn-2/b') },
@@ -1051,7 +1063,7 @@ esac; done`,
       writeFileSync(join(shy, 'SKILL.md'), '---\ndescription: d\ndisable-model-invocation: true\n---\n')
       const told = (isStrange: boolean, last: string, ...texts: ReadonlyArray<string>) =>
         Effect.gen(function* () {
-          const session = yield* codex.start({ ...config, isStrange })
+          const session = yield* codex.start({ ...config, whose: isStrange ? 'strange' : 'own' })
           const notices = yield* session.events.pipe(
             Stream.filter((event) => event._tag === 'Notice'),
             Stream.map(({ text }) => text),
@@ -1071,7 +1083,7 @@ esac; done`,
       // The menu can still offer theirs, while the worktree is being made.
       rmSync(join(dir, 'codex.fail'))
       const lacks = (name: string) =>
-        `The skill ${name} is of this fork’s branch, so Codex doesn’t get it. /${name} was sent as plain text.`
+        `The skill ${name} is the project’s, which Codex leaves out on this branch. /${name} was sent as plain text.`
       const sent = ['/review', '/nothing', '/HOME', '/helper']
       assert.deepStrictEqual(yield* told(true, lacks('helper'), ...sent), [lacks('HOME'), lacks('helper')])
     }).pipe(Effect.scoped, Effect.provide(agents())),
@@ -1112,7 +1124,7 @@ esac; done`,
         }
         const started = Effect.fnUntraced(function* (isStrange: boolean) {
           rmSync(join(dir, 'codex.log'), { force: true })
-          yield* Effect.scoped(codex.start({ ...config, isStrange }))
+          yield* Effect.scoped(codex.start({ ...config, whose: isStrange ? 'strange' : 'own' }))
           const lines = logOf('codex').filter((line) => line.includes('thread/start'))
           const { params } = JSON.parse(lines[0] ?? '')
           return Object.entries<{ command: string }>(params.config.mcp_servers).map(([name, { command }]) => [
@@ -1149,7 +1161,7 @@ while read line; do echo "$line" >> "$0.log"; id=$(echo "$line" | sed 's/.*"id":
   *skills/list*) echo '{"id":'$id',"result":{"data":[]}}';;
 esac; done`,
         )
-        const config = { cwd, home: null, isStrange: false, resume: null, title: 'x', grants: [], tools: null }
+        const config = { cwd, home: null, whose: 'own' as const, resume: null, title: 'x', grants: [], tools: null }
         yield* Effect.scoped(codex.start({ ...config, permission: 'edit', ...it }))
         const [line = ''] = logOf('codex').filter((line) => /thread\/(start|resume)/.test(line))
         return JSON.parse(line).params.config.sandbox_workspace_write.writable_roots
@@ -1158,7 +1170,7 @@ esac; done`,
         `"result":{"config":${JSON.stringify({ sandbox_workspace_write: { writable_roots: roots } })}}`
       assert.deepStrictEqual(yield* started(own(['/cache', memory])), ['/cache', memory])
       assert.deepStrictEqual(yield* started(own(['/cache']), { resume: 't' }), ['/cache', memory])
-      assert.deepStrictEqual(yield* started(own(['/cache']), { isStrange: true }), [memory])
+      assert.deepStrictEqual(yield* started(own(['/cache']), { whose: 'strange' }), [memory])
       assert.deepStrictEqual(yield* started(own(['/cache']), { permission: 'ask' }), [memory])
       for (const answer of [own(['cache']), own('x'), own(null), '"result":{"config":{}}', '"error":{"message":"no"}'])
         assert.deepStrictEqual(yield* started(answer), [memory], answer)
@@ -1190,7 +1202,7 @@ else require('node:readline').createInterface({ input: process.stdin }).on('line
       yield* load(dir)
       writeFileSync(join(homedir(), '.agents/mcp.json'), '{"mcpServers":{"port":{"command":"x","env":{"PORT":3000}}}}')
       const config = {
-        ...{ cwd: dir, home: null, isStrange: false, resume: null, title: 'x' },
+        ...{ cwd: dir, home: null, whose: 'own' as const, resume: null, title: 'x' },
         ...{ permission: 'ask' as const, grants: [], tools: null },
       }
       for (const driver of [yield* CodexDriver.make(null), yield* ClaudeDriver.make(join(dir, 'bridges'))]) {
@@ -1231,7 +1243,7 @@ else require('node:readline').createInterface({ input: process.stdin }).on('line
       writeFileSync(join(homedir(), '.agents/mcp.json'), '{"mcpServers":{"port":{"command":"x","env":{"PORT":3000}}}}')
       const wrong = 'MCP server "port" from ~/.agents/mcp.json skipped: its entry is not valid.'
       const config = {
-        ...{ cwd: dir, home: null, isStrange: false, title: 'x' },
+        ...{ cwd: dir, home: null, whose: 'own' as const, title: 'x' },
         ...{ permission: 'ask' as const, grants: [], tools: null },
       }
       for (const driver of [yield* CodexDriver.make(null), yield* ClaudeDriver.make(join(dir, 'bridges'))]) {
@@ -1268,7 +1280,7 @@ esac; done`,
       )
       const codex = yield* CodexDriver.make(null)
       const config = {
-        ...{ cwd: dir, home: null, isStrange: false, title: 'x' },
+        ...{ cwd: dir, home: null, whose: 'own' as const, title: 'x' },
         ...{ permission: 'ask' as const, grants: [], tools: null },
       }
       const { events } = yield* codex.start({ ...config, resume: null })
@@ -1310,7 +1322,7 @@ esac; done; sleep 300`
         assert.isFalse(alive(pidOf('codex')))
         const session = {
           cwd: dir,
-          isStrange: false,
+          whose: 'own' as const,
           home: null,
           resume: null,
           title: 'Mend it',
@@ -1334,7 +1346,7 @@ esac; done; sleep 300`
       cli('claude', '2.1.354', `echo "$CLAUDE_ENV_FILE" > "$0.file"; exit 1`)
       const claude = yield* ClaudeDriver.make(join(dir, 'app'))
       const session = {
-        ...{ cwd: dir, isStrange: false, home: null, resume: null, title: 'Mend it' },
+        ...{ cwd: dir, whose: 'own' as const, home: null, resume: null, title: 'Mend it' },
         ...{ permission: 'ask' as const, grants: [], tools: null },
       }
       yield* Effect.flip(Effect.scoped(claude.start(session)))
@@ -1349,7 +1361,13 @@ esac; done; sleep 300`
       const claude = yield* ClaudeDriver.make(join(dir, 'app'))
       const pathFor = Effect.fnUntraced(function* (isStrange: boolean) {
         const session = {
-          ...{ cwd: dir, isStrange, home: null, resume: null, title: 'Mend it' },
+          ...{
+            cwd: dir,
+            whose: isStrange ? ('strange' as const) : ('own' as const),
+            home: null,
+            resume: null,
+            title: 'Mend it',
+          },
           ...{ permission: 'ask' as const, grants: [], tools: null },
         }
         yield* Effect.flip(Effect.scoped(claude.start(session)))
@@ -1384,7 +1402,13 @@ esac; done; sleep 300`
       const claude = yield* ClaudeDriver.make(join(dir, 'app'))
       const chromeFor = Effect.fnUntraced(function* (grants: ReadonlyArray<Grant>, isStrange: boolean) {
         const session = {
-          ...{ cwd: dir, isStrange, home: null, resume: null, title: 'Look' },
+          ...{
+            cwd: dir,
+            whose: isStrange ? ('strange' as const) : ('own' as const),
+            home: null,
+            resume: null,
+            title: 'Look',
+          },
           ...{ permission: 'ask' as const, grants, tools: null },
         }
         yield* Effect.flip(Effect.scoped(claude.start(session)))
@@ -1422,7 +1446,7 @@ esac; done`
         const driver = yield* CodexDriver.make(null)
         const start = driver.start({
           cwd: dir,
-          isStrange: false,
+          whose: 'own' as const,
           home: null,
           resume: null,
           title: 'Mend it',

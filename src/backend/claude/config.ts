@@ -6,6 +6,7 @@ import { STEPS_INTRO } from '../appTools/steps.ts'
 import type { Env } from '../LoginEnv.ts'
 import { REPLIES_INTRO } from '../replies.ts'
 import { readInstructions, type SharedContext } from '../SharedContext.ts'
+import type { Whose } from '../worktrees/heldBack.ts'
 import { mayUseChrome, TABS } from './chrome.ts'
 
 const REFERENCE = /\$\{(\w+)\}/g
@@ -109,8 +110,8 @@ export const remind =
     return additionalContext === '' ? {} : { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }
   }
 
-/** Otherwise what a stranger's code brings would start with Claude, without a question: hooks, MCP servers, `apiKeyHelper`. */
-export const settingsFor = (isStrange: boolean) => (isStrange ? { settingSources: ['user' as const] } : {})
+/** Otherwise what others' code brings would start with Claude, without a question: hooks, MCP servers, `apiKeyHelper`. */
+export const settingsFor = (whose: Whose) => (whose === 'own' ? {} : { settingSources: ['user' as const] })
 
 /** Issue 15 measured it: with this Opus 5.6 wrote 6 of 6 long commands so that they print as they go, without it none. */
 const OUTPUT_IS_SEEN =
@@ -132,13 +133,13 @@ export const queryOptions = (input: {
   readonly mcpServers: Record<string, McpServerConfig>
   readonly permission: Permission
   readonly grants: ReadonlyArray<Grant>
-  readonly isStrange?: boolean
+  readonly whose?: Whose
   readonly tools: AppAccess | null
 }) => {
   const edits = input.permission === 'edit' ? editsIn(input.cwd) : null
   return {
     cwd: input.cwd,
-    ...settingsFor(input.isStrange === true),
+    ...settingsFor(input.whose ?? 'own'),
     // Without this, the user's or the project's own settings could start in a mode that doesn't ask.
     // Nor `acceptEdits`: with that Claude also deletes and overwrites by command without a question.
     permissionMode: input.permission === 'full' ? 'bypassPermissions' : 'default',
@@ -186,7 +187,7 @@ export const queryOptions = (input: {
           ...(input.tools ? [`mcp__${APP_SERVER}`] : []),
           ...[input.context.skillsDir, input.bridge].map((path) => `Read(/${path}/**)`),
           ...(edits === null ? [] : [`Edit(${edits})`]),
-          ...(mayUseChrome(input.grants, input.isStrange) ? TABS : []),
+          ...(mayUseChrome(input.grants, input.whose === 'strange') ? TABS : []),
           ...(input.grants.includes('memory') ? [memoryRule(input.context.memoryDir)] : []),
         ],
       },

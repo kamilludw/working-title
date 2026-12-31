@@ -155,6 +155,7 @@ import { type Moves, Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
 import { findWork, mayBeElsewhere, type WorkPlace } from './workElsewhere.ts'
 import { mayHideRepo } from './worktrees/head.ts'
+import { moreCareful, type Whose, whoseCode } from './worktrees/heldBack.ts'
 import { Ports } from './worktrees/Ports.ts'
 import { baseOf, isStrange, listWorktrees, seemsStrange } from './worktrees/repo.ts'
 
@@ -369,7 +370,7 @@ interface Live {
     readonly scope: Scope.Closeable
     readonly grants: ReadonlyArray<Grant>
     readonly port: number | null
-    readonly isStrange: boolean
+    readonly whose: Whose
     readonly memoryDir: string
     readonly projectId: ProjectId
     /** Whether the agent is in a turn. It may have begun that one itself, while a message was on its way. */
@@ -1979,7 +1980,7 @@ export class Threads extends Context.Service<
       }
 
       /** Null when the turn is called off first. */
-      const connect = Effect.fnUntraced(function* (thread: Live, turn: Turn, wasStrange: boolean, memoryDir: string) {
+      const connect = Effect.fnUntraced(function* (thread: Live, turn: Turn, before: Whose, memoryDir: string) {
         const orCalledOff = <A, E>(wait: Effect.Effect<A, E>) =>
           Effect.raceFirst(wait, Effect.as(Deferred.await(turn.calledOff), null))
         // A reviewer writes nothing, not even what every other agent may.
@@ -1993,9 +1994,9 @@ export class Threads extends Context.Service<
         // One of another project has another memory, which it is told of.
         const isOwn = open?.projectId === projectId
         const counting = (all: ReadonlyArray<Grant>) =>
-          grantsThatCount(all, { provider, permission, isStrange: wasStrange }).join()
+          grantsThatCount(all, { provider, permission, isStrange: before === 'strange' }).join()
         const fits =
-          open?.isStrange === wasStrange &&
+          open?.whose === before &&
           counting(open.grants) === counting(grants) &&
           (!isOwn || open.memoryDir === memoryDir)
         const isKept = fits && ((isOwn && open.port === port) || (yield* open.api.isNeeded))
@@ -2026,12 +2027,12 @@ export class Threads extends Context.Service<
             return Deferred.succeed(session.stopped, undefined)
           }),
         )
-        // A fork's branch may have been checked out while the last agent ended.
-        const isStrange = wasStrange || (yield* Effect.provideService(seemsStrange(cwd, wasStrange), Exec, exec))
+        // Somebody else's branch may have been checked out while the last agent ended.
+        const whose = moreCareful(before, yield* Effect.provideService(whoseCode(cwd, before), Exec, exec))
         const starting = yield* drivers[account.provider]
           .start({
             cwd,
-            isStrange,
+            whose,
             home,
             permission,
             grants,
@@ -2049,7 +2050,11 @@ export class Threads extends Context.Service<
             isFromElsewhere: moves?.isConversationLeft === true,
             title: thread.row.title,
             tools: yield* tools
-              .admit(thread.row.id, account.provider, !isStrange && !thread.row.isReview && projectId !== SCRATCH)
+              .admit(
+                thread.row.id,
+                account.provider,
+                whose !== 'strange' && !thread.row.isReview && projectId !== SCRATCH,
+              )
               .pipe(Scope.provide(sessionScope)),
           })
           .pipe(
@@ -2069,7 +2074,7 @@ export class Threads extends Context.Service<
           scope: sessionScope,
           grants,
           port,
-          isStrange,
+          whose,
           memoryDir,
           projectId,
           inTurn: false,
@@ -2199,7 +2204,7 @@ export class Threads extends Context.Service<
           yield* copyConversation(thread, cwd)
           const { row } = thread
           const isNew = !thread.session && (row.providerThreadId === null || row.providerThreadOf !== row.account)
-          const isStrange = yield* Effect.provideService(seemsStrange(cwd, thread.session?.isStrange), Exec, exec)
+          const whose = yield* Effect.provideService(whoseCode(cwd, thread.session?.whose), Exec, exec)
           // It is `Starting` by now, so no other switch begins before it ends.
           yield* switching.withPermit(Effect.void)
           // Before the agent can read it: what changes in between is then told next time, rather than never.
@@ -2207,15 +2212,20 @@ export class Threads extends Context.Service<
             dir: memoryDir,
             news,
             seen: now,
-          } = yield* memory.check(cwd, isNew ? null : row.sharedSeen, thread.transcript.items[0]?.at ?? null, isStrange)
+          } = yield* memory.check(
+            cwd,
+            isNew ? null : row.sharedSeen,
+            thread.transcript.items[0]?.at ?? null,
+            whose !== 'own',
+          )
           const former = thread.session?.api
-          const session = yield* connect(thread, turn, isStrange, memoryDir).pipe(
+          const session = yield* connect(thread, turn, whose, memoryDir).pipe(
             Effect.catchTag('ProviderError', (error) => {
               if (!error.isLost) return Effect.fail(error)
               // A new one, which is told what was said.
               return Effect.andThen(
                 update(thread, { providerThreadOf: formerly(row.account), providerThreadId: null, upTo: null }),
-                connect(thread, turn, isStrange, memoryDir),
+                connect(thread, turn, whose, memoryDir),
               )
             }),
           )

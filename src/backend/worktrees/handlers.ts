@@ -21,6 +21,7 @@ import { repoRoot } from '../SharedContext.ts'
 import { Store } from '../Store.ts'
 import { Threads } from '../Threads.ts'
 import { readHead, topOf } from './head.ts'
+import { agreeTo, listHeldBack } from './heldBack.ts'
 import { listOwnIgnored } from './ignored.ts'
 import { copyIncluded } from './include.ts'
 import { Ports } from './Ports.ts'
@@ -425,6 +426,12 @@ export const worktreeHandlers = Effect.fnUntraced(function* ({ packages, setUp }
       yield* store.setSetup(projectId, command.trim() || null)
       if (npmCiIn(command) === null) yield* Effect.forkIn(packages.forget(projectId), scope)
     }),
+    ListHeldBack: ({ place }) => threads.folderOf(place).pipe(Effect.flatMap(listHeldBack), run),
+    AgreeTo: ({ files, place }) =>
+      threads.folderOf(place).pipe(
+        Effect.flatMap((folder) => agreeTo(folder, files)),
+        run,
+      ),
     WatchPorts: () => ports.changes,
     SetPorts: Effect.fnUntraced(function* ({ on, projectId }) {
       yield* ports.setOn(projectId, on)

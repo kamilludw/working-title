@@ -24,7 +24,7 @@ const CodexSkill = Schema.Struct({
 /** Of a `SKILL.md` that Codex leaves out. */
 const SkillError = Schema.Struct({ path: Schema.String, message: Schema.String })
 
-const readSkills = Effect.fnUntraced(function* (server: AppServer, cwd: string, isStrange: boolean) {
+const readSkills = Effect.fnUntraced(function* (server: AppServer, cwd: string, leavesOut: boolean) {
   // Reloaded, because the user may just have installed one.
   const { data } = yield* server.request('skills/list', { cwds: [cwd], forceReload: true }, SkillList)
   const skills = yield* eachOf(
@@ -32,21 +32,21 @@ const readSkills = Effect.fnUntraced(function* (server: AppServer, cwd: string, 
     CodexSkill,
     data.flatMap(({ skills }) => skills),
   )
-  const isTheirs = ({ scope }: typeof CodexSkill.Type) => isStrange && scope === 'repo'
+  const isTheirs = ({ scope }: typeof CodexSkill.Type) => leavesOut && scope === 'repo'
   return {
     skills: skills
       .filter((skill) => skill.enabled && !isTheirs(skill))
       .map(({ description, ...skill }) => ({ ...skill, description: description ?? '' })),
-    /** The names of those left out as a stranger's. */
+    /** The names of the project's, where those are left out. */
     theirs: skills.filter(isTheirs).map(({ name }) => name),
     errors: data.flatMap(({ errors }) => (Array.isArray(errors) ? each(SkillError, errors) : [])),
   }
 })
-export const listSkills = (server: AppServer, cwd: string, isStrange: boolean) =>
-  Effect.map(readSkills(server, cwd, isStrange), ({ skills }) => skills)
+export const listSkills = (server: AppServer, cwd: string, leavesOut: boolean) =>
+  Effect.map(readSkills(server, cwd, leavesOut), ({ skills }) => skills)
 
 /**
- * Keeps a stranger's skills from a conversation: Codex loads a repo's own also when told that it is `untrusted`. They are
+ * Keeps the project's skills from a conversation: Codex loads a repo's own also when told that it is `untrusted`. They are
  * switched off one by one, or a `$name` in a message would still bring one. A commit can add more at any time, so the
  * model gets no list at all, and the user names their own.
  */
@@ -79,11 +79,11 @@ const refusalsOf = async (
 }
 
 /** What a new chat says of the shared skills and the project's that Codex can't read, unless Settings knows the reason. */
-export const refusedSkills = Effect.fnUntraced(function* (server: AppServer, cwd: string, isStrange: boolean) {
-  const { errors } = yield* readSkills(server, cwd, isStrange)
+export const refusedSkills = Effect.fnUntraced(function* (server: AppServer, cwd: string, leavesOut: boolean) {
+  const { errors } = yield* readSkills(server, cwd, leavesOut)
   if (errors.length === 0) return []
   return yield* Effect.promise(async () => {
-    const from = isStrange ? null : cwd
+    const from = leavesOut ? null : cwd
     const skills = [...(await findSkills(from, homedir())), ...(await findClaudeSkills(from, homedir(), false))]
     const told = (await refusalsOf(errors, skills)).map(async ({ folder, name, text }) => {
       const isShown = folder === join(agentsDir(), 'skills') && (await whyCodexLacks(join(folder, name)))
@@ -107,14 +107,14 @@ const mentionedIn = (text: string, skills: ReadonlyArray<{ readonly name: string
 export const messageInput = Effect.fnUntraced(function* (
   server: AppServer,
   cwd: string,
-  isStrange: boolean,
+  leavesOut: boolean,
   message: string,
   tell: (notice: string) => Effect.Effect<unknown>,
 ) {
   const text = (text: string) => ({ type: 'text', text, text_elements: [] })
   const name = /^\/(\S+)/.exec(message)?.[1]
   if (name === undefined && message.search(MENTION) === -1) return [text(message)]
-  const { errors, skills, theirs } = yield* Effect.catchTag(readSkills(server, cwd, isStrange), 'ProviderError', () =>
+  const { errors, skills, theirs } = yield* Effect.catchTag(readSkills(server, cwd, leavesOut), 'ProviderError', () =>
     // One with a slash is a path.
     Effect.as(
       name === undefined || name.includes('/')
@@ -132,7 +132,7 @@ export const messageInput = Effect.fnUntraced(function* (
   }
   const skill = skills.find((skill) => skill.name === name)
   if (!skill && errors.length > 0) {
-    const from = isStrange ? null : cwd
+    const from = leavesOut ? null : cwd
     const all = yield* Effect.promise(async () => [
       ...(await findSkills(from, homedir())),
       ...(await findClaudeSkills(from, homedir(), true)),
@@ -141,12 +141,12 @@ export const messageInput = Effect.fnUntraced(function* (
     const [refused] = yield* Effect.promise(() => refusalsOf(errors, named))
     if (refused) yield* tell(`${refused.text} So /${name} was sent as plain text.`)
   }
-  if (!skill && isStrange && name !== undefined) {
+  if (!skill && leavesOut && name !== undefined) {
     // Codex isn't told of the folders for Claude there.
     const claudes = yield* Effect.promise(() => findClaudeSkills(cwd, homedir(), false))
     if ([...theirs, ...claudes.map((it) => it.name)].includes(name))
       yield* tell(
-        `The skill ${name} is of this fork’s branch, so Codex doesn’t get it. /${name} was sent as plain text.`,
+        `The skill ${name} is the project’s, which Codex leaves out on this branch. /${name} was sent as plain text.`,
       )
   }
   return skill ? [{ type: 'skill', name, path: skill.path }, text(`$${message.slice(1)}`)] : [text(message)]

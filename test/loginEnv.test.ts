@@ -386,7 +386,7 @@ describe('an agent that is not found', () => {
       const told = Effect.fnUntraced(function* (answer: Answer) {
         const config = {
           cwd: dir,
-          isStrange: false,
+          whose: 'own' as const,
           home: null,
           resume: null,
           title: 'Mend it',
@@ -449,7 +449,7 @@ esac; done`,
     let now = answer
     const config = {
       cwd: dir,
-      isStrange: false,
+      whose: 'own' as const,
       home: null,
       resume: 'x',
       title: 'Mend it',

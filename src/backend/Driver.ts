@@ -32,6 +32,7 @@ import type { NeverRule } from '../shared/rpc/neverRun.ts'
 import type { AppAccess } from './appTools/access.ts'
 import type { Places } from './bringIn/places.ts'
 import type { Env, LoginEnv, ShellAnswer } from './LoginEnv.ts'
+import type { Whose } from './worktrees/heldBack.ts'
 
 /** `message` is shown to the user as is. */
 export class ProviderError extends Schema.TaggedError<ProviderError>()('ProviderError', {
@@ -214,8 +215,8 @@ export type AroundCommand = (command: string) => Effect.Effect<Effect.Effect<voi
 
 export interface SessionConfig {
   readonly cwd: string
-  /** Whether the code there is a stranger's, so that nothing of it may run by itself. */
-  readonly isStrange: boolean
+  /** Whose the code there is. Unless it is the user's own, nothing of it may run by itself. */
+  readonly whose: Whose
   readonly home: Home
   readonly resume: string | null
   /** Whether that conversation was held in the folder of another project. */

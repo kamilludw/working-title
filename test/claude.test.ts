@@ -26,6 +26,7 @@ import { askedOnlyInClaude, askedOnlyInCodex, findClaudeSkills, linkSkills } fro
 import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { signInNotice } from '../src/backend/SharedContext.ts'
+import type { Whose } from '../src/backend/worktrees/heldBack.ts'
 import { toRows } from '../src/renderer/rows.ts'
 import { ApprovalId, type FileChange, type Grant, Item, type Permission, QueuedId } from '../src/shared/domain.ts'
 import { apply, empty, handOver } from '../src/shared/transcript.ts'
@@ -1496,9 +1497,9 @@ describe('Claude set-up', () => {
       grants: [],
       tools: null,
     } as const
-    expect(queryOptions({ ...input, isStrange: true })).toMatchObject({ settingSources: ['user'] })
+    expect(queryOptions({ ...input, whose: 'changed' })).toMatchObject({ settingSources: ['user'] })
     expect(queryOptions({ ...input, nested: 'Below.' }).systemPrompt.append).toContain('Below.')
-    expect(queryOptions({ ...input, isStrange: false })).not.toHaveProperty('settingSources')
+    expect(queryOptions({ ...input, whose: 'own' })).not.toHaveProperty('settingSources')
   })
   it('lets Claude change the shared memory, and nothing else, once the user granted that', () => {
     const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
@@ -1516,13 +1517,14 @@ describe('Claude set-up', () => {
   })
   it('lets Claude look for a tab in the user’s Chrome once that is granted, but never for a stranger’s code', () => {
     const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
-    const allowed = (grants: ReadonlyArray<Grant>, isStrange = false) =>
+    const allowed = (grants: ReadonlyArray<Grant>, whose: Whose = 'own') =>
       queryOptions({
-        ...{ cwd: '/r', context, bridge: '/b', mcpServers: {}, permission: 'ask', grants, isStrange, tools: null },
+        ...{ cwd: '/r', context, bridge: '/b', mcpServers: {}, permission: 'ask', grants, whose, tools: null },
       }).settings.permissions.allow
     const tabs = ['mcp__claude-in-chrome__tabs_context_mcp', 'mcp__claude-in-chrome__tabs_create_mcp']
-    expect(allowed(['chrome'])).toEqual(['Read(//s/**)', 'Read(//b/**)', ...tabs])
-    for (const without of [allowed([]), allowed(['memory']), allowed(['chrome'], true)])
+    for (const whose of ['own', 'changed'] as const)
+      expect(allowed(['chrome'], whose)).toEqual(['Read(//s/**)', 'Read(//b/**)', ...tabs])
+    for (const without of [allowed([]), allowed(['memory']), allowed(['chrome'], 'strange')])
       expect(without.join()).not.toContain('chrome')
   })
   it('only lets anything in the project skip questions when the user chose so', () => {
