@@ -21,6 +21,7 @@ import { Effect, Schema } from 'effect'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { changeAhead } from '../src/backend/claude/changeAhead.ts'
 import { instructHelper, queryOptions, remind, resolveServers } from '../src/backend/claude/config.ts'
+import { hasGuessesOff } from '../src/backend/claude/ownGuesses.ts'
 import { askedOnlyInClaude, askedOnlyInCodex, findClaudeSkills, linkSkills } from '../src/backend/claude/skills.ts'
 import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
@@ -1303,6 +1304,21 @@ describe('a change that Claude asks for', () => {
 })
 
 describe('Claude set-up', () => {
+  it('knows when the user turned guesses off in Claude itself', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'claude-home-'))
+    const name = 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION'
+    const write = (text: string) => writeFileSync(join(home, 'settings.json'), text)
+    expect(await hasGuessesOff(home, {})).toBe(false)
+    expect(await hasGuessesOff(home, { [name]: '0' })).toBe(true)
+    write('{"promptSuggestionEnabled": false, "model": "opus"}')
+    expect(await hasGuessesOff(home, {})).toBe(true)
+    expect(await hasGuessesOff(home, { [name]: 'true' })).toBe(false)
+    write('{"promptSuggestionEnabled": true}')
+    expect(await hasGuessesOff(home, {})).toBe(false)
+    write('{')
+    expect(await hasGuessesOff(home, {})).toBe(false)
+    rmSync(home, { recursive: true })
+  })
   it('fills in MCP secrets itself, so they never enter the environment of Claude or its commands', () => {
     const { notices, servers } = resolveServers(
       {
@@ -1339,7 +1355,6 @@ describe('Claude set-up', () => {
     expect(options).toMatchObject({
       permissionMode: 'default',
       settingsDelivery: 'initialize',
-      promptSuggestions: true,
       additionalDirectories: ['/b'],
       systemPrompt: {
         preset: 'claude_code',

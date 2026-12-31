@@ -1,12 +1,12 @@
 import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
-import { AsyncResult } from 'effect/reactivity'
+import { AsyncResult, Atom } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import type { Shortcuts } from '../shared/commands.ts'
 import { type Account, AccountId, type Grant, type HostedProvider, type Provider } from '../shared/domain.ts'
 import { About } from './About.tsx'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
-import { type Call, signInAtom, statusAtom, usageAtom } from './backend.ts'
+import { type Call, preferencesAtom, signInAtom, statusAtom, usageAtom, workspaceAtom } from './backend.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { messageOf } from './call.ts'
 import { GeneralSettings } from './GeneralSettings.tsx'
@@ -354,6 +354,45 @@ const ACCOUNTS: Record<HostedProvider, string> = {
     'Claude’s accounts and how much of each plan is used. The first is this Mac’s own login; change it in Claude.',
 }
 
+/** The names of Claude's accounts whose own settings have turned guesses off, which the app leaves so. */
+const noGuessesAtom = Atom.make((get) =>
+  AsyncResult.getOrElse(get(workspaceAtom), () => ({ accounts: [] as ReadonlyArray<Account> })).accounts.flatMap(
+    ({ id, name, provider }) => {
+      const status = provider === 'claude' ? get(statusAtom(id)) : null
+      return status && AsyncResult.isSuccess(status) && status.value.noGuesses ? [name] : []
+    },
+  ),
+)
+
+const Guesses = ({ call, count }: { readonly count: number; readonly call: (request: Call) => Promise<boolean> }) => {
+  const preferences = useAtomValue(preferencesAtom)
+  const off = useAtomValue(noGuessesAtom)
+  const isOff = off.length === count
+  return (
+    <div className="pt-4">
+      <div className="w-fit">
+        <Switch
+          label="Guess your next message"
+          checked={!isOff && AsyncResult.isSuccess(preferences) && preferences.value.guesses.on}
+          disabled={isOff || !AsyncResult.isSuccess(preferences)}
+          onChange={(on) => void call((client) => client('SetPreferences', { changes: { guesses: { on } } }))}
+        />
+      </div>
+      <About>
+        After a turn Claude guesses what you write next, such as “commit this”. It stands in grey in the empty message
+        box, and Tab takes it. Each guess is a small request that counts towards your plan, also when none is shown. In
+        a chat that is already running, off counts from your next message, and on once its Claude starts again.
+      </About>
+      {off.length > 0 && (
+        <p className="pt-1 text-muted">
+          Turned off in Claude’s own settings{isOff ? '' : ` for ${off.join(' and ')}`}, so it stays off
+          {isOff ? '' : ' there'}.
+        </p>
+      )}
+    </div>
+  )
+}
+
 const Accounts = (props: {
   readonly provider: HostedProvider
   readonly accounts: ReadonlyArray<Account>
@@ -397,17 +436,7 @@ const Accounts = (props: {
         {accounts.length < 2 && 'A second login, say for work, with its own usage and settings. '}
         You choose between two accounts where you choose the model of a chat.
       </About>
-      {provider === 'claude' && (
-        <div className="pt-4">
-          <h2>Your next message</h2>
-          <About>
-            After a turn Claude may guess what you write next, such as “commit this”. It stands in grey in the empty
-            message box, and Tab takes it. Each guess is a small request that counts towards your plan, also when none
-            is shown. To turn that off, put <code>"promptSuggestionEnabled": false</code> in Claude’s own settings,{' '}
-            <code>~/.claude/settings.json</code>; an added account has a file of its own.
-          </About>
-        </div>
-      )}
+      {provider === 'claude' && <Guesses count={accounts.length} call={call} />}
     </div>
   )
 }

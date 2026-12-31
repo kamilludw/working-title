@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const box = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
@@ -100,11 +102,36 @@ test('a guess waits for the check', async ({ hearthside }) => {
   await shows(hearthside, 'commit this')
 })
 
-test('Settings say what a guess costs', async ({ hearthside }) => {
+test('turn guesses off in Settings', async ({ hearthside }) => {
   const { page } = hearthside
+  const settings = page.getByRole('region', { name: 'Anthropic' })
+  const guesses = settings.getByRole('switch', { name: 'Guess your next message' })
+  await hearthside.send('guess commit this')
+  await shows(hearthside, 'commit this')
   await page.keyboard.press('Meta+,')
   await page.getByRole('button', { name: 'Anthropic' }).click()
-  await expect(page.getByRole('region', { name: 'Anthropic' })).toContainText(
-    /Each guess is a small request.*your plan/,
-  )
+  await expect(settings).toContainText(/Each guess is a small request.*your plan/)
+  await expect(guesses).toBeChecked()
+  await guesses.click()
+  await expect(guesses).not.toBeChecked()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await shows(hearthside, ASKS)
+  await hearthside.send('guess go on')
+  await expect(hearthside.transcript()).toContainText('guess go on')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+  await shows(hearthside, ASKS)
+})
+
+test('guesses that Claude’s own settings turned off stay off', async ({ hearthside }) => {
+  const { page } = hearthside
+  writeFileSync(join(hearthside.home, 'no-guesses'), '')
+  await page.keyboard.press('Meta+,')
+  await page.getByRole('button', { name: 'Anthropic' }).click()
+  const settings = page.getByRole('region', { name: 'Anthropic' })
+  // As after the user was in an editor.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(settings).toContainText('Turned off in Claude’s own settings, so it stays off.')
+  const guesses = settings.getByRole('switch', { name: 'Guess your next message' })
+  await expect(guesses).toBeDisabled()
+  await expect(guesses).not.toBeChecked()
 })

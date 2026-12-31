@@ -40,14 +40,20 @@ export const accountLabel = ({ id, name, provider }: Account, accounts: Readonly
     ? `${PROVIDER_NAMES[provider]} · ${name}`
     : PROVIDER_NAMES[provider]
 
+/** Set when the user's own settings for Claude say that it guesses no next message. */
+const noGuesses = Schema.optionalKey(Schema.Literal(true))
 export const AccountStatus = Schema.Union([
   /** `command`: what signs the user's own login in, in a terminal. Null for an added account, which the app can sign in. */
-  Schema.TaggedStruct('SignedOut', { command: Schema.NullOr(Schema.String) }),
+  Schema.TaggedStruct('SignedOut', { command: Schema.NullOr(Schema.String), noGuesses }),
   /**
    * `as`: whatever the agent tells about the login, for the user to recognise it. That doesn't say that its service
    * still takes it, so `command` comes with this too, but only for the user's own login.
    */
-  Schema.TaggedStruct('SignedIn', { as: Schema.NullOr(Schema.String), command: Schema.optionalKey(Schema.String) }),
+  Schema.TaggedStruct('SignedIn', {
+    as: Schema.NullOr(Schema.String),
+    command: Schema.optionalKey(Schema.String),
+    noGuesses,
+  }),
 ])
 export type AccountStatus = typeof AccountStatus.Type
 

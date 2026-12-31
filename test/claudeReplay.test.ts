@@ -290,6 +290,28 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('has Claude guess no next message once the user switched that off', () =>
+    Effect.gen(function* () {
+      const { launcher, sent } = scripted()
+      let on = true
+      const may = Effect.sync(() => on)
+      const begin = openSession(OPTIONS, launcher, null, [], undefined, undefined, false, false, may)
+      const session = yield* begin
+      const guesses = () => sent.at(-1)?.skip_prompt_suggestion !== true
+      assert.strictEqual(sent[0]?.request?.promptSuggestions, true)
+      yield* session.sendTurn('hi', UNSET, [])
+      yield* settle
+      assert.isTrue(guesses())
+      on = false
+      yield* session.sendTurn('hi', UNSET, [])
+      yield* settle
+      assert.isFalse(guesses())
+      const other = scripted()
+      yield* openSession(OPTIONS, other.launcher, null, [], undefined, undefined, false, false, may)
+      assert.notStrictEqual(other.sent[0]?.request?.promptSuggestions, true)
+    }),
+  )
+
   it.effect('lets a command in the background run for a day', () =>
     Effect.gen(function* () {
       const { launcher } = scripted()

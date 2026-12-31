@@ -15,6 +15,9 @@ export const UpdatingPreferences = Schema.Struct({ rebase: Schema.Array(ProjectI
 /** `goOn`: chats that a plan's limit stops go on by themselves once it is over. */
 export const LimitPreferences = Schema.Struct({ goOn: Schema.Boolean })
 
+/** `on`: Claude may guess what the user writes next, at a small request after each turn. */
+export const GuessPreferences = Schema.Struct({ on: Schema.Boolean })
+
 /** The keys that aren't the standard ones, by command. Null for none. */
 export const ShortcutPreferences = Schema.Struct({
   changed: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
@@ -25,6 +28,7 @@ export const Preferences = Schema.Struct({
   notifications: NotificationPreferences,
   updating: UpdatingPreferences,
   limits: LimitPreferences,
+  guesses: GuessPreferences,
   shortcuts: ShortcutPreferences,
 })
 export type Preferences = typeof Preferences.Type
@@ -32,6 +36,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   notifications: { finished: true, needsYou: true, sound: false },
   updating: { rebase: [] },
   limits: { goOn: false },
+  guesses: { on: true },
   shortcuts: { changed: {} },
 }
 

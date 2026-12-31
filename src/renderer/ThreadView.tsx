@@ -39,7 +39,7 @@ import {
 import { checkIn, itemsAfter, type Transcript as Said, toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
-import { type Call, transcriptAtom } from './backend.ts'
+import { type Call, preferencesAtom, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
 import { CareSwitches, FixButton, NewsButton, useAskedToKeepGoing, useKeptGoing } from './Care.tsx'
 import { ChooseModels, useCompare } from './ChooseModels.tsx'
@@ -570,8 +570,11 @@ export const ThreadView = ({
   const proposal = last?._tag === 'Proposal' ? last.text : null
   const rests = !active && !isChecking(thread.state) && !obstacle && !unsent
   const replies = rests && !aside && proposal === null ? repliesIn(items, thread) : []
+  const preferences = useAtomValue(preferencesAtom)
   // The agent's own replies are the better guess.
   const mayGuess =
+    AsyncResult.isSuccess(preferences) &&
+    preferences.value.guesses.on &&
     rests &&
     checkIn(items)?.status !== 'running' &&
     !aside &&

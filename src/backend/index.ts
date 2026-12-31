@@ -203,12 +203,18 @@ const DriverLive =
     ? fakeDriver.layer
     : Layer.effect(
         Drivers,
-        Effect.all({
-          codex: CodexDriver.make(null),
-          claude: ClaudeDriver.make(dataDir),
-          local: CodexDriver.make(findRuntime()),
+        Effect.gen(function* () {
+          const { current } = yield* Preferences
+          return yield* Effect.all({
+            codex: CodexDriver.make(null),
+            claude: ClaudeDriver.make(
+              dataDir,
+              Effect.map(current, ({ guesses }) => guesses.on),
+            ),
+            local: CodexDriver.make(findRuntime()),
+          })
         }),
-      ).pipe(Layer.provide(AgentProcesses.layer(join(dataDir, 'agents'))))
+      ).pipe(Layer.provide(Preferences.layer), Layer.provide(AgentProcesses.layer(join(dataDir, 'agents'))))
 /** Tests must not run the startup files of the user's shell. */
 const EnvLive = driver === 'fake' ? Layer.succeed(LoginEnv, Effect.succeed(process.env as Env)) : LoginEnv.layer
 

@@ -67,6 +67,7 @@ import { writeDraft } from './draft.ts'
 import { heldIn } from './held.ts'
 import { endOfOutput } from './longOutput.ts'
 import { flagSettings, listModels } from './models.ts'
+import { hasGuessesOff } from './ownGuesses.ts'
 import { type Launcher, makeLauncher } from './process.ts'
 import { writeShell } from './shell.ts'
 import { answerIn, besideTurn, type SideReply } from './sideQuestion.ts'
@@ -184,6 +185,7 @@ export const openSession = Effect.fnUntraced(function* (
   aroundCommand?: AroundCommand,
   isStrange = false,
   isFromElsewhere = false,
+  mayGuess: Effect.Effect<boolean> = Effect.succeed(true),
 ) {
   const scope = yield* Effect.scope
   // As a copy: Claude looks for a conversation in its folder, and would go back to the worktree that it was in.
@@ -260,10 +262,13 @@ export const openSession = Effect.fnUntraced(function* (
   }
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly resolve: (result: PermissionResult) => void }>()
   const input = yield* Queue.make<SDKUserMessage>()
+  const promptSuggestions = yield* mayGuess
   const claude = query({
     prompt: Stream.toAsyncIterable(Stream.fromQueue(input)),
     options: {
       ...options,
+      // What the user may write next: one small request after a turn, unless their own settings say otherwise.
+      promptSuggestions,
       env: {
         ...options.env,
         // Makes Claude say when it is busy and idle.
@@ -393,6 +398,11 @@ export const openSession = Effect.fnUntraced(function* (
 
   /** From sending a message until its turn ends. */
   let sent = false
+  /**
+   * Of a message, as Claude 2.1.358 takes the option above only when it starts, and a changed setting not at all. It isn't
+   * in the SDK's types.
+   */
+  const orNoGuess = Effect.map(mayGuess, (may) => (may ? {} : { skip_prompt_suggestion: true }))
   let stopWanted = false
   let applied = JSON.stringify(flagSettings(UNSET))
   const stop = Effect.tryPromise(async () => {
@@ -572,6 +582,7 @@ export const openSession = Effect.fnUntraced(function* (
           ...(id && { uuid: id as string as UUID }),
           // Only then does “ultracode” in it start a workflow.
           ...(isOwn && { origin: { kind: 'human' } }),
+          ...(yield* orNoGuess),
         })
       }),
     steer: (id, text, images) =>
@@ -590,6 +601,7 @@ export const openSession = Effect.fnUntraced(function* (
           // Moves what runs to the background, or stops the reply that is being written, and goes on in the same turn.
           priority: 'now',
           origin: { kind: 'human' },
+          ...(yield* orNoGuess),
         })
       }),
     interrupt: Effect.suspend(() => {
@@ -646,8 +658,11 @@ export const openSession = Effect.fnUntraced(function* (
   } satisfies Session
 })
 
-/** `folder` is the app's own: for the links that show Claude the shared skills, and for what its shell reads. */
-export const make = (folder: string) =>
+/**
+ * `folder` is the app's own: for the links that show Claude the shared skills, and for what its shell reads. `mayGuess`:
+ * whether the user wants guesses of the next message, asked before each.
+ */
+export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.succeed(true)) =>
   Effect.gen(function* () {
     const shell = yield* writeShell(join(folder, 'shell'))
     const login = yield* LoginEnv
@@ -669,10 +684,12 @@ export const make = (folder: string) =>
       ...(home !== null && { CLAUDE_CONFIG_DIR: home, ANTHROPIC_CONFIG_DIR: join(home, 'anthropic') }),
     })
 
+    const homeOf = (env: Env, home: Home) => home ?? env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')
+
     /** Where this Claude finds the shared skills, and what the user should know about them. */
     const shareSkills = Effect.fnUntraced(function* (env: Env, cwd: string, home: Home) {
       const bridge = join(folder, 'bridge', SharedContext.memoryKey(cwd) + (home === null ? '' : `-${basename(home)}`))
-      const claudeHome = home ?? env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')
+      const claudeHome = homeOf(env, home)
       const folders = { bridge, cwd, home: homedir(), claudeHome }
       const skipped = yield* Effect.tryPromise({
         try: () => linkSkills(folders),
@@ -741,6 +758,7 @@ export const make = (folder: string) =>
         aroundCommand,
         isStrange,
         isFromElsewhere,
+        mayGuess,
       ).pipe(
         Effect.mapError((error) =>
           resume !== null && error.message.startsWith('No conversation found')
@@ -797,7 +815,8 @@ export const make = (folder: string) =>
         Effect.gen(function* () {
           const env = yield* login
           const status = yield* readStatus(yield* locate(CLAUDE, env), envOf(env, home))
-          return yield* withSignIn(CLAUDE, login, home, status)
+          const noGuesses = yield* Effect.promise(() => hasGuessesOff(homeOf(env, home), env))
+          return yield* withSignIn(CLAUDE, login, home, { ...status, ...(noGuesses && { noGuesses }) })
         }).pipe(Effect.provideContext(services)),
       conversations: (home) => Effect.flatMap(login, (env) => History.listConversations(envOf(env, home))),
       adopt: (id, places, home) => Effect.flatMap(login, (env) => History.adopt(id, places, envOf(env, home))),
