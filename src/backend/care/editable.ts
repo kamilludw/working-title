@@ -2,8 +2,8 @@ import { readdir, readFile, realpath } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import { isInside } from '../files/paths.ts'
 
-/** As setuptools writes them: `'shop.cart': '/repo/src/shop/cart'`. */
-const MODULES = /'([\w.]+)': '(\/[^'\n]+)'/g
+/** As setuptools writes them: `'shop.cart': '/repo/src/shop/cart'`, in brackets for a folder without `__init__.py`. */
+const MODULES = /'([\w.]+)': \[?'(\/[^'\n]+)'/g
 const PATHS = /'(\/[^'\n]+)'/g
 
 const allOf = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map(([, ...groups]) => groups)

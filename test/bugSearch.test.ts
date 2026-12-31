@@ -246,7 +246,13 @@ describe('a virtualenv', () => {
     Effect.gen(function* () {
       const root = yield* emptyFolder
       const packages = join(root, '.venv/lib/python3.14/site-packages')
-      for (const folder of ['src/shop', 'libs/cart', 'odd', '.venv/lib/python3.14/site-packages/extra'])
+      for (const folder of [
+        'src/shop',
+        'libs/cart',
+        'py/stock/pages',
+        'odd',
+        '.venv/lib/python3.14/site-packages/extra',
+      ])
         mkdirSync(join(root, folder), { recursive: true })
       writeFileSync(join(root, 'tax.py'), '')
       const write = (name: string, text: string) => writeFileSync(join(packages, name), text)
@@ -256,6 +262,14 @@ describe('a virtualenv', () => {
       write('_editable_impl_shop.pth', `${root}/src\n`)
       write('__editable___cart_1_0_finder.py', `MAPPING = {'cart': '${root}/libs/cart', 'tax': '${root}/tax.py'}`)
       assert.sameMembers([...((yield* folders) ?? [])], ['src', 'libs', ''])
+      // As setuptools writes it for a package with a folder that has no `__init__.py`.
+      write(
+        '__editable___stock_1_0_finder.py',
+        `MAPPING: dict[str, str] = {'stock': '${root}/py/stock'}
+NAMESPACES: dict[str, list[str]] = {'stock.pages': ['${root}/py/stock/pages']}
+`,
+      )
+      assert.sameMembers([...((yield* folders) ?? [])], ['src', 'libs', '', 'py'])
       write('__editable___odd_1_0_finder.py', `MAPPING = {'even': '${root}/odd'}`)
       assert.isNull(yield* folders)
     }).pipe(Effect.scoped),
