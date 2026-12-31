@@ -24,7 +24,7 @@ const SUM = 'node packages/app/sum.js'
 
 /** In the command line of what a test leaves running. */
 const LEFT = `left-by-${process.pid}`
-const isLeft = () => execFileSync('ps', ['-axo', 'command'], { encoding: 'utf8' }).includes(`1000) ${LEFT}`)
+const isLeft = () => execFileSync('ps', ['-axo', 'command'], { encoding: 'utf8' }).includes(`: ${LEFT}`)
 
 /** A shop whose app uses the package beside it by its name, as workspaces do. */
 const setup = Effect.gen(function* () {
@@ -214,7 +214,9 @@ EOF`
     Effect.gen(function* () {
       const id = yield* chat(app)
       const of = (command: string) => ({ label: command, command })
-      const away = `node -e "require('node:child_process').spawn('node', ['-e', 'setInterval(() => {}, 1000)', '${LEFT}'], { detached: true, stdio: 'ignore' }).unref(); console.log('pid')"`
+      // Each leaves the group that it began in. macOS tells nobody the variables of its own `sh`.
+      const away = (program: string, flag: string, script: string) =>
+        `node -e "require('node:child_process').spawn('${program}', ['${flag}', '${script} // : ${LEFT}'], { detached: true, stdio: 'ignore' }).unref(); console.log('pid')"`
       const net = `node -e "require('node:net').connect(9, '127.0.0.1').on('error', (e) => console.log(e.code))"`
       yield* work(
         app,
@@ -226,7 +228,9 @@ EOF`
           of('printf "a\\nb"'),
           of('cat .env'),
           of(net),
-          of(away),
+          of(away('node', '-e', 'setTimeout(() => {}, 60000)')),
+          of(away('sh', '-c', 'sleep 60; echo')),
+          of(`set -m; sh -c 'sleep 60; : ${LEFT}' > /dev/null 2>&1 & echo job`),
           of('sleep 300 & echo $TMPDIR > $TMPDIR/a; echo "$(printenv NODE_FOR) written"'),
         ]),
       )
@@ -242,7 +246,7 @@ EOF`
       const [rows] = yield* tables(app, id)
       assert.deepStrictEqual(
         rows?.map(({ now }) => now),
-        ['EPERM', 'pid', 'written'],
+        ['EPERM', 'pid', 'pid', 'job', 'written'],
       )
       assert.isFalse(isLeft())
       assert.isFalse(existsSync(join(folder, 'packages/new.txt')))

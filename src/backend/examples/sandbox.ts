@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Effect } from 'effect'
 import { legible } from '../../shared/legible.ts'
 import { printed } from '../../shared/printed.ts'
@@ -44,17 +44,18 @@ const rulesFor = ({ closed }: Side, scratch: string) => `(version 1)
 (allow file-write* (regex #"^/private/var/tmp/sh-thd-[0-9]+$"))
 (allow file-write-data (literal "/private/var/tmp"))
 (allow network* ${within([scratch])})
+(allow file-write-xattr (literal ${JSON.stringify(dirname(scratch))}))
 ${closed ? `(deny file-read-data process-exec* ${within([closed.folder])})` : ''}
 ${closed && closed.but.length > 0 ? `(allow file-read-data process-exec* ${within(closed.but)})` : ''}
 (deny file-read* (regex #"/\\.env(rc|\\.[^/]*)?$"))`
 
-/** The line that says what went wrong, of all that a program prints then. */
 const linesIn = (text: string) => text.split('\n').flatMap((line) => (/[\p{L}\p{N}]/u.test(line) ? [line.trim()] : []))
 /** What Node says of anything thrown: below the mark under its place, and with its own version last. */
 const THROWN = /^\s*\^+\s*$([\s\S]*)^Node\.js v\d/m
 /** Node says this at length before the reason. */
 const UNCAUGHT = /^(UnhandledPromiseRejection: ).* with the reason /
 
+/** The line that says what went wrong, of all that a program prints then. */
 const complaintIn = (text: string) => {
   const lines = linesIn(text)
   const named = lines.find((line) => /^(Uncaught )?[\w.]*(Error|Exception)\b.*:/.test(line))
@@ -84,6 +85,7 @@ export const runIn = Effect.fnUntraced(function* (side: Side, command: string, e
   yield* Effect.promise(() => mkdir(scratch))
   // Not the user's shell: only so does a failure anywhere show.
   const args = ['-p', rulesFor(side, scratch), '/bin/bash', '-e', '-o', 'pipefail', '-c', command]
+  // A price or number has spaces of other kinds in many languages.
   const plain = (text: string) =>
     legible(printed(text).replace(/\p{Zs}/gu, ' '))
       .replaceAll(scratch, '$TMPDIR')
@@ -124,21 +126,30 @@ const isRunning = (pid: number) => {
   }
 }
 
-/** Tells the processes whose temporary folder is in one of ours, also when they left the group that they began in. */
+/**
+ * Tells the processes in a sandbox of `rulesFor` with this folder, as nobody leaves a sandbox. It asks as `sandbox_check`
+ * does: only those may do the first there and not the second. The kernel hides the variables of Apple's own programs.
+ */
 const FIND = String.raw`
-  $all = "\0" x (1 << 20);
+  sub may {
+    my ($pid, $what) = @_;
+    my $no = "\0" x 40;
+    my $asked = pack "P q P Q P x120", $no, $pid, $what, 1, $ARGV[0];
+    return syscall(381, my $name = "Sandbox", 2, $asked) == 0 ? unpack("Q", $no) == 0 : undef;
+  }
   for (split " ", ${'`'}/bin/ps -axo pid=${'`'}) {
-    $size = pack "Q", length $all;
-    next if syscall 202, pack("i3", 1, 49, $_), 3, $all, $size, 0, 0;
-    print "$_\n" if index(substr($all, 0, unpack "Q", $size), "\0TMPDIR=$ARGV[0]/") >= 0;
+    my $own = may($_, "file-write-data");
+    print "$_\n" if defined $own && !$own && may($_, "file-write-xattr");
   }`
 
 const removeFolder = Effect.fnUntraced(function* (folder: string) {
-  const found = yield* (yield* Exec).run('/usr/bin/perl', ['-e', FIND, folder], { cwd: '/' }).pipe(
+  const find = (yield* Exec).run('/usr/bin/perl', ['-e', FIND, folder], { cwd: '/' }).pipe(
     Effect.map(({ stdout }) => stdout.split('\n').flatMap((pid) => (/^\d+$/.test(pid) ? [Number(pid)] : []))),
     Effect.orElseSucceed(() => []),
   )
-  for (const pid of found) yield* Effect.ignore(Effect.try(() => process.kill(pid, 'SIGKILL')))
+  // Again, as one may have started another meanwhile.
+  for (let turn = 0, found = yield* find; found.length > 0 && turn < 5; turn++, found = yield* find)
+    for (const pid of found) yield* Effect.ignore(Effect.try(() => process.kill(pid, 'SIGKILL')))
   // It follows no links. What it can't delete now goes at the next start.
   yield* Effect.ignore(Effect.tryPromise(() => rm(folder, { recursive: true, force: true, maxRetries: 3 })))
 })
