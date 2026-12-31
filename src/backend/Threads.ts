@@ -236,6 +236,12 @@ const withoutWorktree = (what: 'stopped' | 'was quit') =>
 /** `what`: whether the chat leaves its project, or only its folder there. */
 type Leaver = (id: ThreadId, what: 'project' | 'folder') => Effect.Effect<void>
 const NO_MOVES: Moves = { line: null, hasGone: false, never: [], since: null, left: [], isConversationLeft: false }
+/** Only what the chat itself does from here on says where its work is. */
+const fromHere = (moves: Moves | null, items: ReadonlyArray<Item>): Moves => ({
+  ...NO_MOVES,
+  ...moves,
+  since: items.at(-1)?.id ?? null,
+})
 
 const notMoved = 'This chat could not go to its new worktree. It works where it did unless you choose another folder.'
 
@@ -1536,13 +1542,12 @@ export class Threads extends Context.Service<
             : sharedSeen
         for (const tidy of leavers) yield* tidy(id, isOther ? 'project' : 'folder')
         const left = isOther ? [...new Set([...(moves?.left ?? []), path])] : (moves?.left ?? [])
-        const since = thread.transcript.items.at(-1)?.id ?? null
         yield* update(thread, {
           projectId,
           worktree,
           away: {},
           sharedSeen: seen,
-          moves: { ...NO_MOVES, ...moves, ...patch, left, since, isConversationLeft: true },
+          moves: { ...fromHere(moves, thread.transcript.items), ...patch, left, isConversationLeft: true },
         })
       }, Effect.uninterruptible)
       const goAlong = Effect.fnUntraced(function* (thread: Live, { folder, repo }: WorkPlace, byItself = false) {
@@ -1604,7 +1609,10 @@ export class Threads extends Context.Service<
         const say = (text: string) => addItem(thread, { _tag: 'Notice', text })
         const go = Effect.fnUntraced(function* (worktree: Worktree | null) {
           for (const tidy of leavers) yield* tidy(id, 'folder')
-          yield* update(thread, { worktree, away: {} })
+          const moves = fromHere(thread.row.moves, thread.transcript.items)
+          // What it asked was about the work before this, unless the user has said yes.
+          const line = moves.line?._tag === 'Asks' && !moves.line.waits ? null : moves.line
+          yield* update(thread, { worktree, away: {}, moves: { ...moves, line } })
         })
         const path = yield* realOf(to)
         const project = yield* findProject(projectId)
@@ -2818,7 +2826,7 @@ export class Threads extends Context.Service<
             copyOf: cwd === null || row.moves?.isConversationLeft ? null : cutAt(row, transcript.items, index, cwd),
             context: null,
             sharedSeen: null,
-            moves: null,
+            moves: { ...fromHere(null, items), never: row.moves?.never ?? [] },
             upTo: null,
             away: {},
             queue: [],
@@ -2932,7 +2940,10 @@ export class Threads extends Context.Service<
               }
               const items = [line, ...saidIn(from.id, since)]
               yield* images.copyAll(from.id, into)
-              const patch = toTell(main.row, main.transcript.items, line)
+              const patch = {
+                ...toTell(main.row, main.transcript.items, line),
+                moves: fromHere(main.row.moves, items),
+              }
               yield* together(store.addThread({ ...main.row, ...patch }, items))
               main.row = { ...main.row, ...patch }
               yield* patchThread(into, forWindow(patch))

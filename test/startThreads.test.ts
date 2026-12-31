@@ -427,6 +427,25 @@ describe('forks', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('do not take the chat that they are merged into along to their folder', () =>
+    Effect.gen(function* () {
+      const app = yield* setup
+      const { answered, start, threads } = app
+      const one = yield* begin(app)
+      const fork = yield* start.Compare({ threadId: one, others: [SOL], message: null, alone: true })
+      const { worktree } = yield* app.until(fork, ({ worktree }) => worktree !== null)
+      for (const text of ['hello', `elsewhere ${worktree?.path} b.txt`]) {
+        yield* threads.sendTurn(fork, text)
+        yield* answered(fork)
+      }
+      yield* start.MergeFork({ threadId: fork, model: 'Sol' })
+      yield* threads.sendTurn(one, 'hello')
+      yield* answered(one)
+      const { moveLine, worktree: own } = yield* threads.findThread(one)
+      assert.deepStrictEqual([moveLine, own], [null, null])
+    }).pipe(Effect.scoped),
+  )
+
   it.live('are not merged into a chat that is about to be deleted, unless that is undone', () =>
     Effect.gen(function* () {
       const app = yield* setup

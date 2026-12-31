@@ -50,7 +50,7 @@ export const Moves = Schema.Struct({
   hasGone: Schema.Boolean,
   /** Where the user doesn't want it: repos, or worktrees of its own. */
   never: Schema.Array(Schema.String),
-  /** The last item before it went anywhere. What was done until then says nothing about the next place. */
+  /** The last item from before it came to its folder, or of a fork merged into it: the steps until then don’t count. */
   since: Schema.NullOr(ItemId),
   /** The folders of projects that it was in, which have its snapshots. */
   left: Schema.Array(Schema.String),

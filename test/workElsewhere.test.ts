@@ -261,6 +261,62 @@ describe('a chat whose work went on in another repo', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('counts only what it did itself since it came to its folder', () =>
+    Effect.gen(function* () {
+      const { app, folder, git } = yield* start()
+      const { idle, newThread, projectId, threads } = app
+      git('worktree', 'add', '-q', '../shop-two')
+      const two = { path: join(folder, '../shop-two'), base: 'basket' }
+      const say = (id: ThreadId, text: string) => Effect.andThen(threads.sendTurn(id, text), idle(id))
+      const isIn = Effect.fnUntraced(function* (id: ThreadId, worktree: string | null) {
+        const { moveLine, projectId: project, worktree: own } = yield* thread(app, id)
+        assert.deepStrictEqual([moveLine, project, own?.path ?? null], [null, projectId, worktree])
+      })
+
+      const first = yield* newThread
+      yield* say(first, `elsewhere ${folder} first`)
+      const fork = yield* threads.forkThread(first, null)
+      yield* threads.moveThread(fork.id, two)
+      yield* say(fork.id, 'say hello')
+      yield* isIn(fork.id, two.path)
+
+      // Its agent went to a worktree and did nothing there yet.
+      yield* threads.setPermission(first, 'full')
+      yield* say(first, `enter ${two.path}`)
+      yield* isIn(first, two.path)
+      yield* say(first, `elsewhere ${two.path} there`)
+      yield* say(first, `enter ${folder}`)
+      yield* isIn(first, null)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live(
+    'no longer asks about a repo once its agent went to a worktree, and a fork not about one that was refused',
+    () =>
+      Effect.gen(function* () {
+        const { app, folder, git, till } = yield* start()
+        const { idle, newThread, threads } = app
+        git('worktree', 'add', '-q', '../shop-two')
+        const id = yield* newThread
+        yield* threads.sendTurn(id, `elsewhere ${till} first`)
+        yield* isAt(app, id, 'Asks')
+        yield* threads.sendTurn(id, `enter ${join(folder, '../shop-two')}`)
+        yield* idle(id)
+        assert.isNull((yield* thread(app, id)).moveLine)
+
+        yield* threads.sendTurn(id, `elsewhere ${till} second`)
+        yield* isAt(app, id, 'Asks')
+        yield* threads.answerMove(id, 'dismiss')
+        const fork = yield* threads.forkThread(id, null)
+        // The first one only hands over.
+        for (const text of ['say hello', `elsewhere ${till} third`]) {
+          yield* threads.sendTurn(fork.id, text)
+          yield* idle(fork.id)
+        }
+        assert.isNull((yield* thread(app, fork.id)).moveLine)
+      }).pipe(Effect.scoped),
+  )
+
   const refsOf = (cwd: string) =>
     execFileSync('git', ['for-each-ref', '--format=%(refname)'], { cwd, encoding: 'utf8' })
 
