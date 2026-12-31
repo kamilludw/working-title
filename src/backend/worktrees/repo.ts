@@ -847,6 +847,12 @@ const fetchPull = Effect.fnUntraced(function* (
   return { pull, commit, had: [previous, ...(tips[0] === commit ? tips : [])], safely } satisfies Latest
 })
 
+/** A pull request can have taken in what is new there, which must not look like its own change (`heldBack.ts`). */
+const fetchMain = Effect.fnUntraced(function* (cwd: string, fetched: string | null = null) {
+  const main = yield* defaultBranch(cwd)
+  if (main?.startsWith('origin/') && main !== fetched) yield* fetchBranch(cwd, onServer(main))
+})
+
 /**
  * Moves a checkout to `commit`, if that loses nothing and mixes with nothing. Otherwise says why not. A checkout at
  * what the pull request once `had` has nothing of its own, also when that was rebased since.
@@ -881,6 +887,7 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
   const { base, head, isFork, number, remote } = source
   const stale = yield* fetchBranch(cwd, base, remote)
   const latest = yield* fetchPull(cwd, source)
+  yield* fetchMain(cwd, `${remote}/${base}`)
   const { pull } = latest
   const isOurs = !isFork && (yield* exists(cwd, `${REMOTE}${remote}/${head}`))
   const branch = isOurs ? head : `pr-${number}-${head}`
@@ -925,6 +932,7 @@ export const catchUp = Effect.fnUntraced(function* (
   source: Parameters<typeof fetchPull>[1],
 ) {
   const latest = yield* fetchPull(root, source)
+  yield* fetchMain(root)
   // Fetching takes a while, and an agent can switch meanwhile.
   const { stdout } = yield* tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: root })
   if (stdout.trim() !== `${LOCAL}${branch}`)

@@ -8,6 +8,7 @@ import { Exec } from '../src/backend/Exec.ts'
 import { runBranchAction } from '../src/backend/git/branches.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { agreeTo, listHeldBack, whoseCode } from '../src/backend/worktrees/heldBack.ts'
+import * as Repo from '../src/backend/worktrees/repo.ts'
 import { Commit } from '../src/shared/rpc/git.ts'
 
 const HOOK = '.claude/settings.json'
@@ -133,6 +134,30 @@ describe('what somebody else’s branch brings', () => {
         assert.include(git(shop, 'log', '-g', '--format=%gs'), `(pick): ${words}`)
         assert.deepStrictEqual(yield* names(), [HOOK], name)
       }
+    }),
+  )
+
+  it.live('is not asked about when a pull request took it in from the main branch', () =>
+    Effect.gen(function* () {
+      const { bring, colleague, commit, git, names, shop, tools } = yield* setup
+      bring({ 'b.txt': '1\n' })
+      /** As “Update branch” on GitHub does, after somebody changed the file on main. */
+      const takeIn = (text: string) => {
+        git(colleague, 'switch', '-q', 'main')
+        commit(colleague, { [HOOK]: text })
+        git(colleague, 'switch', '-q', 'theirs')
+        git(colleague, 'merge', '-q', '-m', 'Update', 'main')
+        git(colleague, 'push', '-q', 'origin', 'main', 'theirs', 'theirs:release', 'theirs:refs/pull/7/head')
+      }
+      const source = { number: 7, remote: 'origin', base: 'release', head: 'theirs', isFork: false }
+      takeIn('1')
+      yield* Repo.catchUp(shop, 'theirs', source).pipe(Effect.provide(tools))
+      assert.strictEqual(git(shop, 'show', `HEAD:${HOOK}`), '1')
+      assert.deepStrictEqual(yield* names(), [])
+      takeIn('2')
+      yield* Repo.checkOutPullRequest(shop, source, Effect.void).pipe(Effect.provide(tools))
+      assert.strictEqual(git(shop, 'show', `HEAD:${HOOK}`), '2')
+      assert.deepStrictEqual(yield* names(), [])
     }),
   )
 
