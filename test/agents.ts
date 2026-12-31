@@ -20,15 +20,22 @@ export const pretending = (dir: string, drivers = fakeDriver.layer) =>
     Images.layer(join(dir, 'images')),
   ).pipe(Layer.provideMerge(drivers))
 
-/** The same on a plan whose week is used as the test says, also later on. */
-export const pretendingIn = (week: { readonly percent: number; readonly resetsAt: number | null }) => (dir: string) =>
-  pretending(
-    dir,
-    Layer.effect(
-      Drivers,
-      Effect.map(Drivers, (all) => {
-        const usage = () => Effect.sync(() => ({ limits: [{ period: 'Week', model: null, ...week }], allowed: true }))
-        return { ...all, claude: { ...all.claude, usage }, codex: { ...all.codex, usage } }
-      }),
-    ).pipe(Layer.provide(fakeDriver.layer)),
-  )
+/** The same on a plan whose week is used as the test says, also later on. `model`: one whose own week is used up. */
+export const pretendingIn =
+  (week: { readonly percent: number; readonly resetsAt: number | null; readonly model?: string | undefined }) =>
+  (dir: string) =>
+    pretending(
+      dir,
+      Layer.effect(
+        Drivers,
+        Effect.map(Drivers, (all) => {
+          const usage = () =>
+            Effect.sync(() => {
+              const { model, percent, resetsAt } = week
+              const all = { period: 'Week', model: null, percent, resetsAt }
+              return { limits: [all, ...(model ? [{ ...all, model, percent: 100 }] : [])], allowed: true }
+            })
+          return { ...all, claude: { ...all.claude, usage }, codex: { ...all.codex, usage } }
+        }),
+      ).pipe(Layer.provide(fakeDriver.layer)),
+    )

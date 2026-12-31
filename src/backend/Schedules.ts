@@ -14,8 +14,8 @@ import {
   SubscriptionRef,
 } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { type AccountId, ItemId, ThreadId, UNSET } from '../shared/domain.ts'
-import { LATE, limitReached, weekOf } from '../shared/limits.ts'
+import { type AccountId, ItemId, ThreadId, UNSET, type UsageLimit } from '../shared/domain.ts'
+import { counts, LATE, limitReached, weekOf } from '../shared/limits.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
@@ -36,6 +36,7 @@ import { works } from './Announcements.ts'
 import { makeSteady, missedText } from './steady.ts'
 import { Threads } from './Threads.ts'
 import { refreshTimeZone } from './timeZone.ts'
+import { modelName } from './weekUse.ts'
 
 /** What a run came to. */
 export const Said = Schema.Union([
@@ -269,6 +270,23 @@ export class Schedules extends Context.Service<
         )
       }, Effect.uninterruptible)
 
+      /** Whether a run would find its model used up, though the account isn't. In doubt it would. */
+      const isModelUsedUp = Effect.fnUntraced(
+        function* ({ account, projectId }: Planned, limits: ReadonlyArray<UsageLimit>, now: number) {
+          if (limitReached(limits, now) === null) return false
+          const settings = yield* threads.settingsFor(projectId, account)
+          const name = modelName(yield* threads.listModels(projectId, account), settings)
+          return (
+            limitReached(
+              limits.filter((limit) => counts(limit, name)),
+              now,
+            ) !== null
+          )
+        },
+        Effect.timeout('10 seconds'),
+        Effect.orElseSucceed(() => true),
+      )
+
       /** By account, when to look at its plan again, for which a process may have to start. */
       const nextLook = new Map<AccountId, number>()
       /** Starts one for what is left of an account's week. The next one has to wait until it is done, and see what is left. */
@@ -288,10 +306,14 @@ export class Schedules extends Context.Service<
           const from = week?.resetsAt ? week.resetsAt - DAY : Number.MAX_VALUE
           nextLook.set(account, limits === null || from <= now ? now + QUARTER : Math.min(from, now + DAY))
           const left = 100 - (week?.percent ?? 100)
-          if (!week?.resetsAt || from > now || left < LEAST_LEFT || limitReached(limits ?? [], now)?.model === null)
-            return
+          if (!limits || !week?.resetsAt || from > now || left < LEAST_LEFT) return
+          if (limitReached(limits, now)?.model === null) return
           const { resetsAt } = week
-          const id = waiting.find(({ since }) => leftOverFrom(since, resetsAt) <= now)?.id
+          const isDue = ({ since }: Planned) => leftOverFrom(since, resetsAt) <= now
+          const next = yield* Effect.findFirst(waiting.filter(isDue), (schedule) =>
+            Effect.map(isModelUsedUp(schedule, limits, now), (isUsedUp) => !isUsedUp),
+          )
+          const id = Option.getOrUndefined(next)?.id
           const taken =
             id &&
             (yield* Effect.gen(function* () {

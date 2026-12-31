@@ -37,7 +37,7 @@ export const limitReached = (limits: ReadonlyArray<UsageLimit>, now: number): Us
 }
 
 export const isNearlyUsedUp = ({ percent }: Pick<UsageLimit, 'percent'>) => percent > 90
-const counts = ({ model }: UsageLimit, modelName: string | null) =>
+export const counts = ({ model }: UsageLimit, modelName: string | null) =>
   model === null || modelName?.includes(model) === true
 
 /** The fullest limit that counts for a model, when less than a tenth is left. */

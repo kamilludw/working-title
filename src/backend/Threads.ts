@@ -504,6 +504,8 @@ export class Threads extends Context.Service<
         readonly like?: ThreadId | undefined
       },
     ) => Effect.Effect<Thread, Rejected>
+    /** What a new thread would ask this account's agent for. */
+    readonly settingsFor: (projectId: ProjectId, account: AccountId) => Effect.Effect<Settings>
     /**
      * To a worktree, or to the project's folder when null. An agent's conversation belongs to a folder, so only a thread
      * without one can go, or one that has lost its folder: that one starts a new conversation with a hand-over.
@@ -2821,6 +2823,20 @@ export class Threads extends Context.Service<
         ).pipe(underway)
       }
 
+      /** The thread that a new one follows. */
+      const exampleFor = Effect.fnUntraced(function* (projectId: ProjectId, like?: ThreadId) {
+        const known = new Set((yield* accounts.all).map((account) => account.id))
+        // An agent that was only asked something, or a schedule, says nothing about what the user works with.
+        const asides = yield* store.asides
+        const withAccount = SubscriptionRef.getUnsafe(workspace).threads.filter(({ account }) => known.has(account))
+        const usable = withAccount.filter(({ id }) => !asides.includes(id))
+        return (
+          withAccount.find(({ id }) => id === like) ??
+          usable.find((thread) => thread.projectId === projectId) ??
+          usable[0]
+        )
+      })
+
       return Threads.of({
         workspace: Stream.zipLatestWith(accounts.changes, SubscriptionRef.changes(workspace), (accounts, rest) => ({
           accounts,
@@ -2834,15 +2850,7 @@ export class Threads extends Context.Service<
           { aside, like, reviewOf = null, worktree = null } = {},
         ) {
           yield* findProject(projectId)
-          const known = new Set((yield* accounts.all).map((account) => account.id))
-          // An agent that was only asked something, or a schedule, says nothing about what the user works with.
-          const asides = yield* store.asides
-          const withAccount = SubscriptionRef.getUnsafe(workspace).threads.filter(({ account }) => known.has(account))
-          const usable = withAccount.filter(({ id }) => !asides.includes(id))
-          const example =
-            withAccount.find(({ id }) => id === like) ??
-            usable.find((thread) => thread.projectId === projectId) ??
-            usable[0]
+          const example = yield* exampleFor(projectId, like)
           const { id: account, provider } = yield* accounts.find(example?.account ?? AccountId.make('claude'))
           // What costs extra is chosen for each thread.
           const settings = example ? withoutExtras(example.settings) : UNSET
@@ -2891,6 +2899,11 @@ export class Threads extends Context.Service<
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
+
+        settingsFor: Effect.fn('Threads.settingsFor')(function* (projectId, account) {
+          const example = yield* exampleFor(projectId)
+          return example?.account === account ? withoutExtras(example.settings) : UNSET
+        }),
 
         previewRestore: Effect.fn('Threads.previewRestore')(function* (id, message) {
           const { row, transcript } = yield* open(id)

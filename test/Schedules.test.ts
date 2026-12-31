@@ -199,7 +199,7 @@ describe('Schedules', () => {
       Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
       (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
     )
-    const plan = { percent: 70, resetsAt: RESET, readings: 0 }
+    const plan = { percent: 70, resetsAt: RESET, readings: 0, model: undefined as string | undefined }
     const agents = pretendingIn({
       get percent() {
         plan.readings++
@@ -207,6 +207,9 @@ describe('Schedules', () => {
       },
       get resetsAt() {
         return plan.resetsAt
+      },
+      get model() {
+        return plan.model
       },
     })
     const layer = layerOn(dir, Threads.layer, agents)
@@ -289,6 +292,21 @@ describe('Schedules', () => {
         ...{ _tag: 'Once', at: '1970-01-01T00:00' },
       })
       db.close()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('leave the week alone while the model that they would run with is used up', () =>
+    Effect.gen(function* () {
+      const { dir, layer, plan } = yield* leftOver(['One'])
+      yield* TestClock.setTime(RESET - 23 * HOUR)
+      plan.model = 'GPT-6-Sol'
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        assert.deepStrictEqual(yield* pass(0.5), [])
+        const { id } = yield* threads.createThread((yield* threads.addProject(dir)).id)
+        yield* threads.configureThread(id, AccountId.make('codex'), { ...UNSET, model: 'sol-5' })
+        assert.include(yield* pass(0.5), 'One')
+      }).pipe(Effect.provide(layer), Effect.scoped)
     }).pipe(Effect.scoped),
   )
 
