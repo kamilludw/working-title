@@ -39,13 +39,33 @@ test('a long chat goes on from a summary after an hour, and takes the whole conv
   await expect(transcript).toContainText('You went on with this chat from a summary of it')
 })
 
-test('the whole conversation can be taken back without the text of the summary', async ({ hearthside }) => {
+test('the whole conversation can be taken back without the text of the summary, once its agent is the last one', async ({
+  hearthside,
+}) => {
   await makeLong(hearthside, null)
   await hearthside.send('the morning after')
   const transcript = hearthside.transcript()
   await expect(transcript).toContainText('Goes on from a summary, 200k → 21k tokens.')
   const whole = transcript.getByRole('button', { name: 'Use the whole conversation' })
   await expect(whole).toBeEnabled()
+
+  const { page } = hearthside
+  const pick = async (family: string, version: string) => {
+    await page.getByRole('button', { name: 'Model:' }).click()
+    await page.getByRole('menuitem', { name: family }).hover()
+    await page.getByRole('menuitemradio', { name: version, exact: true }).click()
+    await expect(page.getByRole('menu', { name: 'Model' })).toBeHidden()
+  }
+  await pick('Sol', '6')
+  await expect(whole).toHaveCount(0)
+  await hearthside.send('for the other')
+  await expect(transcript).toContainText('Codex takes over.')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+  // Sol has a 5.6 too.
+  await pick('Opus', '5.5')
+  await expect(whole).toHaveCount(0)
+  await hearthside.send('back again')
+  await expect(transcript).toContainText('Claude goes on.')
   await whole.click()
   await expect(whole).toHaveCount(0)
 })

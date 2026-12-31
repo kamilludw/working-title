@@ -81,7 +81,8 @@ const TakeWhole = (props: { readonly threadId: ThreadId; readonly itemId: ItemId
   const { threads } = AsyncResult.getOrElse(useAtomValue(workspaceAtom), () => ({ threads: [] }))
   const thread = threads.find(({ id }) => id === threadId)
   const whole = thread?.wholes?.find(({ item }) => item === itemId)
-  if (!whole || whole.account !== thread?.account) return null
+  // After another agent's turn, its own conversation only comes back with the next message.
+  if (!whole || whole.account !== thread?.account || whole.account !== thread.providerThreadOf) return null
   return (
     <button
       type="button"
