@@ -995,7 +995,7 @@ const driver = (provider: Provider): ProviderDriver => ({
               case 'say':
                 return yield* finish(message.slice(4))
               default: {
-                const isFix = /^Fix what it found\.$/m.test(message)
+                const isFix = /^Fix what your changes broke\./m.test(message)
                 const script = isFix ? 'on-fix.sh' : message.startsWith('The check passes now') ? 'on-gone.sh' : null
                 if (script && existsSync(join(cwd, script))) execFileSync('/bin/sh', [script], { cwd })
                 else if (isFix) appendFileSync(join(cwd, 'fixes.txt'), 'one\n')

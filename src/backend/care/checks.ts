@@ -47,6 +47,9 @@ const AT_ONCE = 2
 const MAX_OUTPUT = 200_000
 const LONG_AGO = 'The last changes are unchecked. That was more than 12 hours ago, so the check didn’t run by itself.'
 const STRANGE = 'From a fork: the check doesn’t run by itself.'
+/** A stash would take away the files of other chats in the folder too. */
+const FIX_IT = `Fix what your changes broke. What failed before them too, leave alone: show that by running it on the old code, in a copy elsewhere and not with \`git stash\`, and name it in your reply.
+Don’t delete a file just to make it pass.`
 // biome-ignore lint/suspicious/noControlCharactersInRegex: that is what colours are made of.
 const plain = (text: string) => text.replace(/\u001B\[[\d;?]*[A-Za-z]/g, '')
 
@@ -143,8 +146,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore, setUp: 
     if (next._tag === 'GiveUp') yield* giveUp(id, next.why)
     else {
       const failure = failureAsText(`The check \`${next.command}\``, next.output)
-      const fixIt = `${failure}\nFix what it found.\nDon’t delete a file just to make it pass.`
-      yield* send(id, items, fixIt, 'check', fixingSince)
+      yield* send(id, items, `${failure}\n${FIX_IT}`, 'check', fixingSince)
     }
     return true
   }, Effect.uninterruptible)

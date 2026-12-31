@@ -1194,7 +1194,7 @@ test('open an unread chat at what is new, not where you were reading', async ({ 
   await page.getByLabel('Check command').fill('until test -f go; do sleep 0.1; done; exit 1')
   await page.getByLabel('Check command').press('Enter')
   await hearthside.newThread()
-  await hearthside.send(`long\n${'More.\n\n'.repeat(100)}Fix what it found.`)
+  await hearthside.send(`long\n${'More.\n\n'.repeat(100)}Fix what your changes broke.`)
   const log = hearthside.transcript()
   const check = log.getByText('until test -f go')
   const jump = button(hearthside, 'Jump to latest')

@@ -1224,7 +1224,10 @@ describe('checks after a turn', () => {
         const asked = (yield* itemsOf(id)).flatMap(({ content }) =>
           content._tag === 'UserMessage' && content.by ? [content.text] : [],
         )
-        assert.include(asked[0], 'Fix what it found.\nDon’t delete a file just to make it pass.')
+        assert.include(
+          asked[0],
+          '\nFix what your changes broke. What failed before them too, leave alone: show that by running it on the old code, in a copy elsewhere and not with `git stash`, and name it in your reply.\nDon’t delete a file just to make it pass.',
+        )
         assert.strictEqual(
           asked[1],
           'The check passes now, but what it failed on is gone:\n- src/login.test.ts\n' +
