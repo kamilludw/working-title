@@ -81,6 +81,8 @@ export const ObstacleCard = (props: {
   readonly reason: string | undefined
   readonly thread: Thread
   readonly accounts: ReadonlyArray<Account>
+  /** Keep going sends it on, and says when. */
+  readonly goesOn: boolean
   readonly onGoOn: () => void
   readonly onWait: () => void
   readonly onSwitch: (account: Account, settings: Settings) => void
@@ -94,7 +96,8 @@ export const ObstacleCard = (props: {
   const isSoon = useIsOver(resetsAt === null ? null : resetsAt - FEW_HOURS)
   const waits = AsyncResult.isSuccess(preferences) ? waitsOf(preferences.value.limits) : 'off'
   // Whether it goes on by itself was decided when the limit stopped it, so neither time nor another choice changes that.
-  const waitsForUser = resetsAt !== null && !isOver && resumesAt(thread) === undefined && waits !== 'off'
+  const waitsForUser =
+    resetsAt !== null && !isOver && resumesAt(thread) === undefined && waits !== 'off' && !props.goesOn
   const goOn = <GoOnButton obstacle={obstacle} thread={thread} onGoOn={props.onGoOn} onWait={props.onWait} />
   if (obstacle._tag === 'CutOff') return goOn
   if (obstacle._tag === 'Busy' || obstacle._tag === 'Offline')

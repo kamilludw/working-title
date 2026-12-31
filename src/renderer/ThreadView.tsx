@@ -439,7 +439,8 @@ export const ThreadView = ({
   /** Its turn can last for a day, and a message also wakes it. */
   const joins = thread.state._tag === 'Running' && !thread.planning && effort === PERSISTENT && !ultracode
   const askedToKeepGoing = useAskedToKeepGoing(threadId)
-  const isKeptGoing = useKeptGoing(threadId) !== null
+  const kept = useKeptGoing(threadId)
+  const isKeptGoing = kept !== null
   const runLine = useRunLine(placeOf(thread.projectId, threadId))
   const markSent = () => setSent((sent) => new Set(sent).add(threadId))
   const send = async (message: Message, now: boolean) => {
@@ -694,6 +695,7 @@ export const ThreadView = ({
               reason={elsewhere?.content._tag === 'Notice' ? elsewhere.content.text : undefined}
               thread={thread}
               accounts={accounts}
+              goesOn={kept?.goesOnBy != null}
               onGoOn={() => void thenFocus(() => send(GO_ON, false))}
               onWait={() => void thenFocus(() => call((client) => client('ContinueAfterLimit', { threadId })))}
               onSwitch={(account, settings) => void thenFocus(() => continueWith(account, settings))}

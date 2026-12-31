@@ -112,6 +112,24 @@ test('go on days after a limit only with Always, and say so without it', async (
   await expect(card(page)).toContainText('Goes on by itself at')
 })
 
+test('a chat that is kept going after a limit doesn’t say that it waits for you', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('limit 3600')
+  await expect(card(page)).toContainText('Resets')
+  await page.keyboard.press('Meta+,')
+  const settings = page.getByRole('navigation', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'General' }).click()
+  await page.getByRole('group', { name: 'Go on after a plan limit' }).getByText('Within 12 hours').click()
+  await settings.getByRole('button', { name: 'Back' }).click()
+  const waits = card(page).getByText('This chat waits for you.')
+  await expect(waits).toBeVisible()
+  await page.keyboard.press('Meta+k')
+  await page.getByRole('combobox', { name: 'Commands and chats' }).fill('keep going')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText(/^Goes on by /)).toBeVisible()
+  await expect(waits).toBeHidden()
+})
+
 test('go on once a limit turns out to be over early', async ({ hearthside }) => {
   const stopped = () => hearthside.page.getByRole('main').getByRole('region', { name: 'Stopped' })
   const { page } = hearthside
