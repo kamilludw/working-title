@@ -711,11 +711,11 @@ describe('worktrees', () => {
         `echo "$*" >> '${dir}/asked'`,
         'case "$*" in *dry-run*) exit;; esac',
         'mkdir -p node_modules/left && touch node_modules/left/index.js',
-        `echo '{"packages":{"node_modules/left":{"version":"1.0.0"}}}' > node_modules/.package-lock.json`,
+        'cp package-lock.json node_modules/.package-lock.json',
       ]
       writeFileSync(join(dir, 'bin/npm'), `#!/bin/sh\n${npm.join('\n')}\n`, { mode: 0o755 })
       writeFileSync(join(shop, 'package.json'), '{}')
-      writeFileSync(join(shop, 'package-lock.json'), '{}')
+      writeFileSync(join(shop, 'package-lock.json'), '{"packages":{"node_modules/left":{"version":"1.0.0"}}}')
       git(shop, 'add', '.')
       git(shop, 'commit', '-qm', 'Packages')
       const { id: projectId } = yield* threads.addProject(shop)
@@ -731,11 +731,9 @@ describe('worktrees', () => {
       yield* make('one')
       yield* eventually(() => existsSync(join(kept, 'kept')))
       yield* make('two')
-      const [first, check, install] = asked()
-      assert.strictEqual(first, 'ci')
-      assert.include(check, '--dry-run')
-      assert.include(install, 'install')
-      assert.lengthOf(asked(), 3)
+      const install = 'install --no-save --package-lock'
+      const checked = 'ci --dry-run --ignore-scripts --no-audit'
+      assert.deepStrictEqual(asked(), ['ci --ignore-scripts --no-audit', install, checked, install])
       yield* worktrees.SetSetup({ projectId, command: 'touch done' })
       yield* eventually(() => !existsSync(kept))
 

@@ -91,8 +91,11 @@ const setup = Effect.gen(function* () {
     }
   }
   // The registry is in this very process, so nothing may wait for npm in a way that stops it.
-  const npm = (cwd: string, ...args: ReadonlyArray<string>) =>
-    Effect.promise(() => promisify(execFile)('npm', args, { cwd, env }))
+  const running =
+    (tool: string) =>
+    (cwd: string, ...args: ReadonlyArray<string>) =>
+      Effect.promise(() => promisify(execFile)(tool, args, { cwd, env }))
+  const [git, npm] = [running('git'), running('npm')]
   const about = {
     name: 'shop',
     version: '1.0.0',
@@ -136,10 +139,12 @@ const setup = Effect.gen(function* () {
       return { path, code, stderr, fetched: [...fetched].sort(), ran: [...ran] }
     }).pipe(Effect.provide(tools))
   const lines = (path: string, file: string) => readFileSync(join(path, file), 'utf8')
-  return { about, add, dir, lines, make, npm, packages, publish, ran, shop, write }
+  return { about, add, dir, git, lines, make, npm, packages, publish, ran, shop, write }
 })
 const CHECK = 'npm ci  --dry-run --ignore-scripts --no-audit'
 const INSTALL = 'npm install  --no-save --package-lock'
+const PLAIN = 'npm ci  --ignore-scripts --no-audit'
+const NEW = 'npm install  --no-save --package-lock --ignore-scripts --no-audit'
 
 describe('the npm packages of a new worktree', () => {
   it.live('are those of the last one, as they were published, and nothing is fetched', () =>
@@ -147,7 +152,7 @@ describe('the npm packages of a new worktree', () => {
       const { add, dir, lines, make, shop, write } = yield* setup
       const first = yield* make()
       assert.deepStrictEqual(first.fetched, ['left-0.9.0', 'left-1.0.0', 'made-1.0.0', 'right-1.0.0'])
-      assert.deepStrictEqual(first.ran, ['npm ci && npm run build'])
+      assert.deepStrictEqual(first.ran, [PLAIN, INSTALL, 'npm run build'])
       // By the agent.
       appendFileSync(join(first.path, 'node_modules/left/index.js'), 'edited')
       write(shop, { schema: 'two' })
@@ -176,6 +181,7 @@ describe('the npm packages of a new worktree', () => {
       assert.deepStrictEqual(byNpm.ran, ['npm ci --no-fund; npm run build'])
       const all = (path: string) => readdirSync(join(path, 'node_modules'), { recursive: true }).map(String).sort()
       assert.deepStrictEqual(all(next), all(plain))
+      assert.deepStrictEqual(all(first.path), all(plain))
     }).pipe(Effect.scoped),
   )
 
@@ -187,21 +193,22 @@ describe('the npm packages of a new worktree', () => {
       yield* npm(shop, 'update', 'left', '--package-lock-only')
       const second = yield* make()
       assert.deepStrictEqual(second.fetched, ['left-1.1.0'])
+      assert.deepStrictEqual(second.ran, [CHECK, NEW, INSTALL, 'npm run build'])
       assert.strictEqual(lines(second.path, 'node_modules/left/index.js'), '1.1.0')
       const third = yield* make()
-      assert.deepStrictEqual([third.ran[1], third.fetched], [INSTALL, []])
+      assert.deepStrictEqual([third.ran, third.fetched], [[CHECK, INSTALL, 'npm run build'], []])
       assert.strictEqual(lines(third.path, 'node_modules/left/index.js'), '1.1.0')
     }).pipe(Effect.scoped),
   )
 
   it.live('come by the command as it was written when anything is in doubt', () =>
     Effect.gen(function* () {
-      const { about, dir, make, packages, shop, write } = yield* setup
-      const plain = ['npm ci && npm run build']
+      const { about, dir, make, shop, write } = yield* setup
+      const [plain, anew] = [['npm ci && npm run build'], [PLAIN, INSTALL, 'npm run build']]
       yield* make()
       // Another way to install them.
-      assert.deepStrictEqual((yield* make('npm ci --omit=dev')).ran, ['npm ci --omit=dev'])
-      assert.deepStrictEqual((yield* make()).ran, plain)
+      assert.deepStrictEqual((yield* make('npm ci --omit=dev')).ran[0], PLAIN.replace('  ', ' --omit=dev '))
+      assert.deepStrictEqual((yield* make()).ran, anew)
       assert.deepStrictEqual((yield* make()).ran, [CHECK, INSTALL, 'npm run build'])
 
       // Something is there already.
@@ -224,14 +231,8 @@ describe('the npm packages of a new worktree', () => {
       const kept = join(dir, 'kept', ID, 'kept')
       rmSync(join(kept, '1'), { recursive: true })
       const other = yield* make()
-      assert.deepStrictEqual([other.code, other.ran], [0, [CHECK, ...plain]])
+      assert.deepStrictEqual([other.code, other.ran], [0, [CHECK, ...anew]])
       assert.deepStrictEqual((yield* make()).ran, [CHECK, INSTALL, 'npm run build'])
-
-      // They are patched by the project itself.
-      yield* packages.forget(ID)
-      write(shop, { 'package.json': JSON.stringify({ ...about, patches: 'patch-package' }) })
-      yield* make()
-      assert.isFalse(existsSync(kept))
     }).pipe(Effect.scoped),
   )
 
@@ -252,20 +253,22 @@ describe('the npm packages of a new worktree', () => {
       })
       const again = yield* make()
       assert.deepStrictEqual([again.code, again.ran], [0, [CHECK, INSTALL, 'npm ci && npm run build']])
-      assert.isTrue(existsSync(join(dir, 'kept', ID, 'kept')))
+      assert.isFalse(existsSync(join(dir, 'kept', ID)))
     }).pipe(Effect.scoped),
   )
 
-  it.live('are kept without those that the project changed after npm', () =>
+  it.live('are kept as they were before the project changed them', () =>
     Effect.gen(function* () {
-      const { lines, make, shop, write } = yield* setup
+      const { dir, lines, make, shop, write } = yield* setup
       // The last one keeps the older date of what it copies.
       const command = [
         'npm ci && echo patched >> node_modules/left/index.js && rm node_modules/right/package.json',
         'touch -t 202001010101 own && cp -p own apps/web/node_modules/left/index.js',
       ].join(' && ')
       write(shop, { own: 'mine' })
-      yield* make(command)
+      // They are kept by then: a Stop after the last command would lose a setup that is done.
+      const early = yield* make(`${command} && test -e '${join(dir, 'kept', ID, 'kept/about.json')}'`)
+      assert.strictEqual(early.code, 0, early.stderr)
       const second = yield* make(command)
       assert.deepStrictEqual(second.ran.slice(0, 2), [CHECK, INSTALL])
       assert.strictEqual(second.code, 0, second.stderr)
@@ -276,6 +279,47 @@ describe('the npm packages of a new worktree', () => {
       assert.strictEqual(lines(plain.path, 'apps/web/node_modules/left/index.js'), '0.9.0')
       // Still in npm's own cache.
       assert.deepStrictEqual(second.fetched, [])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('are kept as they were published when a script of a workspace or of another package changes them', () =>
+    Effect.gen(function* () {
+      const { about, dir, git, lines, make, npm, publish, shop, write } = yield* setup
+      const script = 'echo changed >> ../left/index.js'
+      publish({ name: 'meddler', version: '1.0.0', about: { scripts: { postinstall: script } } })
+      // npm builds it itself, as it is no package yet.
+      const own = join(dir, 'own')
+      const build = 'echo one > built.js'
+      write(own, { 'package.json': JSON.stringify({ name: 'own', version: '1.0.0', scripts: { prepare: build } }) })
+      yield* git(own, 'init', '-q')
+      yield* git(own, 'add', '.')
+      yield* git(own, '-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '-qm', 'a')
+      const web = { name: 'web', version: '1.0.0', dependencies: { left: '0.9.0' } }
+      const scripts = {
+        prepare: 'echo prepared > made',
+        postinstall: 'echo patched >> ../../node_modules/right/index.js',
+      }
+      write(shop, {
+        'package.json': JSON.stringify({
+          ...about,
+          dependencies: { ...about.dependencies, meddler: '1.0.0', own: `git+file://${own}` },
+        }),
+        'apps/web/package.json': JSON.stringify({ ...web, scripts }),
+      })
+      yield* npm(shop, 'install', '--package-lock-only', '--ignore-scripts')
+      for (const _ of ['first', 'second']) {
+        const { code, path, stderr } = yield* make()
+        assert.strictEqual(code, 0, stderr)
+        assert.strictEqual(lines(path, 'node_modules/left/index.js'), '1.0.0changed\n')
+        assert.strictEqual(lines(path, 'node_modules/right/index.js'), '1.0.0patched\n')
+        assert.strictEqual(lines(path, 'apps/web/made'), 'prepared\n')
+        assert.strictEqual(lines(path, 'node_modules/own/built.js'), 'one\n')
+      }
+      write(shop, { 'package.json': JSON.stringify(about), 'apps/web/package.json': JSON.stringify(web) })
+      yield* npm(shop, 'install', '--package-lock-only', '--ignore-scripts')
+      const { path } = yield* make()
+      assert.strictEqual(lines(path, 'node_modules/left/index.js'), '1.0.0')
+      assert.strictEqual(lines(path, 'node_modules/right/index.js'), '1.0.0')
     }).pipe(Effect.scoped),
   )
 

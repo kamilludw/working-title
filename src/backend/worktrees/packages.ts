@@ -1,25 +1,23 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Effect, Schema, Semaphore } from 'effect'
 import type { ProjectId } from '../../shared/domain.ts'
 import { npmCiIn } from '../../shared/npmCi.ts'
 import { Rejected } from '../../shared/rejected.ts'
-import { Exec, type Output } from '../Exec.ts'
+import type { Exec, Output } from '../Exec.ts'
 import { cloneFolders } from './clone.ts'
 
 const MODULES = 'node_modules'
 /** Where npm notes what it installed, also in the workspaces. It believes that as long as no folder is newer. */
 const INSTALLED = `${MODULES}/.package-lock.json`
-const LOCKS = ['package-lock.json', 'npm-shrinkwrap.json']
-const FIND_TIMEOUT = 5 * 60_000
+/** In the order in which npm looks for them. */
+const LOCKS = ['npm-shrinkwrap.json', 'package-lock.json']
 
 const Package = Schema.StructWithRest(
   Schema.Struct({
-    version: Schema.optionalKey(Schema.String),
     resolved: Schema.optionalKey(Schema.String),
-    integrity: Schema.optionalKey(Schema.String),
     link: Schema.optionalKey(Schema.Boolean),
     inBundle: Schema.optionalKey(Schema.Boolean),
     hasInstallScript: Schema.optionalKey(Schema.Boolean),
@@ -32,9 +30,12 @@ const Installed = Schema.fromJsonString(
     Schema.Record(Schema.String, Schema.Unknown),
   ]),
 )
-/** `key`: what they were installed with. `folders`: every `node_modules`, whose clone has its number as its name. */
+/**
+ * `key`: what they were installed with. `lock`: the hash of the lock file. `folders`: every `node_modules`, whose clone
+ * has its number as its name.
+ */
 const Kept = Schema.fromJsonString(
-  Schema.Struct({ key: Schema.String, content: Schema.String, folders: Schema.Array(Schema.String) }),
+  Schema.Struct({ key: Schema.String, lock: Schema.String, folders: Schema.Array(Schema.String) }),
 )
 
 /** Runs a command line of the user's in the worktree. */
@@ -47,15 +48,6 @@ const remove = (path: string) => attempt(() => rm(path, { recursive: true, force
 const read = <A>(schema: Schema.Decoder<A>, path: string) =>
   attempt(() => readFile(path, 'utf8')).pipe(Effect.flatMap(Schema.decodeUnknownEffect(schema)))
 
-const contentOf = (packages: Packages) => {
-  const all = Object.entries(packages).map(([at, { integrity, resolved, version }]) => [
-    at,
-    version,
-    resolved,
-    integrity,
-  ])
-  return createHash('sha256').update(JSON.stringify(all.sort())).digest('hex')
-}
 /** Every `node_modules` with something in it: that of the project, and those of its workspaces. */
 const foldersOf = (packages: Packages) => [
   ...new Set(
@@ -65,22 +57,25 @@ const foldersOf = (packages: Packages) => [
     }),
   ),
 ]
-/** The package that a file belongs to, or the one that brings it along. Null for what npm didn't install. */
-const ownerOf = (packages: Packages, file: string): string | null => {
-  for (let at = file; at.includes(MODULES); at = dirname(at)) {
-    const found = packages[at]
-    if (!found || found.link) continue
-    return found.inBundle ? (ownerOf(packages, dirname(at)) ?? at) : at
-  }
-  return null
+/** The package itself, or the one that brings it along. */
+const bringerOf = (packages: Packages, at: string): string => {
+  const by = at.slice(0, Math.max(at.lastIndexOf(`/${MODULES}/`), 0))
+  return packages[at]?.inBundle && by.includes(MODULES) ? bringerOf(packages, by) : at
+}
+/**
+ * The packages that aren't whole before their scripts have run. What those make can depend on the project. npm also
+ * builds what it gets from git itself, and what comes with a `binding.gyp`.
+ */
+const unbuiltIn = (root: string, packages: Packages) => {
+  const all = Object.entries(packages).filter(
+    ([at, { hasInstallScript, link, resolved = 'https:' }]) =>
+      at.includes(MODULES) &&
+      !link &&
+      (hasInstallScript || !/^https?:/.test(resolved) || existsSync(join(root, at, 'binding.gyp'))),
+  )
+  return [...new Set(all.map(([at]) => bringerOf(packages, at)))]
 }
 
-/** Whether npm works in this folder, and only npm decides what is in its packages. */
-const isPlain = (cwd: string) =>
-  attempt(async () => {
-    const about = await readFile(join(cwd, 'package.json'), 'utf8')
-    return LOCKS.some((name) => existsSync(join(cwd, name))) && !about.includes('patch-package')
-  }).pipe(Effect.orElseSucceed(() => false))
 /** Whether each of these would be in `root` itself, not where a link leads. */
 const areInside = (root: string, folders: ReadonlyArray<string>) =>
   attempt(async () => {
@@ -110,103 +105,117 @@ export const makePackages = (home: string) => {
     Effect.ignore(Effect.andThen(remove(placesOf(id).about), remove(placesOf(id).own)), { log: 'Warn' })
   const forget = (id: ProjectId) => drop(id).pipe(inTurn(id))
 
-  /** Whether the kept packages are in the worktree now, and npm made them those of its lock file. */
-  const bring = Effect.fnUntraced(function* (
-    { cwd, id, shell }: { readonly cwd: string; readonly id: ProjectId; readonly shell: Shell },
-    key: string,
-    options: string,
-  ) {
-    const { about, kept } = placesOf(id)
-    const root = yield* attempt(() => realpath(cwd))
-    /** Null when they don't fit, or something is there already. */
-    const look = Effect.gen(function* () {
+  /** What the worktree is to get, if npm works there and nothing is installed yet. */
+  const lookAt = (cwd: string) =>
+    Effect.gen(function* () {
+      const root = yield* attempt(() => realpath(cwd))
+      const file = LOCKS.map((name) => join(root, name)).find((path) => existsSync(path))
+      if (file === undefined) return null
+      const { packages } = yield* read(Installed, file)
+      const folders = foldersOf(packages)
+      if (Object.keys(packages).some((at) => at.startsWith('..')) || !(yield* areInside(root, folders))) return null
+      if (!folders.includes(MODULES) || folders.some((folder) => existsSync(join(root, folder)))) return null
+      // Nothing can be cloned to another disk.
+      yield* attempt(() => mkdir(home, { recursive: true, mode: 0o700 }))
+      if ((yield* attempt(() => stat(home))).dev !== (yield* attempt(() => stat(root))).dev) return null
+      const text = yield* attempt(() => readFile(file))
+      return { root, lock: createHash('sha256').update(text).digest('hex') }
+    }).pipe(Effect.orElseSucceed(() => null))
+
+  /** The kept packages, and where they go. Null when they don't fit, or something is there already. */
+  const lookFor = (id: ProjectId, root: string, key: string) =>
+    Effect.gen(function* () {
+      const { about, kept } = placesOf(id)
       const known = yield* read(Kept, about)
       // The new branch may not have a workspace any more.
       const folders = known.folders.filter((folder) => existsSync(dirname(join(root, folder))))
       const isFree = known.key === key && !folders.some((folder) => existsSync(join(root, folder)))
       if (!isFree || !(yield* areInside(root, folders))) return null
-      return folders.map((folder) => ({ from: join(kept, `${known.folders.indexOf(folder)}`), to: join(root, folder) }))
+      const clones = folders.map((folder) => ({
+        from: join(kept, `${known.folders.indexOf(folder)}`),
+        to: join(root, folder),
+      }))
+      return { lock: known.lock, clones }
     }).pipe(Effect.orElseSucceed(() => null))
-    if ((yield* look) === null) return false
-    // `npm install` would choose other packages when the lock file doesn't fit, without a word.
-    const check = yield* shell(`npm ci ${options} --dry-run --ignore-scripts --no-audit`)
-    if (check.code !== 0) return false
-
-    const isCloned = yield* Effect.gen(function* () {
+  /** Which lock file the packages that are in the worktree now were kept for. Null when they couldn't be cloned. */
+  const bring = (id: ProjectId, root: string, key: string) =>
+    Effect.gen(function* () {
       // Another worktree may have replaced them meanwhile.
-      const folders = yield* look
-      if (folders === null || !(yield* cloneFolders(folders)).every(Boolean)) return false
+      const found = yield* lookFor(id, root, key)
+      if (found === null || !(yield* cloneFolders(found.clones)).every(Boolean)) return null
       // Cloned folders are from now, so npm would take its note for out of date and read every package.
       yield* attempt(() => utimes(join(root, INSTALLED), new Date(), new Date()))
-      return true
+      return found.lock
     }).pipe(
-      Effect.orElseSucceed(() => false),
+      Effect.orElseSucceed(() => null),
       inTurn(id),
     )
-    const install = shell(`npm install ${options} --no-save --package-lock`).pipe(Effect.tapError(() => forget(id)))
-    if (isCloned && (yield* install).code === 0) return true
-    yield* forget(id)
-    return false
-  })
 
-  /** Takes over what a setup has installed. */
-  const keep = Effect.fnUntraced(function* (cwd: string, id: ProjectId, key: string) {
-    const root = yield* attempt(() => realpath(cwd))
-    if (!existsSync(join(root, INSTALLED))) return
+  /**
+   * Keeps what npm has installed, before any script can change it. Takes the packages that aren't whole
+   * without one out of the worktree too, so that npm installs them again, with theirs.
+   */
+  const keep = Effect.fnUntraced(function* (root: string, id: ProjectId, key: string, lock: string) {
     const installed = yield* read(Installed, join(root, INSTALLED))
     const { packages } = installed
     const folders = foldersOf(packages)
-    // Outside the worktree, or in npm's linked layout, where a package is in several places.
-    if (Object.keys(packages).some((at) => at.startsWith('..') || at.includes(`${MODULES}/.`))) return
-    if (!folders.includes(MODULES) || !(yield* areInside(root, folders))) return
-    const content = contentOf(packages)
-    const { about, kept, next, old } = placesOf(id)
-    const known = yield* read(Kept, about).pipe(Effect.orElseSucceed(() => null))
-    if (known?.key === key && known.content === content) return
+    // In npm's linked layout, a package is in several places.
+    if (Object.keys(packages).some((at) => at.includes(`${MODULES}/.`))) return false
+    const left = unbuiltIn(root, packages)
+    const isLeft = (at: string) => left.some((other) => at === other || at.startsWith(`${other}/`))
+    const rest = Object.fromEntries(Object.entries(packages).filter(([at]) => !isLeft(at)))
+    yield* attempt(async () => {
+      for (const at of left) await rm(join(root, at), { recursive: true, force: true })
+      await writeFile(join(root, INSTALLED), JSON.stringify({ ...installed, packages: rest }))
+    })
 
+    const { kept, next, old } = placesOf(id)
     yield* remove(next)
     yield* attempt(() => mkdir(next, { recursive: true, mode: 0o700 }))
-    const cloned = yield* cloneFolders(
-      folders.map((folder, at) => ({ from: join(root, folder), to: join(next, `${at}`) })),
-    )
-    // On another disk, or without room.
-    if (!cloned.every(Boolean)) return yield* drop(id)
-    // After the clone, so that it finds more than is in there rather than less. Not by the date of a file, as `cp -p` keeps that.
-    const { run } = yield* Exec
-    const { code, stdout } = yield* run('find', [...folders, '-newercm', INSTALLED, '-print0'], {
-      cwd: root,
-      timeout: FIND_TIMEOUT,
-    })
-    const changed = stdout.split('\0')
-    // Whose commands those are, nothing says.
-    if (code !== 0 || changed.some((file) => folders.some((folder) => `${file}/`.startsWith(`${folder}/.bin/`))))
-      return yield* drop(id)
-    // An install script can depend on the project, so it has to run again.
-    const scripted = Object.keys(packages).filter((at) => packages[at]?.hasInstallScript)
-    const left = [...new Set([...changed, ...scripted].flatMap((file) => ownerOf(packages, file) ?? []))]
+    const clones = folders.map((folder, at) => ({ from: join(root, folder), to: join(next, `${at}`) }))
+    if (!(yield* cloneFolders(clones)).every(Boolean)) return false
     yield* attempt(async () => {
-      for (const [at, folder] of folders.entries()) {
-        const clone = join(next, `${at}`)
-        // What tools keep beside the packages.
-        for (const name of await readdir(clone))
-          if (name.startsWith('.') && name !== '.bin' && name !== '.package-lock.json')
-            await rm(join(clone, name), { recursive: true, force: true })
-        for (const other of left)
-          if (other.startsWith(`${folder}/`))
-            await rm(join(clone, other.slice(folder.length)), { recursive: true, force: true })
-      }
-      const isLeft = (at: string) => left.some((other) => at === other || at.startsWith(`${other}/`))
-      const rest = Object.fromEntries(Object.entries(packages).filter(([at]) => !isLeft(at)))
-      const note = JSON.stringify({ ...installed, packages: rest })
-      await writeFile(join(next, `${folders.indexOf(MODULES)}`, '.package-lock.json'), note)
-      const known: typeof Kept.Type = { key, content, folders }
+      const known: typeof Kept.Type = { key, lock, folders }
       await writeFile(join(next, 'about.json'), JSON.stringify(known))
       await rm(old, { recursive: true, force: true })
       if (existsSync(kept)) await rename(kept, old)
       await rename(next, kept)
       // Takes seconds, and nobody has to wait for that. The next start of the app finishes it.
       void rm(old, { recursive: true, force: true }).catch(() => {})
-    }).pipe(Effect.onError(() => Effect.ignore(remove(next))))
+    })
+    return true
+  })
+
+  /** Whether npm has installed the packages of the lock file, those that are kept or as few new ones as it can. */
+  const install = Effect.fnUntraced(function* (cwd: string, id: ProjectId, shell: Shell, options: string) {
+    const place = yield* lookAt(cwd)
+    if (place === null) return false
+    const { lock, root } = place
+    const node = yield* shell(`node -p 'process.versions.modules + process.arch'`)
+    if (node.code !== 0) return false
+    const key = `${node.stdout.trim()} ${options}`.trim()
+    // `npm install` would choose other packages when the lock file doesn't fit, without a word.
+    const check = `npm ci ${options} --dry-run --ignore-scripts --no-audit`
+    if ((yield* lookFor(id, root, key)) !== null && (yield* shell(check)).code !== 0) return false
+
+    const again = `npm install ${options} --no-save --package-lock`
+    return yield* Effect.gen(function* () {
+      const brought = yield* bring(id, root, key)
+      if (brought !== lock) {
+        const { code } = yield* shell(`${brought === null ? `npm ci ${options}` : again} --ignore-scripts --no-audit`)
+        if (code !== 0) return false
+        const isKept = yield* keep(root, id, key, lock).pipe(
+          inTurn(id),
+          Effect.catch((error) => Effect.as(Effect.logWarning('packages not kept', error), false)),
+        )
+        if (!isKept) return false
+      }
+      return (yield* shell(again)).code === 0
+    }).pipe(
+      // Something may be wrong with those that are kept.
+      Effect.tap((isInstalled) => (isInstalled ? Effect.void : forget(id))),
+      Effect.tapError(() => forget(id)),
+    )
   })
 
   return {
@@ -216,18 +225,9 @@ export const makePackages = (home: string) => {
      */
     setUp: Effect.fnUntraced(function* (command: string, cwd: string, id: ProjectId, shell: Shell) {
       const npm = npmCiIn(command)
-      if (!npm || !(yield* isPlain(cwd))) return yield* shell(command)
-      const node = yield* shell(`node -p 'process.versions.modules + process.arch'`)
-      if (node.code !== 0) return yield* shell(command)
-      const key = `${node.stdout.trim()} ${npm.options}`.trim()
-      const isThere = yield* bring({ cwd, id, shell }, key, npm.options)
-      const output = isThere ? (npm.rest === null ? node : yield* shell(npm.rest)) : yield* shell(command)
-      if (output.code === 0)
-        yield* keep(cwd, id, key).pipe(
-          inTurn(id),
-          Effect.catch((error) => Effect.logWarning('packages not kept', error)),
-        )
-      return output
+      if (!npm) return yield* shell(command)
+      if (!(yield* install(cwd, id, shell, npm.options))) return yield* shell(command)
+      return npm.rest === null ? { code: 0, stdout: '', stderr: '' } : yield* shell(npm.rest)
     }),
     forget,
     /** Also what a quit left half done. */
