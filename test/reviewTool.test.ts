@@ -29,7 +29,7 @@ import {
 } from '../src/shared/domain.ts'
 import { mayGoOnAlone } from '../src/shared/limits.ts'
 import type { Rejected } from '../src/shared/rejected.ts'
-import { REVIEW_TOOL, reviewRequest } from '../src/shared/secondOpinion.ts'
+import { isUsedIn, REVIEW_TOOL, reviewRequest } from '../src/shared/secondOpinion.ts'
 import { pretending } from './agents.ts'
 import { setupWith } from './careSetup.ts'
 
@@ -280,6 +280,45 @@ describe('a review that the agent asks for', () => {
       yield* app().threads.deleteThread((review ?? assert.fail('no review')).id)
       // Without a card, though no chat with the other agent is left.
       assert.include(yield* call, 'Two points.')
+    }),
+  )
+  run(
+    'asks again once the user took their yes back, unless they use the other agent there themselves',
+    Effect.gen(function* () {
+      const { answer, app, call, chats, count, firstly, main, restart, say } = yield* play
+      const { projectId } = app()
+      const agreed = Effect.suspend(() =>
+        Effect.map(Stream.runHead(app().threads.workspace), (first) => {
+          const all = Option.getOrThrow(first)
+          const project = all.projects.find(({ id }) => id === projectId)
+          return [project?.reviewers ?? [], isUsedIn(all, projectId, 'codex')]
+        }),
+      )
+      yield* say('fix it')
+      yield* firstly
+      assert.deepStrictEqual(yield* agreed, [['codex'], false])
+      yield* app().threads.setReviewer(projectId, 'codex', false)
+      assert.deepStrictEqual(yield* agreed, [[], false])
+      // The chat of the review is still there.
+      assert.isAbove((yield* chats).length, 1)
+      const calling = yield* Effect.forkChild(call)
+      yield* answer('decline')
+      assert.include(yield* Fiber.join(calling), 'The user said no')
+
+      const own = yield* app().threads.createThread(projectId)
+      yield* app().threads.configureThread(own.id, AccountId.make('codex'), UNSET)
+      yield* app().threads.sendTurn(own.id, 'hello')
+      yield* app().idle(own.id)
+      assert.deepStrictEqual(yield* agreed, [[], true])
+      yield* app().threads.interrupt(main)
+      yield* app().settled
+      yield* say('and once more')
+      assert.include(yield* call, 'Two points.')
+      assert.strictEqual(yield* count, 2)
+
+      yield* app().threads.setReviewer(projectId, 'codex', true)
+      yield* restart()
+      assert.deepStrictEqual(yield* agreed, [['codex'], true])
     }),
   )
   run(

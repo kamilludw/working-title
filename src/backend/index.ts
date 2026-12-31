@@ -148,6 +148,7 @@ const handlers = BackendRpc.toLayer(
       RenameProject: ({ projectId, name }) => threads.renameProject(projectId, name),
       MoveProject: ({ projectId, path }) => threads.moveProject(projectId, path),
       DisallowCommand: ({ projectId, rule }) => threads.disallow(projectId, rule),
+      DisallowReviewer: ({ projectId, provider }) => threads.setReviewer(projectId, provider, false),
       DeleteProject: ({ projectId }) => threads.deleteProject(projectId),
       RenameThread: ({ threadId, title }) => threads.renameThread(threadId, title),
       DeleteThread: ({ threadId }) => threads.deleteThread(threadId),

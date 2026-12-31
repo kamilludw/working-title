@@ -186,6 +186,8 @@ export const Project = Schema.Struct({
   path: Schema.String,
   /** First words of commands that agents may run here without asking, like `npm test`. */
   allowed: Schema.Array(Schema.String),
+  /** Agents that may review the changes of another one here, as the user said on a card. */
+  reviewers: Schema.optionalKey(Schema.Array(HostedProvider)),
 })
 export type Project = typeof Project.Type
 /** The project of the chats that belong to none. The app made its folder, so it can't be renamed or deleted. */

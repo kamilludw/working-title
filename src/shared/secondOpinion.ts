@@ -1,6 +1,16 @@
 import { Effect } from 'effect'
 import { askedFor, askToReviewAgain, askToReviewChanges, lastReviewIn } from './asks.ts'
-import { type Item, NEW_REVIEW, NEW_THREAD, type Provider, UNSET, type Workspace, withoutExtras } from './domain.ts'
+import {
+  type Item,
+  NEW_REVIEW,
+  NEW_THREAD,
+  ownerOf,
+  type ProjectId,
+  type Provider,
+  UNSET,
+  type Workspace,
+  withoutExtras,
+} from './domain.ts'
 import type { Finding } from './findings.ts'
 import type { DiffSize, ReviewStart, SinceReview } from './rpc/git.ts'
 
@@ -13,6 +23,21 @@ export const otherAgent = ({ accounts, threads }: Workspace, provider: Provider 
   const account = others.find(({ id }) => id === latest?.account) ?? others[0]
   return account ? { account, settings: withoutExtras(latest?.settings ?? UNSET) } : null
 }
+
+/** Whether an agent sees a project's code anyway: the user has a chat with it, other than a review that an agent asked for. */
+export const isUsedIn = (
+  { accounts, threads }: Pick<Workspace, 'accounts' | 'threads'>,
+  projectId: ProjectId,
+  provider: Provider,
+) =>
+  threads.some(
+    (thread) =>
+      thread.projectId === projectId &&
+      thread.reviewOf == null &&
+      [thread.providerThreadOf, ...Object.keys(thread.away)].some(
+        (id) => id !== null && accounts.some((it) => it.provider === provider && it.id === ownerOf(id as typeof it.id)),
+      ),
+  )
 
 /** The changes of a chat, for the other agent to look at. */
 export interface Reviewable {

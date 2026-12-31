@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import { Effect, Option, Stream } from 'effect'
-import { SqlClient } from 'effect/sql'
 import {
   askedAt,
   type HostedProvider,
@@ -9,7 +8,6 @@ import {
   type ItemStatus,
   isActive,
   isRefusal,
-  ownerOf,
   PROVIDER_NAMES,
   type Provider,
   type Thread,
@@ -22,6 +20,7 @@ import { Rejected } from '../../shared/rejected.ts'
 import { diffSizeOf } from '../../shared/rpc/git.ts'
 import { isCutOff, saidLast } from '../../shared/secondAnswer.ts'
 import {
+  isUsedIn,
   nextReviewRequest,
   otherAgent,
   REVIEW_TOOL,
@@ -75,20 +74,10 @@ export const reviewsIn = (items: Items) =>
     .slice(items.findLastIndex(isOwn) + 1)
     .flatMap(({ content, status }) => (content._tag === 'Reviewed' ? [{ ...content, status }] : []))
 
-const isMet = ({ accounts, threads }: Workspace, { projectId }: Thread, provider: Provider) =>
-  threads.some(
-    (thread) =>
-      thread.projectId === projectId &&
-      [thread.providerThreadOf, ...Object.keys(thread.away)].some(
-        (id) => id !== null && accounts.some((it) => it.provider === provider && it.id === ownerOf(id as typeof it.id)),
-      ),
-  )
-
 const noReview = (why: string) => `Error: there was no review: ${why.replace(/\.$/, '')}. Say so in your reply.`
 
 /** Has the other agent look at the changes of a chat, in one of its own, and hands over what it says. */
 export const makeReview = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient
   const threads = yield* Threads
   const exec = yield* Exec
   /** So that two calls at once are never two reviews. */
@@ -139,26 +128,22 @@ export const makeReview = Effect.gen(function* () {
   /** What there is to say when the user doesn't let the other agent see the code. Null when they do. */
   const refusedBy = Effect.fnUntraced(function* (main: Thread, all: Workspace, provider: HostedProvider) {
     const { id, projectId } = main
-    const key = { projectId, provider }
-    const [agreed] = yield* sql`SELECT 1 FROM reviewers WHERE ${sql.and([
-      sql`projectId = ${projectId}`,
-      sql`provider = ${provider}`,
-    ])}`.pipe(Effect.orDie)
-    if (agreed || isMet(all, main, provider)) return null
+    const agreed = all.projects.find((project) => project.id === projectId)?.reviewers?.includes(provider)
+    if (agreed || isUsedIn(all, projectId, provider)) return null
     const agent = PROVIDER_NAMES[provider]
     const answer = yield* threads.askUser(
       id,
       {
         title: `Let ${agent} review the changes?`,
         detail: `Your code and your messages here go to ${MAKERS[provider]}.`,
-        reason: `${agent} hasn’t worked in this project yet. If you allow it, you aren’t asked again here.`,
+        reason: `You have no chat of your own with ${agent} in this project. If you allow it, you aren’t asked again here.`,
       },
       'acceptInProject',
     )
     if (answer === null) return noReview('the user has to agree first, and isn’t there')
     if (isRefusal(answer)) return `The user declined this and said: ${answer.because}`
     if (answer !== 'accept') return 'The user said no. Don’t ask again unless they want it.'
-    yield* sql`INSERT INTO reviewers ${sql.insert(key)} ON CONFLICT DO NOTHING`.pipe(Effect.orDie)
+    yield* threads.setReviewer(projectId, provider, true)
     return null
   })
 

@@ -36,6 +36,7 @@ import {
   type Failure,
   formerly,
   type Grant,
+  type HostedProvider,
   type ImageId,
   type Item,
   type ItemContent,
@@ -482,6 +483,8 @@ export class Threads extends Context.Service<
     readonly useClaudesMemory: (id: ProjectId, configDir: string | undefined) => Effect.Effect<void, Rejected>
     /** Agents have to ask again for these commands. */
     readonly disallow: (id: ProjectId, rule: string) => Effect.Effect<void, Rejected>
+    /** Whether an agent may review the changes of another one there without a question. */
+    readonly setReviewer: (id: ProjectId, provider: HostedProvider, on: boolean) => Effect.Effect<void, Rejected>
     /** With its threads. Never touches the files in the folder. */
     readonly deleteProject: (id: ProjectId) => Effect.Effect<void, Rejected>
     /** In the project's folder without a worktree. */
@@ -1532,16 +1535,18 @@ export class Threads extends Context.Service<
           return waits && !(waits._tag === 'Resting' && restOf(thread)) ? refreshRunning(thread) : Effect.void
         })
 
+      const patchProject = (id: ProjectId, patch: Partial<Project>) =>
+        SubscriptionRef.update(workspace, (w) => ({
+          ...w,
+          projects: w.projects.map((project) => (project.id === id ? { ...project, ...patch } : project)),
+        }))
       const setAllowed = Effect.fnUntraced(function* (
         id: ProjectId,
         change: (allowed: ReadonlyArray<string>) => string[],
       ) {
         const allowed = change((yield* findProject(id)).allowed)
         yield* store.setAllowed(id, allowed)
-        yield* SubscriptionRef.update(workspace, (w) => ({
-          ...w,
-          projects: w.projects.map((project) => (project.id === id ? { ...project, allowed } : project)),
-        }))
+        yield* patchProject(id, { allowed })
       })
 
       /** Null when the project allows it and the agent has been told so. Otherwise what is left to ask. */
@@ -1575,7 +1580,8 @@ export class Threads extends Context.Service<
         const { projects } = SubscriptionRef.getUnsafe(workspace)
         const known = projects.find(({ id }) => id === own?.id) ?? (yield* projectAt(path))
         if (known) return known
-        const project: Project = { id: ProjectId.make(randomUUID()), name: basename(path), ...own, path, allowed: [] }
+        const nothing = { allowed: [], reviewers: [] }
+        const project: Project = { id: ProjectId.make(randomUUID()), name: basename(path), ...own, path, ...nothing }
         yield* store.addProject(project)
         yield* SubscriptionRef.update(workspace, (w) => ({ ...w, projects: [...w.projects, project] }))
         return project
@@ -3224,6 +3230,12 @@ export class Threads extends Context.Service<
 
         disallow: Effect.fn('Threads.disallow')(function* (id, rule) {
           yield* setAllowed(id, (allowed) => allowed.filter((other) => other !== rule))
+        }),
+
+        setReviewer: Effect.fn('Threads.setReviewer')(function* (id, provider, on) {
+          const others = ((yield* findProject(id)).reviewers ?? []).filter((other) => other !== provider)
+          yield* store.setReviewer(id, provider, on)
+          yield* patchProject(id, { reviewers: on ? [...others, provider] : others })
         }),
 
         renameThread: Effect.fn('Threads.renameThread')(function* (id, input) {

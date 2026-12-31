@@ -7,6 +7,7 @@ import {
   ContextFill,
   formerly,
   Grant,
+  HostedProvider,
   Item,
   ItemId,
   MoveLine,
@@ -133,7 +134,11 @@ const decodeSettings = Schema.decodeUnknownEffect(Schema.Array(Setting))
 const decodeNeverRules = Schema.decodeUnknownEffect(Schema.Array(NeverRule))
 const decodeGrants = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ name: Grant })))
 const decodeAccounts = Schema.decodeUnknownEffect(Schema.Array(Account))
-const ProjectRow = Schema.Struct({ ...Project.fields, allowed: Schema.fromJsonString(Project.fields.allowed) })
+const ProjectRow = Schema.Struct({
+  ...Project.fields,
+  allowed: Schema.fromJsonString(Project.fields.allowed),
+  reviewers: Schema.fromJsonString(Schema.Array(HostedProvider)),
+})
 const decodeProjects = Schema.decodeUnknownEffect(Schema.Array(ProjectRow))
 const decodeThreads = Schema.decodeUnknownEffect(Schema.Array(ThreadRow))
 const encodeThread = Schema.encodeEffect(ThreadRow)
@@ -580,6 +585,7 @@ export class Store extends Context.Service<
     readonly setGrant: (grant: Grant, on: boolean) => Effect.Effect<void>
     readonly projects: Effect.Effect<ReadonlyArray<Project>>
     readonly setAllowed: (id: ProjectId, allowed: ReadonlyArray<string>) => Effect.Effect<void>
+    readonly setReviewer: (id: ProjectId, provider: HostedProvider, on: boolean) => Effect.Effect<void>
     /** Of all projects, by command. */
     readonly neverRules: Effect.Effect<ReadonlyArray<NeverRule>>
     readonly saveNeverRule: (rule: NeverRule) => Effect.Effect<void>
@@ -815,10 +821,10 @@ export class Store extends Context.Service<
             ? sql`INSERT INTO grants ${sql.insert({ name })} ON CONFLICT DO NOTHING`
             : sql`DELETE FROM grants WHERE name = ${name}`
           ).pipe(Effect.asVoid, Effect.orDie),
-        projects: sql`SELECT id, name, path, allowed FROM projects ORDER BY rowid`.pipe(
-          Effect.flatMap(decodeProjects),
-          Effect.orDie,
-        ),
+        projects: sql`SELECT id, name, path, allowed, (
+            SELECT json_group_array(provider) FROM reviewers
+            WHERE projectId = projects.id AND ${sql.in('provider', HostedProvider.literals)}
+          ) AS reviewers FROM projects ORDER BY rowid`.pipe(Effect.flatMap(decodeProjects), Effect.orDie),
         neverRules: sql`SELECT * FROM never_rules ORDER BY command COLLATE NOCASE`.pipe(
           Effect.flatMap(decodeNeverRules),
           Effect.orDie,
@@ -911,8 +917,8 @@ export class Store extends Context.Service<
           Effect.map((all) => new Map(all)),
           Effect.orDie,
         ),
-        addProject: ({ allowed, ...project }) =>
-          sql`INSERT INTO projects ${sql.insert({ ...project, allowed: JSON.stringify(allowed) })}`.pipe(
+        addProject: ({ allowed, id, name, path }) =>
+          sql`INSERT INTO projects ${sql.insert({ id, name, path, allowed: JSON.stringify(allowed) })}`.pipe(
             Effect.asVoid,
             Effect.orDie,
           ),
@@ -921,6 +927,11 @@ export class Store extends Context.Service<
             Effect.asVoid,
             Effect.orDie,
           ),
+        setReviewer: (projectId, provider, on) =>
+          (on
+            ? sql`INSERT INTO reviewers ${sql.insert({ projectId, provider })} ON CONFLICT DO NOTHING`
+            : sql`DELETE FROM reviewers WHERE ${sql.and([sql`projectId = ${projectId}`, sql`provider = ${provider}`])}`
+          ).pipe(Effect.asVoid, Effect.orDie),
         renameProject: (id, name) =>
           sql`UPDATE projects SET name = ${name} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         moveProject: (id, from, path) =>

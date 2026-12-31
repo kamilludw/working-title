@@ -6,6 +6,8 @@ import { flushSync } from 'react-dom'
 import {
   type Account,
   accountLabel,
+  type HostedProvider,
+  PROVIDER_NAMES,
   type Project,
   type ProjectContext,
   SCRATCH,
@@ -14,6 +16,7 @@ import {
 } from '../shared/domain.ts'
 import { count } from '../shared/markdown.ts'
 import { npmCiIn } from '../shared/npmCi.ts'
+import { isUsedIn } from '../shared/secondOpinion.ts'
 import { About } from './About.tsx'
 import { Elsewhere } from './BringIn.tsx'
 import { catalogsAtom, claudesMemoryAtom, memoryAtom, modelsAtom, projectContextAtom } from './backend.ts'
@@ -53,7 +56,7 @@ type Optional =
 type Always = 'Directory' | 'Agents' | 'Worktrees' | 'Elsewhere' | 'Context' | 'Nothing yet'
 
 /** What each of them holds. */
-const useRows = (project: Project, isRepo: boolean): ReadonlyMap<Optional, Holds> => {
+const useRows = (project: Project, isRepo: boolean, isAllowed: boolean): ReadonlyMap<Optional, Holds> => {
   const { id } = project
   const context = useAtomValue(projectContextAtom(id))
   // What is wrong with it has a row of its own.
@@ -73,7 +76,7 @@ const useRows = (project: Project, isRepo: boolean): ReadonlyMap<Optional, Holds
     ['Skills', given(({ skills }) => skills)],
     ['MCP servers', given(({ mcpServers }) => mcpServers)],
     ['Memory', useHasMemory(id)],
-    ['Commands', project.allowed.length > 0],
+    ['Commands', isAllowed],
     ['Never run', useHasNeverRules(id)],
   ])
 }
@@ -117,6 +120,7 @@ export const ProjectView = (props: {
   readonly onRename: (name: string) => void
   readonly onOpenFolder: () => void
   readonly onDisallow: (rule: string) => void
+  readonly onDisallowReviewer: (provider: HostedProvider) => void
 }) => {
   const { accounts, project, threads } = props
   const [renaming, setRenaming] = useState(false)
@@ -148,7 +152,10 @@ export const ProjectView = (props: {
     return model?.name ?? shown.model ?? ''
   }
   const isRepo = head?._tag === 'Branch' || head?._tag === 'Detached'
-  const rows = useRows(project, isRepo)
+  /** Where the user works with that agent themselves it is never asked for, so there is nothing to take back. */
+  const reviewers = (project.reviewers ?? []).filter((it) => !isUsedIn({ accounts, threads }, project.id, it))
+  const isAllowed = project.allowed.length > 0 || reviewers.length > 0
+  const rows = useRows(project, isRepo, isAllowed)
   /** Those that held something since the page was opened, or were asked for. None goes under somebody's hands. */
   const [before, setShown] = useState<ReadonlySet<Optional>>(new Set())
   const shown = withFilled(before, rows)
@@ -342,18 +349,20 @@ export const ProjectView = (props: {
               <Row
                 optional
                 name="Commands"
-                about="You add one with “Always allow” when an agent asks to run it. The bin makes agents ask again."
+                about="You add one with “Always allow” when an agent asks. The bin makes agents ask again."
               >
-                {project.allowed.length === 0 ? (
+                {!isAllowed ? (
                   <span className="text-muted">
                     With Ask first, agents ask before they run one that changes something.
                   </span>
                 ) : (
                   <>
-                    <p className="text-muted">
-                      Agents run these without asking. They may still ask because of what follows: another task, an
-                      option such as --reset, or a path outside the project.
-                    </p>
+                    {project.allowed.length > 0 && (
+                      <p className="text-muted">
+                        Agents run these without asking. They may still ask because of what follows: another task, an
+                        option such as --reset, or a path outside the project.
+                      </p>
+                    )}
                     <ul data-keep>
                       {project.allowed.map((rule) => (
                         <li key={rule} className="flex items-center gap-2">
@@ -362,6 +371,16 @@ export const ProjectView = (props: {
                             icon="trash"
                             label={`Ask again for ${rule}`}
                             onClick={() => props.onDisallow(rule)}
+                          />
+                        </li>
+                      ))}
+                      {reviewers.map((provider) => (
+                        <li key={provider} className="flex items-center gap-2">
+                          <span className="min-w-0 flex-1">{PROVIDER_NAMES[provider]} may review the changes</span>
+                          <IconButton
+                            icon="trash"
+                            label={`Ask again before ${PROVIDER_NAMES[provider]} reviews`}
+                            onClick={() => props.onDisallowReviewer(provider)}
                           />
                         </li>
                       ))}

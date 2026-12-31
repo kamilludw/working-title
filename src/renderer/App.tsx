@@ -516,6 +516,9 @@ export const App = () => {
                   onDisallow={(rule) =>
                     void call((client) => client('DisallowCommand', { projectId: project.id, rule }))
                   }
+                  onDisallowReviewer={(provider) =>
+                    void call((client) => client('DisallowReviewer', { projectId: project.id, provider }))
+                  }
                 />
               ) : isFirstRun ? (
                 <Welcome
