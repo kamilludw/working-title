@@ -1,7 +1,7 @@
 import { Effect, Schema, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { ItemId, ProjectId, ThreadId } from '../../shared/domain.ts'
-import type { Care, CheckOffer } from '../../shared/rpc/care.ts'
+import { type Care, CheckOffer } from '../../shared/rpc/care.ts'
 import { Going } from './rounds.ts'
 
 const LookedAfter = Schema.Struct({
@@ -21,6 +21,8 @@ const Row = Schema.Struct({
   /** Since which message its changes are unchecked: a check gives way to the next turn, and to a quit. */
   owedSince: Schema.NullOr(ItemId),
   going: Schema.NullOr(Schema.fromJsonString(Going)),
+  /** Stays when nobody answers, so that the chat gets no second one. */
+  offer: Schema.NullOr(Schema.fromJsonString(CheckOffer)),
 })
 type Row = typeof Row.Type
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row))
@@ -62,7 +64,6 @@ export const makeCareStore = Effect.gen(function* () {
     ),
     bots: new Map(projects.flatMap(({ bots, id }) => (bots.length === 0 ? [] : [[id, bots] as const]))),
     offersLeft: new Map(projects.map(({ checkOffers, id }) => [id, checkOffers])),
-    offers: new Map<ThreadId, CheckOffer>(),
     rows: new Map(rows.map((row) => [row.threadId, row])),
   })
   const botsOf = (id: ProjectId) => SubscriptionRef.getUnsafe(all).bots.get(id) ?? []
@@ -75,15 +76,23 @@ export const makeCareStore = Effect.gen(function* () {
       pullRequest: null,
       owedSince: null,
       going: null,
+      offer: null,
     }
+  const put = Effect.fnUntraced(function* (threadId: ThreadId, patch: Partial<Omit<Row, 'threadId'>>) {
+    const row = { ...of(threadId), ...patch }
+    const encoded = yield* Effect.orDie(encodeRow(row))
+    yield* sql`INSERT INTO care ${sql.insert(encoded)}
+      ON CONFLICT (threadId) DO UPDATE SET ${sql.update(encoded, ['threadId'])}`.pipe(Effect.orDie)
+    yield* SubscriptionRef.update(all, (now) => ({ ...now, rows: new Map(now.rows).set(threadId, row) }))
+  })
 
   return {
     changes: SubscriptionRef.changes(all).pipe(
       Stream.map(
-        ({ bots, commands, offers, rows }): Care => ({
+        ({ bots, commands, rows }): Care => ({
           commands: Object.fromEntries(commands),
           bots: Object.fromEntries(bots),
-          offers: Object.fromEntries(offers),
+          offers: Object.fromEntries([...rows].flatMap(([id, { offer }]) => (offer ? [[id, offer]] : []))),
           threads: Object.fromEntries(
             [...rows].map(([id, { fixingSince, going, pullRequest }]) => [
               id,
@@ -115,31 +124,34 @@ export const makeCareStore = Effect.gen(function* () {
     /** The user has decided, so the app never offers one again. */
     setCommand: Effect.fnUntraced(function* (id: ProjectId, command: string | null) {
       yield* sql`UPDATE projects SET checkCommand = ${command}, checkOffers = 0 WHERE id = ${id}`.pipe(Effect.orDie)
+      yield* sql`UPDATE care SET offer = NULL WHERE offer ->> '$.projectId' = ${id}`.pipe(Effect.orDie)
       yield* SubscriptionRef.update(all, (now) => {
         const others = [...now.commands].filter(([other]) => other !== id)
         return {
           ...now,
           commands: new Map(command === null ? others : [...others, [id, command]]),
           offersLeft: new Map(now.offersLeft).set(id, 0),
-          offers: new Map([...now.offers].filter(([, { projectId }]) => projectId !== id)),
+          rows: new Map(
+            [...now.rows].map(([of, row]) => [of, row.offer?.projectId === id ? { ...row, offer: null } : row]),
+          ),
         }
       })
     }, saving.withPermit),
     /** Once in a chat, and never where there is a command. */
     mayOffer: (threadId: ThreadId, id: ProjectId) => {
-      const { commands, offers, offersLeft } = SubscriptionRef.getUnsafe(all)
-      return !commands.has(id) && !offers.has(threadId) && leftOf(offersLeft, id) > 0
+      const { commands, offersLeft } = SubscriptionRef.getUnsafe(all)
+      return !commands.has(id) && of(threadId).offer === null && leftOf(offersLeft, id) > 0
     },
     offer: Effect.fnUntraced(function* (threadId: ThreadId, offer: CheckOffer) {
       const { projectId } = offer
       const left = leftOf(SubscriptionRef.getUnsafe(all).offersLeft, projectId)
       // The user may have decided meanwhile.
       if (left === 0) return
+      yield* put(threadId, { offer })
       yield* sql`UPDATE projects SET checkOffers = ${left - 1} WHERE id = ${projectId}`.pipe(Effect.orDie)
       yield* SubscriptionRef.update(all, (now) => ({
         ...now,
         offersLeft: new Map(now.offersLeft).set(projectId, left - 1),
-        offers: new Map(now.offers).set(threadId, offer),
       }))
     }, saving.withPermit),
     botsOf,
@@ -154,13 +166,7 @@ export const makeCareStore = Effect.gen(function* () {
         return { ...now, bots: projects }
       })
     }, saving.withPermit),
-    save: Effect.fnUntraced(function* (threadId: ThreadId, patch: Partial<Omit<Row, 'threadId'>>) {
-      const row = { ...of(threadId), ...patch }
-      const encoded = yield* Effect.orDie(encodeRow(row))
-      yield* sql`INSERT INTO care ${sql.insert(encoded)}
-        ON CONFLICT (threadId) DO UPDATE SET ${sql.update(encoded, ['threadId'])}`.pipe(Effect.orDie)
-      yield* SubscriptionRef.update(all, (now) => ({ ...now, rows: new Map(now.rows).set(threadId, row) }))
-    }, saving.withPermit),
+    save: (threadId: ThreadId, patch: Partial<Omit<Row, 'threadId'>>) => saving.withPermit(put(threadId, patch)),
   }
 })
 export type CareStore = Effect.Success<typeof makeCareStore>

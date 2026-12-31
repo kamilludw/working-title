@@ -533,6 +533,7 @@ const MIGRATIONS = {
   '0110_check_offers': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE projects ADD COLUMN checkOffers INTEGER NOT NULL DEFAULT 2`
+    yield* sql`ALTER TABLE care ADD COLUMN offer TEXT`
   }),
 }
 

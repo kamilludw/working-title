@@ -750,6 +750,9 @@ describe('checks after a turn', () => {
         assert.strictEqual((yield* first.state).offers[id]?.after, after)
         yield* first.quit
         const second = yield* launch
+        assert.strictEqual((yield* second.state).offers[id]?.after, after)
+        yield* turn(second, 'tests i.txt', id)
+        assert.strictEqual((yield* second.state).offers[id]?.after, after)
         assert.strictEqual(yield* offered(second, yield* turn(second, 'tests e.txt')), 'pnpm test')
         assert.isUndefined(yield* offered(second, yield* turn(second, 'tests f.txt')))
         yield* second.care.SetCheckCommand({ projectId, command: 'test -e g.txt' })
@@ -780,6 +783,7 @@ describe('checks after a turn', () => {
         assert.isUndefined(yield* ask(first, 'tests b.txt'))
         yield* first.quit
         const second = yield* launch
+        assert.deepStrictEqual((yield* second.state).offers, {})
         assert.isUndefined(yield* ask(second, 'tests c.txt'))
         yield* second.quit
       }),
