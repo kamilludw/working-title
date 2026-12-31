@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from './harness.ts'
+import { expect, type Hearthside, test } from './harness.ts'
 
 test('schedule a chat, run it now, switch it off and delete it', async ({ hearthside }) => {
   const { page } = hearthside
@@ -236,7 +236,8 @@ test('the app keeps an eye on something with an agent’s script', async ({ hear
   await expect(kept).toBeHidden()
 })
 
-test('a schedule that missed your AWS sign-in goes on once that works', async ({ hearthside }) => {
+/** A schedule's chat that waits for an AWS sign-in, which works once `signedIn` is there. */
+const missSignIn = async (hearthside: Hearthside, message: string) => {
   const { home } = hearthside
   const [bin, signedIn] = [join(home, 'bin'), join(home, 'signed-in')]
   mkdirSync(bin)
@@ -255,10 +256,16 @@ test('a schedule that missed your AWS sign-in goes on once that works', async ({
   await hearthside.openRow('Schedules')
   await page.getByRole('button', { name: 'Add schedule' }).click()
   await page.getByRole('textbox', { name: 'Name' }).fill('Backups')
-  await page.getByLabel('First message').fill('aws s3 ls --profile prod')
+  await page.getByLabel('First message').fill(message)
   await page.getByRole('button', { name: 'Save' }).click()
   await page.getByRole('button', { name: 'Run Backups now' }).click()
   await expect(hearthside.transcript()).toContainText('the AWS sign-in has expired')
+  return { env, signedIn }
+}
+
+test('a schedule that missed your AWS sign-in goes on once that works', async ({ hearthside }) => {
+  const { env, signedIn } = await missSignIn(hearthside, 'aws s3 ls --profile prod')
+  const { page } = hearthside
   const line = page.getByRole('list', { name: 'Queue' }).getByRole('listitem')
   await expect(line).toContainText('after your AWS sign-in (prod)')
   await expect(line).toContainText('The AWS sign-in works again.')
@@ -269,4 +276,24 @@ test('a schedule that missed your AWS sign-in goes on once that works', async ({
   await hearthside.launch(env)
   await expect(hearthside.transcript()).toContainText('Went on by itself after your AWS sign-in')
   await expect(hearthside.page.getByRole('list', { name: 'Queue' })).toBeHidden()
+})
+
+test('a chat that waits for your AWS sign-in still offers to fix a failed check', async ({ hearthside }) => {
+  await missSignIn(hearthside, 'aws s3 ls --profile prod &')
+  const { page } = hearthside
+  const chat = hearthside.transcript()
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Check')
+  await page.getByLabel('Check command').fill('echo no; exit 1')
+  await page.getByLabel('Check command').press('Enter')
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /Backups/ })
+    .first()
+    .click()
+  hearthside.write('a.txt', 'new')
+  await page.getByRole('button', { name: 'Stop make' }).click()
+  await expect(chat.getByText('Woke up.')).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Queue' })).toContainText('after your AWS sign-in (prod)')
+  await expect(chat.getByRole('button', { name: 'Fix until it passes' })).toBeVisible()
 })

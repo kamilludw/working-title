@@ -25,7 +25,7 @@ import {
   type Thread,
   type ThreadId,
 } from '../shared/domain.ts'
-import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
+import { besideSignIn, GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
 import { lineCommand } from '../shared/lineCommand.ts'
 import { progressOf } from '../shared/obstacleText.ts'
 import {
@@ -709,7 +709,7 @@ export const ThreadView = ({
             onSend={() => void thenFocus(() => call((client) => client('SendNews', { threadId })))}
           />
         )}
-        {rests && thread.queue.length === 0 && (
+        {rests && besideSignIn(thread.queue).length === 0 && (
           <FixButton
             thread={thread}
             items={items}
