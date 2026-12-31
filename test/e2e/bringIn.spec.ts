@@ -231,6 +231,8 @@ test('what is found later leaves the mark where it is', async ({ hearthside }) =
   await page.keyboard.type('retry limit')
   await expect(options).toHaveCount(2)
   await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true')
+  // The same is found with it.
+  await page.keyboard.press('Space')
   // Nobody has moved it, but it was seen there.
   const next = join(hearthside.home, 'next.json')
   writeFileSync(next, JSON.stringify({ codex, claude: [kept(1, 'Newest', 'The retry limit is 5.')] }))

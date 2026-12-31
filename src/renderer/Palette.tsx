@@ -63,7 +63,7 @@ export const Palette = (props: {
   // Also the first one, once it is seen.
   useLayoutEffect(() => {
     if (shownId !== undefined) setMark({ id: shownId, index: at })
-  }, [shownId])
+  }, [shownId, query])
   useLayoutEffect(() => {
     marked.current?.scrollIntoView({ block: 'nearest' })
   }, [at, query])
