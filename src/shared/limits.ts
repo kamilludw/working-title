@@ -291,9 +291,11 @@ export const takeOver = (items: ReadonlyArray<Item>): Message => {
     .slice(items.findLastIndex(isCleared) + 1)
     .flatMap(({ content }) => (content._tag === 'UserMessage' && content.text !== GO_ON.text ? [content] : []))
   if (messages.length === 0) return GO_ON
+  const list = messages.at(-1)?.list
   return {
     // Once, also when it was sent to more than one agent in vain.
     text: [...new Set(messages.map(({ text }) => text))].join('\n\n'),
     images: [...new Set(messages.flatMap(({ images = [] }) => images))],
+    ...(list && { list }),
   }
 }

@@ -384,6 +384,13 @@ describe('limits', () => {
     assert.deepEqual(takeOver(answered), GO_ON)
     assert.deepEqual(takeOver([said('a'), said(GO_ON.text), said('a')]), { text: 'a', images: [] })
   })
+  it('make another agent take over the line of a list that failed', () => {
+    const list = { id: 'l', at: 0, line: 'a' }
+    const line = item({ _tag: 'UserMessage', text: 'a', list })
+    assert.deepEqual(takeOver([line]), { text: 'a', images: [], list })
+    assert.deepEqual(takeOver([said('hm'), line]), { text: 'hm\n\na', images: [], list })
+    assert.deepEqual(takeOver([line, said('b')]), { text: 'a\n\nb', images: [] }, 'they want more than the line')
+  })
 })
 
 describe('usage', () => {
