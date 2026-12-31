@@ -31,7 +31,7 @@ test('put files back, undo that, and start a new thread from an earlier message'
 
   await page.getByRole('button', { name: 'New chat from here' }).last().click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/· fork$/)
-  await expect(page.getByLabel('Message', { exact: true })).toHaveValue('write a.txt second')
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(/^write a\.txt second/)
   await expect(hearthside.transcript()).toContainText('write a.txt first')
   await expect(hearthside.transcript()).not.toContainText('write a.txt second')
 })
@@ -60,6 +60,32 @@ test('a new chat from a message can start from the files before it', async ({ he
   const folder = join(dirname(project), 'shop-again')
   await expect.poll(() => existsSync(join(folder, 'mine.txt'))).toBe(true)
   expect([existsSync(join(folder, 'attempt.txt')), existsSync(join(project, 'attempt.txt'))]).toEqual([false, true])
+})
+
+test('a new chat after an undo says what was tried, unless something was typed', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  const forkIt = async () => {
+    await page.getByRole('button', { name: 'New chat from here' }).last().click()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/· fork$/)
+  }
+  await hearthside.send('write slow.txt')
+  await expect(hearthside.transcript()).toContainText('Wrote it.')
+  await page.getByRole('button', { name: 'Put the files back to how they were here' }).click()
+  await page.getByRole('button', { name: 'Put back 1 file' }).click()
+  await expect(hearthside.transcript()).toContainText('Put 1 file back')
+  await forkIt()
+  await expect(message).toHaveValue('write slow.txt')
+  await expect(message).toHaveValue(
+    'write slow.txt\n\nTried and undone: a retry inside the worker. The upload tests failed.',
+  )
+  await page.getByRole('navigation').getByText('write slow.txt', { exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('write slow.txt')
+  await forkIt()
+  await message.press('End')
+  await message.pressSequentially(' again')
+  await page.waitForTimeout(3_000)
+  await expect(message).toHaveValue('write slow.txt again')
 })
 
 test('brings back what a git command threw away, and leaves the rest', async ({ hearthside }) => {

@@ -185,6 +185,10 @@ const driver = (provider: Provider): ProviderDriver => ({
       return Effect.succeed(/name it (.+)/.exec(text)?.[1] ?? '')
     if (text.includes('crash')) return new ProviderError({ message: 'The fake agent crashed.' })
     if (text.includes('wait')) return Effect.never
+    if (instructions.startsWith('An agent worked on')) {
+      const line = Effect.succeed('a retry inside the worker. The upload tests failed.')
+      return text.includes('slow') ? Effect.delay(line, '2 seconds') : line
+    }
     if (instructions.startsWith('Two people answered')) {
       const verdict = text.includes('differs') ? 'different' : 'same'
       return Effect.succeed(JSON.stringify({ a: 'One.', b: 'the 13:38 change broke PayPal orders.', verdict }))

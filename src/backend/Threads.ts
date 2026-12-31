@@ -3027,6 +3027,7 @@ export class Threads extends Context.Service<
                 content: {
                   _tag: 'FilesRestored',
                   to,
+                  ...(to !== null && !isPart && { before: message }),
                   ...(isPart && { thrownAway: true }),
                   changes,
                   ...(elsewhere.length > 0 && { elsewhere }),

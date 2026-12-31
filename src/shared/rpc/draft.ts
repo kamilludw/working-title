@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { Place } from '../domain.ts'
+import { ItemId, Place, ThreadId } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
 import { Commit } from './git.ts'
 
@@ -16,6 +16,12 @@ export const DraftRpc = RpcGroup.make(
   Rpc.make('DraftPullRequest', {
     payload: { place: Place, base: Schema.String, hint: Schema.String },
     success: Schema.Struct({ title: Schema.String, body: Schema.String }),
+    error: Rejected,
+  }),
+  /** One line on what was tried after a message, for a new thread from there. Null when nothing of it was undone last. */
+  Rpc.make('DescribeAttempt', {
+    payload: { threadId: ThreadId, itemId: ItemId },
+    success: Schema.NullOr(Schema.String),
     error: Rejected,
   }),
   /** New lines instead of `lines`, as `wish` says. The text comes from the editor, as it may not be saved. */

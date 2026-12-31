@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { type DraftRequest, Drivers, type Home } from '../src/backend/Driver.ts'
+import { attemptIn } from '../src/backend/draft/attempt.ts'
 import { draftHandlers } from '../src/backend/draft/handlers.ts'
 import {
   cheapest,
@@ -311,6 +312,61 @@ describe('a pull request', () => {
       git('rm', '-q', 'price')
       git('commit', '-qm', 'No price')
       assert.strictEqual((yield* draft.DraftPullRequest({ place, base: 'main', hint: '' })).body, 'Per order.')
+    }))
+})
+
+describe('what was tried and undone', () => {
+  it('is one line of at most 40 words', () => {
+    assert.strictEqual(attemptIn('Tried and undone: a retry.\n\nIt failed.'), 'Tried and undone: a retry. It failed.')
+    assert.strictEqual(attemptIn(`${'word '.repeat(60)}`), `Tried and undone: ${'word '.repeat(40).trim()}…`)
+  })
+  test('is told of a message that the files were put back before, until another is sent', (it) =>
+    Effect.gen(function* () {
+      const { answer, asked, draft, git, place, threads, write } = it
+      write('a.txt', 'one')
+      git('add', '.')
+      git('commit', '-qm', 'One')
+      const { id: threadId } = yield* threads.createThread(place.projectId)
+      yield* threads.setPermission(threadId, 'full')
+      const items = Effect.map(Stream.runHead(threads.watch(threadId)), (first) =>
+        first._tag === 'Some' && first.value._tag === 'Snapshot' ? first.value.items : [],
+      )
+      const say = Effect.fnUntraced(function* (text: string) {
+        yield* threads.sendTurn(threadId, text)
+        yield* threads.workspace.pipe(
+          Stream.filter((all) => all.threads.some(({ id, state }) => id === threadId && state._tag === 'Idle')),
+          Stream.runHead,
+        )
+        const message = (yield* items).findLast(({ content }) => content._tag === 'UserMessage')
+        return message?.id ?? assert.fail('no message')
+      })
+      const putBack = Effect.fnUntraced(function* (id: ItemId) {
+        const { changes } = yield* threads.previewRestore(threadId, id)
+        yield* threads.restoreFiles(threadId, id, changes)
+      })
+      const told = (itemId: ItemId) => draft.DescribeAttempt({ threadId, itemId })
+      const [one, two, three] = [
+        yield* say('write one.txt'),
+        yield* say('write two.txt'),
+        yield* say('write three.txt'),
+      ]
+      assert.isNull(yield* told(two))
+      yield* putBack(two)
+      answer.text = 'a file two.'
+      assert.strictEqual(yield* told(two), 'Tried and undone: a file two.')
+      assert.strictEqual(asked.length, 1)
+      assert.include(asked[0]?.text, 'write two.txt')
+      assert.notInclude(asked[0]?.text, '## You\n\nwrite one.txt')
+      // What was undone began before this one, but after that one.
+      assert.isNotNull(yield* told(three))
+      assert.isNull(yield* told(one))
+      const undone = (yield* items).findLast(({ content }) => content._tag === 'FilesRestored')
+      yield* putBack(undone?.id ?? two)
+      assert.isNull(yield* told(two))
+      yield* putBack(two)
+      yield* say('hello')
+      assert.isNull(yield* told(two))
+      assert.strictEqual(asked.length, 2)
     }))
 })
 

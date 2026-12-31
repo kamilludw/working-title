@@ -733,6 +733,8 @@ export const ItemContent = Schema.Union([
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {
     to: Schema.NullOr(Schema.String),
+    /** That message's id. Older ones don't have it. */
+    before: Schema.optionalKey(ItemId),
     /** Set when only what a command threw away was put back. `to` is that command then. */
     thrownAway: Schema.optionalKey(Schema.Literal(true)),
     changes: Schema.Array(PathChange),

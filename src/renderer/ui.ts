@@ -114,6 +114,13 @@ export const addToDraftAtom = Atom.writable(
     else ctx.set(draftAtom(id), addToDraft(draft, text, end))
   },
 )
+/** Puts a line below a message that was put in the box, unless that is no longer as it was. */
+export const belowMessageAtom = Atom.writable(
+  () => null,
+  (ctx, { id, line, text }: { readonly id: ThreadId; readonly text: string; readonly line: string }) => {
+    if (ctx.get(draftAtom(id)) === text) ctx.set(draftAtom(id), `${text}\n\n${line}`)
+  },
+)
 /** Puts a command in the message box of a chat. `isOffered`: by an agent, and not what the user typed. */
 export const commandInBoxAtom = Atom.writable(
   () => null,

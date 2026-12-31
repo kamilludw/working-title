@@ -1,14 +1,23 @@
-import { Effect } from 'effect'
+import { Effect, Option, Stream } from 'effect'
 import type { Place, ThreadId } from '../../shared/domain.ts'
-import { withoutExamples } from '../../shared/markdown.ts'
+import { toMarkdown, withoutExamples } from '../../shared/markdown.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { DraftRpc } from '../../shared/rpc/draft.ts'
 import type { Exec } from '../Exec.ts'
 import { makeForPullRequest } from '../examples/forPullRequest.ts'
 import { readStatus, requireRoot } from '../git/changes.ts'
 import { Threads } from '../Threads.ts'
+import { attemptIn, undoneAttempt } from './attempt.ts'
 import { readBranchChange, readCommit, readConventions, readRules, readTemplate } from './material.ts'
-import { commitRequest, editRequest, newLinesIn, pullRequestRequest, refusalOf, splitTitle } from './prompt.ts'
+import {
+  attemptRequest,
+  commitRequest,
+  editRequest,
+  newLinesIn,
+  pullRequestRequest,
+  refusalOf,
+  splitTitle,
+} from './prompt.ts'
 import { makeWriter } from './write.ts'
 
 /** Asks the agent of the chat for texts, apart from the chat itself. */
@@ -51,6 +60,14 @@ export const draftHandlers = Effect.gen(function* () {
         const { body, title } = splitTitle(text)
         return { title, body: [body, examples].filter((part) => part !== '').join('\n\n') }
       }).pipe(Effect.provideContext(services)),
+    DescribeAttempt: Effect.fnUntraced(function* ({ itemId, threadId }) {
+      const { projectId, title } = yield* threads.findThread(threadId)
+      const first = Option.getOrNull(yield* Stream.runHead(threads.watch(threadId)))
+      const tried = first?._tag === 'Snapshot' ? undoneAttempt(first.items, itemId) : null
+      if (tried === null) return null
+      const chat = toMarkdown({ title, items: tried }, { full: false })
+      return attemptIn(yield* write({ projectId, threadId }, attemptRequest(chat)))
+    }),
     EditCode: Effect.fnUntraced(function* ({ place, ...edit }) {
       const refusal = refusalOf(edit)
       if (refusal !== null) return yield* new Rejected({ message: refusal })
