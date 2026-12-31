@@ -530,6 +530,10 @@ const MIGRATIONS = {
       PRIMARY KEY (projectId, provider)
     )`
   }),
+  '0110_check_offers': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE projects ADD COLUMN checkOffers INTEGER NOT NULL DEFAULT 2`
+  }),
 }
 
 /**

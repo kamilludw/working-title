@@ -1,7 +1,7 @@
 import { Effect, Schema, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { ItemId, ProjectId, ThreadId } from '../../shared/domain.ts'
-import type { Care } from '../../shared/rpc/care.ts'
+import type { Care, CheckOffer } from '../../shared/rpc/care.ts'
 import { Going } from './rounds.ts'
 
 const LookedAfter = Schema.Struct({
@@ -31,6 +31,8 @@ const decodeProjects = Schema.decodeUnknownEffect(
       id: ProjectId,
       checkCommand: Schema.NullOr(Schema.String),
       bots: Schema.fromJsonString(Schema.Array(Schema.String)),
+      /** To how many more chats the app may offer a check command. */
+      checkOffers: Schema.Int,
     }),
   ),
 )
@@ -42,11 +44,15 @@ export const isKeptGoing = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
     Effect.map((kept) => kept.length > 0),
   )
 
+/** An offer that nobody answered may come in one more chat. As in the database, for a project that was added since. */
+const MOST_OFFERS = 2
+const leftOf = (offersLeft: ReadonlyMap<ProjectId, number>, id: ProjectId) => offersLeft.get(id) ?? MOST_OFFERS
+
 /** What the user switched on, kept in the database. */
 export const makeCareStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const rows = yield* sql`SELECT * FROM care`.pipe(Effect.flatMap(decodeRows), Effect.orDie)
-  const projects = yield* sql`SELECT id, checkCommand, bots FROM projects`.pipe(
+  const projects = yield* sql`SELECT id, checkCommand, bots, checkOffers FROM projects`.pipe(
     Effect.flatMap(decodeProjects),
     Effect.orDie,
   )
@@ -55,6 +61,8 @@ export const makeCareStore = Effect.gen(function* () {
       projects.flatMap(({ checkCommand, id }) => (checkCommand === null ? [] : [[id, checkCommand] as const])),
     ),
     bots: new Map(projects.flatMap(({ bots, id }) => (bots.length === 0 ? [] : [[id, bots] as const]))),
+    offersLeft: new Map(projects.map(({ checkOffers, id }) => [id, checkOffers])),
+    offers: new Map<ThreadId, CheckOffer>(),
     rows: new Map(rows.map((row) => [row.threadId, row])),
   })
   const botsOf = (id: ProjectId) => SubscriptionRef.getUnsafe(all).bots.get(id) ?? []
@@ -72,9 +80,10 @@ export const makeCareStore = Effect.gen(function* () {
   return {
     changes: SubscriptionRef.changes(all).pipe(
       Stream.map(
-        ({ bots, commands, rows }): Care => ({
+        ({ bots, commands, offers, rows }): Care => ({
           commands: Object.fromEntries(commands),
           bots: Object.fromEntries(bots),
+          offers: Object.fromEntries(offers),
           threads: Object.fromEntries(
             [...rows].map(([id, { fixingSince, going, pullRequest }]) => [
               id,
@@ -103,13 +112,36 @@ export const makeCareStore = Effect.gen(function* () {
         owedSince === null ? [] : [{ since: owedSince, threadId }],
       ),
     commandOf: (id: ProjectId) => SubscriptionRef.getUnsafe(all).commands.get(id) ?? null,
+    /** The user has decided, so the app never offers one again. */
     setCommand: Effect.fnUntraced(function* (id: ProjectId, command: string | null) {
-      yield* sql`UPDATE projects SET checkCommand = ${command} WHERE id = ${id}`.pipe(Effect.orDie)
+      yield* sql`UPDATE projects SET checkCommand = ${command}, checkOffers = 0 WHERE id = ${id}`.pipe(Effect.orDie)
       yield* SubscriptionRef.update(all, (now) => {
         const others = [...now.commands].filter(([other]) => other !== id)
-        return { ...now, commands: new Map(command === null ? others : [...others, [id, command]]) }
+        return {
+          ...now,
+          commands: new Map(command === null ? others : [...others, [id, command]]),
+          offersLeft: new Map(now.offersLeft).set(id, 0),
+          offers: new Map([...now.offers].filter(([, { projectId }]) => projectId !== id)),
+        }
       })
-    }),
+    }, saving.withPermit),
+    /** Once in a chat, and never where there is a command. */
+    mayOffer: (threadId: ThreadId, id: ProjectId) => {
+      const { commands, offers, offersLeft } = SubscriptionRef.getUnsafe(all)
+      return !commands.has(id) && !offers.has(threadId) && leftOf(offersLeft, id) > 0
+    },
+    offer: Effect.fnUntraced(function* (threadId: ThreadId, offer: CheckOffer) {
+      const { projectId } = offer
+      const left = leftOf(SubscriptionRef.getUnsafe(all).offersLeft, projectId)
+      // The user may have decided meanwhile.
+      if (left === 0) return
+      yield* sql`UPDATE projects SET checkOffers = ${left - 1} WHERE id = ${projectId}`.pipe(Effect.orDie)
+      yield* SubscriptionRef.update(all, (now) => ({
+        ...now,
+        offersLeft: new Map(now.offersLeft).set(projectId, left - 1),
+        offers: new Map(now.offers).set(threadId, offer),
+      }))
+    }, saving.withPermit),
     botsOf,
     setBot: Effect.fnUntraced(function* (id: ProjectId, bot: string, on: boolean) {
       const others = botsOf(id).filter((other) => other !== bot)

@@ -22,7 +22,7 @@ import { SavedInput } from './WorktreeList.tsx'
 const watchedAtom = Backend.runtime
   .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchCare', undefined)))))
   .pipe(Atom.keepAlive)
-const NONE: Care = { commands: {}, bots: {}, threads: {} }
+const NONE: Care = { commands: {}, bots: {}, offers: {}, threads: {} }
 const careAtom = Atom.make((get) => AsyncResult.getOrElse(get(watchedAtom), () => NONE))
 
 export const useHasCheck = (projectId: ProjectId) =>
@@ -244,6 +244,41 @@ export const FixButton = (props: {
         {FIX}
       </button>
     </div>
+  )
+}
+
+/** Offers the tests that the agent ran as the project's check, until the next message. */
+export const CheckOffer = (props: {
+  readonly thread: Thread
+  readonly items: ReadonlyArray<Item>
+  readonly className: string
+  readonly onAnswer: (request: Call) => void
+}) => {
+  const { className, items, onAnswer, thread } = props
+  const offer = useAtomValue(careAtom).offers[thread.id]
+  const last = items.findLast(({ content }) => content._tag === 'UserMessage')
+  if (offer?.after !== last?.id || offer?.projectId !== thread.projectId || thread.archived) return null
+  const { command, projectId } = offer
+  const answer = (command: string) =>
+    once(() => onAnswer((client) => client('SetCheckCommand', { projectId, command })))
+  return (
+    // Without `data-asks`, as with `FixButton`: it can wait.
+    <section aria-label="Check" className="flex flex-wrap items-center gap-2">
+      <p>
+        Run <code className="font-mono">{command}</code> after each turn that changes files?
+      </p>
+      <button
+        type="button"
+        title="The app then runs it by itself, without asking. You can change it on the project’s page"
+        className={className}
+        onClick={answer(command)}
+      >
+        Yes
+      </button>
+      <button type="button" title="Not asked again in this project" className={className} onClick={answer('')}>
+        No
+      </button>
+    </section>
   )
 }
 

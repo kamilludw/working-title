@@ -718,6 +718,74 @@ describe('a check of a pull request', () => {
 
 describe('checks after a turn', () => {
   it.live(
+    'are offered with the tests that the agent ran, until the user decides',
+    () =>
+      Effect.gen(function* () {
+        const { git, launch } = yield* setup
+        const first = yield* launch
+        const { projectId } = first
+        const offered = ({ state }: typeof first, id: ThreadId) =>
+          Effect.map(state, ({ offers }) => offers[id]?.command)
+        const turn = Effect.fnUntraced(function* (app: typeof first, message: string, chat?: ThreadId) {
+          const id = chat ?? (yield* app.newThread)
+          yield* app.threads.sendTurn(id, message)
+          yield* app.settled
+          return id
+        })
+        const lint = yield* turn(first, 'tests a.txt pnpm lint')
+        assert.isUndefined(yield* offered(first, lint))
+        // On a branch of a fork nothing runs by itself.
+        git('config', 'branch.basket.merge', 'refs/pull/7/head')
+        assert.isUndefined(yield* offered(first, yield* turn(first, 'tests b.txt')))
+        git('config', '--unset', 'branch.basket.merge')
+        const id = yield* turn(first, 'tests c.txt')
+        assert.strictEqual(yield* offered(first, id), 'pnpm test')
+        const { after } = (yield* first.state).offers[id] ?? {}
+        assert.strictEqual(
+          after,
+          (yield* first.itemsOf(id)).findLast(({ content }) => content._tag === 'UserMessage')?.id,
+        )
+        // Not answered, it comes once more, in another chat.
+        yield* turn(first, 'tests d.txt', id)
+        assert.strictEqual((yield* first.state).offers[id]?.after, after)
+        yield* first.quit
+        const second = yield* launch
+        assert.strictEqual(yield* offered(second, yield* turn(second, 'tests e.txt')), 'pnpm test')
+        assert.isUndefined(yield* offered(second, yield* turn(second, 'tests f.txt')))
+        yield* second.care.SetCheckCommand({ projectId, command: 'test -e g.txt' })
+        assert.deepStrictEqual((yield* second.state).offers, {})
+        yield* turn(second, 'tests g.txt', id)
+        assert.include(yield* second.story(id), 'check completed')
+        // Without the check again, as the user wanted.
+        yield* second.care.SetCheckCommand({ projectId, command: '' })
+        assert.isUndefined(yield* offered(second, yield* turn(second, 'tests h.txt')))
+        yield* second.quit
+      }),
+    120_000,
+  )
+  it.live(
+    'are never offered again after a no',
+    () =>
+      Effect.gen(function* () {
+        const { launch } = yield* setup
+        const first = yield* launch
+        const ask = Effect.fnUntraced(function* (app: typeof first, message: string) {
+          const id = yield* app.newThread
+          yield* app.threads.sendTurn(id, message)
+          yield* app.settled
+          return (yield* app.state).offers[id]?.command
+        })
+        assert.strictEqual(yield* ask(first, 'tests a.txt'), 'pnpm test')
+        yield* first.care.SetCheckCommand({ projectId: first.projectId, command: '' })
+        assert.isUndefined(yield* ask(first, 'tests b.txt'))
+        yield* first.quit
+        const second = yield* launch
+        assert.isUndefined(yield* ask(second, 'tests c.txt'))
+        yield* second.quit
+      }),
+    120_000,
+  )
+  it.live(
     'know the port and the environment of their worktree',
     () =>
       Effect.gen(function* () {

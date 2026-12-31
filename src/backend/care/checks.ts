@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { Cause, Clock, Effect, Exit, FiberMap, Option, Queue, Scope, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { PUSH_IT } from '../../shared/asks.ts'
-import { type Item, ItemId, isActive, type ProjectId, queuesForCheck, type ThreadId } from '../../shared/domain.ts'
+import {
+  type Item,
+  ItemId,
+  isActive,
+  type ProjectId,
+  queuesForCheck,
+  SCRATCH,
+  type ThreadId,
+} from '../../shared/domain.ts'
 import { failureAsText } from '../../shared/failure.ts'
 import { besideSignIn, LATE } from '../../shared/limits.ts'
 import { WAITING, WAITING_FOR_CHAT } from '../../shared/transcript.ts'
@@ -37,6 +45,7 @@ import { askLeftOut } from './leftOut.ts'
 import { makeNews } from './news.ts'
 import type { Going } from './rounds.ts'
 import { makeSecondAnswers } from './secondAnswers.ts'
+import { commandToOffer } from './testCommand.ts'
 
 const MINUTES = 15
 /** The longest that a check waits for another chat, whose agent may hang. */
@@ -408,13 +417,30 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore, setUp: 
   /** Once all that followed a turn is over. */
   const goOnOrSettle = (id: ThreadId, stopped = false, failed = false) =>
     Effect.tap(keepGoing.afterTurn(id, failed), (waits) => (waits ? Effect.void : threads.settle(id, stopped)))
+  /** Offers the project the tests that its agent just ran as its check. */
+  const offerCheck = Effect.fnUntraced(function* (finished: Work) {
+    const { since, threadId } = finished
+    const { projectId, state } = yield* threads.findThread(threadId)
+    if (projectId === SCRATCH || state._tag !== 'Idle' || !store.mayOffer(threadId, projectId)) return
+    const cwd = yield* threads.folderOf({ projectId, threadId })
+    const items = yield* itemsOf(threadId)
+    const command = commandToOffer(items.slice(items.findIndex(({ id }) => id === since)), cwd)
+    const after = items.findLast(({ content }) => content._tag === 'UserMessage')
+    if (command === null || !after || !(yield* hasChanged(finished))) return
+    // Nothing would run there.
+    if (yield* isStrange(cwd).pipe(Effect.provideService(Exec, exec))) return
+    yield* store.offer(threadId, { projectId, command, after: after.id })
+  })
   /** Apart from `running`, as the chat is done: whoever starts something in it needn't wait. */
   const asking = yield* FiberMap.make<ThreadId>()
-  const addToReply = (id: ThreadId) =>
-    FiberMap.run(
+  const addToReply = (finished: Work) => {
+    const id = finished.threadId
+    return FiberMap.run(
       asking,
       id,
-      examples.show(id).pipe(
+      offerCheck(finished).pipe(
+        Effect.catchCause((cause) => Effect.logWarning('no check offered', cause)),
+        Effect.andThen(examples.show(id)),
         Effect.catchCause((cause) => Effect.logWarning('no examples of a change', cause)),
         Effect.andThen(askLeftOut(threads, id, { hasChanged, itemsOf })),
         Effect.raceFirst(goesOn(id)),
@@ -422,6 +448,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore, setUp: 
         threads.underway,
       ),
     )
+  }
 
   const sayWhyQueued = (id: ThreadId) =>
     threads.findThread(id).pipe(
@@ -455,7 +482,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore, setUp: 
                 Effect.andThen(news.afterTurn(finished.threadId, 'done')),
                 Effect.andThen(seconds.afterTurn(finished.threadId)),
                 Effect.andThen(goOnOrSettle(finished.threadId)),
-                Effect.tap((waits) => (waits ? Effect.void : addToReply(finished.threadId))),
+                Effect.tap((waits) => (waits ? Effect.void : addToReply(finished))),
               ),
         ),
         threads.underway,

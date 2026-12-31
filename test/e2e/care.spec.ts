@@ -143,6 +143,40 @@ test('a check that passes as a file is gone says so, in the chat and the overvie
   await expect(page.getByRole('main').getByText('The check passed, but login.test.ts is gone.')).toBeVisible()
 })
 
+test('the tests that the agent ran become the check of the project with one click', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.addProject()
+  await hearthside.newThread()
+  await hearthside.send('tests a.txt')
+  const offer = page.getByRole('region', { name: 'Check', exact: true })
+  await expect(offer).toContainText('Run pnpm test after each turn that changes files?')
+  const shots = process.env.HEARTHSIDE_SHOTS
+  if (shots)
+    for (const [width, height] of [
+      [1440, 900],
+      [1100, 800],
+      [640, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme })
+        await page.screenshot({ path: join(shots, `offer-${width}-${colorScheme}.png`) })
+      }
+    }
+  // It goes with the next message, and comes once more in another chat.
+  await hearthside.send('hello')
+  await expect(page.getByRole('log')).toContainText('Echo: hello')
+  await expect(offer).toHaveCount(0)
+  await hearthside.newThread()
+  await hearthside.send('tests b.txt')
+  await expect(offer).toBeVisible()
+  await offer.getByRole('button', { name: 'Yes' }).click()
+  await expect(offer).toHaveCount(0)
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
+  await hearthside.send('write c.txt')
+  await expect(page.getByRole('log').getByRole('group').last()).toContainText('pnpm test')
+})
+
 test('what is queued goes once the check has passed, and so does Enter meanwhile', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()

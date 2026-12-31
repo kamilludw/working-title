@@ -6,7 +6,8 @@ import { commandsIn, gitIn } from './shellLine.ts'
 const READS =
   /^(?:xargs\s+(?:-\S+\s+)*)?(?:(?:awk|basename|bat|break|case|cat|cd|chmod|cmp|column|comm|continue|cp|curl|cut|date|df|diff|dirname|done|du|echo|egrep|esac|exit|export|fd|fgrep|fi|file|find|for|gh|grep|head|jq|kill|less|local|ls|lsof|mkdir|mv|nl|pgrep|printf|ps|pwd|read|readlink|realpath|return|rg|rm|sed|seq|set|shift|shopt|sleep|sort|stat|tac|tail|tee|test|touch|tr|trap|tree|true|type|uniq|unset|wait|wc|which|yq|:|-[vV]|\[|_|\}|>)(?=\s|$)|docker (?:compose )?logs\b)/
 const GIT_READS = /^(?:blame|branch|diff|grep|log|ls-files|rev-parse|show|stash|status)$/
-const reads = (command: string) => READS.test(command) || GIT_READS.test(gitIn(command) ?? '')
+/** Whether a command, as `commandsIn` has it, only reads or tidies up. */
+export const reads = (command: string) => READS.test(command) || GIT_READS.test(gitIn(command) ?? '')
 
 /** Nothing longer is a line of a summary. */
 const LONGEST = 500

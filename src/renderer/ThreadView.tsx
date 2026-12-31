@@ -43,7 +43,7 @@ import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
 import { type Call, catalogsAtom, preferencesAtom, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
-import { CareSwitches, FixButton, NewsButton, useAskedToKeepGoing, useKeptGoing } from './Care.tsx'
+import { CareSwitches, CheckOffer, FixButton, NewsButton, useAskedToKeepGoing, useKeptGoing } from './Care.tsx'
 import { ChooseModels, useCompare } from './ChooseModels.tsx'
 import { Composer, renameCommand, type Send, sideCommand } from './Composer.tsx'
 import { errorAtom, useCall } from './call.ts'
@@ -721,6 +721,14 @@ export const ThreadView = ({
             items={items}
             className={CARD_BUTTON}
             onFix={(fix) => void thenFocus(() => call(fix))}
+          />
+        )}
+        {rests && besideSignIn(thread.queue).length === 0 && (
+          <CheckOffer
+            thread={thread}
+            items={items}
+            className={CARD_BUTTON}
+            onAnswer={(answer) => void thenFocus(() => call(answer))}
           />
         )}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
