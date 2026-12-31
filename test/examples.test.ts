@@ -324,6 +324,32 @@ EOF`
       assert.include(git('status', '--porcelain'), ' M packages/tax/index.js')
     }))
 
+  test('leave out of a pull request what the branch it went on from did, once that is merged', ({ folder, git }, app) =>
+    Effect.gen(function* () {
+      const file = join(folder, 'packages/tax/index.js')
+      const commit = (text: string, message: string) => {
+        writeFileSync(file, text)
+        git('add', 'packages/tax/index.js')
+        git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', message)
+      }
+      const began = git('rev-parse', 'HEAD').trim()
+      git('checkout', '-q', '--', '.')
+      git('checkout', '-qb', 'parent')
+      commit(PER_ORDER, 'Parent')
+      git('update-ref', 'refs/remotes/origin/parent', 'HEAD')
+      // Merged as another commit, which the child was rebased onto. Git keeps the parent's branch.
+      git('checkout', '-q', '-B', 'main', began)
+      commit(PER_ORDER, 'Parent (#1)')
+      git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+      git('checkout', '-qb', 'child')
+      git('config', 'branch.child.gh-merge-base', 'parent')
+      git('config', 'branch.child.hearthside-parent', 'parent')
+      commit(`${PER_ORDER}exports.more = () => 1\n`, 'Child')
+      const id = yield* chat(app)
+      yield* work(app, id, show([THREE], { since: 'branch', write: {} }))
+      assert.include(yield* heard(app, id), 'Same on 1 example.')
+    }))
+
   test('ask for a pull request only about what never ran in the chat', ({ folder, git }, app) =>
     Effect.gen(function* () {
       git('branch', 'main')

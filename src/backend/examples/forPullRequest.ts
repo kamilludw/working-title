@@ -5,8 +5,8 @@ import { examplesForGitHub } from '../../shared/markdown.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { isLockfile } from '../draft/prompt.ts'
 import type { Exec } from '../Exec.ts'
-import { readStatus, requireRoot } from '../git/changes.ts'
-import { branchRef, git } from '../git/git.ts'
+import { findBaseRef, readStatus, requireRoot } from '../git/changes.ts'
+import { git } from '../git/git.ts'
 import type { LoginEnv } from '../LoginEnv.ts'
 import { Lookouts } from '../Lookouts.ts'
 import { Threads } from '../Threads.ts'
@@ -29,10 +29,9 @@ export const makeForPullRequest = Effect.gen(function* () {
 
   /** Where the branch began. */
   const findStart = Effect.fnUntraced(function* (root: string) {
-    const base = yield* baseOf(root, (yield* readStatus(root)).branch)
-    const ref = base === null ? null : yield* branchRef(root, base)
-    if (ref === null) return yield* new Rejected({ message: 'nobody knows where this branch began.' })
-    return (yield* git(['merge-base', ref, 'HEAD'], { cwd: root })).trim()
+    const base = yield* findBaseRef(root, yield* baseOf(root, (yield* readStatus(root)).branch))
+    if (base === null) return yield* new Rejected({ message: 'nobody knows where this branch began.' })
+    return (yield* git(['merge-base', base.ref, 'HEAD'], { cwd: root })).trim()
   })
 
   /** `began`: the commit, null for where the branch is meant to go. */
