@@ -108,6 +108,10 @@ it('opens an unread chat at its last reply, unless something came after it', () 
   expect(replyAtEnd(all, next.id)?.id).toBe('3')
   expect(replyAtEnd([asked, next, reply('3')], asked.id)?.id).toBe('3')
   expect(replyAtEnd([...all, check('failed')], asked.id)).toBeNull()
+  // Its reply was only that it could not look.
+  const signedIn = item('signedIn', { _tag: 'UserMessage', text: 'x', by: 'signIn' })
+  expect(replyAtEnd([asked, reply('1'), signedIn, reply('2')], asked.id)?.id).toBe('2')
+  expect(replyAtEnd([asked, reply('1'), next, reply('2'), signedIn, reply('3')], asked.id)?.id).toBe('1')
 
   // “Done: pnpm build” below a reply that was missed, but not below one that was read.
   const notice = { _tag: 'Notice', text: 'Done: x' } as const

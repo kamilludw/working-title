@@ -95,7 +95,9 @@ export const replyAtEnd = (items: ReadonlyArray<Item>, from: ItemId | null = nul
   const last = items.findLast((item) => !isSilent(item) && matters(item))
   if (!last || !isReply(last)) return null
   if (start < 0) return last
-  const next = items.findIndex((item, index) => index > start && beginsTurn(item))
+  // After a sign-in the agent gives the whole report again.
+  const goesOn = ({ content }: Item) => content._tag === 'UserMessage' && content.by === 'signIn'
+  const next = items.findIndex((item, index) => index > start && beginsTurn(item) && !goesOn(item))
   return items.slice(start, next < 0 ? items.length : next).findLast(isReply) ?? last
 }
 
