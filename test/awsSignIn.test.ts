@@ -264,4 +264,21 @@ describe('a chat that nobody is in, and that missed an AWS sign-in', () => {
       assert.strictEqual((yield* story(id)).at(-1), 'signIn')
     }),
   )
+
+  run(
+    'is kept going meanwhile, and waits on',
+    Effect.gen(function* () {
+      const { app, nextLook, queueOf, signIn, start } = yield* play
+      const { care, story, threads } = app()
+      const id = yield* start(`todo ${LOOK}, hello`)
+      yield* care.KeepGoing({ threadId: id, going: { until: null } })
+      yield* app().settled
+      assert.deepStrictEqual((yield* story(id)).slice(0, 3), ['user', 'keepGoing', 'keepGoing'])
+      assert.lengthOf(yield* queueOf(id), 1)
+      assert.isTrue(yield* threads.isAlone(id))
+      signIn()
+      yield* nextLook
+      assert.strictEqual((yield* story(id)).at(-1), 'signIn')
+    }),
+  )
 })

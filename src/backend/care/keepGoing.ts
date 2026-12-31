@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Clock, Effect, Option, Schedule, Semaphore, Stream } from 'effect'
 import { type Item, ItemId, isActive, queuesForCheck, type Thread, type ThreadId } from '../../shared/domain.ts'
 import { NIGHT } from '../../shared/keepGoing.ts'
+import { besideSignIn } from '../../shared/limits.ts'
 import { momentOf } from '../../shared/obstacleText.ts'
 import type { Rejected } from '../../shared/rejected.ts'
 import { makeSteady } from '../steady.ts'
@@ -71,7 +72,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
 
   const send = Effect.fnUntraced(function* (id: ThreadId, going: Going) {
     const { projectId, queue } = yield* threads.findThread(id)
-    const [first] = queue
+    const [first] = besideSignIn(queue)
     // It goes by itself, and the turn after it leads here again.
     if (first?.at !== undefined) return
     yield* store.save(id, { going })
@@ -80,7 +81,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     const isChecked = store.of(id).fixingSince !== null && store.commandOf(projectId) !== null
     const mayGo = !isChecked || mayBuildOn(yield* itemsOf(id))
     yield* first && mayGo
-      ? threads.sendQueued(id)
+      ? threads.sendQueued(id, undefined, true)
       : threads.sendTurn(id, roundText(going, now), [], 'keepGoing', undefined, going.since)
   })
 
