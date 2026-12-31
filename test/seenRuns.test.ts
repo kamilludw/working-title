@@ -39,6 +39,36 @@ describe('what the app saw of a chat’s test runs', () => {
     // Something in the line went wrong.
     expect(seen(ran('pnpm test; pnpm lint', GREEN, 'failed'), edit('/shop/a.ts'))).toEqual([])
   })
+  it('takes no notice of a run in another folder', () => {
+    const at = (cwd: string, command: string, output: string, status?: ItemStatus) =>
+      item({ _tag: 'Command', command, output, cwd }, status)
+    const red = ran('pnpm test', RED, 'failed')
+    const failed = ['`pnpm test` failed when it last ran.']
+    // The old code, say, in a copy.
+    for (const line of [
+      'cd /tmp/old && pnpm test',
+      'cd ../old; pnpm test',
+      'cd "$OLD" && pnpm test',
+      'cd ~/old && pnpm test',
+    ])
+      expect([line, seen(red, ran(line, GREEN)), seen(ran(line, RED, 'failed'))]).toEqual([line, failed, []])
+    expect(seen(red, at('/tmp/old', 'pnpm test', GREEN))).toEqual(failed)
+    expect(seen(at('/shopping', 'pnpm test', RED, 'failed'))).toEqual([])
+    const green = ran('pnpm test', GREEN)
+    expect(seen(green, ran('cd /tmp/old && pnpm test', RED, 'failed'), edit('/shop/a.ts'))).toEqual([
+      '`pnpm test` passed, but these files were changed after that: a.ts.',
+    ])
+    // Still in the folder, or back in it.
+    for (const line of [
+      'cd /shop && pnpm test',
+      'cd "/shop" && pnpm test',
+      'cd web && pnpm test',
+      'cd ./web/.. && pnpm test',
+    ])
+      expect([line, seen(red, ran(line, GREEN))]).toEqual([line, []])
+    expect(seen(red, at('/shop/web', 'cd .. && pnpm test', GREEN))).toEqual([])
+    expect(seen(red, at('/tmp/old', 'cd /shop && pnpm test', GREEN))).toEqual([])
+  })
   it('names other errors until the same command goes well', () => {
     const red = ran('npx tsc', "a.ts(1,7): error TS2322: Type 'string'", 'failed')
     expect(seen(red, ran('pnpm test', GREEN))).toEqual(['`npx tsc` failed when it last ran.'])

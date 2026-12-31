@@ -1,5 +1,6 @@
 import type { Item } from './domain.ts'
 import { outcomeOf } from './hiddenFailure.ts'
+import { commandsIn } from './shellLine.ts'
 import { nameSome } from './transcript.ts'
 
 /** The newest run of a command that is worth a line. */
@@ -17,8 +18,29 @@ const shown = (command: string) => {
   return `\`${line.length > LONGEST ? `${line.slice(0, LONGEST).toWellFormed()}…` : line}\``
 }
 
+const resolved = (at: string, to: string) => {
+  const parts: Array<string> = []
+  for (const part of (to.startsWith('/') ? to : `${at}/${to}`).split('/'))
+    if (part === '..') parts.pop()
+    else if (part !== '' && part !== '.') parts.push(part)
+  return `/${parts.join('/')}`
+}
+
+/** Whether a line that began in `at` went outside `folder`, or where nobody can tell: that may be other code. */
+const isElsewhere = (line: string, at: string, folder: string) => {
+  const unquoted = line.replaceAll(`"${folder}"`, folder).replaceAll(`'${folder}'`, folder)
+  const targets = commandsIn(unquoted).flatMap((command) => /^cd(?:\s+(.*))?$/.exec(command)?.slice(1) ?? [])
+  let now = at
+  for (const to of targets) {
+    if (!to || /^[-~_]|\$/.test(to)) return true
+    now = resolved(now, to)
+    if (!`${now}/`.startsWith(`${folder}/`)) return true
+  }
+  return !`${now}/`.startsWith(`${folder}/`)
+}
+
 /** The runs that count at the end: a later one of the same kind or command takes the place of an earlier one. */
-const lastRuns = (items: ReadonlyArray<Item>) => {
+const lastRuns = (items: ReadonlyArray<Item>, folder: string) => {
   let runs: ReadonlyArray<Run> = []
   for (const [at, { content, status }] of items.entries()) {
     // The code is no longer what they ran on.
@@ -26,6 +48,7 @@ const lastRuns = (items: ReadonlyArray<Item>) => {
     if (content._tag !== 'Command' && content._tag !== 'Check') continue
     if (status !== 'completed' && status !== 'failed') continue
     const { command, output } = content
+    if (content._tag === 'Command' && isElsewhere(command, content.cwd ?? folder, folder)) continue
     const outcome = outcomeOf(command, output)
     const passed = status === 'completed'
     const isCheck = content._tag === 'Check'
@@ -60,7 +83,7 @@ const changedIn = (items: ReadonlyArray<Item>, folder: string) => [
  * last, and what passed before more files in `folder` were changed. It names too few rather than a wrong one.
  */
 export const seenRuns = (items: ReadonlyArray<Item>, folder: string): ReadonlyArray<string> =>
-  lastRuns(items)
+  lastRuns(items, folder)
     .toSorted((a, b) => b.at - a.at)
     .flatMap(({ at, command, passed }) => {
       if (!passed) return [`${shown(command)} failed when it last ran.`]
