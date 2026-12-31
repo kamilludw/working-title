@@ -102,7 +102,21 @@ describe('the notes that no chat has opened in a month', () => {
         const threadId = yield* chat(50, said)
         yield* sql`INSERT INTO brought_in ${sql.insert({ threadId, conversation: 'c' })}`
         assert.deepStrictEqual(yield* unopened(), [])
+        // A new chat made from that one has a copy of it.
+        yield* chat(50, said)
+        assert.deepStrictEqual(yield* unopened(), [])
+      }),
+    ),
+  )
+
+  it.effect('are there from the 31st day on', () =>
+    using(
+      Effect.gen(function* () {
+        const { chat, note, unopened } = yield* setUp
+        note('old.md')
         yield* chat(31, said)
+        assert.deepStrictEqual(yield* unopened(), ['old.md'])
+        yield* chat(3, said)
         assert.deepStrictEqual(yield* unopened(), ['old.md'])
       }),
     ),

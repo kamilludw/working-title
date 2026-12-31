@@ -973,9 +973,12 @@ export class Store extends Context.Service<
             Effect.map(([row]) => row?.at ?? null),
             Effect.orDie,
           ),
+        // A new chat made from one that was brought in has a copy of its items, with their time. Those were added only
+        // after newer ones.
         hasChatBefore: (id, at) =>
           sql`SELECT 1 FROM items JOIN threads ON threads.id = threadId
-            WHERE at < ${at} AND projectId = ${id} AND threadId NOT IN (SELECT threadId FROM brought_in) LIMIT 1`.pipe(
+            WHERE at < ${at} AND projectId = ${id} AND threadId NOT IN (SELECT threadId FROM brought_in)
+              AND seq < (SELECT ifnull(min(seq), ${Number.MAX_SAFE_INTEGER}) FROM items WHERE at >= ${at}) LIMIT 1`.pipe(
             Effect.map((rows) => rows.length > 0),
             Effect.orDie,
           ),
