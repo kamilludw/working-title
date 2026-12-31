@@ -326,6 +326,29 @@ describe('a chat that nobody is in, and that missed an AWS sign-in', () => {
   )
 
   run(
+    'waits for the end of a plan limit that nothing else waits for',
+    Effect.gen(function* () {
+      const { app, asked, nextLook, queueOf, signIn, start } = yield* play
+      const id = yield* start(LOOK)
+      const resetsAt = new Date((yield* Clock.currentTimeMillis) + 10 * 60_000).toISOString()
+      yield* app().threads.sendTurn(id, `limit ${resetsAt}`, [], 'later', undefined, undefined, { worksApart: false })
+      yield* app().settled
+      signIn()
+      const looks = asked().length
+      yield* TestClock.adjust('10 minutes')
+      yield* app().settled
+      assert.lengthOf(asked(), looks)
+      assert.deepStrictEqual(
+        (yield* queueOf(id)).map(({ by }) => by),
+        ['signIn'],
+      )
+      yield* nextLook
+      assert.strictEqual((yield* app().story(id)).at(-1), 'signIn')
+      assert.lengthOf(yield* queueOf(id), 0)
+    }),
+  )
+
+  run(
     'goes on during a check without keeping back what the user queued for after it',
     Effect.gen(function* () {
       const { app, folder, queueOf, signIn, start } = yield* play

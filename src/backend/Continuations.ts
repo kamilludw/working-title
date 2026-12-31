@@ -1,6 +1,6 @@
 import { Clock, Effect, Layer, Option, Schedule as Repeat, Stream } from 'effect'
 import { isActive, type QueuedId, type QueuedMessage, type Thread, type ThreadId } from '../shared/domain.ts'
-import { LATE, mayGoOnAlone } from '../shared/limits.ts'
+import { continuesAt, LATE, limitOf, mayGoOnAlone } from '../shared/limits.ts'
 import { askSignIn } from './awsSignIn.ts'
 import { Preferences } from './Preferences.ts'
 import { makeSteady } from './steady.ts'
@@ -23,8 +23,13 @@ export const Continuations = Layer.effectDiscard(
       yield* threads.tell(id, `This chat could not go on. ${why}`)
     })
     /** What a chat goes on with now, if it does. */
-    const dueIn = ({ archived, queue: [next], state }: Thread, now: number) => {
+    const dueIn = (thread: Thread, now: number) => {
+      const { archived, state } = thread
+      const [next] = thread.queue
       if (next?.at === undefined || next.at > now || now - next.at > LATE) return null
+      const limit = limitOf(thread)
+      // Sent before the limit is over, what waits for a sign-in would fail and be gone.
+      if (next.signIn !== undefined && limit && continuesAt(limit.resetsAt) > now) return null
       return archived || next.missed || isActive(state) || tried.has(next.id) ? null : next
     }
     const goOn = Effect.fnUntraced(function* (id: ThreadId, next: QueuedMessage) {
