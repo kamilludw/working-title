@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { Place } from '../domain.ts'
+import { ItemId, Place } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
 
 /** The full hash of a commit. */
@@ -110,8 +110,8 @@ export const Repository = Schema.TaggedStruct('Repository', {
   /** From the top folder of the repo to the folder of the place: empty, or ends with a slash. */
   prefix: Schema.String,
   groups: Schema.Array(ChangedGroup),
-  /** Whether the files from before the chat's newest message were kept. Only for the changes since then. */
-  turnKept: Schema.Boolean,
+  /** The message that the last turn began with. Null when no files were kept for it, and for the other lists. */
+  turn: Schema.NullOr(ItemId),
 })
 export type Repository = typeof Repository.Type
 export const Changes = Schema.Union([Schema.TaggedStruct('NoRepository', {}), Repository])

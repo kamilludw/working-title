@@ -1271,6 +1271,11 @@ test('the changes also name what no diff shows, of the chat or its last turn', a
   await expect(also).toHaveText('Also: force-pushed fix/limits, wrote .env and .env.local')
   await page.getByRole('button', { name: 'Last turn' }).click()
   await expect(also).toHaveText('Also: wrote .env.local')
+  // A question changes nothing, so the list stays that of the message before, and the line with it.
+  hearthside.write('limits.ts', 'x\n')
+  await hearthside.send('say because')
+  await expect(page.locator('[data-file]').filter({ hasText: 'limits.ts' })).toBeVisible()
+  await expect(also).toHaveText('Also: wrote .env.local')
   await page.getByRole('button', { name: 'History' }).click()
   await expect(also).toBeHidden()
   await page.getByRole('button', { name: 'Whole branch' }).click()

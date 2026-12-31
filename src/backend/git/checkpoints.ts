@@ -236,13 +236,14 @@ export const findCheckpoint = Effect.fnUntraced(function* (cwd: string, thread: 
     : { code: 1, stdout: '' }
   if (root === null || code !== 0) return null
   const commit = stdout.trim()
+  const kept = { root, message, commit }
   const text = yield* messageOf(root, commit)
   // Older ones only have the paths of what was left out. In a worktree they can be of the folder the chat came from.
   const about = yield* Effect.orElseSucceed(readAbout(text), () => null)
   if (about === null)
-    return (yield* isWorktree(root)) ? null : { root, commit, leftOut: paths(text), ignored: [], at: null, only: null }
+    return (yield* isWorktree(root)) ? null : { ...kept, leftOut: paths(text), ignored: [], at: null, only: null }
   const { at = null, ignored = [], leftOut, only = null } = about
-  return about.root === root ? { root, commit, leftOut, ignored, at, only } : null
+  return about.root === root ? { ...kept, leftOut, ignored, at, only } : null
 })
 /** What was kept before the first of these messages that has something in this folder. */
 export const findFirst = Effect.fnUntraced(function* (root: string, thread: ThreadId, messages: ReadonlyArray<ItemId>) {

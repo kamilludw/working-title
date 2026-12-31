@@ -373,7 +373,7 @@ describe('changes', () => {
       const [thread, message] = [ThreadId.make('t'), ItemId.make('1')]
       yield* saveCheckpoint(root, thread, message)
       const files = Effect.map(readChanges(root, null, { thread, messages: [[message]] }), (changes) => {
-        assert(changes._tag === 'Repository' && changes.turnKept)
+        assert(changes._tag === 'Repository' && changes.turn)
         return listed(changes)
       })
       const earlier = new Date(Date.now() - 60_000)
@@ -569,7 +569,7 @@ describe('changes', () => {
       write('dump.sql', 'x'.repeat(11 * 1024 * 1024))
       yield* saveCheckpoint(root, thread, message)
       const before = yield* since(message)
-      assert.deepStrictEqual([before.groups, before.turnKept], [[], true])
+      assert.deepStrictEqual([before.groups, before.turn], [[], 'm1'])
 
       write('draft.txt', 'one\ntwo\n')
       write('dump.sql', 'smaller')
@@ -598,8 +598,8 @@ describe('changes', () => {
       assert.deepStrictEqual(yield* diff(comparison, 'draft.txt'), textDiff('one\n', 'one\ntwo\n'))
 
       const unknown = yield* since(ItemId.make('m2'))
-      assert.deepStrictEqual([unknown.groups, unknown.turnKept], [[], false])
-      assert.isFalse((yield* since(null)).turnKept)
+      assert.deepStrictEqual([unknown.groups, unknown.turn], [[], null])
+      assert.isNull((yield* since(null)).turn)
     }))
 
   test('since a message are those since an earlier one when it only asked', ({ root, write }) =>
@@ -611,25 +611,25 @@ describe('changes', () => {
         return saveCheckpoint(root, thread, ItemId.make(id))
       }
       const turn = Effect.map(readChanges(root, null, { thread, messages }), (changes) => {
-        assert(changes._tag === 'Repository' && changes.turnKept)
-        return changes.groups.flatMap(({ files }) => files.map(short))
+        assert(changes._tag === 'Repository')
+        return [changes.turn, ...changes.groups.flatMap(({ files }) => files.map(short))]
       })
       yield* send('ask')
       yield* send('ask again')
-      assert.deepStrictEqual(yield* turn, [])
+      assert.deepStrictEqual(yield* turn, ['ask again'])
       yield* send('write one')
       write('one.txt', 'one\n')
       yield* send('why?')
-      assert.deepStrictEqual(yield* turn, ['added one.txt +1 -0'])
+      assert.deepStrictEqual(yield* turn, ['write one', 'added one.txt +1 -0'])
       // Nothing was kept for it, as at a time without git.
       messages.splice(1, 0, [ItemId.make('lost')])
       yield* send('and why?')
-      assert.deepStrictEqual(yield* turn, ['added one.txt +1 -0'])
+      assert.deepStrictEqual(yield* turn, ['write one', 'added one.txt +1 -0'])
       write('two.txt', 'two\n')
-      assert.deepStrictEqual(yield* turn, ['added two.txt +1 -0'])
+      assert.deepStrictEqual(yield* turn, ['and why?', 'added two.txt +1 -0'])
       // Undone, what is left is of the round before.
       rmSync(join(root, 'two.txt'))
-      assert.deepStrictEqual(yield* turn, ['added one.txt +1 -0'])
+      assert.deepStrictEqual(yield* turn, ['write one', 'added one.txt +1 -0'])
     }))
 
   test('since a message are those since Go on when nothing was kept here for the message', ({ git, root, write }) =>
@@ -642,7 +642,7 @@ describe('changes', () => {
       const turn = (...messages: ReadonlyArray<ReadonlyArray<ItemId>>) =>
         Effect.map(readChanges(tree, null, { thread, messages }), (changes) => {
           assert(changes._tag === 'Repository')
-          return changes.turnKept ? changes.groups.flatMap(({ files }) => files.map(short)) : null
+          return changes.turn && [changes.turn, ...changes.groups.flatMap(({ files }) => files.map(short))]
         })
       // The agent went to a worktree of its own after the message.
       write('mine.txt', 'mine\n')
@@ -652,10 +652,10 @@ describe('changes', () => {
       yield* saveCheckpoint(tree, thread, goOn)
       writeFileSync(join(tree, 'one.txt'), 'one\n')
       yield* saveCheckpoint(tree, thread, later)
-      assert.deepStrictEqual(yield* turn([asked, goOn, later]), ['added one.txt +1 -0'])
+      assert.deepStrictEqual(yield* turn([asked, goOn, later]), ['asked', 'added one.txt +1 -0'])
       // Also as the round before a question.
       yield* saveCheckpoint(tree, thread, why)
-      assert.deepStrictEqual(yield* turn([why], [asked, goOn, later]), ['added one.txt +1 -0'])
+      assert.deepStrictEqual(yield* turn([why], [asked, goOn, later]), ['asked', 'added one.txt +1 -0'])
     }))
 
   test('since a message name every conflict, also one that left the file as it was', ({ git, root, write }) =>

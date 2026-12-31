@@ -2,19 +2,27 @@ import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { Fragment, useContext } from 'react'
 import { requestIn } from '../shared/asked.ts'
-import type { ThreadId } from '../shared/domain.ts'
+import type { ItemId, ThreadId } from '../shared/domain.ts'
 import { itemsAfter } from '../shared/transcript.ts'
 import { alsoIn } from './also.ts'
 import { transcriptAtom } from './backend.ts'
 import { revealChatAtom, targetAtom } from './ui.ts'
 
-/** What the agents of a chat did that no list of changes can show. `top`: the folder that the lists are of. */
-export const AlsoLine = (props: { readonly threadId: ThreadId; readonly top: string; readonly isTurn: boolean }) => {
-  const { isTurn, threadId, top } = props
+/**
+ * What the agents of a chat did that no list of changes can show. `top`: the folder that the lists are of. `turn`: the
+ * message that the list of the last turn goes back to, which can be an earlier one, if git knows.
+ */
+export const AlsoLine = (props: {
+  readonly threadId: ThreadId
+  readonly top: string
+  readonly isTurn: boolean
+  readonly turn: ItemId | null
+}) => {
+  const { isTurn, threadId, top, turn } = props
   const registry = useContext(RegistryContext)
   const result = useAtomValue(transcriptAtom(threadId))
   const items = AsyncResult.isSuccess(result) ? result.value.items : []
-  const all = alsoIn(isTurn ? itemsAfter(items, requestIn(items)) : items, top)
+  const all = alsoIn(isTurn ? itemsAfter(items, turn ?? requestIn(items)) : items, top)
   if (all.length === 0) return null
   return (
     <p

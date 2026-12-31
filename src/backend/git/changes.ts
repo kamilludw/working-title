@@ -235,15 +235,21 @@ const readSince = Effect.fnUntraced(function* (kept: Checkpoint, conflicted: Rea
 }, Effect.scoped)
 const readTurn = Effect.fnUntraced(function* (
   root: string,
-  { messages: [newest = [], ...older], thread }: Turn,
+  { messages, thread }: Turn,
   conflicted: ReadonlyArray<string>,
   index: string,
 ) {
+  const [newest = [], ...older] = messages
   const kept = yield* findFirst(root, thread, newest)
   if (!kept) return null
-  const turn = yield* readSince(kept, conflicted, index)
-  const earlier = turn.files.length === 0 ? yield* findEarlier(root, thread, kept, older.flat()) : null
-  return earlier ? yield* readSince(earlier, conflicted, index) : turn
+  const group = yield* readSince(kept, conflicted, index)
+  const earlier = group.files.length === 0 ? yield* findEarlier(root, thread, kept, older.flat()) : null
+  const { message } = earlier ?? kept
+  return {
+    group: earlier ? yield* readSince(earlier, conflicted, index) : group,
+    // The request itself, also when its files were only kept with a Go on.
+    message: messages.find((ids) => ids.includes(message))?.[0] ?? message,
+  }
 })
 
 type Status = ReturnType<typeof parseStatus>
@@ -341,7 +347,7 @@ const readOnce = Effect.fnUntraced(function* (
         : []
   const turn = typeof scope === 'object' ? yield* readTurn(root, scope, conflicted, env.GIT_INDEX_FILE) : null
   const groups: ReadonlyArray<ChangedGroup> = turn
-    ? [turn]
+    ? [turn.group]
     : yield* Effect.forEach(comparisons, group, { concurrency: 'unbounded' })
   // Last, as it also tells whether all of this is about one commit.
   const [said, unpushed] =
@@ -365,7 +371,7 @@ const readOnce = Effect.fnUntraced(function* (
       conflicts: conflicted,
       base: compared?.distance ?? null,
       groups: groups.filter(({ files }) => files.length > 0),
-      turnKept: turn !== null,
+      turn: turn?.message ?? null,
     } satisfies Changes,
     settled: (commit === null || head === commit) && isSame,
   }

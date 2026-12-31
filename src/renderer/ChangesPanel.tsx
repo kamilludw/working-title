@@ -1186,7 +1186,7 @@ const ChangeList = ({
           <p className="p-5 text-center text-muted">
             {scope === 'branch' && base === null
               ? 'Nothing to compare with'
-              : scope === 'turn' && !repository.turnKept
+              : scope === 'turn' && repository.turn === null
                 ? 'Nothing was kept for this message'
                 : 'No changes'}
           </p>
@@ -1495,6 +1495,7 @@ const RepositoryView = ({
           threadId={place.threadId}
           top={prefix === '' ? folder : folder.slice(0, -prefix.length)}
           isTurn={scope === 'turn'}
+          turn={repository.turn}
         />
       )}
       <Boundary of={`${scope} ${shown?.commit} ${conflict?.path}`} instead={(why) => <NotShown why={why} />}>
@@ -1568,7 +1569,7 @@ export const ChangesPanel = ({ place }: { readonly place: Place }) => {
       )}
       {known?._tag === 'NoRepository' && (
         <>
-          {place.threadId && <AlsoLine threadId={place.threadId} top={folder} isTurn={scope === 'turn'} />}
+          {place.threadId && <AlsoLine threadId={place.threadId} top={folder} isTurn={scope === 'turn'} turn={null} />}
           <p className="p-5 text-muted">Not a git repository</p>
           {tour && <TourHere place={place} tour={tour} prefix="" scope={scope} />}
           {place.threadId && <ReviewBar place={place} threadId={place.threadId} prefix="" scope={scope} />}
