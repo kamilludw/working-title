@@ -46,6 +46,7 @@ import {
   unsentIn,
 } from '../src/shared/limits.ts'
 import { progressOf } from '../src/shared/obstacleText.ts'
+import { isTakenUp } from '../src/shared/schedule.ts'
 import { dayOf, lastDays, totalOf, usedSince } from '../src/shared/usage.ts'
 import { pretending } from './agents.ts'
 import { asBefore } from './oldDatabase.ts'
@@ -828,12 +829,18 @@ describe('going on after a limit', () => {
         yield* threads.archive(early, false)
         yield* TestClock.adjust('30 minutes')
         yield* waits(early)
+        const holdsUp = Effect.fnUntraced(function* (id: ThreadId, later = 0) {
+          return isTakenUp(yield* threads.findThread(id), (yield* Clock.currentTimeMillis) + later)
+        })
+        // Until it goes, or no longer goes by itself.
+        assert.deepStrictEqual([yield* holdsUp(early, 6 * HOUR), yield* holdsUp(early, 14 * HOUR)], [true, false])
         yield* TestClock.adjust('2 hours')
         yield* until(early, 'Idle')
         for (const id of [away, undone]) yield* threads.archive(id, false)
         yield* TestClock.adjust('10 seconds')
         yield* until(undone, 'Idle')
         yield* waits(away)
+        assert.isFalse(yield* holdsUp(away))
         yield* threads.sendQueued(away)
         yield* until(away, 'Idle')
 
