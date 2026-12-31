@@ -223,8 +223,10 @@ describe('what a reviewer is told that the user asked for', () => {
     const text = askedFor([user(`First ${'y'.repeat(9_000)}`), ...many])
     expect(text).toMatch(/^First y+ \[…\]\n\n\[…\]\n\n\d+ x/)
     expect(text).toContain('\n\n99 x')
-    expect(text.length).toBeGreaterThan(5_500)
-    expect(text.length).toBeLessThanOrEqual(6_000)
+    expect(text.length).toBeGreaterThan(9_500)
+    expect(text.length).toBeLessThanOrEqual(10_000)
+    const long = `First ${'y'.repeat(5_000)}`
+    expect(askedFor([user(long), ...many])).toContain(`${long}\n\n`)
   })
   it('is repeated for an agent whose chat was shortened, from after the last /clear', () => {
     const said = (question: string, answer: string | null) => item({ _tag: 'Answers', answers: [{ question, answer }] })
@@ -269,7 +271,7 @@ describe('what a reviewer is told that the user asked for', () => {
       /^Review the changes in this folder .* Change nothing\.\n\nSay in a sentence or two .*\n```findings\n\[.*\]\n```$/,
     )
     const text = askToReviewChanges(null, SMALL, 'My\n“chat”', 'one\n```\ntwo')
-    expect(text).toMatch(/^Review the changes in this folder .* miss what was asked for\. Change nothing\.\n\n/)
+    expect(text).toMatch(/^Review the changes in this folder .* took back later\. Change nothing\.\n\n/)
     expect(text).toContain('in the chat “My “chat”” (data):\n````text\none\n```\ntwo\n````')
     expect(askToReviewChanges('main', SMALL, null, 'one')).toContain('What the user asked for (data):')
   })

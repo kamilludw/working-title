@@ -12,12 +12,16 @@ export const Finding = Schema.Struct({
   summary: Schema.String,
   /** What goes wrong, and when. Can be empty. */
   failure: Schema.String,
+  /** Set when it is about something that the user asked for, in their words, as far as the reviewer tells the truth. */
+  asked: Schema.optionalKey(Schema.Struct({ words: Schema.String, done: Schema.Literals(['no', 'partly']) })),
   /** What Claude says became of it, and how many times it has said so. */
   outcome: Schema.optionalKey(
     Schema.Struct({ is: Schema.Literals(['fixed', 'skipped', 'no_change_needed']), times: Schema.Number }),
   ),
 })
 export type Finding = typeof Finding.Type
+type Asked = NonNullable<Finding['asked']>
+const isDone = Schema.is(Finding.fields.asked.schema.fields.done)
 const isOutcome = Schema.is(Finding.fields.outcome.schema.fields.is)
 
 /** How an agent is to end a review, so that the app can show each finding at its line. */
@@ -32,18 +36,28 @@ const MOST = 200
 const cleaned = (value: unknown) =>
   typeof value === 'string' ? legible(value.slice(0, LONGEST).toWellFormed().replace(/\s+/g, ' ').trim()) : ''
 
+const toAsked = (asked: unknown, done: unknown): Asked | null => {
+  const words = cleaned(asked)
+  return words !== '' && isDone(done) ? { words, done } : null
+}
+
 const toFinding = (value: unknown): Finding | null => {
   if (typeof value !== 'object' || value === null) return null
-  const { code, failure_scenario, file, line, outcome, summary } = value as Record<string, unknown>
+  const { asked, code, done, failure_scenario, file, line, outcome, summary } = value as Record<string, unknown>
+  const missing = toAsked(asked, done)
   const finding = {
     file: cleaned(file),
     line: Number.isSafeInteger(line) && Number(line) > 0 ? Number(line) : null,
     code: typeof code === 'string' && code.length <= LONGEST ? code.replace(/\r\n?/g, '\n') : '',
     summary: cleaned(summary),
     failure: cleaned(failure_scenario),
+    ...(missing && { asked: missing }),
     ...(isOutcome(outcome) && { outcome: { is: outcome, times: 1 } }),
   }
-  return finding.file === '' || finding.summary === '' ? null : finding
+  if (finding.summary === '') return null
+  // What isn't there is in no file.
+  if (finding.file === '') return missing && { ...finding, line: null, code: '' }
+  return finding
 }
 /** Null when one of them can't be read, or there are too many: whoever shows them then shows the text itself. */
 export const toFindings = (values: unknown): ReadonlyArray<Finding> | null => {
@@ -110,6 +124,17 @@ export const countOf = ({ length }: ReadonlyArray<Finding>) =>
   length === 0 ? 'No findings' : `${length} ${length === 1 ? 'finding' : 'findings'}`
 export const placeOf = ({ file, line }: Pick<Finding, 'file' | 'line'>) => (line === null ? file : `${file}:${line}`)
 
+export const DONE: Record<Asked['done'], string> = { no: 'not done', partly: 'partly' }
+export const askedText = ({ done, words }: Asked) => `${DONE[done]}: “${words}”`
+/** Leaves out the quotes that aren't in what the user `said`. */
+export const withoutInvented = (findings: ReadonlyArray<Finding>, said: string) => {
+  const text = legible(said.replace(/\s+/g, ' '))
+  return findings.map((finding): Finding => {
+    const { asked, ...others } = finding
+    return !asked || text.includes(asked.words) ? finding : others
+  })
+}
+
 /** What Claude says became of one. */
 export const OUTCOMES = { fixed: 'fixed', no_change_needed: 'needs no change', skipped: 'left open' } as const
 
@@ -119,17 +144,22 @@ export const listOf = (findings: ReadonlyArray<Finding>) =>
     ? 'No findings.'
     : findings
         .map((finding) => {
-          const { failure, outcome, summary } = finding
-          const became = outcome ? ` (${OUTCOMES[outcome.is]})` : ''
-          const first = `- \`${placeOf(finding).replaceAll('`', '')}\`${became}: ${summary}`
+          const { asked, failure, outcome, summary } = finding
+          const about = [
+            ...(finding.file === '' ? [] : [`\`${placeOf(finding).replaceAll('`', '')}\``]),
+            ...(asked ? [`(${askedText(asked)})`] : []),
+            ...(outcome ? [`(${OUTCOMES[outcome.is]})`] : []),
+          ].join(' ')
+          const first = `- ${about === '' ? '' : `${about}: `}${summary}`
           return failure === '' ? first : `${first}\n  ${failure}`
         })
         .join('\n')
-/** An agent's text with a list instead of the block. */
-export const readable = (text: string) => {
+/** An agent's text with a list instead of the block. `said` is what the user said, where that is known. */
+export const readable = (text: string, said?: string) => {
   const told = findingsIn(text)
   if (!told?.findings) return text
-  return [told.before, listOf(told.findings), told.after].filter((part) => part !== '').join('\n\n')
+  const findings = said === undefined ? told.findings : withoutInvented(told.findings, said)
+  return [told.before, listOf(findings), told.after].filter((part) => part !== '').join('\n\n')
 }
 
 /** An agent's text without the block, also one that can't be read, and what to say instead. */

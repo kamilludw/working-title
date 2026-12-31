@@ -1,6 +1,6 @@
 import { useAtomValue } from '@effect/atom-react'
 import { useEffect, useRef } from 'react'
-import { type Finding, placeOf } from '../shared/findings.ts'
+import { askedText, type Finding, placeOf } from '../shared/findings.ts'
 import { legible } from '../shared/legible.ts'
 import type { Comparison } from '../shared/rpc/git.ts'
 import { isShortcut } from '../shared/shortcuts.ts'
@@ -60,12 +60,13 @@ export const FindingBox = (props: {
         {by} · {at + 1} of {findings.length}
         {state !== 'open' && ` · ${state}`}
       </p>
-      {madeOn === null && (
+      {madeOn === null && path !== '' && (
         <p className="mt-1 font-mono wrap-anywhere">{placeOf({ ...finding, file: legible(path) })}</p>
       )}
       {spot === null && finding.code.trim() !== '' && (
         <pre className="mt-1 overflow-x-auto font-mono text-muted">{legible(cutQuote(finding.code).join('\n'))}</pre>
       )}
+      {finding.asked && <p className="mt-1 wrap-anywhere first-letter:uppercase">{askedText(finding.asked)}</p>}
       <p className="mt-1 text-sm font-medium wrap-anywhere">
         <InlineCode text={finding.summary} />
       </p>

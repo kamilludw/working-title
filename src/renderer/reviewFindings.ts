@@ -1,4 +1,4 @@
-import { countOf, type Finding, OUTCOMES } from '../shared/findings.ts'
+import { askedText, countOf, type Finding, OUTCOMES } from '../shared/findings.ts'
 import { findNearest, type ReviewComment } from './review.ts'
 
 /** What the user made of a finding. */
@@ -83,6 +83,7 @@ const flat = (path: string) => {
  * `prefix` in the repo, but git names files from the top.
  */
 export const pathsFor = (file: string, prefix: string, folder: string): ReadonlyArray<string> => {
+  if (file === '') return ['']
   if (!file.startsWith('/')) return [...new Set([flat(`${prefix}${file}`), flat(file)])]
   const top =
     prefix !== '' && `${folder}/`.endsWith(`/${prefix}`) ? `${folder}/`.slice(0, -prefix.length) : `${folder}/`
@@ -91,10 +92,11 @@ export const pathsFor = (file: string, prefix: string, folder: string): Readonly
 
 /** What is said of a finding that is to be fixed. `isListed`: its file is among the changes, so its lines were looked for. */
 export const commentOf = (
-  { code, failure, line, summary }: Finding,
+  { asked, code, failure, line, summary }: Finding,
   { isListed, path, spot }: { readonly path: string; readonly spot: FoundAt | null; readonly isListed: boolean },
 ): Omit<ReviewComment, 'id'> => {
-  const text = [summary, failure].filter((it) => it !== '').join('\n')
+  const missing = asked ? askedText(asked).replace(/^./, (first) => first.toUpperCase()) : ''
+  const text = [missing, summary, failure].filter((it) => it !== '').join('\n')
   if (spot) return { path, ...spot, text }
   const quote = code.trim() === '' ? '' : code.replace(/\s+$/, '')
   if (line === null || (isListed && quote === '')) return { path, line: line ?? 1, quote, whole: true, text }

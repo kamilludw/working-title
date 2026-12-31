@@ -1,11 +1,11 @@
 import { useAtomValue } from '@effect/atom-react'
 import type { ItemId, ItemStatus, ThreadId } from '../shared/domain.ts'
-import { type Finding, findingsIn, placeOf } from '../shared/findings.ts'
+import { askedText, DONE, type Finding, findingsIn, placeOf, withoutInvented } from '../shared/findings.ts'
 import { Icon } from './Icon.tsx'
 import { InlineCode } from './InlineCode.tsx'
 import { Prose } from './Prose.tsx'
 import { openIn, stateOf, titleOf } from './reviewFindings.ts'
-import { cardOf, decisionsAtom, useFindings } from './tour.ts'
+import { cardOf, decisionsAtom, saidAtom, useFindings } from './tour.ts'
 import { nameOf } from './worktrees.ts'
 
 export const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel'
@@ -16,7 +16,8 @@ export const FindingsCard = (props: {
   readonly itemId: ItemId
   readonly findings: ReadonlyArray<Finding>
 }) => {
-  const { findings, itemId, threadId } = props
+  const { itemId, threadId } = props
+  const findings = withoutInvented(props.findings, useAtomValue(saidAtom(threadId)))
   const card = cardOf(threadId, itemId)
   const decisions = useAtomValue(decisionsAtom(card))
   const { fixAll, goThrough } = useFindings(threadId, card, findings)
@@ -46,14 +47,31 @@ export const FindingsCard = (props: {
               <li key={at}>
                 <button
                   type="button"
-                  title={[placeOf(finding), finding.summary, finding.failure].filter(Boolean).join('\n')}
+                  title={[placeOf(finding), finding.asked && askedText(finding.asked), finding.summary, finding.failure]
+                    .filter(Boolean)
+                    .join('\n')}
                   className={`flex h-7 w-full items-center gap-2 px-3 text-left hover:bg-panel ${state === 'open' ? '' : 'text-muted'}`}
                   onClick={() => goThrough(at)}
                 >
-                  <span className="max-w-1/2 shrink-0 truncate font-mono text-xs">
-                    {placeOf({ ...finding, file: nameOf(finding.file) })}
-                  </span>
+                  {finding.asked ? (
+                    <span data-repeated className="shrink-0 text-xs text-muted">
+                      {DONE[finding.asked.done]}
+                    </span>
+                  ) : (
+                    <span
+                      // `finding.ts` has no place for one whose quote was left out here.
+                      data-repeated={props.findings[at]?.asked && ''}
+                      className="max-w-1/2 shrink-0 truncate font-mono text-xs empty:hidden"
+                    >
+                      {placeOf({ ...finding, file: nameOf(finding.file) })}
+                    </span>
+                  )}
                   <span className="min-w-0 flex-1 truncate">
+                    {finding.asked && (
+                      <span data-repeated className="mr-1 inline-block max-w-1/2 truncate align-bottom">
+                        “{finding.asked.words}”:
+                      </span>
+                    )}
                     <InlineCode text={finding.summary} />
                   </span>
                   {state !== 'open' && (

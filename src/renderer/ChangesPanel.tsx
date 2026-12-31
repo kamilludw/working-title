@@ -955,7 +955,7 @@ const WaitingComments = ({
         const { id, line, path, text } = comment
         const where = whereIn(comment, line)
         const at = placeOfComment(comment)
-        const name = `${nameOf(path)}${where}`
+        const name = `${nameOf(path) || 'Your request'}${where}`
         const about = (
           <>
             <span className="max-w-1/2 shrink-0 truncate">{name}</span>
@@ -963,7 +963,7 @@ const WaitingComments = ({
           </>
         )
         const look = {
-          title: `${path}${where}\n${text.trim()}`,
+          title: `${path}${where}\n${text.trim()}`.trim(),
           className: 'flex h-full min-w-0 flex-1 items-center gap-2',
         }
         return (

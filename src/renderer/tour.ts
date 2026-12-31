@@ -3,6 +3,7 @@ import { Effect, Option, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext } from 'react'
 import { flushSync } from 'react-dom'
+import { saidIn } from '../shared/asks.ts'
 import { type ItemId, PROVIDER_NAMES, type Thread, type ThreadId } from '../shared/domain.ts'
 import type { Finding } from '../shared/findings.ts'
 import * as Transcript from '../shared/transcript.ts'
@@ -43,6 +44,11 @@ const chatOfAtom = Atom.family((id: ThreadId) =>
     const chat = find(reviewed)
     return (chat?.archived === false ? chat : find(id)) ?? null
   }),
+)
+
+/** What the user said in a chat, for a look at whether a quote in its findings is real. */
+export const saidAtom = Atom.family((id: ThreadId) =>
+  Atom.make((get) => saidIn(AsyncResult.getOrElse(get(transcriptAtom(id)), () => Transcript.empty).items)),
 )
 
 /** The findings that the user goes through, one at a time. */

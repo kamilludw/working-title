@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
+import { type ReviewComment, toMessage } from '../src/renderer/review.ts'
 import { commentOf, keyOf, nextOpen, pathsFor, spotOf, stateOf, titleOf } from '../src/renderer/reviewFindings.ts'
+import { askToReviewChanges, saidIn } from '../src/shared/asks.ts'
 import { type Item, ItemId } from '../src/shared/domain.ts'
-import { type Finding, findingsIn, readable, reported, toFindings, withoutBlock } from '../src/shared/findings.ts'
+import {
+  type Finding,
+  findingsIn,
+  readable,
+  reported,
+  toFindings,
+  withoutBlock,
+  withoutInvented,
+} from '../src/shared/findings.ts'
 import { toMarkdown } from '../src/shared/markdown.ts'
 import { handOver } from '../src/shared/transcript.ts'
 
@@ -51,6 +61,53 @@ describe('findings in a reply', () => {
     expect(toMarkdown({ title: 'Review', items: [item] }, { full: false })).toContain('- `src/a.ts:12`: Wrong')
     expect(withoutBlock(text)).toEqual({ text: 'Mostly fine.', instead: '1 finding.' })
     expect(withoutBlock(block('oops'))).toEqual({ text: 'Mostly fine.', instead: '' })
+  })
+})
+
+describe('what was asked for and isn’t there', () => {
+  const missing = { summary: 'Only JSON', asked: 'also  as\nCSV', done: 'no' }
+  const asked = { words: 'also as CSV', done: 'no' } as const
+  const request = (text: string): Item => ({
+    id: ItemId.make('r'),
+    status: 'completed',
+    content: { _tag: 'UserMessage', text, by: 'review' },
+  })
+  const said = saidIn([request(askToReviewChanges(null, { files: 1, lines: 1 }, 'Export', 'As JSON, also as\nCSV'))])
+
+  it('is a finding that needs no file', () => {
+    expect(toFindings([missing])).toEqual([
+      {
+        file: '',
+        line: null,
+        code: '',
+        summary: 'Only JSON',
+        failure: '',
+        asked: { words: 'also as CSV', done: 'no' },
+      },
+    ])
+    expect(toFindings([{ ...one, asked: 'CSV', done: 'partly' }])?.[0]?.asked).toEqual({ words: 'CSV', done: 'partly' })
+    // Without both it is as any other.
+    expect(toFindings([{ ...one, asked: 'CSV', done: 'yes' }])).toEqual([finding()])
+    expect(toFindings([{ ...one, asked: ' ', done: 'no' }])).toEqual([finding()])
+    expect(toFindings([{ summary: 'Only JSON', asked: 'CSV' }])).toBeNull()
+  })
+  it('counts with another line break, but not when the user never said it', () => {
+    const real = finding({ asked })
+    expect(withoutInvented([real], said)).toEqual([real])
+    for (const words of ['as XML', 'Change nothing.'])
+      expect(withoutInvented([finding({ asked: { words, done: 'no' } })], said)).toEqual([finding()])
+  })
+  it('is told with the user’s words', () => {
+    const text = block(JSON.stringify([missing]))
+    expect(readable(text, said)).toBe('Mostly fine.\n\n- (not done: “also as CSV”): Only JSON')
+    expect(readable(text, '')).toBe('Mostly fine.\n\n- Only JSON')
+    const [comment] = [finding({ asked, file: '', line: null, code: '' })].map((it) =>
+      commentOf(it, { path: pathsFor(it.file, 'app/', '/repo/app')[0] ?? 'none', spot: null, isListed: false }),
+    )
+    expect(comment).toMatchObject({ path: '', whole: true, text: 'Not done: “also as CSV”\nWrong\nWith 2.' })
+    expect(
+      toMessage([{ id: 'a', ...comment, found: { by: 'Codex', card: 'c', key: '0' } } as ReviewComment], 'app/'),
+    ).toMatch(/\n- Not done: “also as CSV”\n {2}Wrong\n {2}With 2\.$/)
   })
 })
 

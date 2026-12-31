@@ -15,9 +15,11 @@ import { isSilent } from './rows.ts'
 const LEFT_OUT = /[\s*_`~#]/
 const lettersOf = (text: string) => fold(text).replace(/[\s*_`~#]+/g, '')
 
-/** What the card has of them, in its order. */
+/** What the card has of them, in its order, without what it repeats of the user's words. */
 const rowsOf = (findings: ReadonlyArray<Finding>) =>
-  findings.map((it) => `${placeOf({ ...it, file: nameOf(it.file) })} ${it.summary}`).join('\n')
+  findings
+    .map((it) => (it.asked ? it.summary : `${placeOf({ ...it, file: nameOf(it.file) })} ${it.summary}`))
+    .join('\n')
 
 const textOf = ({ content, status }: Item): string => {
   switch (content._tag) {

@@ -130,6 +130,42 @@ test('go through what a reviewer found at its lines, and hand over what is to be
   await expect(again).toHaveCount(0)
 })
 
+test('what was asked for and isn’t there is a finding in the user’s words', async ({ hearthside }) => {
+  const { page } = hearthside
+  const missing = { summary: 'Only JSON is exported', asked: 'also as CSV', done: 'no' }
+  await review(hearthside, block([missing, { ...FINDINGS[1], asked: 'test each total', done: 'partly' }]))
+  const rows = card(page).getByRole('listitem')
+  await expect(rows).toHaveText([
+    'not done“also as CSV”:Only JSON is exported',
+    'partly“test each total”:No test for total20',
+  ])
+  if (shots)
+    for (const width of [1440, 1100, 640])
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme })
+        await page.setViewportSize({ width, height: 800 })
+        await page.screenshot({ path: join(shots, `asked-${width}-${colorScheme}.png`) })
+      }
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await card(page).getByRole('button', { name: 'Go through them' }).click()
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  // It is in no file, so its box is above the list.
+  await expect(panel.getByRole('region', { name: 'Finding 1 of 2' })).toContainText(
+    'not done: “also as CSV”Only JSON is exported',
+  )
+  if (shots) await page.screenshot({ path: join(shots, 'asked-box.png') })
+  await page.keyboard.press('Enter')
+  await expect(panel.getByRole('region', { name: 'Finding 2 of 2' })).toContainText('partly: “test each total”')
+  await page.keyboard.press('Enter')
+  await panel.getByRole('button', { name: /^1 comment|^2 comments/ }).click()
+  await expect(panel.getByRole('button', { name: 'Delete comment on Your request' })).toBeVisible()
+  if (shots) await page.screenshot({ path: join(shots, 'asked-comments.png') })
+  await panel.getByRole('button', { name: 'Send to chat' }).click()
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(
+    /and why\.\n- Not done: “also as CSV”\n {2}Only JSON is exported\n- src\/cart\.ts:20\n {2}> .*\n {2}Partly: “test each total”\n/,
+  )
+})
+
 test('a finding leaves the keyboard where the user took it', async ({ hearthside }) => {
   const { page } = hearthside
   await review(hearthside, block(FINDINGS))

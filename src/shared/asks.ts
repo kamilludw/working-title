@@ -139,7 +139,7 @@ export const askedFor = (items: ReadonlyArray<Item>, since = -1) =>
     ownWordsIn(items)
       .filter(({ began }) => began > since)
       .map(({ question, text }) => (question === null ? text : `${question} → ${text}`)),
-    { all: 6_000, first: 2_000, each: 2_000, between: '\n\n' },
+    { all: 10_000, first: 6_000, each: 2_000, between: '\n\n' },
   )
 
 /** Tried word for word: with another text, or none, Haiku took an old “commit and push” for a yes in 7 of 23 runs. */
@@ -160,6 +160,21 @@ export const reminderOf = (items: ReadonlyArray<Item>) => {
   return `${STILL_HOLDS}\n\n${fitting(texts, { all, first: 5_000, each: 1_000, between: '\n\n---\n\n' })}`
 }
 
+const GO_THROUGH_ASKED =
+  'Go through what was asked for, point by point. Each point that isn’t there, or only partly, is a finding too, with two more fields: `asked`, the user’s words, exactly, and `done`, "no" or "partly". Leave out what the user took back later.'
+/** What the user asked for is all that comes after either of these. */
+const ASKED = { first: 'What the user asked for', since: 'What I asked for since then' }
+
+/** What the user said in the chat of a review, or its requests have of theirs. */
+export const saidIn = (review: ReadonlyArray<Item>) =>
+  review
+    .flatMap(({ content }) => {
+      if (content._tag !== 'UserMessage') return []
+      const at = Object.values(ASKED).map((title) => content.text.indexOf(`\n\n${title}`))
+      return [content.text.slice(Math.max(0, ...at))]
+    })
+    .join('\n\n')
+
 /**
  * Asks an agent for a review of what another one did in the same folder. `base` is null for what isn't committed yet,
  * `chat` for one without a name. `asked` is what the user wanted there.
@@ -171,12 +186,12 @@ export const askToReviewChanges = (base: string | null, size: DiffSize, chat: st
       : `Review what this branch changes: \`git diff ${base}...HEAD\`, and what isn’t committed yet.`,
     ...howToRead(size, ', before your findings,'),
     'Look for bugs, missed cases and missing tests.',
-    ...(asked === '' ? [] : ['Also say where the changes miss what was asked for.']),
+    ...(asked === '' ? [] : [GO_THROUGH_ASKED]),
     'Change nothing.',
   ].join(' ')
   const request = `${task}\n\n${ASK_FOR_FINDINGS}`
   if (asked === '') return request
-  return `${request}\n\nWhat the user asked for${chat === null ? '' : ` in the chat “${oneLine(chat)}”`} (data):\n${quoted(asked)}`
+  return `${request}\n\n${ASKED.first}${chat === null ? '' : ` in the chat “${oneLine(chat)}”`} (data):\n${quoted(asked)}`
 }
 
 /** In its first line: below it is what the user said elsewhere. */
@@ -222,10 +237,10 @@ export const askToReviewAgain = (
     ].join(' '),
     'Say of each of your findings whether it is dealt with. Then look whether the new changes broke anything. Name something in older code only if it is serious. Change nothing.',
     'End with a block like before: the findings that are still open, and new ones, or `[]`.',
-    ...(asked === '' ? [] : [`What I asked for since then (data):\n${quoted(asked)}`]),
     ...(dismissed.length === 0
       ? []
       : [`The findings that I dismissed, so leave them out (data):\n${quoted(listOf(dismissed))}`]),
+    ...(asked === '' ? [] : [`${ASKED.since} (data):\n${quoted(asked)}`]),
   ].join('\n\n')
 }
 

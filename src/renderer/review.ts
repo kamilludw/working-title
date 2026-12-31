@@ -5,7 +5,7 @@ import type { Comparison } from '../shared/rpc/git.ts'
 /** What the user says about lines of a changed file. */
 export interface ReviewComment {
   readonly id: string
-  /** Relative to the top folder of the repo. */
+  /** Relative to the top folder of the repo. Empty for something that isn't there. */
   readonly path: string
   /** Set when it is about what a commit did, and not about the files as they are. */
   readonly commit?: string
@@ -97,7 +97,8 @@ const listed = (comments: ReadonlyArray<ReviewComment>, prefix: string) =>
       const where = whereIn(comment, line, line + quote.split('\n').length - 1)
       const what = commit === undefined ? '' : ` (in ${commit.slice(0, 7)})`
       const body = [...code, ...text.trim().split('\n')]
-      return [`- ${seenFrom(prefix, path)}${where}${what}`, ...body.map((it) => `  ${it}`)].join('\n')
+      const [first, ...others] = path === '' ? body : [`${seenFrom(prefix, path)}${where}${what}`, ...body]
+      return [`- ${first}`, ...others.map((it) => `  ${it}`)].join('\n')
     })
 
 /** The message for an agent that works in the folder `prefix`: what the user says, then what each reviewer found. */
