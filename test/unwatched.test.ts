@@ -10,6 +10,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -19,7 +20,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { canBeMadeAgain } from '../src/backend/worktrees/ignored.ts'
+import { canBeMadeAgain, listOwnIgnored } from '../src/backend/worktrees/ignored.ts'
 import * as Repo from '../src/backend/worktrees/repo.ts'
 import { isWeekAgo, makeClockCheck, whyStays } from '../src/backend/worktrees/unwatched.ts'
 
@@ -112,7 +113,8 @@ const setup = Effect.gen(function* () {
     Effect.gen(function* () {
       const worktree = (yield* Repo.listWorktrees(shop, [shop])).find((other) => other.path === path)
       if (!worktree) throw new Error('not listed')
-      return yield* Repo.inspect(shop, worktree, 'main', () => Effect.succeed(false))
+      const { merged } = yield* Repo.inspect(shop, worktree, 'main', () => Effect.succeed(false))
+      return { merged, ignored: yield* listOwnIgnored(path, shop) }
     }).pipe(Effect.provide(tools))
   return { add, bin, dir, git, gitAt, look, rest, shop, tools, tree, why, write }
 })
@@ -145,11 +147,11 @@ describe('a merged worktree that nobody used for a week', () => {
     Effect.gen(function* () {
       const { look, shop, tree, why, write } = yield* setup
       write(tree, '.env', 'KEY=2\n')
-      assert.deepStrictEqual((yield* look()).ignored, ['.env'])
+      assert.deepStrictEqual((yield* look()).ignored, [{ path: '.env', files: 1, repo: false }])
       assert.strictEqual(yield* why(), 'Only it has .env.')
       rmSync(join(tree, '.env'))
       write(tree, 'outputs/report.csv', 'a')
-      assert.deepStrictEqual((yield* look()).ignored, ['outputs/'])
+      assert.deepStrictEqual((yield* look()).ignored, [{ path: 'outputs/', files: 1, repo: false }])
       assert.strictEqual(yield* why(), 'Only it has outputs/.')
       // One file more than the project has is enough, and so is a link in place of the same text.
       write(shop, 'outputs/other.csv', 'a')
@@ -159,6 +161,40 @@ describe('a merged worktree that nobody used for a week', () => {
       rmSync(join(tree, 'outputs/report.csv'))
       symlinkSync(join(shop, 'outputs/report.csv'), join(tree, 'outputs/report.csv'))
       assert.strictEqual(yield* why(), 'Only it has outputs/.')
+    }),
+  )
+
+  it.live('counts what only it has in a folder, up to a thousand and one, and tells of a repo there', () =>
+    Effect.gen(function* () {
+      const { git, look, shop, tree, write } = yield* setup
+      const own = Effect.map(look(), ({ ignored }) => ignored)
+      mkdirSync(join(tree, 'outputs/empty'), { recursive: true })
+      assert.deepStrictEqual(yield* own, [])
+      for (const name of ['a', 'b', 'same']) write(tree, `outputs/deep/${name}`, name)
+      write(shop, 'outputs/deep/a', 'x')
+      write(shop, 'outputs/deep/same', 'same')
+      assert.deepStrictEqual(yield* own, [{ path: 'outputs/', files: 2, repo: false }])
+      git(tree, 'init', '-q', 'outputs/clone')
+      write(tree, 'outputs/clone/c', 'c')
+      assert.deepStrictEqual(yield* own, [{ path: 'outputs/', files: 3, repo: true }])
+      for (let at = 0; at < 1100; at++) write(tree, `outputs/many/${at}`, '')
+      assert.deepStrictEqual(yield* own, [{ path: 'outputs/', files: 1001, repo: true }])
+    }),
+  )
+
+  it.live('takes a clone for the same by its size and time once it is too much to read', () =>
+    Effect.gen(function* () {
+      const { look, shop, tree } = yield* setup
+      const [mine, theirs] = [tree, shop].map((folder) => join(folder, 'outputs/model.bin')) as [string, string]
+      for (const file of [mine, theirs]) {
+        mkdirSync(dirname(file), { recursive: true })
+        writeFileSync(file, '')
+        truncateSync(file, 201 * 1024 * 1024)
+        utimesSync(file, 1_000, 1_000)
+      }
+      assert.deepStrictEqual((yield* look()).ignored, [])
+      utimesSync(mine, 2_000, 2_000)
+      assert.deepStrictEqual((yield* look()).ignored, [{ path: 'outputs/', files: 1, repo: false }])
     }),
   )
 

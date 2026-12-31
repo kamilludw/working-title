@@ -21,7 +21,8 @@ import { FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { repoRoot } from '../SharedContext.ts'
 import { Store } from '../Store.ts'
 import { Threads } from '../Threads.ts'
-import { readHead } from './head.ts'
+import { readHead, topOf } from './head.ts'
+import { listOwnIgnored } from './ignored.ts'
 import { copyIncluded } from './include.ts'
 import { Ports } from './Ports.ts'
 import { makePackages } from './packages.ts'
@@ -292,10 +293,16 @@ export const worktreeHandlers = Effect.fnUntraced(function* (kept: string) {
           if (worktrees.length === 0) return Stream.empty
           const base = yield* Repo.defaultBranch(cwd).pipe(run)
           const onGitHub = yield* askGitHub(cwd, path !== null)
+          const project = yield* Effect.promise(() => topOf(cwd))
+          const ownOf = ({ fixed, gone, path }: ListedWorktree) =>
+            gone || fixed !== null
+              ? Effect.succeed([])
+              : listOwnIgnored(path, project).pipe(Effect.orElseSucceed(() => null))
           return Stream.fromIterable(worktrees).pipe(
             Stream.mapEffect(
               (worktree) =>
                 Repo.inspect(cwd, worktree, base, onGitHub).pipe(
+                  Effect.flatMap((state) => Effect.map(ownOf(worktree), (ignored) => ({ ...state, ignored }))),
                   run,
                   Effect.orElseSucceed(() => null),
                   Effect.map((state) => ({ path: worktree.path, state })),

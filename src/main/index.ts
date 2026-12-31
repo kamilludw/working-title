@@ -582,7 +582,7 @@ ipcMain.handle(
   async (event, worktrees: ReadonlyArray<RemovedWorktree>, removal: Removal) => {
     const [first] = worktrees
     if (!isOurs(event) || !window || !first) return null
-    const sum = (of: Exclude<keyof RemovedWorktree, 'name' | 'mergedBranch'>) =>
+    const sum = (of: Exclude<keyof RemovedWorktree, 'name' | 'mergedBranch' | 'ignored'>) =>
       worktrees.reduce((all, worktree) => all + worktree[of], 0)
     const [files, commits, chats, followUps] = [sum('files'), sum('commits'), sum('chats'), sum('followUps')]
     const [repositories, terminals, timers] = [sum('repositories'), sum('terminals'), sum('timers')]
@@ -594,7 +594,12 @@ ipcMain.handle(
       ...(repositories > 0 ? [`${count(repositories, 'repository', 'repositories')} inside, commits and all`] : []),
     ].join(' and ')
     const merged = worktrees.flatMap(({ mergedBranch }) => mergedBranch ?? [])
-    const shown = worktrees.slice(0, 20).map(({ name }) => name)
+    const [many, isOwn] = [worktrees.length > 1, worktrees.some(({ ignored }) => ignored !== '')]
+    // Those that have something of their own first, so that it is in sight.
+    const shown = worktrees
+      .toSorted((a, b) => Number(b.ignored !== '') - Number(a.ignored !== ''))
+      .slice(0, 20)
+      .map(({ ignored, name }) => (ignored === '' ? name : `${name}, only here: ${ignored}`))
     const finishing = removal._tag === 'Finish' ? removal.title : null
     const isClearing = removal._tag === 'ClearAway'
     const remove = { Remove: 'Remove', Finish: 'Finish', ClearAway: 'Clear Away' }[removal._tag]
@@ -625,7 +630,7 @@ ipcMain.handle(
           : [`${count(lookouts, 'chat keeps', 'chats keep')} an eye on something, and can’t look until then.`]),
         ...(timers === 0 ? [] : [`${count(timers, 'timer')} that an agent has set will end.`]),
         ...(terminals === 0 ? [] : [`${count(terminals, 'terminal')} there will be closed.`]),
-        `Ignored files, such as node_modules, go too.${isClearing ? ' Branches stay. From now on this happens once a day, without a question.' : finishing === null ? ' Branches stay unless you tick them.' : merged.length === 0 ? ' The branch stays.' : ''}`,
+        `${isOwn ? 'Ignored files go too.' : 'Ignored files, such as node_modules, go too.'}${isClearing ? ' Branches stay. From now on this happens once a day, without a question.' : finishing === null ? ' Branches stay unless you tick them.' : merged.length === 0 ? ' The branch stays.' : ''}${isOwn && !many ? ` Only here: ${first.ignored}` : ''}`,
       ].join('\n\n'),
       ...(merged.length > 0 && {
         checkboxLabel:

@@ -15,7 +15,6 @@ import { lostTo, NOTHING } from '../git/overwritten.ts'
 import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
 import { gitDirOf, isFromFork, markAsFork, readHead, topOf } from './head.ts'
-import { listOwnIgnored } from './ignored.ts'
 
 const FETCH_TIMEOUT = 20_000
 const GH_TIMEOUT = 15_000
@@ -306,6 +305,7 @@ const listPutAway = Effect.fnUntraced(function* (path: string) {
   return files
 })
 
+type Seen = Omit<WorktreeState, 'ignored'>
 /** `cwd` is another folder of the repo, as this one may be gone. `base` is the default branch. */
 export const inspect = Effect.fnUntraced(function* (
   cwd: string,
@@ -337,11 +337,10 @@ export const inspect = Effect.fnUntraced(function* (
       : Number(yield* git(['rev-list', '--count', commit, '--not', '--branches', '--tags', '--remotes'], { cwd }))
   const repositories = nested + (gone ? 0 : yield* countLinked(path))
   const loss = { files, commits, repositories }
-  const none = { loss, ahead: null, behind: null, merged: false, ignored: null }
-  if (empty) return { ...none, unpushed: 0, committedAt: null } satisfies WorktreeState
+  const none = { loss, ahead: null, behind: null, merged: false }
+  if (empty) return { ...none, unpushed: 0, committedAt: null } satisfies Seen
   const committedAt = Number(yield* git(['log', '-1', '--format=%ct', commit, '--'], { cwd })) * 1000
-  if (base === null)
-    return { ...none, unpushed: yield* countUnpushed(cwd, commit), committedAt } satisfies WorktreeState
+  if (base === null) return { ...none, unpushed: yield* countUnpushed(cwd, commit), committedAt } satisfies Seen
   const { ahead, behind } = yield* distance(cwd, base, commit)
   const noted = yield* notedBase(cwd, branch)
   const merged =
@@ -350,14 +349,7 @@ export const inspect = Effect.fnUntraced(function* (
       noted !== base &&
       (yield* isMerged(cwd, worktree, noted, (yield* distance(cwd, noted, commit)).ahead, onGitHub)))
   const unpushed = merged ? 0 : yield* countUnpushed(cwd, commit)
-  const ignored =
-    merged && !gone && worktree.fixed === null
-      ? yield* Effect.promise(() => topOf(cwd)).pipe(
-          Effect.flatMap((project) => listOwnIgnored(path, project)),
-          Effect.orElseSucceed(() => null),
-        )
-      : null
-  return { loss, ahead, behind, merged, unpushed, committedAt, ignored } satisfies WorktreeState
+  return { loss, ahead, behind, merged, unpushed, committedAt } satisfies Seen
 })
 
 /**

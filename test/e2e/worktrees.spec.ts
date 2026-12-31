@@ -600,6 +600,51 @@ test('see the worktrees of a project, and clean them up', async ({ hearthside })
   expect(existsSync(busy)).toBe(true)
 })
 
+test('removing a worktree names the ignored files that only it has', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('.gitignore', '.env*\noutputs\nnode_modules\n')
+  commit(hearthside.project, 'ignored.txt')
+  hearthside.write('.env', 'KEY=1')
+  const make = (name: string, files: Readonly<Record<string, string>>) => {
+    const folder = sibling(hearthside, `shop-${name}`)
+    hearthside.git('worktree', 'add', '-q', '-b', name, folder)
+    commit(folder, `${name}.txt`)
+    hearthside.git('merge', '-q', '--squash', name)
+    commit(hearthside.project, `after-${name}.txt`)
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(folder, path)), { recursive: true })
+      writeFileSync(join(folder, path), text)
+    }
+    return folder
+  }
+  const own = make('own', { 'outputs/a.csv': '1', 'outputs/b.csv': '2', '.env.local': 'KEY=2', '.env': 'KEY=1' })
+  const plain = make('plain', { '.env': 'KEY=1', 'node_modules/a.js': '' })
+  await openProject(hearthside)
+  const row = page.getByRole('main').getByRole('listitem').filter({ hasText: 'own' })
+  await expect(page.getByRole('button', { name: 'Clean up' })).toBeEnabled()
+  await expect(row).not.toContainText('ignored:')
+
+  await answer(hearthside, 1, false)
+  await page.getByRole('button', { name: 'Remove shop-own' }).click()
+  const detail = async () => (await asked(hearthside))?.detail
+  await expect.poll(detail).toContain('Only here: .env.local, outputs/ (2 files)')
+  expect((await asked(hearthside)).buttons?.[0]).toBe('Remove')
+  await page.getByRole('button', { name: 'Remove shop-plain' }).click()
+  await expect.poll(detail).toContain('Ignored files, such as node_modules, go too.')
+  expect(await detail()).not.toContain('Only here')
+
+  await page.getByRole('button', { name: 'Clean up' }).click()
+  const tick = page.getByRole('checkbox', { name: 'shop-own' })
+  await expect(page.getByRole('checkbox', { name: 'shop-plain' })).toBeChecked()
+  await expect(tick).not.toBeChecked()
+  await expect(row).toContainText('ignored: .env.local, outputs/')
+  await tick.check()
+  await answer(hearthside, 0, false)
+  await page.getByRole('button', { name: 'Remove 2…' }).click()
+  await expect.poll(detail).toContain('shop-own, only here: .env.local, outputs/ (2 files)\nshop-plain\n')
+  await expect.poll(() => [own, plain].some((folder) => existsSync(folder))).toBe(false)
+})
+
 test('merged worktrees clear themselves away once nobody used them for a week', async ({ hearthside }) => {
   const { page } = hearthside
   const old = new Date(Date.now() - 8 * 24 * 60 * 60_000)

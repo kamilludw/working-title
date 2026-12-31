@@ -9,10 +9,19 @@ import {
 } from '../shared/domain.ts'
 import type { FollowUp } from '../shared/followUp.ts'
 import type { Lookout } from '../shared/lookout.ts'
+import { count } from '../shared/markdown.ts'
 import type { SecondAnswer } from '../shared/rpc/care.ts'
 import type { Fork, Group } from '../shared/rpc/start.ts'
 import type { Terminal } from '../shared/rpc/terminal.ts'
-import type { ListedWorktree, Loss, WorktreeState } from '../shared/rpc/worktrees.ts'
+import {
+  type ListedWorktree,
+  type Loss,
+  MOST_COUNTED,
+  MOST_OWN,
+  type OwnIgnored,
+  type WorktreeState,
+} from '../shared/rpc/worktrees.ts'
+import { nameSome } from '../shared/transcript.ts'
 import { chatsIn, finishing } from './chats.ts'
 
 type Chats = Pick<Workspace, 'projects' | 'threads'>
@@ -24,6 +33,17 @@ const FIXED: Record<NonNullable<ListedWorktree['fixed']>, string> = {
   locked: 'Locked with git worktree lock',
 }
 export const isLossless = ({ commits, files, repositories }: Loss) => commits + files + repositories === 0
+
+const amountIn = ({ files, path, repo }: OwnIgnored) => {
+  if (!path.endsWith('/') || (files === 0 && !repo)) return path
+  const number = files > MOST_COUNTED ? `over ${MOST_COUNTED.toLocaleString('en')} files` : count(files, 'file')
+  return `${path} (${[...(files > 0 ? [number] : []), ...(repo ? ['a repo'] : [])].join(' and ')})`
+}
+/** As in a question about them. */
+export const nameOwn = (ignored: ReadonlyArray<OwnIgnored>) => {
+  const names = ignored.map(amountIn)
+  return names.length < MOST_OWN ? nameSome(names) : `${names.slice(0, 3).join(', ')} and many more`
+}
 
 /** Why a worktree can't go now, or null. `making`: the folders that are still being made. */
 export const busyWith = ({ fixed, path }: ListedWorktree, all: Chats, making: ReadonlyArray<string>) => {
@@ -48,7 +68,7 @@ export const keptFor = (worktree: ListedWorktree, { all, hasUnsaved, making, sta
 }
 /** Whether Clean up ticks it. */
 export const isOver = (worktree: ListedWorktree, known: Known) =>
-  known.state?.merged === true && keptFor(worktree, known) === null
+  known.state?.merged === true && known.state.ignored?.length === 0 && keptFor(worktree, known) === null
 
 /** What may still happen, or is still open, in any chat. */
 export interface Ahead {

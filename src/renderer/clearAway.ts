@@ -174,7 +174,7 @@ export const startClearing = (client: Client, registry: Registry, projectId: Pro
           window.bridge.confirmRemoveWorktrees(
             going.map(({ chats, worktree: { path } }) => ({
               ...{ name: nameOf(path), mergedBranch: null, ...NOTHING_LOST, unsaved: 0, chats },
-              ...{ followUps: 0, lookouts: 0, timers: 0, terminals: 0 },
+              ...{ followUps: 0, lookouts: 0, timers: 0, terminals: 0, ignored: '' },
             })),
             { _tag: 'ClearAway' },
           ),

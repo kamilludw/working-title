@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { type Ahead, chatsToArchive, isTextOf, type Known, lately, OFF, whatIsDue } from '../src/renderer/clearing.ts'
+import {
+  type Ahead,
+  chatsToArchive,
+  isTextOf,
+  type Known,
+  lately,
+  nameOwn,
+  OFF,
+  whatIsDue,
+} from '../src/renderer/clearing.ts'
 import { type Thread, ThreadId, type Workspace } from '../src/shared/domain.ts'
 import type { ListedWorktree, WorktreeState } from '../src/shared/rpc/worktrees.ts'
 
@@ -33,6 +42,20 @@ const known = (threads: ReadonlyArray<Thread>, rest: Partial<Known> = {}): Known
 const decide = (threads: ReadonlyArray<Thread>, ahead: object = {}, rest: Partial<Known> = {}) =>
   chatsToArchive(worktree, known(threads, rest), { ...NOTHING, ...ahead })
 
+it('names three of what only a worktree has, and how much is in a folder', () => {
+  const file = (path: string) => ({ path, files: 1, repo: false })
+  expect(nameOwn([{ path: 'outputs/', files: 12, repo: false }, file('.env.local')])).toBe(
+    'outputs/ (12 files), .env.local',
+  )
+  expect(nameOwn([{ path: 'runs/', files: 1001, repo: true }, file('a/')])).toBe(
+    'runs/ (over 1,000 files and a repo), a/ (1 file)',
+  )
+  // One that can't be read has no number.
+  expect(nameOwn([{ path: 'shut/', files: 0, repo: false }])).toBe('shut/')
+  expect(nameOwn(['1', '2', '3', '4', '5'].map(file))).toBe('1, 2, 3 and 2 more')
+  expect(nameOwn(Array.from({ length: 100 }, () => file('log')))).toBe('log, log, log and many more')
+})
+
 describe('a merged worktree', () => {
   it('goes with its chats, also those of another project, and an archived one stays as it is', () => {
     expect(decide([])).toEqual([])
@@ -53,6 +76,9 @@ describe('a merged worktree', () => {
     expect(keeps({}, { state: { ...state, merged: false } })).toBeNull()
     expect(keeps({}, { state: { ...state, loss: { ...state.loss, commits: 1 } } })).toBeNull()
     expect(keeps({}, { state: null })).toBeNull()
+    expect(keeps({}, { state: { ...state, ignored: [{ path: '.env', files: 1, repo: false }] } })).toBeNull()
+    // It can't be told.
+    expect(keeps({}, { state: { ...state, ignored: null } })).toBeNull()
     expect(keeps({}, { hasUnsaved: true })).toBeNull()
     expect(keeps({}, { making: [PATH] })).toBeNull()
   })

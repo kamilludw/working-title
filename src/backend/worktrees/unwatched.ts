@@ -80,6 +80,6 @@ export const whyStays = Effect.fnUntraced(function* (cwd: string, path: string, 
   if (yield* isInUse(path)) return 'A program works there.'
   // Late, as nothing else tells of these: git deletes them without a word.
   const [own] = yield* listOwnIgnored(path, project)
-  if (own !== undefined) return `Only it has ${own}.`
+  if (own !== undefined) return `Only it has ${own.path}.`
   return (yield* isUnused) && (yield* readPlace) === place ? null : 'It changed meanwhile.'
 })

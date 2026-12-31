@@ -4,6 +4,7 @@ import type { ProjectId, Thread, ThreadId } from '../shared/domain.ts'
 import { isAhead } from '../shared/limits.ts'
 import type { ListedWorktree, Loss, WorktreeState } from '../shared/rpc/worktrees.ts'
 import { type Backend, workspaceAtom } from './backend.ts'
+import { nameOwn } from './clearing.ts'
 import { forgetFiles, unsavedOnlyIn } from './files/state.ts'
 import { nameOf } from './worktrees.ts'
 
@@ -52,6 +53,7 @@ export const removeWorktrees = Effect.fnUntraced(function* (
         ).length,
         timers: waking.filter(({ id }) => chats.includes(id)).length,
         terminals: open.filter(({ root }) => root === path).length,
+        ignored: nameOwn(state.ignored ?? []),
       })),
       finishing === null ? { _tag: 'Remove' } : { _tag: 'Finish', title: finishing },
     ),

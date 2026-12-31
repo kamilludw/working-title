@@ -51,6 +51,8 @@ export interface RemovedWorktree {
   /** Chats whose agent has yet to wake itself. */
   readonly timers: number
   readonly terminals: number
+  /** Names what git ignores and only it has. Empty when there is none. */
+  readonly ignored: string
 }
 
 /** Why worktrees go. `Finish`: the chat `title` is archived with its worktree. `ClearAway`: from now on by themselves. */

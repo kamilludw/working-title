@@ -71,6 +71,21 @@ export const Loss = Schema.Struct({
 })
 export type Loss = typeof Loss.Type
 
+/** From so many on, there may be more. */
+export const MOST_OWN = 100
+/** One file more stands for any number. */
+export const MOST_COUNTED = 1_000
+/** What git ignores in a worktree and only that has. */
+export const OwnIgnored = Schema.Struct({
+  /** A folder has a slash at its end. */
+  path: Schema.String,
+  /** How many files the project's folder doesn't have with the same content. 0 when it can't be read. */
+  files: Schema.Number,
+  /** Whether there is a repo inside. */
+  repo: Schema.Boolean,
+})
+export type OwnIgnored = typeof OwnIgnored.Type
+
 export const WorktreeState = Schema.Struct({
   loss: Loss,
   /** Against the default branch, null without one. */
@@ -82,8 +97,8 @@ export const WorktreeState = Schema.Struct({
   unpushed: Schema.NullOr(Schema.Number),
   /** When its last commit was made, in milliseconds. */
   committedAt: Schema.NullOr(Schema.Number),
-  /** Of a merged one: what git ignores there and only it has, but for what a tool makes again. Null when not known. */
-  ignored: Schema.NullOr(Schema.Array(Schema.String)),
+  /** But for what a tool makes again. Null when it can't be told. */
+  ignored: Schema.NullOr(Schema.Array(OwnIgnored)),
 })
 export type WorktreeState = typeof WorktreeState.Type
 

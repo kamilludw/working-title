@@ -12,7 +12,7 @@ import { Backend, type Call, workspaceAtom } from './backend.ts'
 import { errorAtom, useCall } from './call.ts'
 import { chatsIn } from './chats.ts'
 import { clearingAtom, isClearingAtom, startClearing } from './clearAway.ts'
-import { busyWith, isLossless, isOver, type Known, keptFor, lately } from './clearing.ts'
+import { busyWith, isLossless, isOver, type Known, keptFor, lately, nameOwn } from './clearing.ts'
 import { unsavedIn } from './files/state.ts'
 import { sizeOf } from './healthReport.ts'
 import { Icon, IconButton } from './Icon.tsx'
@@ -45,13 +45,13 @@ const Size = (props: { readonly projectId: ProjectId; readonly path: string }) =
 const isOnlyHere = (state: WorktreeState | null | undefined) => !!state && (!isLossless(state.loss) || !!state.unpushed)
 
 const Facts = ({
-  clears,
   gone,
+  keeps,
   state,
 }: {
-  /** Whether merged ones clear themselves away. */
-  readonly clears: boolean
   readonly gone: boolean
+  /** Whether merged ones go now or by themselves, so that it matters what keeps one. */
+  readonly keeps: boolean
   readonly state: WorktreeState | null | undefined
 }) => {
   if (state === undefined) return <span>…</span>
@@ -68,9 +68,9 @@ const Facts = ({
           {unpushed} not pushed
         </span>
       )}
-      {clears && ignored && ignored.length > 0 && (
-        <span className="max-w-40 truncate" title={`Stays: only it has ${nameSome(ignored)}, which git ignores`}>
-          ignored: {nameSome(ignored)}
+      {keeps && merged && ignored && ignored.length > 0 && (
+        <span className="max-w-40 truncate" title={`Only it has ${nameOwn(ignored)}, which git ignores`}>
+          ignored: {nameSome(ignored.map(({ path }) => path))}
         </span>
       )}
       {merged ? (
@@ -247,7 +247,7 @@ export const WorktreeList = ({ project }: { readonly project: Project }) => {
                 <span className="truncate">{branch}</span>
               </label>
               <span className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-x-2 text-xs text-muted">
-                <Facts clears={clears} gone={gone} state={state} />
+                <Facts gone={gone} keeps={clears || ticked !== null} state={state} />
                 {ports[path] !== undefined && <span title="Its first port">:{ports[path]}</span>}
                 {chats > 0 && <span>{count(chats, 'chat')}</span>}
                 {sizes && !gone && <Size projectId={projectId} path={path} />}
