@@ -464,6 +464,8 @@ it.effect('what must not go public is told by paths, names, keys and variables o
       ...['/Users/ben/shop', 'file:///home/ben/x', '/volumes/ANA/x', homedir(), 'at /private/var/folders/ab/x'],
       ...[`by ${userInfo().username}`, `on ${hostname()}`, 'is correct-horse!'],
       ...['ghp_abcdefgh12345678', 'sk-ant-api03-abcdef', 'eyJhbGciOiJIUzI1NiJ9.x', 'a1'.repeat(16)],
+      ...['wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', 'GOCSPX-abcdefgh-1234', 'k: Ab1-'.concat('xY-9'.repeat(8))],
+      ...['postgres://shop:hunter2pw@db.internal/shop', 'redis://:hunter2pw@cache'],
     ]
     const fine = [
       '€1.25',
@@ -472,6 +474,11 @@ it.effect('what must not go public is told by paths, names, keys and variables o
       'en_GB.UTF-8',
       '2026-12-31T10:00:00.000Z',
       'task-list-of-ana',
+      'packages/shop/src/basket/total-of-3-items',
+      'src/renderer/components/ChangesPanel',
+      'http://localhost:3000/@acme/tax',
+      'https://shop.example/a?at=10:30',
+      '3b241101-e2bb-4255-8caf-4136c566a962',
     ]
     assert.deepStrictEqual(
       secret.filter((it) => !isPrivate(it)),
