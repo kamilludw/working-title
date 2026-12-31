@@ -1,0 +1,221 @@
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, assert, beforeEach, describe, it } from 'vitest'
+import { GH, namesOf } from '../src/backend/claude/ghGuard.ts'
+
+const PRIVATE = 'github.com/acme/acme-billing'
+/** Of a stand-in for GitHub's own `gh`, which is never run here. */
+const REPOS: Record<string, string> = {
+  '': 'PUBLIC me/open-shop',
+  'me/open-shop': 'PUBLIC me/open-shop',
+  'github.com/me/open-shop': 'PUBLIC me/open-shop',
+  'github.com/me/open-tools': 'PUBLIC me/open-tools',
+  'acme/acme-billing': 'PRIVATE acme/acme-billing',
+  [PRIVATE]: 'PRIVATE acme/acme-billing',
+  'github.com/acme/backend': 'PRIVATE acme/backend',
+}
+const NAMES = namesOf(
+  '/Users/me',
+  [
+    { folder: '/Users/me/code/acme-billing', repo: PRIVATE },
+    { folder: '/Users/me/code/backend', repo: 'github.com/acme/backend' },
+    { folder: '/Users/me/code/open-shop', repo: 'github.com/me/open-shop' },
+    { folder: '/Users/me/code/open-tools', repo: 'github.com/me/open-tools' },
+    { folder: '/Users/me/code/moonlit-notes', repo: null },
+  ],
+  'notes\nshop\n',
+)
+
+let dir: string
+let bin: string
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'gh guard-')))
+  bin = join(dir, 'app/bin')
+  mkdirSync(bin, { recursive: true })
+  mkdirSync(join(dir, 'real'))
+  writeFileSync(join(bin, 'gh'), GH)
+  writeFileSync(join(dir, 'app/names'), NAMES)
+  const answers = Object.entries(REPOS).map(([repo, answer]) => `'${repo}') echo '${answer}' ;;`)
+  writeFileSync(
+    join(dir, 'real/gh'),
+    `#!/bin/bash
+if [ "$1 $2" = 'repo view' ]; then
+  echo "$3" >> '${dir}/asked'
+  case "\${3#--json}" in ${answers.join(' ')} *) echo 'no such repo' >&2; exit 1 ;; esac
+  exit 0
+fi
+printf '%s\\n' "$@" > '${dir}/got'
+for last; do :; done
+case "$*" in *'--body-file /dev/fd/'*) cat "$last" >> '${dir}/got' ;; *' -') cat >> '${dir}/got' ;; esac
+echo 'https://github.com/me/open-shop/issues/7'
+echo 'a warning' >&2
+exit 3
+`,
+  )
+  for (const file of [join(bin, 'gh'), join(dir, 'real/gh')]) chmodSync(file, 0o755)
+})
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+/** Runs a line as a command of Claude's. */
+const run = (line: string, env: Record<string, string> = {}) => {
+  for (const file of ['got', 'asked']) rmSync(join(dir, file), { force: true })
+  const { status, stderr, stdout } = spawnSync('/bin/bash', ['-c', line], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { PATH: `${bin}:${join(dir, 'real')}:/usr/bin:/bin`, ...env },
+  })
+  const read = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : null)
+  return { status, stderr, stdout, got: read('got'), asked: read('asked') }
+}
+const SENT = { status: 3, stderr: 'a warning\n', stdout: 'https://github.com/me/open-shop/issues/7\n' }
+const isSent = (line: string, env?: Record<string, string>) => {
+  const { asked, got, ...said } = run(line, env)
+  assert.deepStrictEqual(said, SENT, line)
+  assert.isNotNull(got, line)
+  return { asked, got }
+}
+const isRefused = (line: string, env?: Record<string, string>) => {
+  const { got, status, stderr, stdout } = run(line, env)
+  assert.deepStrictEqual({ got, status, stdout }, { got: null, status: 1, stdout: '' }, line)
+  assert.match(stderr, /^Nothing was sent\. /, line)
+  return stderr
+}
+
+describe('gh for the commands of Claude', () => {
+  it('refuses a text for a public repo that names a private project', () => {
+    assert.strictEqual(
+      isRefused('gh issue create --title "Export drops the last row" --body "As in acme-billing."'),
+      'Nothing was sent. This repo is public, and the text names “acme-billing”, a private project of the user. Write it without that. If the user wants it in, they send it themselves.\n',
+    )
+    writeFileSync(join(dir, 'body.md'), '- one\n- see acme-billing/src\n')
+    writeFileSync(join(dir, 'body.json'), JSON.stringify({ body: 'Look:\nacme-billing' }))
+    writeFileSync(join(dir, 'note.sh'), 'gh issue comment 7 --body "$1"\n')
+    for (const line of [
+      'gh issue create --title x --body-file body.md',
+      'gh issue create -t x -F body.md',
+      'gh pr create -dF body.md',
+      'gh pr create --body-file=body.md',
+      'gh issue create --title x --body-file - < body.md',
+      'gh issue create --title x --body-file <(cat body.md)',
+      'for name in fine acme-billing; do [ $name = fine ] || gh issue create --title "$name"; done',
+      'sh note.sh "as in acme-billing"',
+      'gh pr comment 7 --body "- item\n- Acme-Billing"',
+      'gh pr review 7 --comment --body-file body.md',
+      'gh pr review 7 -c -F body.md',
+      'gh pr edit 7 --body=acme-billing',
+      'gh issue close 7 --comment "moved to acme-billing"',
+      'gh release create v1 --notes acme-billing',
+      'gh release create v1 -F body.md',
+      'gh api repos/me/open-shop/issues -f title=x -f body="in acme-billing"',
+      'gh api repos/me/open-shop/issues -F body=@body.md',
+      'gh api "repos/{owner}/{repo}/issues" --input body.json',
+      'gh api -X PATCH /repos/me/open-shop/issues/7 --input - < body.json',
+      'gh issue create -R me/open-shop --title acme-billing',
+      'gh issue comment https://github.com/me/open-shop/issues/7 --body acme-billing',
+    ])
+      isRefused(line)
+    isRefused('gh issue create --title acme-billing', { GH_REPO: 'me/open-shop' })
+    assert.include(
+      isRefused('gh issue create --title "acme/backend, moonlit-notes"'),
+      'names “acme/backend” and “moonlit-notes”, private projects of the user',
+    )
+  })
+
+  it('refuses the home folder, and any of it in a gist', () => {
+    assert.include(
+      isRefused('gh issue create --title x --body "fails in /Users/me/code"'),
+      "the text has “/Users/me”, the user's home folder. Write",
+    )
+    writeFileSync(join(dir, 'log.txt'), 'at /Users/me/x.ts\n')
+    for (const line of [
+      'gh gist create log.txt',
+      'gh gist create --public log.txt',
+      'gh gist create - < log.txt',
+      'cat log.txt | gh gist create',
+      'gh api gists --input log.txt',
+    ])
+      assert.include(isRefused(line), 'Others can read a gist, and')
+    isSent('gh issue create --title x --body "/Users/me2/x"')
+  })
+
+  it('lets the same through for a private repo', () => {
+    writeFileSync(join(dir, 'body.md'), 'see acme-billing in /Users/me\n')
+    for (const line of [
+      'gh issue create -R acme/acme-billing --title x --body-file body.md',
+      'for n in 1; do gh issue create --repo=acme/acme-billing --title "acme-billing $n"; done',
+      'gh api repos/acme/acme-billing/issues -F body=@body.md',
+      'gh pr comment https://github.com/acme/acme-billing/pull/7 --body /Users/me',
+    ])
+      isSent(line)
+    // What could be read only once is still there for gh.
+    assert.include(isSent('gh issue create -R acme/acme-billing --body-file - < body.md').got, 'see acme-billing in')
+    assert.include(isSent('gh issue create -R acme/acme-billing --body-file <(cat body.md)').got, 'see acme-billing in')
+  })
+
+  it('leaves everything else as it is, without a question to GitHub', () => {
+    writeFileSync(join(dir, 'shot.png'), '')
+    for (const line of [
+      'gh pr view 7 --json title',
+      'gh pr list --search acme-billing',
+      'gh api repos/me/open-shop/issues?q=acme-billing',
+      'gh api -X GET search/issues -f q=acme-billing',
+      'gh issue create --title "The backend is slow" --body "my-acme-billing acme-billing2 acme-billings"',
+      `gh release create v1 --draft '${join(dir, 'shot.png')}#Shot'`,
+      'echo "a  b" | gh issue create --title x --body-file -',
+    ])
+      assert.isNull(isSent(line).asked, line)
+    assert.strictEqual(
+      isSent('gh issue create --title "a  b" --body ""').got,
+      'issue\ncreate\n--title\na  b\n--body\n\n',
+    )
+  })
+
+  it('takes a public project’s name for no secret', () => {
+    isSent('gh issue create --title "open-shop breaks"')
+    isSent('gh issue create --title "open-tools breaks"')
+  })
+
+  it('sends nothing when nobody can tell who reads it', () => {
+    assert.include(
+      isRefused('gh issue create -R me/gone --title acme-billing'),
+      'Nobody could tell whether this repo is public',
+    )
+  })
+
+  it('finds the real one behind that of another build, and says when there is none', () => {
+    const other = join(dir, 'other/bin')
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(other, 'gh'), GH)
+    chmodSync(join(other, 'gh'), 0o755)
+    const path = `${bin}:${other}:${bin}:${other}:${join(dir, 'real')}:/usr/bin:/bin`
+    isSent('gh pr view 7', { PATH: path })
+    const none = run('gh pr view 7', { PATH: `${bin}:/usr/bin:/bin` })
+    assert.deepStrictEqual([none.status, none.stderr], [127, 'gh: command not found\n'])
+  })
+})
+
+describe('the names to look for', () => {
+  it('has a name alone only when it can’t mean anything else', () => {
+    const lines = (folder: string, repo: string | null) =>
+      namesOf('/Users/me', [{ folder, repo }], 'garden\nlantern').split('\n').slice(1, -1)
+    assert.deepStrictEqual(lines('/x/gardens', 'github.com/me/website'), ['project\tme/website\tgithub.com/me/website'])
+    assert.deepStrictEqual(lines('/x/shop', null), [])
+    assert.deepStrictEqual(lines('/x/Lantern', null), [])
+    assert.deepStrictEqual(lines('/x/moonlit-notes', 'github.com/me/moonlit'), [
+      'project\tme/moonlit\tgithub.com/me/moonlit',
+      'project\tmoonlit-notes\tgithub.com/me/moonlit',
+      'project\tmoonlit\tgithub.com/me/moonlit',
+    ])
+  })
+})

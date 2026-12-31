@@ -36,7 +36,7 @@ import { readProjectContext } from '../src/backend/projectContext.ts'
 import { runSignIn } from '../src/backend/runSignIn.ts'
 import { load, memoryKey, repoRoot } from '../src/backend/SharedContext.ts'
 import type { Whose } from '../src/backend/worktrees/heldBack.ts'
-import { type Grant, ItemId, UNSET } from '../src/shared/domain.ts'
+import { type Grant, ItemId, type Project, ProjectId, SCRATCH, UNSET } from '../src/shared/domain.ts'
 import { ConversationId } from '../src/shared/rpc/bringIn.ts'
 import { soon } from './soon.ts'
 
@@ -1353,6 +1353,36 @@ esac; done; sleep 300`
       yield* Effect.flip(Effect.scoped(claude.start(session)))
       const file = readFileSync(join(dir, 'claude.file'), 'utf8').trim()
       assert.include(readFileSync(file, 'utf8'), 'no_nomatch')
+    }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
+  it.live('tells the gh of a chat’s Claude which names to look for', () =>
+    Effect.gen(function* () {
+      cli('claude', '2.1.354', 'while [ ! -e "$(dirname "$CLAUDE_ENV_FILE")/names" ]; do sleep 0.05; done; exit 1')
+      const path = join(dir, 'moonlit-notes')
+      mkdirSync(path)
+      for (const args of [
+        ['init', '-q'],
+        ['remote', 'add', 'origin', 'git@github.com:acme/Moonlit.git'],
+      ])
+        execFileSync('git', args, { cwd: path })
+      const project = { id: ProjectId.make('p'), name: 'Notes', path } as Project
+      const scratch = { id: SCRATCH, name: 'Scratch', path: join(dir, 'scratch-chats') } as Project
+      const all = Effect.succeed([project, scratch])
+      const claude = yield* ClaudeDriver.make(join(dir, 'app'), Effect.succeed(true), all)
+      const session = {
+        ...{ cwd: dir, whose: 'own' as const, home: null, resume: null, title: 'Mend it' },
+        ...{ permission: 'ask' as const, grants: [], tools: null },
+      }
+      yield* Effect.flip(Effect.scoped(claude.start(session)))
+      const names = readFileSync(join(dir, 'app/shell/names'), 'utf8').split('\n')
+      assert.deepStrictEqual(names, [
+        `home\t${homedir()}\t`,
+        'project\tacme/moonlit\tgithub.com/acme/moonlit',
+        // Its other name is a word.
+        'project\tmoonlit-notes\tgithub.com/acme/moonlit',
+        '',
+      ])
     }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 

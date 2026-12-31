@@ -220,11 +220,13 @@ const DriverLive =
         Drivers,
         Effect.gen(function* () {
           const { current } = yield* Preferences
+          const { projects } = yield* Store
           return yield* Effect.all({
             codex: CodexDriver.make(null),
             claude: ClaudeDriver.make(
               dataDir,
               Effect.map(current, ({ guesses }) => guesses.on),
+              projects,
             ),
             local: CodexDriver.make(findRuntime()),
           })

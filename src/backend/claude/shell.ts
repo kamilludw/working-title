@@ -1,6 +1,7 @@
-import { chmod, mkdir, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect } from 'effect'
+import { GH } from './ghGuard.ts'
 import { PKILL } from './pkill.ts'
 
 /**
@@ -23,8 +24,14 @@ export const writeShell = (folder: string) =>
   Effect.tryPromise(async () => {
     const bin = join(folder, 'bin')
     await mkdir(bin, { recursive: true, mode: 0o700 })
-    for (const name of ['pkill', 'killall']) {
-      await writeFile(join(bin, name), PKILL)
+    // Without the Mac's perl no `gh` would start.
+    const hasPerl = await access('/usr/bin/perl').then(
+      () => true,
+      () => false,
+    )
+    const scripts = { pkill: PKILL, killall: PKILL, ...(hasPerl && { gh: GH }) }
+    for (const [name, script] of Object.entries(scripts)) {
+      await writeFile(join(bin, name), script)
       await chmod(join(bin, name), 0o700)
     }
     const file = join(folder, 'before.sh')

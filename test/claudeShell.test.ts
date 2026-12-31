@@ -57,9 +57,9 @@ describe('what runs before each command of Claude', () => {
       const file = yield* written
       const bin = join(dir, 'app/bin')
       for (const shell of ['/bin/zsh', '/bin/bash']) {
-        const looks = 'command -v pkill; command -v killall; echo "$HEARTHSIDE_STARTED_BY"'
+        const looks = 'command -v pkill; command -v killall; command -v gh; echo "$HEARTHSIDE_STARTED_BY"'
         const { stdout } = run(shell, file, looks, 'pkill() { echo no; }')
-        assert.strictEqual(stdout, `${bin}/pkill\n${bin}/killall\nmine\n`, shell)
+        assert.strictEqual(stdout, `${bin}/pkill\n${bin}/killall\n${bin}/gh\nmine\n`, shell)
         // It fits nothing, and never runs the Mac's. Only the app's says why it ended nothing.
         const none = run(shell, file, `[ "$(command -v pkill)" = "${bin}/pkill" ] && pkill -f "$(uuidgen)$(uuidgen)"`)
         assert.deepStrictEqual([none.status, none.stdout], [1, 'Nothing ended. No program fits.\n'], shell)

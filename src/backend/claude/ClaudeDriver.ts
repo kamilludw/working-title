@@ -1,7 +1,7 @@
 import { randomUUID, type UUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import {
   type HookInput,
   type Options,
@@ -23,6 +23,7 @@ import {
   ItemId,
   isRefusal,
   isRewritten,
+  type Project,
   type Timer,
   UNSET,
 } from '../../shared/domain.ts'
@@ -78,6 +79,7 @@ import {
 } from './config.ts'
 import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
+import { writeNames } from './ghGuard.ts'
 import { heldIn, realOf } from './held.ts'
 import { endOfOutput } from './longOutput.ts'
 import { flagSettings, listModels } from './models.ts'
@@ -731,9 +733,13 @@ export const openSession = Effect.fnUntraced(function* (
 
 /**
  * `folder` is the app's own: for the links that show Claude the shared skills, and for what its shell reads. `mayGuess`:
- * whether the user wants guesses of the next message, asked before each.
+ * whether the user wants guesses of the next message, asked before each. `projects`: those that `gh` keeps to itself.
  */
-export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.succeed(true)) =>
+export const make = (
+  folder: string,
+  mayGuess: Effect.Effect<boolean> = Effect.succeed(true),
+  projects: Effect.Effect<ReadonlyArray<Project>> = Effect.succeed([]),
+) =>
   Effect.gen(function* () {
     const shell = yield* writeShell(join(folder, 'shell'))
     const login = yield* LoginEnv
@@ -786,6 +792,8 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
       whose,
     }: Parameters<ProviderDriver['start']>[0]) {
       const isStrange = whose === 'strange'
+      // Claude needs longer to get to its first command.
+      if (shell !== null) yield* Effect.forkScoped(writeNames(dirname(shell), projects))
       const env = yield* login
       const binary = yield* locate(CLAUDE, env)
       const context = yield* SharedContext.load(cwd, resume === null)
