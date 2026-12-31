@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Cause, Clock, Effect, FiberMap, Result } from 'effect'
+import { SqlClient } from 'effect/sql'
 import { type Item, ItemId, isActive, type ProjectId, queuesForCheck, type ThreadId } from '../../shared/domain.ts'
 import { besideSignIn } from '../../shared/limits.ts'
 import { type GitHubError, notInIt, type PullRequest } from '../../shared/pullRequest.ts'
@@ -9,6 +10,7 @@ import { waitingNews } from '../../shared/transcript.ts'
 import { Exec } from '../Exec.ts'
 import { readChanges } from '../git/changes.ts'
 import { makeGitHub } from '../github/handlers.ts'
+import { noteMerged } from '../overview/pullRequestNews.ts'
 import { watchSteady } from '../steady.ts'
 import { Threads } from '../Threads.ts'
 import { seemsStrange } from '../worktrees/repo.ts'
@@ -31,6 +33,7 @@ const says = (items: ReadonlyArray<Item>, text: string) =>
 /** Watches pull requests for their chats, and tells the agents what is new. Never changes anything on GitHub itself. */
 export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore, checks: Checks) {
   const threads = yield* Threads
+  const sql = yield* SqlClient.SqlClient
   const exec = yield* Exec
   const run = Effect.provideService(Exec, exec)
   const gitHub = makeGitHub()
@@ -132,6 +135,8 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
         })
         return false
       case 'Over': {
+        // First, as the switch says until then that the chat hears of it anyway.
+        if (step.state === 'merged') yield* noteMerged(sql, projectId, pullRequest.number)
         yield* switchOff
         const text = `${name} was ${step.state}, so it is no longer looked after.`
         const over = { number: pullRequest.number, branch: pullRequest.head, state: step.state }

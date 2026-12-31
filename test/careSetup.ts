@@ -145,6 +145,7 @@ export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending,
     const isWithdrawnLast = () => said.findLast(({ _tag }) => _tag !== 'BusyChats')?._tag === 'Withdraw'
     return {
       ...{
+        context,
         threads,
         care,
         ports,

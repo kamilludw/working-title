@@ -17,6 +17,12 @@ const decode = Schema.decodeUnknownEffect(Schema.Array(Seen))
 const NEWS: ReadonlyArray<Standing> = ['green', 'red', 'merged']
 const usedAt = ({ worked }: Thread) => worked && (worked.to ?? worked.from)
 
+/** For who tells of a merge itself, so that it makes no chat unread as well. */
+export const noteMerged = (sql: SqlClient.SqlClient, projectId: ProjectId, number: number) =>
+  sql`UPDATE seen_pull_requests SET standing = 'merged' WHERE projectId = ${projectId} AND number = ${number}`.pipe(
+    Effect.orDie,
+  )
+
 /** Makes the chat of a pull request unread when that turned green or red, or was merged, since anybody asked last. */
 export const makeNoteNews = Effect.gen(function* () {
   const threads = yield* Threads

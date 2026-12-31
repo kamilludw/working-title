@@ -5,6 +5,7 @@ import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
 import { Clock, Effect, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
+import { overviewHandlers } from '../src/backend/overview/handlers.ts'
 import { PUSH_IT } from '../src/shared/asks.ts'
 import type { ThreadId } from '../src/shared/domain.ts'
 import { setup } from './careSetup.ts'
@@ -149,6 +150,31 @@ describe('a chat that looks after its pull request', () => {
         assert.isNull((yield* state).threads[id]?.pullRequest)
         yield* quit
       }),
+    120_000,
+  )
+
+  it.live(
+    'does not make its chat unread for a merge that it has told of',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        const { care, context, idle, lastly, newThread, projectId, quit, threads } = yield* launch
+        const id = yield* newThread
+        yield* threads.sendTurn(id, 'hello')
+        yield* idle(id)
+        const overview = yield* overviewHandlers.pipe(Effect.provide(context))
+        const look = overview.ReadBranchPullRequests({ places: [{ projectId, threadId: null }] })
+        gitHub.set({ pullRequests: [rawPullRequest({ commits: PASSED })] })
+        yield* look
+        gitHub.set({ pullRequests: [rawPullRequest({ state: 'MERGED' })] })
+        yield* threads.look([id], true)
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* lastly(id, 'was merged')
+        yield* threads.look([], true)
+        yield* look
+        assert.isNull((yield* threads.findThread(id)).unread)
+        yield* quit
+      }).pipe(Effect.scoped),
     120_000,
   )
 
