@@ -44,10 +44,8 @@ const Foldable = (props: {
           <span className="min-w-0 truncate" title={props.title}>
             {props.title}
           </span>
-          <span
-            className={`min-w-0 flex-1 truncate ${props.warning ? 'text-warn' : 'text-muted'}`}
-            title={props.warning ?? undefined}
-          >
+          {/* A warning is read whole, also beside a long name. */}
+          <span className={`min-w-0 grow ${props.warning ? 'basis-1/2 text-warn' : 'basis-0 truncate text-muted'}`}>
             {props.warning ?? props.detail}
           </span>
           <span className="shrink-0 text-muted">{props.at}</span>

@@ -265,6 +265,14 @@ test('the page says when the index is full, also with Claude’s notes, and has 
   fill(184)
   await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
   await expect(index).toHaveText(/Nearly full: 184 of 200 lines/)
+  // Whole in the smallest window too, also with the longest text.
+  writeFileSync(join(memory, folder, 'MEMORY.md'), `- ${'x'.repeat(23_098)}`)
+  await again()
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(640, 760))
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(640)
+  const warning = index.getByText('Nearly full: 23,100 of 25,000 characters')
+  await expect(warning).toBeVisible()
+  expect(await warning.evaluate((it) => it.scrollWidth - it.clientWidth)).toBe(0)
 })
 
 test('keeps unsaved instructions while the user looks elsewhere, and after a restart', async ({ hearthside }) => {
