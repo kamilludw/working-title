@@ -25,6 +25,8 @@ const temporary = Effect.acquireRelease(
 const makePlan = (outcome: ResetOutcome = 'reset') => ({
   outcome,
   percent: 100,
+  /** What Codex says of it, if not what the percentage does. */
+  allowed: undefined as boolean | null | undefined,
   helps: true,
   lost: false,
   saved: [{ id: 'a', until: null }] as ReadonlyArray<{ readonly id: string; readonly until: number | null }>,
@@ -48,7 +50,8 @@ const layerOn = (dir: string, plan: Plan) =>
                   const [first] = plan.saved
                   const limit = { period: 'Week', model: null, percent: plan.percent, resetsAt: null }
                   const resets = first && { count: plan.saved.length, first }
-                  return { limits: [limit], allowed: false, ...(resets && { resets }) }
+                  const { allowed = plan.percent < 100 } = plan
+                  return { limits: [limit], allowed, ...(resets && { resets }) }
                 }),
               useReset: (attempt: ResetAttempt) =>
                 Effect.suspend(() => {
@@ -223,6 +226,25 @@ describe('a saved reset of Codex', () => {
         plan.percent = 3
         assert.strictEqual(yield* using(id), 'goesOn')
         assert.deepStrictEqual(plan.tries, [])
+      }),
+    )
+  })
+
+  it.effect('goes by what Codex says of the limit, not by the percentage', () => {
+    const plan = makePlan()
+    plan.saved = [...plan.saved, { id: 'b', until: null }]
+    return on(plan, (dir) =>
+      Effect.gen(function* () {
+        const id = yield* stopped(dir)
+        plan.percent = 99
+        plan.allowed = false
+        assert.strictEqual(yield* using(id), 'noEffect')
+        assert.lengthOf(plan.tries, 1)
+        assert.strictEqual(yield* wentOn(id), 0)
+        // It doesn't know, so the percentage counts.
+        plan.allowed = null
+        assert.strictEqual(yield* using(id), 'goesOn')
+        assert.lengthOf(plan.tries, 1)
       }),
     )
   })

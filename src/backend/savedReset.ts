@@ -21,8 +21,10 @@ export const makeSavedReset = Effect.gen(function* () {
   const oneAtATime = yield* Semaphore.make(1)
 
   const isReached = Effect.fnUntraced(function* (account: AccountId) {
-    const { limits, resets } = yield* accounts.usage(account)
-    return { reached: limitReached(limits, yield* Clock.currentTimeMillis) !== null, resets }
+    const { allowed, limits, resets } = yield* accounts.usage(account)
+    // The percentages can say that a limit is over while Codex still refuses.
+    const reached = allowed === false || limitReached(limits, yield* Clock.currentTimeMillis) !== null
+    return { reached, resets }
   })
 
   const goOn = Effect.fnUntraced(function* (id: ThreadId) {

@@ -79,5 +79,5 @@ export const readUsage = Effect.fnUntraced(function* (server: AppServer) {
           : [],
     ),
   )
-  return { limits, allowed: ordinaryUsageAllowed === true, ...savedIn(answer) }
+  return { limits, allowed: ordinaryUsageAllowed ?? null, ...savedIn(answer) }
 })

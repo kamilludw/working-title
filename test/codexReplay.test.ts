@@ -1575,11 +1575,11 @@ describe('Codex edge cases', () => {
           { period: 'Week', model: null, percent: 40, resetsAt: 9000 },
           { period: '1 day', model: 'Spark', percent: 5, resetsAt: null },
         ],
-        allowed: false,
+        allowed: null,
       })
       for (const said of [true, false, null]) {
         const { server } = yield* scripted({ 'account/rateLimits/read': { ...limits, ordinaryUsageAllowed: said } })
-        assert.strictEqual((yield* readUsage(server)).allowed, said === true)
+        assert.strictEqual((yield* readUsage(server)).allowed, said)
       }
     }),
   )

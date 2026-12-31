@@ -124,8 +124,8 @@ export type UsageLimit = typeof UsageLimit.Type
 /** How much of its plan an account has used. */
 export interface PlanUse {
   readonly limits: ReadonlyArray<UsageLimit>
-  /** False unless the agent is sure, if it can tell, that the plan may be used, whatever the limits say. */
-  readonly allowed: boolean
+  /** Whether the plan may be used, whatever the limits say. Null when the agent could tell but doesn't know. */
+  readonly allowed: boolean | null
   /**
    * Resets that the account has saved, at least one. `first`: the one that ends first, if the agent tells more than how
    * many there are.
