@@ -3873,11 +3873,13 @@ export class Threads extends Context.Service<
         stay,
         leaveUnanswered: Effect.fn('Threads.leaveUnanswered')(function* (id) {
           const thread = yield* open(id)
+          const asking = askingIn(thread.transcript.items, waitingOf(thread))
           // Claude has decided that itself, so it needs no word of it.
-          for (const { content, ...item } of thread.transcript.items)
+          for (const { content, ...item } of asking)
             if (content._tag === 'AgentMessage' && content.wentOn !== undefined)
               yield* putItem(thread, { ...item, content: Struct.omit(content, ['asks', 'wentOn']) })
-          yield* dropReplies(thread)
+          // Its card hides what a later reply offers, so that is still to be answered.
+          yield* asking.length > 0 ? noteAsks(thread, !isActive(stateOf(id))) : dropReplies(thread)
           const state = stateOf(id)
           if (state._tag === 'Running') return yield* tellAsks(thread)
           yield* setState(

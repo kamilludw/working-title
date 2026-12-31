@@ -7118,6 +7118,23 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('still needs the user for that question once they skip an earlier one, whose card hid it', () =>
+    Effect.gen(function* () {
+      const { emit, end, id, offer, threads } = yield* asked
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      const asks = [{ id: 'db', text: 'Which?', options: [], many: false, open: true, secret: false }]
+      const content = { _tag: 'AgentMessage', text: 'Which?', asks, wentOn: 1 } as const
+      yield* emit({ _tag: 'ItemUpdated', item: { id: ItemId.make('went on'), status: 'completed', content } })
+      yield* offer('last')
+      yield* end(threads)
+      yield* threads.leaveUnanswered(id)
+      assert.deepStrictEqual(yield* offeredIn(threads, id), OPEN)
+      yield* threads.leaveUnanswered(id)
+      assert.deepStrictEqual(yield* offeredIn(threads, id), CLOSED)
+    }),
+  )
+
   it.live('no longer needs the user once there is nothing to answer, nor in the archive or in a fork', () =>
     Effect.gen(function* () {
       const { end, id, offer, threads } = yield* asked
