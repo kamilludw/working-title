@@ -3,6 +3,7 @@ import type { Place, ThreadId } from '../../shared/domain.ts'
 import { toMarkdown, withoutExamples } from '../../shared/markdown.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { DraftRpc } from '../../shared/rpc/draft.ts'
+import { chosenIn, numberedText } from '../../shared/shorter.ts'
 import type { Exec } from '../Exec.ts'
 import { makeForPullRequest } from '../examples/forPullRequest.ts'
 import { readStatus, requireRoot } from '../git/changes.ts'
@@ -16,6 +17,7 @@ import {
   newLinesIn,
   pullRequestRequest,
   refusalOf,
+  shorterRequest,
   splitTitle,
 } from './prompt.ts'
 import { makeWriter } from './write.ts'
@@ -67,6 +69,13 @@ export const draftHandlers = Effect.gen(function* () {
       if (tried === null) return null
       const chat = toMarkdown({ title, items: tried }, { full: false })
       return attemptIn(yield* write({ projectId, threadId }, attemptRequest(chat)))
+    }),
+    ShortenAnswer: Effect.fnUntraced(function* ({ kept, place, text }) {
+      const answer = yield* write(place, shorterRequest(numberedText(text, kept)))
+      return (
+        chosenIn(answer, text, kept) ??
+        (yield* new Rejected({ message: 'Nothing was cut: the agent didn’t say what matters most.' }))
+      )
     }),
     EditCode: Effect.fnUntraced(function* ({ place, ...edit }) {
       const refusal = refusalOf(edit)

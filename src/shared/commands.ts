@@ -48,6 +48,7 @@ const GROUPS = {
     pin: { title: 'Pin or unpin this chat' },
     'mark-unread': { title: 'Mark this chat as unread' },
     'follow-up': { title: 'Follow up…' },
+    shorten: { title: 'Shorten the answer' },
     'side-question': { title: 'Ask on the side', keys: '⌘;' },
     'second-answer': { title: 'Ask the other agent too, without showing it this answer' },
     'keep-going': { title: 'Keep going, or no longer' },

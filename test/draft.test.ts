@@ -315,6 +315,25 @@ describe('a pull request', () => {
     }))
 })
 
+describe('a shorter answer', () => {
+  test('has what the cheapest model names, and is refused without that', (it) =>
+    Effect.gen(function* () {
+      const { answer, asked, draft, place } = it
+      const text = 'It is done. It took long.\n\n- one\n- two'
+      answer.text = '0, 3'
+      assert.deepStrictEqual(yield* draft.ShortenAnswer({ place, text, kept: null }), [0, 3])
+      assert.include(asked[0]?.text, '[0] It is done. [1] It took long.\n\n[2] - one\n[3] - two')
+      answer.text = '3'
+      assert.deepStrictEqual(yield* draft.ShortenAnswer({ place, text, kept: [0, 3] }), [3])
+      assert.notInclude(asked[1]?.text, 'It took long')
+      for (const other of ['The first one.', '0-3', '9']) {
+        answer.text = other
+        const { message } = yield* Effect.flip(draft.ShortenAnswer({ place, text, kept: null }))
+        assert.match(message, /^Nothing was cut/)
+      }
+    }))
+})
+
 describe('what was tried and undone', () => {
   it('is one line of at most 40 words', () => {
     assert.strictEqual(attemptIn('Tried and undone: a retry.\n\nIt failed.'), 'Tried and undone: a retry. It failed.')

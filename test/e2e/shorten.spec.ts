@@ -1,0 +1,65 @@
+import { expect, type Hearthside, test } from './harness.ts'
+
+const ANSWER = [
+  ...['# Result', 'The import is done. It has 48,213 rows, more than anybody thought there would be in it.'],
+  '```sh\npnpm import --all\n```',
+  '```markdown\nHi Ann. The import is done. I began it on Monday, and it took all of the week.\n\n- one\n- two\n```',
+  ...[
+    '1. Look at the rows.\n2. Then tell Ann about them, as she needs that.',
+    'It was slow at first. Then it was fast.',
+  ],
+  'Nobody knows why that is, and it may well be slow again the next time that you run it. Should I look into that?',
+].join('\n\n')
+const shorten = async ({ page }: Hearthside) => {
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('Shorten the answer')
+  await page.keyboard.press('Enter')
+}
+
+test('cuts a long answer down to some of its sentences, once more, and brings it back', async ({ hearthside }) => {
+  const log = hearthside.transcript()
+  await hearthside.send(`say ${ANSWER}`)
+  const reply = log.locator('[data-item]').last()
+  await expect(reply.getByRole('heading', { name: 'Result' })).toBeVisible()
+  const whole = await reply.innerText()
+  await shorten(hearthside)
+  await expect(reply.getByRole('status')).toHaveText(/^\d+ of \d+ words$/)
+  await expect(reply).toContainText('pnpm import --all')
+  await expect(reply).toContainText('Should I look into that?')
+  await expect(reply).not.toContainText('Then it was fast.')
+  // What is copied is what is there, and the block has no mark in it.
+  const copied = () => hearthside.app.evaluate(({ clipboard }) => clipboard.readText())
+  await reply.getByRole('button', { name: 'Copy text' }).click()
+  await expect.poll(copied).toContain('…')
+  expect(await copied()).not.toContain('Then it was fast.')
+
+  const words = await reply.getByRole('status').innerText()
+  await reply.getByRole('button', { name: 'Shorter' }).click()
+  await expect(reply.getByRole('status')).toHaveText(/^\d+ of \d+ words$/)
+  await expect(reply.getByRole('status')).not.toHaveText(words)
+  await reply.getByRole('button', { name: 'Show all' }).click()
+  await expect(reply.getByRole('status')).toHaveCount(0)
+  expect(await reply.innerText()).toBe(whole)
+})
+
+test('a search brings back all of it, and an agent without an answer leaves it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  await hearthside.send(`say ${ANSWER}`)
+  const reply = log.locator('[data-item]').last()
+  await expect(reply.getByRole('heading', { name: 'Result' })).toBeVisible()
+  await shorten(hearthside)
+  await expect(reply).not.toContainText('Then it was fast.')
+  await page.keyboard.press('Meta+f')
+  await page.keyboard.type('Then it was fast')
+  await expect(reply).toContainText('Then it was fast.')
+  await expect(reply.getByRole('button', { name: 'Show all' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await hearthside.send(`say ${ANSWER} It ends without numbers.`)
+  await expect(log.getByRole('heading', { name: 'Result' })).toHaveCount(2)
+  await shorten(hearthside)
+  await expect(page.getByText('Nothing was cut: the agent didn’t say what matters most.')).toBeVisible()
+  await expect(log.locator('[data-item]').last()).toContainText('It ends without numbers.')
+  await expect(log.locator('[data-item]').last().getByRole('status')).toHaveCount(0)
+})

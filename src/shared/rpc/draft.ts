@@ -24,6 +24,12 @@ export const DraftRpc = RpcGroup.make(
     success: Schema.NullOr(Schema.String),
     error: Rejected,
   }),
+  /** Which pieces of an answer to keep, by their numbers in `piecesOf`. `kept` are those that are left of it, null for all. */
+  Rpc.make('ShortenAnswer', {
+    payload: { place: Place, text: Schema.String, kept: Schema.NullOr(Schema.Array(Schema.Number)) },
+    success: Schema.Array(Schema.Number),
+    error: Rejected,
+  }),
   /** New lines instead of `lines`, as `wish` says. The text comes from the editor, as it may not be saved. */
   Rpc.make('EditCode', {
     payload: {

@@ -56,6 +56,7 @@ import { PlanView } from './PlanView.tsx'
 import { Prose } from './Prose.tsx'
 import { ReplyContext } from './RunLink.tsx'
 import { lineOf, onlyStep, type Row, summaryOf } from './rows.ts'
+import { MaybeShort } from './ShortAnswer.tsx'
 import { Sourced } from './Sourced.tsx'
 import { StayContext } from './stay.ts'
 import { useTicketAddress } from './TicketLink.tsx'
@@ -637,15 +638,19 @@ const ItemView = ({
       )
     case 'AgentMessage':
       return (
-        <Said item={item} reply={{ text: readable(content.text), from: threadId }}>
-          <ReplyContext value={threadId}>
-            <Sourced threadId={threadId} answer={item.id}>
-              <WithCommits text={content.text} status={status}>
-                <AgentText threadId={threadId} itemId={item.id} status={status} text={content.text} />
-              </WithCommits>
-            </Sourced>
-          </ReplyContext>
-        </Said>
+        <MaybeShort threadId={threadId} itemId={item.id} text={content.text} revealed={revealed}>
+          {(text) => (
+            <Said item={item} reply={{ text: readable(text), from: threadId }}>
+              <ReplyContext value={threadId}>
+                <Sourced threadId={threadId} answer={item.id}>
+                  <WithCommits text={content.text} status={status}>
+                    <AgentText threadId={threadId} itemId={item.id} status={status} text={text} />
+                  </WithCommits>
+                </Sourced>
+              </ReplyContext>
+            </Said>
+          )}
+        </MaybeShort>
       )
     case 'Reasoning':
       return (

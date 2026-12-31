@@ -30,6 +30,7 @@ import { RowView } from './ItemView.tsx'
 import { forget, wasOpened } from './opened.ts'
 import { asQuote } from './review.ts'
 import { afterReply, comesLate, endOfTurn, isReply, ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
+import { useShortenLast } from './ShortAnswer.tsx'
 import { StayContext } from './stay.ts'
 import { revealChatAtom, type Target, targetAtom } from './ui.ts'
 import { useHandToChat } from './useGit.ts'
@@ -466,6 +467,8 @@ export const Transcript = ({
     { id: 'send-selection', title: 'Quote', when: () => quotable() !== null, keysOnly: true, run: quote },
   ])
   useEffect(() => window.bridge.onQuote(quote), [threadId])
+  const shorten = useShortenLast(threadId, items)
+  useAppCommands(shorten ? [{ id: 'shorten', run: () => void shorten() }] : [])
   const openWorkWith = (item: ItemId) => {
     const row = rows[rowAt(rows, item)]
     if (row && isWork(row)) setOpened((opened) => new Set(opened).add(item))
