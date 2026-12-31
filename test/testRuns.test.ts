@@ -7,9 +7,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit } from 'effect'
 import { importedRunner, nameFilter, runnersNear, sawPass, testLine } from '../src/backend/terminal/testRuns.ts'
 import { editorShortcuts, loadLanguage } from '../src/renderer/editor.ts'
-import { allTests, isTestFile, testAt, testOn } from '../src/renderer/tests/testsIn.ts'
+import { allTests, testAt, testOn } from '../src/renderer/tests/testsIn.ts'
 import { failureAsText } from '../src/shared/failure.ts'
 import type { TestRun } from '../src/shared/rpc/terminal.ts'
+import { isTestFile } from '../src/shared/testFile.ts'
 
 const parsed = async (path: string, text: string) => {
   const language = await loadLanguage(path)

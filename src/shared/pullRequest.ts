@@ -142,6 +142,14 @@ export const notInIt = ({ groups, unpushed, upstream }: Pick<Repository, 'groups
   return parts.length === 0 ? null : `Not in it: ${parts.join(', ')}`
 }
 
+/** By their paths. */
+export const LostTests = Schema.Struct({
+  deleted: Schema.Array(Schema.String),
+  /** Each new line that skips one. */
+  skipped: Schema.Array(Schema.Struct({ path: Schema.String, line: Schema.Int })),
+})
+export type LostTests = typeof LostTests.Type
+
 /** What a new pull request could be. */
 export const Proposal = Schema.Struct({
   branch: Schema.String,
@@ -156,6 +164,8 @@ export const Proposal = Schema.Struct({
   uncommitted: Schema.Int,
   /** Whether GitHub has the branch as it is here. */
   pushed: Schema.Boolean,
+  /** What the branch takes away from the tests of `base`. */
+  lostTests: LostTests,
 })
 export type Proposal = typeof Proposal.Type
 

@@ -179,6 +179,35 @@ test('a check that takes far too long says how long it usually takes', async ({ 
   await expect(checks.filter({ hasText: 'CI / unit' })).toHaveText(/for 21m \d+s$/)
 })
 
+test('a new pull request says which tests it deletes or skips, and opens them there', async ({
+  gitHub: _,
+  hearthside,
+}) => {
+  const git = (...args: ReadonlyArray<string>) => hearthside.git('-c', 'user.name=T', '-c', 'user.email=t@e', ...args)
+  hearthside.git('checkout', '-q', 'main')
+  for (const name of ['a', 'b', 'c', 'd']) commitLines(hearthside, `${name}.test.ts`, [`it('${name}', () => {})`])
+  commitLines(hearthside, 'export.test.ts', ["it('writes', () => {})", "it('reads', () => {})"])
+  hearthside.git('push', '-q', 'origin', 'main')
+  git('rebase', '-q', 'main', 'basket')
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await expect(panel.getByLabel('Title')).toHaveValue('Add a basket')
+  await expect(panel.getByText(/Deletes|Skips/)).toHaveCount(0)
+
+  git('rm', '-q', 'a.test.ts', 'b.test.ts', 'c.test.ts', 'd.test.ts')
+  commitLines(hearthside, 'export.test.ts', ["it('writes', () => {})", "it.skip('reads', () => {})"])
+  await hearthside.page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  const line = panel.getByText(/^Deletes/)
+  await expect(line).toHaveText('Deletes a.test.ts, b.test.ts, c.test.ts and 1 more. Skips a test: export.test.ts:2')
+  await expect(line).toHaveAttribute('title', /^a\.test\.ts\n.*\n.*\nd\.test\.ts\nexport\.test\.ts:2$/)
+  await expect(panel.getByRole('button', { name: 'Push and create' })).toBeEnabled()
+  await panel.getByLabel('Into').fill('other')
+  await expect(line).toHaveCount(0)
+  await panel.getByLabel('Into').fill('main')
+  await line.getByRole('button', { name: 'export.test.ts:2' }).click()
+  await expect(hearthside.page.locator('.cm-activeLine')).toHaveText("it.skip('reads', () => {})")
+})
+
 test('create a pull request from the branch, as a draft', async ({ gitHub, hearthside }) => {
   gitHub.set({ template: '## Why\n' })
   await hearthside.panel('Pull request')

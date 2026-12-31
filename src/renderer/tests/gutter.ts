@@ -2,8 +2,9 @@ import { syntaxTree } from '@codemirror/language'
 import { type Extension, Prec } from '@codemirror/state'
 import { EditorView, GutterMarker, gutter } from '@codemirror/view'
 import type { TestRun } from '../../shared/rpc/terminal.ts'
+import { isTestFile } from '../../shared/testFile.ts'
 import { drawIcon } from '../Icon.tsx'
-import { isTestFile, testOn } from './testsIn.ts'
+import { testOn } from './testsIn.ts'
 
 class RunMarker extends GutterMarker {
   readonly isGroup: boolean

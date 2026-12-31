@@ -4,13 +4,6 @@ import type { TestName, TestRun } from '../../shared/rpc/terminal.ts'
 
 type Node = ReturnType<ReturnType<typeof syntaxTree>['resolveInner']>
 
-/** Whether a file is one that runners look for tests in, by its name. */
-export const isTestFile = (path: string) =>
-  /[._-](?:test|spec)s?\.[cm]?[jt]sx?$/i.test(path) ||
-  /(?:^|\/)(?:__tests__|tests?|specs?|e2e)\/(?:.*\/)?[^/]+\.[cm]?[jt]sx?$/i.test(path) ||
-  /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/.test(path) ||
-  path.endsWith('_test.go')
-
 export interface FoundTest {
   readonly name: TestName
   readonly isGroup: boolean

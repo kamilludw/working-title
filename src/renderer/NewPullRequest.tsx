@@ -1,15 +1,46 @@
 import { useAtom } from '@effect/atom-react'
-import { useId, useState } from 'react'
+import { Fragment, useId, useState } from 'react'
 import type { Place } from '../shared/domain.ts'
-import type { Proposal } from '../shared/pullRequest.ts'
+import type { LostTests, Proposal } from '../shared/pullRequest.ts'
 import { useCall } from './call.ts'
 import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { pullRequestDraftAtom } from './drafts.ts'
 import { onFinishKey } from './finishKey.ts'
+import { openFile } from './openFile.ts'
 import { creatingAtom, type Edits, editsAtom, NO_EDITS, startAsDraftAtom } from './pullRequestAtoms.ts'
 import { Switch } from './Switch.tsx'
 
 const FIELD = 'w-full rounded-lg border border-line bg-panel px-3 py-2 disabled:text-muted'
+
+const SHOWN = 3
+const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+const more = (all: ReadonlyArray<unknown>) => (all.length > SHOWN ? ` and ${all.length - SHOWN} more` : '')
+
+/** Which tests the branch deletes or skips. It holds nothing up. */
+const LostTestsLine = (props: { readonly place: Place; readonly lost: LostTests }) => {
+  const { deleted, skipped } = props.lost
+  if (deleted.length + skipped.length === 0) return null
+  const title = [...deleted, ...skipped.map(({ line, path }) => `${path}:${line}`)].join('\n')
+  return (
+    <p title={title} className="text-xs text-muted wrap-anywhere">
+      {deleted.length > 0 && `Deletes ${deleted.slice(0, SHOWN).map(nameOf).join(', ')}${more(deleted)}. `}
+      {skipped.length > 0 && (
+        <>
+          {skipped.length === 1 ? 'Skips a test: ' : 'Skips tests: '}
+          {skipped.slice(0, SHOWN).map(({ line, path }, at) => (
+            <Fragment key={`${path}:${line}`}>
+              {at > 0 && ', '}
+              <button type="button" className="hover:underline" onClick={() => openFile(props.place, path, line)}>
+                {nameOf(path)}:{line}
+              </button>
+            </Fragment>
+          ))}
+          {more(skipped)}
+        </>
+      )}
+    </p>
+  )
+}
 
 export const NewPullRequest = (props: {
   readonly place: Place
@@ -116,6 +147,7 @@ export const NewPullRequest = (props: {
           {busy && !writing ? 'Creating…' : pushed ? 'Create' : 'Push and create'}
         </button>
       </div>
+      {base === proposal.base && <LostTestsLine place={place} lost={proposal.lostTests} />}
     </form>
   )
 }

@@ -213,6 +213,7 @@ describe('a new pull request', () => {
             hasCommits: true,
             uncommitted: 1,
             pushed: false,
+            lostTests: { deleted: [], skipped: [] },
           },
         })
         // Where the branch started, until that is gone.
@@ -232,6 +233,64 @@ describe('a new pull request', () => {
           { base, body, isHere, state, title },
           { base: 'main', body: 'Why not?', isHere: true, state: 'draft', title: '--web' },
         )
+      }),
+    ),
+  )
+
+  it.live('says which tests the branch deletes or skips, not those that only moved', () =>
+    run(
+      Effect.gen(function* () {
+        const write = (path: string, ...lines: ReadonlyArray<string>) => {
+          mkdirSync(dirname(join(folder, path)), { recursive: true })
+          writeFileSync(join(folder, path), lines.map((line) => `${line}\n`).join(''))
+        }
+        const tests = (name: string) => Array.from({ length: 9 }, (_, at) => `it('${name} ${at}', () => {})`)
+        const save = () => {
+          git('add', '-A')
+          git('commit', '-qm', 'Save')
+        }
+        write('shop/login.test.ts', ...tests('login'))
+        write('shop/old.test.ts', ...tests('old'))
+        write('shop/a.ts', 'export {}')
+        write('shop/export.test.ts', ...tests('export'), "it.skip('slow', () => {})")
+        write('shop/test_cart.py', 'def test_a(): pass')
+        write('shop/notes.md', 'Notes')
+        save()
+        git('push', '-q', 'origin', 'main')
+        git('checkout', '-qb', 'basket')
+        const lost = Effect.map(makeGitHub().read(folder, null), (it) => it._tag === 'None' && it.proposal.lostTests)
+        rmSync(join(folder, 'shop/login.test.ts'))
+        rmSync(join(folder, 'shop/a.ts'))
+        git('mv', 'shop/old.test.ts', 'shop/new name.test.ts')
+        const [first = '', ...rest] = tests('export')
+        write(
+          'shop/export.test.ts',
+          "describe('all', () => {",
+          "  it.skip('slow', () => {})",
+          first,
+          "  it.skip('x')",
+          ...rest,
+        )
+        write('shop/test_cart.py', '@pytest.mark.skip', 'def test_a(): pass', "@pytest.mark.skipif(CI, reason='')")
+        write('shop/notes.md', 'Never it.skip( a test')
+        save()
+        // What main got since is not the branch's.
+        git('checkout', '-q', 'main')
+        write('shop/late.test.ts', ...tests('late'))
+        save()
+        git('push', '-q', 'origin', 'main')
+        git('checkout', '-q', 'basket')
+        assert.deepStrictEqual(yield* lost, {
+          deleted: ['shop/login.test.ts'],
+          skipped: [
+            { path: 'shop/export.test.ts', line: 4 },
+            { path: 'shop/test_cart.py', line: 1 },
+          ],
+        })
+        const inShop = yield* makeGitHub().read(join(folder, 'shop'), null)
+        assert(inShop._tag === 'None')
+        assert.deepStrictEqual(inShop.proposal.lostTests.deleted, ['login.test.ts'])
+        assert.strictEqual(inShop.proposal.lostTests.skipped[0]?.path, 'export.test.ts')
       }),
     ),
   )

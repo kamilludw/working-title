@@ -3,6 +3,7 @@ import type { Proposal } from '../../shared/pullRequest.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Exec } from '../Exec.ts'
 import { commitAt, git, tryGit } from '../git/git.ts'
+import { NONE_LOST, readLostTests } from './lostTests.ts'
 
 /** The branch in a folder, and where pushing takes it. */
 export interface Branch {
@@ -160,7 +161,7 @@ export const propose = Effect.fnUntraced(function* (
   const remote = remotesIn(config).find(({ repo }) => repo === baseRepo)?.name ?? branch.remote
   const start = (yield* commitAt(cwd, `refs/remotes/${remote}/${base}`)) ?? (yield* commitAt(cwd, `refs/heads/${base}`))
   const log = ['log', '--reverse', '--max-count=100', '--format=%s%x00%b%x00', `${start}..refs/heads/${branch.name}`]
-  const [commits, status, bases, pushed] = yield* Effect.all(
+  const [commits, status, bases, pushed, lostTests] = yield* Effect.all(
     [
       start === null ? Effect.succeed(null) : git([...log, '--'], { cwd }),
       git(['status', '--porcelain', '-z', '--no-renames'], { cwd }),
@@ -175,6 +176,7 @@ export const propose = Effect.fnUntraced(function* (
         { cwd },
       ),
       isPushed(branch, cwd),
+      start === null ? Effect.succeed(NONE_LOST) : readLostTests(start, branch.name, cwd),
     ],
     { concurrency: 4 },
   )
@@ -192,6 +194,7 @@ export const propose = Effect.fnUntraced(function* (
     hasCommits: commits === null || parsed.length > 0,
     uncommitted: status.split('\0').filter((entry) => entry !== '').length,
     pushed,
+    lostTests,
   }
 })
 

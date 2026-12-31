@@ -233,9 +233,17 @@ export const makeGitHub = () => {
 
   const read = Effect.fnUntraced(function* (cwd: string, asked: number | null) {
     const answer = yield* readAnswer(cwd, asked)
-    if (answer._tag !== 'Found' || !answer.pullRequest.isHere) return answer
-    // GitHub's paths start at the top of the repo, where a project needn't be.
+    if (answer._tag !== 'None' && (answer._tag !== 'Found' || !answer.pullRequest.isHere)) return answer
+    // These paths start at the top of the repo, where a project needn't be.
     const prefix = (yield* git(['rev-parse', '--show-prefix'], { cwd })).trim()
+    if (answer._tag === 'None') {
+      const { deleted, skipped } = answer.proposal.lostTests
+      const lostTests = {
+        deleted: deleted.map((path) => seenFrom(prefix, path)),
+        skipped: skipped.map((at) => ({ ...at, path: seenFrom(prefix, at.path) })),
+      }
+      return { ...answer, proposal: { ...answer.proposal, lostTests } }
+    }
     const seen = (threads: ReadonlyArray<ReviewThread>) =>
       threads.map((thread) => ({ ...thread, path: seenFrom(prefix, thread.path) }))
     const { headSha, resolved, state, threads } = answer.pullRequest
