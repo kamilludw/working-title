@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { Effect, Layer } from 'effect'
 import { Accounts } from '../src/backend/Accounts.ts'
+import { Drivers } from '../src/backend/Driver.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
 import { Memory } from '../src/backend/Memory.ts'
@@ -18,3 +19,16 @@ export const pretending = (dir: string, drivers = fakeDriver.layer) =>
     }),
     Images.layer(join(dir, 'images')),
   ).pipe(Layer.provideMerge(drivers))
+
+/** The same on a plan whose week is used as the test says, also later on. */
+export const pretendingIn = (week: { readonly percent: number; readonly resetsAt: number }) => (dir: string) =>
+  pretending(
+    dir,
+    Layer.effect(
+      Drivers,
+      Effect.map(Drivers, (all) => {
+        const usage = () => Effect.sync(() => ({ limits: [{ period: 'Week', model: null, ...week }], allowed: true }))
+        return { ...all, claude: { ...all.claude, usage }, codex: { ...all.codex, usage } }
+      }),
+    ).pipe(Layer.provide(fakeDriver.layer)),
+  )

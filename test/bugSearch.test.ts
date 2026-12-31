@@ -25,7 +25,8 @@ import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { askToFixBug } from '../src/shared/asks.ts'
 import { type Item, ItemId, ThreadId, UNSET } from '../src/shared/domain.ts'
 import { keepGoingTitle } from '../src/shared/keepGoing.ts'
-import { setup } from './careSetup.ts'
+import { pretending, pretendingIn } from './agents.ts'
+import { setupWith } from './careSetup.ts'
 
 const MINUTE = 60_000
 
@@ -102,8 +103,11 @@ ${FOUND}`
 const YES = 'echo \'{"show": "yes", "why": "x"}\''
 
 /** A project where an agent has changed a file, was kept going, and says that nothing is left. */
-const prepare = Effect.fnUntraced(function* (scripts: { readonly search?: string; readonly judge?: string }) {
-  const { folder, git, launch } = yield* setup
+const prepare = Effect.fnUntraced(function* (
+  scripts: { readonly search?: string; readonly judge?: string },
+  agents: typeof pretending = pretending,
+) {
+  const { folder, git, launch } = yield* setupWith(agents)
   const write = (name: string, text: string) => writeFileSync(join(folder, name), text)
   write('.gitignore', 'node_modules\n')
   write('package.json', '{"scripts": {"test": "node --test"}}')
@@ -371,6 +375,25 @@ describe('after a run that is done early', () => {
         yield* app.quit
       }),
     )
+
+  it.live('doesn’t look when the last of the week is left to the user', () =>
+    Effect.gen(function* () {
+      let looks = 0
+      // Another chat uses it up after the last look before a round.
+      const week = {
+        get percent() {
+          return ++looks > 2 ? 91 : 80
+        },
+        resetsAt: Date.now() + 50 * 60 * MINUTE,
+      }
+      const { app, id, run } = yield* prepare({}, pretendingIn(week))
+      yield* run(31)
+      yield* app.settled
+      assert.strictEqual(looks, 3)
+      assert.deepStrictEqual(yield* searchesIn(app, id), [])
+      yield* app.quit
+    }),
+  )
 
   it.live('doesn’t look where no test could be run, such as in Rust', () =>
     Effect.gen(function* () {

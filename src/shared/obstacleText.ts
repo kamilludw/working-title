@@ -65,6 +65,10 @@ export const progressOf = (provider: Provider, state: ThreadState) => {
 export const limitName = ({ model, period }: Pick<UsageLimit, 'model' | 'period'>) =>
   model === null ? period : `${period} · ${model}`
 
+/** As in “91% of the week is used”. */
+export const usedText = ({ model, percent, period }: UsageLimit) =>
+  `${Math.round(percent)}% of the ${period === 'Week' ? 'week' : 'plan'}${model === null ? '' : ` for ${model}`}`
+
 export const BUSY = 'A temporary problem with the agent’s service, or the way to it.'
 export const OFFLINE = 'The agent’s service can’t be reached. Check your connection.'
 export const signedOutText = (provider: Provider) => `${PROVIDER_NAMES[provider]}’s sign-in no longer works.`

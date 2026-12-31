@@ -44,6 +44,7 @@ import {
   obstacleIn,
   takeOver,
   unsentIn,
+  weekOf,
 } from '../src/shared/limits.ts'
 import { progressOf } from '../src/shared/obstacleText.ts'
 import { isTakenUp } from '../src/shared/schedule.ts'
@@ -336,6 +337,15 @@ describe('limits', () => {
     assert.isNull(limitNear([limit(90), limit(95, { model: 'Fable' }), limit(99, { resetsAt: 5 })], 'Opus 5.6', 10))
     const model = limit(95, { model: 'Opus' })
     assert.strictEqual(limitNear([limit(93, { resetsAt: 20 }), model], 'Opus 5.6', 10), model)
+  })
+  it('that are of the week: the fullest for the model that lasts long enough, never one of hours', () => {
+    const [hours, week] = [limit(99, { period: '5 hours', resetsAt: null }), limit(60, { resetsAt: 50 * HOUR })]
+    const fable = limit(95, { model: 'Fable', resetsAt: 11 * HOUR })
+    assert.strictEqual(weekOf([hours, week, fable], 'Opus 5.6', 0), week)
+    assert.strictEqual(weekOf([hours, week, fable], null, 0), week)
+    assert.strictEqual(weekOf([hours, week, fable], 'Fable 6', 0), fable)
+    assert.strictEqual(weekOf([hours, week, fable], 'Fable 6', 12 * HOUR), week)
+    assert.isNull(weekOf([hours], null, 0))
   })
   it('are over from the moment of their reset on, if that is known', () => {
     const at = (now: number) => isOver(limit(80, { resetsAt: HOUR }), now)

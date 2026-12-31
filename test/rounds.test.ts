@@ -7,7 +7,8 @@ import { Effect, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { vi } from 'vitest'
 import { AccountId, type Approval, askedAt, isResting, type ThreadId, UNSET } from '../src/shared/domain.ts'
-import { setup } from './careSetup.ts'
+import { pretendingIn } from './agents.ts'
+import { setup, setupWith } from './careSetup.ts'
 
 /** Long enough for what must not come. */
 const moment = Effect.promise(() => setTimeout(400))
@@ -505,4 +506,73 @@ describe('a chat that is kept going', () => {
       yield* untilRounds(app, idle, 1)
       yield* app.quit
     }))
+})
+
+describe('a chat that is kept going late in the week', () => {
+  const week = { percent: 0, resetsAt: 0 }
+  const inWeek = (name: string, run: (app: App) => Effect.Effect<void, unknown, never>) =>
+    it.effect(
+      name,
+      () =>
+        Effect.gen(function* () {
+          Object.assign(week, { percent: 80, resetsAt: START + 50 * HOUR })
+          yield* TestClock.setTime(START)
+          const { launch } = yield* setupWith(pretendingIn(week))
+          const app = yield* launch
+          yield* run(app)
+          yield* app.quit
+        }),
+      120_000,
+    )
+  const texts = (app: App, id: ThreadId) =>
+    Effect.map(app.itemsOf(id), (all) =>
+      all.flatMap(({ content }) =>
+        content._tag === 'UserMessage' && content.by === 'keepGoing' ? [content.text] : [],
+      ),
+    )
+
+  inWeek('gets one last round above 90%, and what is queued goes', (app) =>
+    Effect.gen(function* () {
+      const id = yield* begin(app, 'todo wait, write b.txt, wait')
+      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Running')
+      yield* moment
+      week.percent = 90
+      yield* app.threads.queueMessage(id, { text: 'hello', images: [] }, 'now')
+      yield* untilRounds(app, id, 2)
+      week.percent = 91
+      yield* app.threads.queueMessage(id, { text: 'wait', images: [] }, 'now')
+      yield* app.threads.queueMessage(id, { text: 'hello', images: [] }, 'afterTurn')
+      yield* moment
+      yield* app.threads.queueMessage(id, { text: 'hello', images: [] }, 'now')
+      const story = yield* app.lastly(id, 'Kept going')
+      assert.deepStrictEqual(story.slice(-2), [
+        'keepGoing',
+        'Kept going until 23:10, 3 rounds. 91% of the week is used.',
+      ])
+      const [first, second, last, ...others] = yield* texts(app, id)
+      assert.deepStrictEqual(others, [])
+      for (const text of [first, second]) assert.include(text, 'keep going until')
+      assert.include(last, '91% of the week is used and the rest is for the user, so this is the last round.')
+      yield* app.until(Effect.sync(app.told), (all) => all.length === 1)
+    }),
+  )
+  inWeek('goes on when the week starts anew within 12 hours, or little was left from the start', (app) =>
+    Effect.gen(function* () {
+      const id = yield* begin(app, 'todo wait, write b.txt')
+      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Running')
+      yield* moment
+      Object.assign(week, { percent: 91, resetsAt: START + 11 * HOUR })
+      yield* app.threads.queueMessage(id, { text: 'hello', images: [] }, 'now')
+      yield* app.lastly(id, 'Kept going until 23:10, 2 rounds.')
+      Object.assign(week, { percent: 91, resetsAt: START + 50 * HOUR })
+      for (const text of ['todo slow, write d.txt, write e.txt', 'todo hello, write f.txt, write g.txt']) {
+        const late = yield* begin(app, text)
+        yield* app.until(Effect.andThen(TestClock.adjust('100 millis'), app.story(late)), (all) =>
+          (all.at(-1) ?? '').startsWith('Kept going'),
+        )
+        assert.include((yield* app.story(late)).at(-1), '3 rounds.')
+        assert.notInclude((yield* texts(app, late)).join(), 'last round')
+      }
+    }),
+  )
 })

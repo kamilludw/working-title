@@ -1,15 +1,16 @@
 import { randomUUID } from 'node:crypto'
-import { Clock, Effect, Option, Schedule, Semaphore, Stream } from 'effect'
+import { Clock, Effect, Option, Schedule, Semaphore, Stream, Struct } from 'effect'
 import { type Item, ItemId, isActive, queuesForCheck, type Thread, type ThreadId } from '../../shared/domain.ts'
 import { NIGHT } from '../../shared/keepGoing.ts'
 import { besideSignIn } from '../../shared/limits.ts'
-import { momentOf } from '../../shared/obstacleText.ts'
+import { momentOf, usedText } from '../../shared/obstacleText.ts'
 import type { Rejected } from '../../shared/rejected.ts'
 import { makeSteady } from '../steady.ts'
 import { Threads, type Work } from '../Threads.ts'
+import type { WeekUse } from '../weekUse.ts'
 import type { CareStore } from './CareStore.ts'
 import { mayBuildOn } from './fixing.ts'
-import { firstNext, type Going, nextRound, roundsIn, type Why, wasShort } from './rounds.ts'
+import { firstNext, type Going, LONGEST_WAIT, minding, nextRound, roundsIn, type Why, wasShort } from './rounds.ts'
 
 /** How long the agent is left alone once the app is back. */
 const AFTER_START = 60_000
@@ -17,8 +18,10 @@ const AFTER_START = 60_000
 const clock = (now: number) => new Date(now).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 
 /** What the agent gets each round. */
-const roundText = ({ isGiven, until }: Going, now: number) =>
-  `The app sends this. The user asked you to keep going${isGiven ? ` until ${momentOf(until)}` : ''}; it is ${clock(now)} now, and they may not be here to answer. Set no timer for that: the app sends you on.
+const roundText = ({ isGiven, until, week }: Going, now: number) =>
+  week?._tag === 'Last'
+    ? `The app sends this. ${usedText(week.used)} is used and the rest is for the user, so this is the last round. Start nothing new, and no subagents. Bring what you began to a point where it can rest, then say in at most five lines what is done, what isn’t, and what isn’t committed.`
+    : `The app sends this. The user asked you to keep going${isGiven ? ` until ${momentOf(until)}` : ''}; it is ${clock(now)} now, and they may not be here to answer. Set no timer for that: the app sends you on.
 Go on with what was asked for and isn’t done or checked yet. Where there is a choice, take what is easiest to undo.
 If nothing of that is left, or only what the user has to decide, start no other work: begin your reply with the line “Nothing left.”, then at most three lines on what you chose for the user, what is unfinished and what you need from them.`
 
@@ -26,6 +29,7 @@ const REASONS: Record<Why, string> = {
   done: '',
   time: '',
   empty: ' The last two changed nothing.',
+  week: '',
   limit: ' The plan limit lasts too long.',
   failed: ' An error ended it.',
 }
@@ -39,16 +43,19 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     hasChanged,
     isChecking,
     itemsOf,
+    weekUse,
     whenDone,
   }: {
     readonly hasChanged: (work: Work) => Effect.Effect<boolean, Rejected>
     readonly isChecking: (id: ThreadId) => boolean
     readonly itemsOf: (id: ThreadId) => Effect.Effect<ReadonlyArray<Item>, Rejected>
+    readonly weekUse: WeekUse
     /** Once nothing is left. The chat waits for this. */
     readonly whenDone: (id: ThreadId, going: Going) => Effect.Effect<unknown>
   },
 ) {
   const threads = yield* Threads
+  const scope = yield* Effect.scope
   /** So that nothing is sent once it was switched off. */
   const acting = yield* Semaphore.make(1)
   const goingOf = (id: ThreadId) => store.of(id).going
@@ -62,6 +69,19 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     yield* store.save(threadId, { going: { ...going, next: { _tag: 'At', at } } })
   }
 
+  /** One that starts anew within hours is waited for, so that its end is no reason to stop. */
+  const usedBy = (thread: Thread, now: number) => weekUse(thread, now + LONGEST_WAIT)
+
+  /** Looks how much is left as the user switches it on, which mustn't wait for that. */
+  const noteWeek = (id: ThreadId) =>
+    Effect.gen(function* () {
+      const used = yield* usedBy(yield* threads.findThread(id), yield* Clock.currentTimeMillis)
+      yield* Effect.suspend(() => {
+        const going = goingOf(id)
+        return used && going && going.week === undefined ? store.save(id, { going: minding(going, used) }) : Effect.void
+      }).pipe(acting.withPermit)
+    }).pipe(Effect.ignore)
+
   const tellWhy = Effect.fnUntraced(function* (id: ThreadId, going: Going, why: Why, more = '') {
     const text = endText(why, roundsIn(yield* itemsOf(id), going.since), yield* Clock.currentTimeMillis) + more
     // The user has heard of the first failure already.
@@ -73,60 +93,79 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     })
   })
 
+  /** Whether a message goes rather than a round. */
+  const isQueuedNext = ({ id, projectId, queue }: Thread, items: ReadonlyArray<Item>) => {
+    const isChecked = store.of(id).fixingSince !== null && store.commandOf(projectId) !== null
+    return besideSignIn(queue).length > 0 && (!isChecked || mayBuildOn(items))
+  }
+
   const send = Effect.fnUntraced(function* (id: ThreadId, going: Going) {
-    const { projectId, queue } = yield* threads.findThread(id)
-    const [first] = besideSignIn(queue)
+    const thread = yield* threads.findThread(id)
+    const [first] = besideSignIn(thread.queue)
     // It goes by itself, and the turn after it leads here again.
     if (first?.at !== undefined) return
     yield* store.save(id, { going })
     yield* threads.letGoOn(id)
     const now = yield* Clock.currentTimeMillis
-    const isChecked = store.of(id).fixingSince !== null && store.commandOf(projectId) !== null
-    const mayGo = !isChecked || mayBuildOn(yield* itemsOf(id))
-    yield* first && mayGo
+    yield* isQueuedNext(thread, yield* itemsOf(id))
       ? threads.sendQueued(id, undefined, true)
       : threads.sendTurn(id, roundText(going, now), [], 'keepGoing', undefined, going.since)
   })
 
   /** Does what is next in a chat whose agent does nothing. Whether it only waits, so that this is no end yet. */
-  const go = Effect.fnUntraced(function* (thread: Thread, going: Going, now: number, failed = false) {
-    const { id } = thread
-    const items = yield* itemsOf(id)
-    const round = items.findLast(({ content }) => content._tag === 'UserMessage')
-    if (!round) return false
-    const isEmpty =
-      going.next._tag === 'AfterTurn' &&
-      wasShort(items, going.since) &&
-      !(yield* hasChanged({ threadId: id, since: round.id }).pipe(Effect.orElseSucceed(() => false)))
-    const step = nextRound(going, thread, items, isEmpty, now, failed)
-    if (step._tag === 'Stay') return true
-    return yield* Effect.gen(function* () {
-      // Finding out took a while.
-      if (goingOf(id) !== going || isActive((yield* threads.findThread(id)).state)) return false
-      switch (step._tag) {
-        case 'Wait':
-          yield* store.save(id, { going: step.going })
-          return true
-        case 'End':
-          yield* switchOff(id)
-          yield* tellWhy(id, going, step.why)
-          if (step.why === 'done') yield* whenDone(id, going)
-          return false
-        case 'Send':
-          yield* send(id, step.going).pipe(
-            Effect.catch(({ message }) =>
-              Effect.gen(function* () {
-                // The user was faster.
-                if (isActive((yield* threads.findThread(id)).state)) return
-                yield* switchOff(id)
-                yield* tellWhy(id, { ...going, tries: 1 }, 'failed', ` ${message}`)
-              }),
-            ),
-          )
-          return false
-      }
-    }).pipe(acting.withPermit, Effect.uninterruptible)
-  })
+  const go: (thread: Thread, going: Going, now: number, failed?: boolean) => Effect.Effect<boolean, Rejected> =
+    Effect.fnUntraced(function* (thread, going, now, failed = false) {
+      const { id } = thread
+      const items = yield* itemsOf(id)
+      const round = items.findLast(({ content }) => content._tag === 'UserMessage')
+      if (!round) return false
+      const isEmpty =
+        going.next._tag === 'AfterTurn' &&
+        wasShort(items, going.since) &&
+        !(yield* hasChanged({ threadId: id, since: round.id }).pipe(Effect.orElseSucceed(() => false)))
+      const isQueued = isQueuedNext(thread, items)
+      const found = nextRound(going, thread, items, isEmpty, now, failed, isQueued)
+      if (found._tag === 'Stay') return true
+      const step =
+        found._tag === 'Send' && !isQueued
+          ? { ...found, going: minding(found.going, yield* usedBy(thread, now)) }
+          : found
+      const after = yield* Effect.gen(function* () {
+        // Finding out took a while.
+        const current = goingOf(id)
+        if (current === null || isActive((yield* threads.findThread(id)).state)) return false
+        if (current !== going) return current
+        switch (step._tag) {
+          case 'Wait':
+            yield* store.save(id, { going: step.going })
+            return true
+          case 'End':
+            yield* switchOff(id)
+            yield* tellWhy(
+              id,
+              going,
+              step.why,
+              going.week?._tag === 'Last' && step.why === 'week' ? ` ${usedText(going.week.used)} is used.` : '',
+            )
+            if (step.why === 'done') yield* whenDone(id, going)
+            return false
+          case 'Send':
+            yield* send(id, step.going).pipe(
+              Effect.catch(({ message }) =>
+                Effect.gen(function* () {
+                  // The user was faster.
+                  if (isActive((yield* threads.findThread(id)).state)) return
+                  yield* switchOff(id)
+                  yield* tellWhy(id, { ...going, tries: 1 }, 'failed', ` ${message}`)
+                }),
+              ),
+            )
+            return false
+        }
+      }).pipe(acting.withPermit, Effect.uninterruptible)
+      // The user gave another time meanwhile, or the first look at the week came back.
+      return typeof after === 'boolean' ? after : yield* go(thread, after, now, failed)
+    })
 
   /** At the end of a turn, and of what followed it. */
   const afterTurn = Effect.fnUntraced(function* (
@@ -237,18 +276,22 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
       const before = goingOf(id)
       const time = wanted.until === null ? null : { until: wanted.until, isGiven: true }
       const going: Going = {
-        ...(before ?? {
-          since: now,
-          until: now + NIGHT,
-          isGiven: false,
-          hasWaited: false,
-          empty: 0,
-          tries: 0,
-          next: { _tag: 'AfterTurn' },
-        }),
+        // Whoever asks for more when little is left wants that used.
+        ...(before
+          ? Struct.omit(before, ['week'])
+          : {
+              since: now,
+              until: now + NIGHT,
+              isGiven: false,
+              hasWaited: false,
+              empty: 0,
+              tries: 0,
+              next: { _tag: 'AfterTurn' },
+            }),
         ...time,
       }
       yield* store.save(id, { going }).pipe(acting.withPermit)
+      yield* Effect.forkIn(noteWeek(id), scope)
       if (before || archived || isActive(state) || isChecking(id)) return
       if (!(yield* afterTurn(id, firstNext(state, now)))) yield* threads.settle(id)
     }),

@@ -11,6 +11,7 @@ import {
   type ThreadId,
   withoutExtras,
 } from '../../shared/domain.ts'
+import { isNearlyUsedUp } from '../../shared/limits.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { Accounts } from '../Accounts.ts'
 import { within } from '../awakeTime.ts'
@@ -23,13 +24,14 @@ import { isExecutable } from '../language/known.ts'
 import { Store, whyFailed } from '../Store.ts'
 import { Threads } from '../Threads.ts'
 import { runnersNear } from '../terminal/testRuns.ts'
+import type { WeekUse } from '../weekUse.ts'
 import { copyIncluded } from '../worktrees/include.ts'
 import { isStrange } from '../worktrees/repo.ts'
 import type { SetUp } from '../worktrees/setUp.ts'
 import type { CareStore } from './CareStore.ts'
 import { editableFolders } from './editable.ts'
 import { type Copy, makeCopy } from './ownCopy.ts'
-import type { Going } from './rounds.ts'
+import { type Going, LONGEST_WAIT } from './rounds.ts'
 
 const MINUTE = 60_000
 /** With both runs of the test, all of it fits into what has to be left. */
@@ -162,6 +164,7 @@ export const makeBugSearch = Effect.fnUntraced(function* (
   care: CareStore,
   { setUp }: SetUp,
   itemsOf: (id: ThreadId) => Effect.Effect<ReadonlyArray<Item>, Rejected>,
+  weekUse: WeekUse,
 ) {
   const threads = yield* Threads
   const store = yield* Store
@@ -176,6 +179,9 @@ export const makeBugSearch = Effect.fnUntraced(function* (
     const thread = yield* threads.findThread(id)
     const { account, projectId, provider } = thread
     if (!maySearch(going, provider, care.commandOf(projectId) !== null, began)) return
+    // Then the rest of the week is the user's.
+    const used = going.week?._tag === 'Spends' ? null : yield* weekUse(thread, began + LONGEST_WAIT)
+    if (used !== null && isNearlyUsedUp(used)) return
     const cwd = yield* threads.folderOf({ projectId, threadId: id })
     const root = yield* findRoot(cwd)
     if (root === null || (yield* isStrange(cwd))) return

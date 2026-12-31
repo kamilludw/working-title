@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
-import type { Item, Thread } from '../../shared/domain.ts'
-import { continuesAt, isAhead } from '../../shared/limits.ts'
+import { type Item, type Thread, UsageLimit } from '../../shared/domain.ts'
+import { continuesAt, isAhead, isNearlyUsedUp } from '../../shared/limits.ts'
 import { agentsIn } from '../../shared/workflow.ts'
 
 const MINUTE = 60_000
@@ -11,7 +11,7 @@ const TO_WAKE = 10_000
 /** After how many minutes to try again when the agent's service has trouble. Then always the last. */
 const PAUSES = [5, 10, 20, 30]
 /** A limit that lasts longer is for the user to deal with. */
-const LONGEST = 12 * 60 * MINUTE
+export const LONGEST_WAIT = 12 * 60 * MINUTE
 /** A round with no more steps, and no changed file, got nowhere. */
 const FEW_STEPS = 3
 
@@ -36,11 +36,22 @@ export const Going = Schema.Struct({
     Schema.TaggedStruct('OnceQuiet', { at: Schema.Number }),
     Schema.TaggedStruct('At', { at: Schema.Number }),
   ]),
+  /** What it does about the plan's week. Not there until somebody could tell how much of that is used. */
+  week: Schema.optionalKey(
+    Schema.Union([
+      /** Leaves the user the last tenth. */
+      Schema.TaggedStruct('Spares', {}),
+      /** Little was left when the user switched it on, so they want that used. */
+      Schema.TaggedStruct('Spends', {}),
+      /** The round that puts things in order has begun. */
+      Schema.TaggedStruct('Last', { used: UsageLimit }),
+    ]),
+  ),
 })
 export type Going = typeof Going.Type
 
 /** Why it ended, unless the user did that. */
-export type Why = 'done' | 'time' | 'empty' | 'limit' | 'failed'
+export type Why = 'done' | 'time' | 'empty' | 'week' | 'limit' | 'failed'
 export type Step =
   | { readonly _tag: 'Stay' }
   | { readonly _tag: 'Wait'; readonly going: Going }
@@ -93,7 +104,7 @@ const afterFailure = (going: Going, state: Thread['state'], now: number): Step =
   switch (obstacle?._tag) {
     case 'Limit': {
       const at = obstacle.resetsAt === null ? Number.POSITIVE_INFINITY : continuesAt(obstacle.resetsAt)
-      return at >= going.until || at - now > LONGEST + MINUTE ? { _tag: 'End', why: 'limit' } : later(at)
+      return at >= going.until || at - now > LONGEST_WAIT + MINUTE ? { _tag: 'End', why: 'limit' } : later(at)
     }
     case 'Busy':
     case 'Offline':
@@ -113,8 +124,20 @@ export const firstNext = (state: Thread['state'], now: number): Going['next'] =>
 }
 
 /**
+ * What to do about the week by how much of it is used now, when the user switches it on and before each round. `used` is
+ * null when nobody can tell, or when it soon starts anew.
+ */
+export const minding = (going: Going, used: UsageLimit | null): Going => {
+  if (used === null) return going
+  if (!isNearlyUsedUp(used)) return { ...going, week: { _tag: 'Spares' } }
+  if (going.week === undefined) return { ...going, week: { _tag: 'Spends' } }
+  return going.week._tag === 'Spares' ? { ...going, week: { _tag: 'Last', used } } : going
+}
+
+/**
  * What to do about a chat that is kept going, while its agent does nothing. `isEmpty`: the last turn was a round that got
- * nowhere. `failed`: it failed, also when the state only tells of an open question.
+ * nowhere. `failed`: it failed, also when the state only tells of an open question. `isQueued`: a message of the user's
+ * is next.
  */
 export const nextRound = (
   going: Going,
@@ -123,6 +146,7 @@ export const nextRound = (
   isEmpty: boolean,
   now: number,
   failed = false,
+  isQueued = false,
 ): Step => {
   const { next } = going
   const hasFailed = failed || state._tag === 'Failed'
@@ -135,6 +159,8 @@ export const nextRound = (
       return { _tag: 'Wait', going: { ...going, next: { _tag: 'At', at: now + TO_WAKE } } }
     return next.at <= now ? send : { _tag: 'Stay' }
   }
+  if (!hasFailed && going.week?._tag === 'Last')
+    return isQueued && !isOver ? { _tag: 'Send', going } : { _tag: 'End', why: 'week' }
   if (!hasFailed && saysDone(items, going.since)) return { _tag: 'End', why: 'done' }
   if (isOver) return { _tag: 'End', why: 'time' }
   if (hasFailed) return afterFailure(going, state, now)

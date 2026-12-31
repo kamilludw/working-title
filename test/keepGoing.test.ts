@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest'
-import { type Going, nextRound, roundsIn, wasShort } from '../src/backend/care/rounds.ts'
+import { type Going, minding, nextRound, roundsIn, wasShort } from '../src/backend/care/rounds.ts'
 import {
   type Errand,
   type Item,
@@ -209,6 +209,32 @@ describe('the next round', () => {
     for (const resetsAt of [null, 10 * HOUR])
       assert.deepStrictEqual(step(HOUR, { chat: limited(resetsAt) }), { _tag: 'End', why: 'limit' })
     assert.strictEqual(step(HOUR, { until: 90 * HOUR, chat: limited(14 * HOUR) })._tag, 'End')
+  })
+  it('is the last above 90% of the week, unless that was so from the start', () => {
+    const used = (percent: number) => ({ period: 'Week', model: null, percent, resetsAt: 50 * HOUR })
+    const spares = going({ week: { _tag: 'Spares' } })
+    assert.deepStrictEqual(minding(going(), used(90)), spares)
+    assert.deepStrictEqual(minding(spares, used(90)), spares)
+    const last = going({ week: { _tag: 'Last', used: used(91) } })
+    assert.deepStrictEqual(minding(spares, used(91)), last)
+    assert.deepStrictEqual(minding(last, used(92)), last)
+    const spends = going({ week: { _tag: 'Spends' } })
+    for (const before of [going(), spends]) assert.deepStrictEqual(minding(before, used(91)), spends)
+    for (const before of [going(), spares, last]) assert.strictEqual(minding(before, null), before)
+    // Its week began anew.
+    assert.deepStrictEqual(minding(spends, used(2)), spares)
+  })
+  it('is none after the last, but a message still goes', () => {
+    const week = { _tag: 'Last', used: { period: 'Week', model: null, percent: 91, resetsAt: null } } as const
+    assert.deepStrictEqual(step(HOUR, { week }), { _tag: 'End', why: 'week' })
+    assert.deepStrictEqual(step(HOUR, { week, items: [asked('keepGoing'), said('Nothing left.')] }), {
+      _tag: 'End',
+      why: 'week',
+    })
+    const queued = nextRound(going({ week }), idle(), [asked()], false, HOUR, false, true)
+    assert.deepStrictEqual(queued, { _tag: 'Send', going: going({ week }) })
+    // It never came to its end.
+    assert.strictEqual(step(HOUR, { week, chat: stoppedBy({ _tag: 'Busy' }) })._tag, 'Wait')
   })
   it('doesn’t come after any other failure', () => {
     for (const chat of [stoppedBy({ _tag: 'SignedOut' }), idle({ state: { _tag: 'Failed', reason: 'x' } })])

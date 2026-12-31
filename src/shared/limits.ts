@@ -35,16 +35,33 @@ export const limitReached = (limits: ReadonlyArray<UsageLimit>, now: number): Us
   return (general.length > 0 ? general : reached).toSorted((a, b) => last(b) - last(a))[0] ?? null
 }
 
+export const isNearlyUsedUp = ({ percent }: Pick<UsageLimit, 'percent'>) => percent > 90
+const counts = ({ model }: UsageLimit, modelName: string | null) =>
+  model === null || modelName?.includes(model) === true
+
 /** The fullest limit that counts for a model, when less than a tenth is left. */
 export const limitNear = (
   limits: ReadonlyArray<UsageLimit>,
   modelName: string | null,
   now: number,
 ): UsageLimit | null => {
-  const near = limits.filter(
-    (limit) => limit.percent > 90 && !isOver(limit, now) && (limit.model === null || modelName?.includes(limit.model)),
-  )
+  const near = limits.filter((limit) => isNearlyUsedUp(limit) && !isOver(limit, now) && counts(limit, modelName))
   return near.toSorted((a, b) => b.percent - a.percent)[0] ?? null
+}
+
+/**
+ * How much of the week is used, and until when: the fullest limit that is longer than some hours and counts for a
+ * model, or for every one without a name. Not one that is over by `from`. Null when there is none.
+ */
+export const weekOf = (
+  limits: ReadonlyArray<UsageLimit>,
+  modelName: string | null,
+  from: number,
+): UsageLimit | null => {
+  const weeks = limits.filter(
+    (limit) => !limit.period.includes('hour') && !isOver(limit, from) && counts(limit, modelName),
+  )
+  return weeks.toSorted((a, b) => b.percent - a.percent)[0] ?? null
 }
 
 /**

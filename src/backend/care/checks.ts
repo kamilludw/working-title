@@ -15,6 +15,7 @@ import { unhurried } from '../git/handlers.ts'
 import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { Threads, type Work } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
+import { makeWeekUse } from '../weekUse.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { isStrange, seemsStrange } from '../worktrees/repo.ts'
 import type { SetUp } from '../worktrees/setUp.ts'
@@ -359,7 +360,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore, setUp: 
   }, Effect.scoped)
 
   const isRunning = (id: ThreadId) => FiberMap.hasUnsafe(running, id)
-  const lookForBug = yield* makeBugSearch(store, setUp, itemsOf)
+  const weekUse = yield* makeWeekUse
+  const lookForBug = yield* makeBugSearch(store, setUp, itemsOf, weekUse)
   /** Apart from `running` too. */
   const searching = yield* FiberMap.make<ThreadId>()
   const search = (id: ThreadId, going: Going) =>
@@ -373,7 +375,13 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore, setUp: 
         threads.underway,
       ),
     )
-  const keepGoing = yield* makeKeepGoing(store, { hasChanged, isChecking: isRunning, itemsOf, whenDone: search })
+  const keepGoing = yield* makeKeepGoing(store, {
+    hasChanged,
+    isChecking: isRunning,
+    itemsOf,
+    weekUse,
+    whenDone: search,
+  })
   const isTended = (id: ThreadId) => {
     const { fixingSince, going, pullRequest } = store.of(id)
     return fixingSince !== null || going !== null || pullRequest?.since != null
