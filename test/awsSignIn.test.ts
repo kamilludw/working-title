@@ -163,6 +163,18 @@ describe('a chat that nobody is in, and that missed an AWS sign-in', () => {
   )
 
   run(
+    'holds up no schedule once it was in the archive, as only a click sends it then',
+    Effect.gen(function* () {
+      const { app, queueOf, start } = yield* play
+      const id = yield* start(LOOK)
+      yield* app().threads.archive(id, true)
+      yield* app().threads.archive(id, false)
+      assert.isTrue((yield* queueOf(id))[0]?.missed)
+      assert.isFalse(isTakenUp(yield* app().threads.findThread(id), yield* Clock.currentTimeMillis))
+    }),
+  )
+
+  run(
     'waits neither in the archive nor longer than 12 hours, and then holds up no schedule',
     Effect.gen(function* () {
       const { app, asked, queueOf, start } = yield* play

@@ -86,7 +86,7 @@ export const isTakenUp = ({ archived, queue, state, timer }: Thread, now: number
   (isActive(state) ||
     mayGoOn(state) ||
     askedAt(state) !== null ||
-    // Nobody asks whether the sign-in works any more after that.
-    isTimed({ queue: queue.filter(({ at = now, signIn }) => signIn === undefined || now - at <= LATE) }) ||
+    // Nobody asks whether the sign-in works any more after that, nor once the chat was in the archive.
+    isTimed({ queue: queue.filter(({ at = now, missed, signIn }) => !signIn || (!missed && now - at <= LATE)) }) ||
     isAhead(timer, now) ||
     (state._tag === 'Failed' && state.obstacle?._tag === 'Limit' && (state.obstacle.resetsAt ?? 0) > now))
