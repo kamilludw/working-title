@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
@@ -9,6 +18,7 @@ import { makeCopy } from '../src/backend/care/ownCopy.ts'
 import { aloneOptions } from '../src/backend/claude/config.ts'
 import { aloneParams } from '../src/backend/codex/config.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import { findLibraries, linkLibraries } from '../src/backend/examples/oldFiles.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { askToFixBug } from '../src/shared/asks.ts'
 import { type Item, type ThreadId, UNSET } from '../src/shared/domain.ts'
@@ -112,15 +122,20 @@ const outcome = (app: App, id: ThreadId, status: Item['status']) =>
 
 const foldersLeft = () => readdirSync('/private/tmp').filter((name) => name.startsWith(`hearthside-${process.pid}-`))
 
+const emptyFolder = Effect.acquireRelease(
+  Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'copy-')))),
+  (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+)
+const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd, encoding: 'utf8' }).trim()
+const commands = Exec.layer.pipe(
+  Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(process.env as unknown as Env))),
+)
+
 describe('the copy that it is looked for in', () => {
   it.live('has the history, also of a folder in a worktree, but nothing of the project to change', () =>
     Effect.gen(function* () {
-      const dir = yield* Effect.acquireRelease(
-        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'copy-')))),
-        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
-      )
-      const git = (cwd: string, ...args: ReadonlyArray<string>) =>
-        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd, encoding: 'utf8' }).trim()
+      const dir = yield* emptyFolder
       const [main, tree] = [join(dir, 'main'), join(dir, 'tree')]
       mkdirSync(join(main, 'app'), { recursive: true })
       writeFileSync(join(main, 'app/a.txt'), 'a')
@@ -146,11 +161,37 @@ describe('the copy that it is looked for in', () => {
         assert.notInclude(readdirSync(dir), 'ran')
       }).pipe(Effect.scoped)
       assert.deepStrictEqual([all(), foldersLeft()], [before, []])
-    }).pipe(
-      Effect.provide(
-        Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(process.env as unknown as Env)))),
-      ),
-    ),
+    }).pipe(Effect.provide(commands)),
+  )
+
+  it.live('runs the test of a project whose runner keeps files among the libraries', () =>
+    Effect.gen(function* () {
+      const root = yield* emptyFolder
+      const write = (name: string, text: string) => writeFileSync(join(root, name), text)
+      mkdirSync(join(root, 'node_modules/.vite-temp'), { recursive: true })
+      mkdirSync(join(root, 'node_modules/.bin'))
+      symlinkSync(realpathSync('node_modules/vitest'), join(root, 'node_modules/vitest'))
+      symlinkSync('../vitest/vitest.mjs', join(root, 'node_modules/.bin/vitest'))
+      write('.gitignore', 'node_modules\n')
+      write('package.json', '{"type": "module", "devDependencies": {"vitest": "*"}}')
+      write('vitest.config.ts', 'export default {}')
+      write('price.txt', 'wrong')
+      git(root, 'init', '-q')
+      git(root, 'add', '-A')
+      git(root, 'commit', '-qm', 'Begin')
+      const { keep, prove, repo } = yield* makeCopy(root, git(root, 'rev-parse', 'HEAD'))
+      yield* linkLibraries(root, yield* findLibraries(root), repo)
+      const base = yield* keep
+      writeFileSync(
+        join(repo, 'price.test.ts'),
+        `import { readFileSync } from 'node:fs'
+import { expect, it } from 'vitest'
+it('has the price', () => expect(readFileSync('price.txt', 'utf8')).toBe('fixed'))`,
+      )
+      writeFileSync(join(repo, 'price.txt'), 'fixed')
+      assert.strictEqual((yield* prove(base, 'price.test.ts'))?.length, 2)
+      assert.deepStrictEqual(readdirSync(join(root, 'node_modules/.vite-temp')), [])
+    }).pipe(Effect.scoped, Effect.provide(commands)),
   )
 })
 

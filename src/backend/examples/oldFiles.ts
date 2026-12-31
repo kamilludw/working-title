@@ -9,6 +9,8 @@ const TIMEOUT = 60_000
 const SECRETS = ['**/.env', '**/.env.*', '**/.envrc'].map((path) => `:(top,glob)${path}`)
 /** What git ignores, but the code needs. */
 const LIBRARIES = /(^|\/)(node_modules|\.venv)\/$/
+/** What tools such as Vite and Babel keep in `node_modules`. Through a link they would write in the project. */
+const CACHES = /^\.(cache|vite.*)$/
 
 /**
  * Makes `node_modules` anew, with links to what is in it. Its own links are copied: those of a workspace then lead to
@@ -17,6 +19,7 @@ const LIBRARIES = /(^|\/)(node_modules|\.venv)\/$/
 const linkInto = async (from: string, to: string, isScope = false) => {
   await mkdir(to)
   for (const entry of await readdir(from, { withFileTypes: true })) {
+    if (CACHES.test(entry.name)) continue
     const [there, here] = [join(from, entry.name), join(to, entry.name)]
     if (entry.isSymbolicLink()) await symlink(await readlink(there), here)
     else if (!isScope && entry.isDirectory() && entry.name.startsWith('@')) await linkInto(there, here, true)
