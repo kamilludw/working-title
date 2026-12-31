@@ -13,7 +13,7 @@ import {
   type ThreadId,
   UNSET,
 } from '../src/shared/domain.ts'
-import { GO_ON } from '../src/shared/limits.ts'
+import { GO_ON, SIGNED_IN } from '../src/shared/limits.ts'
 import { answeredLast } from '../src/shared/secondAnswer.ts'
 import { pretending } from './agents.ts'
 import { setupWith } from './careSetup.ts'
@@ -43,8 +43,13 @@ describe('what another agent is asked', () => {
       question: { text: 'why?\n\non Mac', images: [] },
       answer: 'Because.',
     })
-    const after = answeredLast([...items, asked(GO_ON.text), said('And so.')])
-    assert.deepStrictEqual([after?.first, after?.answer], [question.id, 'And so.'])
+    for (const { text } of [GO_ON, SIGNED_IN]) {
+      const after = answeredLast([...items, asked(text), said('And so.')])
+      assert.deepStrictEqual(
+        [after?.first, after?.question.text, after?.answer],
+        [question.id, 'why?\n\non Mac', 'And so.'],
+      )
+    }
   })
   it('goes with what was said to it, not to what the app sent since', () => {
     const items = [asked('why?'), said('The cart.')]

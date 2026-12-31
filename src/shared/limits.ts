@@ -198,12 +198,14 @@ export const SIGNED_IN: Message = {
   text: 'The AWS sign-in works again. Do what you couldn’t do without it, then give the whole report again.',
   images: [],
 }
-/** Whether a message says what the user wants. Go on only takes a click, and how their command ended is no wish. */
+/** Without `by` it was the user's click. */
+const APPS_WORDS = [GO_ON.text, SIGNED_IN.text]
+/** Whether a message says what the user wants. Going on only takes a click, and how their command ended is no wish. */
 export const isOwnWords = ({ by, ran, text }: Pick<Message, 'ran' | 'text'> & { readonly by?: Errand }) =>
-  by === undefined && ran === undefined && text !== GO_ON.text
+  by === undefined && ran === undefined && !APPS_WORDS.includes(text)
 /** Whether a message only makes the agent go on with what it was asked before, by itself or by a click. */
 export const isGoingOn = ({ by, text }: { readonly by?: Errand; readonly text: string }) =>
-  by === 'limit' || by === 'signIn' || (by === undefined && text === GO_ON.text)
+  by === 'limit' || by === 'signIn' || (by === undefined && APPS_WORDS.includes(text))
 
 /** Makes another agent go on. When none has done anything yet, nothing is handed over, so it gets the messages again. */
 export const takeOver = (items: ReadonlyArray<Item>): Message => {

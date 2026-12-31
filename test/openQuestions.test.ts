@@ -9,7 +9,7 @@ import {
   type Message,
   QueuedId,
 } from '../src/shared/domain.ts'
-import { GO_ON } from '../src/shared/limits.ts'
+import { GO_ON, SIGNED_IN } from '../src/shared/limits.ts'
 import { answeredBy, answersAsText, askingIn, repliesIn, seenIn } from '../src/shared/openQuestions.ts'
 
 const item = (content: ItemContent, index: number): Item => ({
@@ -29,6 +29,7 @@ describe('a question that the agent goes on without', () => {
     const ran = { command: 'ls', code: 0 }
     assert.strictEqual(openAfter({ _tag: 'UserMessage', text: 'I ran ls.', ran }), 1)
     assert.strictEqual(openAfter({ _tag: 'UserMessage', text: GO_ON.text }), 1)
+    assert.strictEqual(openAfter({ _tag: 'UserMessage', text: SIGNED_IN.text }), 1)
     assert.strictEqual(openAfter({ _tag: 'UserMessage', text: 'SQLite' }), 0)
     const id = QueuedId.make('q')
     const openWith = (message: Message) =>
