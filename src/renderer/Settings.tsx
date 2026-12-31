@@ -345,8 +345,8 @@ const LocalModels = () => {
         Look again
       </button>
       <p className="text-muted">
-        Models that run on this Mac in Ollama or LM Studio, used through Codex. They need no login. They are among the
-        models of a chat once there are any. Give a model a context of 64k or more, or it loses track.
+        Models that run on this Mac in Ollama, LM Studio or Splash, used through Codex. They need no login. They are
+        among the models of a chat once there are any. Give a model a context of 64k or more, or it loses track.
       </p>
     </div>
   )

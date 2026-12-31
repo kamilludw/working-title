@@ -111,3 +111,21 @@ test('the models of the chat are read again on coming back after a while', async
   await model.click()
   await expect(page.getByRole('menuitem', { name: 'gpt-oss:20b' })).toBeVisible()
 })
+
+test('a local model that names how long it can think has a choice of that', async ({ hearthside }) => {
+  writeFileSync(join(hearthside.home, 'another-local-model'), '')
+  await hearthside.restart()
+  const { page } = hearthside
+  const model = page.getByRole('button', { name: /^Model:/ })
+  const effort = page.getByLabel('Effort', { exact: true })
+  await model.click()
+  await page.getByRole('menuitem', { name: 'qwen3.8:27b' }).click()
+  await expect(model).toContainText('qwen3.8:27b')
+  await expect(effort).toHaveCount(0)
+  await model.click()
+  await page.getByRole('menuitem', { name: 'gpt-oss:20b' }).click()
+  await expect(effort).toHaveValue('low')
+  await expect(page.getByTitle(/better answers, but slower\.$/)).toBeVisible()
+  await effort.selectOption('high')
+  await expect(effort).toHaveValue('high')
+})

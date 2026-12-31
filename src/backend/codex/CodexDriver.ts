@@ -956,7 +956,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     status: Effect.fn('CodexDriver.status')(function* (home) {
       if (findRuntime) {
         const { models, name } = yield* findRuntime
-        return { _tag: 'SignedIn', as: `${name}: ${models.join(', ')}` } as const
+        return { _tag: 'SignedIn', as: `${name}: ${models.map(({ id }) => id).join(', ')}` } as const
       }
       const status = yield* readStatus(yield* RcMap.get(servers, accountKey(home)))
       return yield* Effect.provideContext(withSignIn(CODEX, login, home, status), services)

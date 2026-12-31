@@ -481,7 +481,7 @@ describe('mcp.json for Codex', () => {
     })
     expect(params).toMatchObject({ sandbox: 'workspace-write', approvalPolicy: 'on-request' })
     // The model of a local one may have little room.
-    const local = { name: 'x', url: 'http://localhost:1', models: ['m'], context: 8_000 } as const
+    const local = { name: 'x', url: 'http://localhost:1', models: [], context: 8_000 }
     const { config } = threadParams('/repo', context, { config: {}, needs: [] }, 'ask', [], local)
     expect(config).not.toHaveProperty('project_doc_max_bytes')
     const none = { config: {}, needs: [] }

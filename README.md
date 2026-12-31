@@ -85,7 +85,7 @@ Good to know:
 
 ## Goals
 
-- Drive the user's installed `claude` (Agent SDK) and `codex` (`codex app-server`) in the background, plus local models (Ollama / LM Studio), behind one adapter contract.
+- Drive the user's installed `claude` (Agent SDK) and `codex` (`codex app-server`) in the background, plus local models (Ollama / LM Studio / Splash), behind one adapter contract.
 - Projects → chats sidebar; streaming transcript; inline approvals.
 - Worktree per chat when you want one, diffs, undo via hidden git refs.
 - Local SQLite. No account, no telemetry.

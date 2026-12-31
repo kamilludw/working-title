@@ -176,7 +176,7 @@ export const threadParams = (
     approvalPolicy,
     ...(profile === null && { sandbox }),
     cwd,
-    ...(runtime && { model: runtime.models[0] }),
+    ...(runtime && { model: runtime.models[0]?.id }),
     // A project's own config could otherwise hand approvals to a model.
     approvalsReviewer: 'user',
     developerInstructions: withMemory(context),

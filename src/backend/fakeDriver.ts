@@ -168,7 +168,7 @@ const driver = (provider: Provider): ProviderDriver => ({
               : provider === 'local' && existsSync(join(homedir(), 'another-local-model'))
                 ? {
                     ...CATALOGS.local,
-                    models: [...CATALOGS.local.models, { ...qwen, id: 'gpt-oss:20b', name: 'gpt-oss:20b' }],
+                    models: [...CATALOGS.local.models, { ...plain, id: 'gpt-oss:20b', name: 'gpt-oss:20b' }],
                   }
                 : CATALOGS[provider],
           ),

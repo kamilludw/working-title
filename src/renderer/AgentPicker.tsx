@@ -115,7 +115,7 @@ export const ModelChoice = (props: {
                 ? `${model} doesn’t offer this level, so the agent may ignore it.`
                 : shown.effort === PERSISTENT
                   ? 'Goes on for up to a day, and can use far more of your plan.'
-                  : 'How long it thinks. More gives better answers, but slower, and uses more of your plan.'
+                  : `How long it thinks. More gives better answers, but slower${provider === 'local' ? '' : ', and uses more of your plan'}.`
           }
           value={shown.effort ?? ''}
           disabled={disabled || isUltra}

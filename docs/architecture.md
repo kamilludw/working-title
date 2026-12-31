@@ -17,7 +17,7 @@ flowchart LR
   end
   D -- stdio JSON-RPC --> CX[user's codex<br/>app-server]
   D -- Agent SDK query --> CL[user's claude<br/>binary]
-  CX -. modelProvider .-> LM[Ollama / LM Studio]
+  CX -. modelProvider .-> LM[Ollama / LM Studio / Splash]
 ```
 
 | Process | Owns | Why |

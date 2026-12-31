@@ -65,7 +65,7 @@ export const progressOf = (provider: Provider, state: ThreadState) => {
       return `${PROVIDER_NAMES[provider]} is busy, trying again (${retry.attempt} of ${retry.of})`
     case 'Offline':
       return provider === 'local'
-        ? 'The local model doesn’t answer. Start Ollama or LM Studio again, or press Stop.'
+        ? 'The local model doesn’t answer. Start Ollama, LM Studio or Splash again, or press Stop.'
         : 'No connection, trying again'
     case 'Limit':
       return `Limit reached, goes on at ${momentOf(retry.resetsAt)}`

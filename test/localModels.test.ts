@@ -11,7 +11,7 @@ import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import { AppTools } from '../src/backend/appTools/access.ts'
 import { layer as appTools } from '../src/backend/appTools/layer.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
-import { findRuntime } from '../src/backend/codex/localModels.ts'
+import { catalogOf, findRuntime } from '../src/backend/codex/localModels.ts'
 import type { Cut, ProviderEvent, Session, SessionConfig } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
@@ -65,6 +65,22 @@ const runtime = (
     ({ server }) => Effect.promise(() => new Promise((done) => server.close(done).closeAllConnections())),
   )
 const list = (...ids: ReadonlyArray<string>) => ({ '/v1/models': { data: ids.map((id) => ({ id })) } })
+/** As Splash's documentation has it. `models` has no sizes. */
+const splashes = {
+  '/v1/models': {
+    models: [{ slug: 'qwen4' }, { slug: 'flint' }],
+    data: [
+      {
+        ...{ id: 'qwen4', owned_by: 'splash', context_length: 262_144 },
+        reasoning: { thinks: true, efforts: ['low', 'high', 'xhigh'], default: 'high', off: true },
+      },
+      {
+        ...{ id: 'flint', owned_by: 'splash', context_length: 131_072 },
+        reasoning: { thinks: null, efforts: [], default: null, off: true },
+      },
+    ],
+  },
+}
 
 describe('findRuntime', () => {
   it.live('takes the first runtime with a model that can chat, and what a loaded one takes in', () =>
@@ -80,7 +96,7 @@ describe('findRuntime', () => {
       assert.deepStrictEqual(yield* findRuntime([off, one, two]), {
         name: 'R1',
         url: studio.url,
-        models: ['qwen/a', 'c'],
+        models: ['qwen/a', 'c'].map((id) => ({ id, efforts: [], defaultEffort: null })),
         context: 65_536,
       })
       assert.strictEqual((yield* findRuntime([{ ...two, context: '/none' }])).context, 32_768)
@@ -88,12 +104,38 @@ describe('findRuntime', () => {
       assert.match((yield* Effect.flip(findRuntime([off, one]))).message, /^R0 has no models/)
     }).pipe(Effect.scoped),
   )
+
+  it.live('takes Splash by what its models say of themselves, and passes over another program on its port', () =>
+    Effect.gen(function* () {
+      const splash = yield* runtime(splashes)
+      const other = yield* runtime({ '/v1/models': { data: [{ id: 'x', owned_by: 'vllm', context_length: 8_192 }] } })
+      const at = (url: string) => ({ name: 'Splash', url, context: '/v1/models', owner: 'splash' })
+      const found = yield* findRuntime([at(other.url), at(splash.url)])
+      assert.deepStrictEqual(found, {
+        name: 'Splash',
+        url: splash.url,
+        models: [
+          { id: 'qwen4', efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high' },
+          { id: 'flint', efforts: [], defaultEffort: null },
+        ],
+        context: 131_072,
+      })
+      const { defaults, models } = catalogOf(found)
+      assert.deepStrictEqual([defaults.model, defaults.effort], ['qwen4', null])
+      assert.deepInclude(models[0], { efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high' })
+      const { message } = yield* Effect.flip(findRuntime([at(other.url)]))
+      assert.strictEqual(message, 'No local models found. Start Ollama, LM Studio or Splash, then try again.')
+      const ollama = yield* runtime({ ...list('a'), '/ps': { models: [] } })
+      const first = yield* findRuntime([{ name: 'Ollama', url: ollama.url, context: '/ps' }, at(splash.url)])
+      assert.strictEqual(first.name, 'Ollama')
+    }).pipe(Effect.scoped),
+  )
 })
 
 const CHATGPT = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
 
 /** The real Codex, in a home of its own, with a made-up runtime. */
-const codexWith = (url: string) =>
+const codexWith = (url: string, more = {}) =>
   Effect.gen(function* () {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'local-')))
     const before = process.env.HOME
@@ -117,7 +159,7 @@ const codexWith = (url: string) =>
       ),
     )
     const driver = yield* Effect.provide(
-      CodexDriver.make(findRuntime([{ name: 'Fake', url, context: '/ps' }])),
+      CodexDriver.make(findRuntime([{ name: 'Fake', url, context: '/ps', ...more }])),
       services,
     )
     const start = (resume: string | null, more: Partial<SessionConfig> = {}) =>
@@ -171,6 +213,27 @@ describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
             ['/v1/responses', undefined, 'small:1'],
             ['/v1/responses', undefined, 'big:2'],
           ],
+        )
+      }).pipe(Effect.scoped),
+    120_000,
+  )
+
+  it.live(
+    'tells a local model how long to think, once that is chosen',
+    () =>
+      Effect.gen(function* () {
+        const { seen, url } = yield* runtime(splashes)
+        const session = yield* (yield* codexWith(url, { context: '/v1/models', owner: 'splash' })).session
+        for (const effort of [null, 'xhigh', 'low']) {
+          yield* session.sendTurn('hello', { ...UNSET, model: 'qwen4', effort }, [])
+          yield* session.events.pipe(
+            Stream.takeUntil(({ _tag }) => _tag === 'TurnEnded'),
+            Stream.runDrain,
+          )
+        }
+        assert.deepStrictEqual(
+          seen.map(({ body }) => JSON.parse(body).reasoning?.effort),
+          [undefined, 'xhigh', 'low'],
         )
       }).pipe(Effect.scoped),
     120_000,
