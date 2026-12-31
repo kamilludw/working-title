@@ -32,6 +32,14 @@ const pageOf = (item: Item) => {
 
 const command = { _tag: 'Command', command: 'make', output: 'failed, stopped, declined, running' } as const
 const check = { _tag: 'Check', command: 'make', output: 'Check failed: 2 passed' } as const
+const examples: ItemContent = {
+  _tag: 'Examples',
+  rows: [
+    { label: '3 pens', before: '1', now: '2' },
+    { label: '4 pens', before: '1', now: '1' },
+    { label: 'No pens', before: '1', now: { fails: 'x' } },
+  ],
+}
 const errand = { _tag: 'UserMessage', by: 'check', text: 'The check failed.' } as const
 const workflow: ItemContent = {
   _tag: 'Workflow',
@@ -62,6 +70,10 @@ it.each<[word: string, count: number, status: ItemStatus, content: ItemContent]>
   ['check', 1, 'completed', check],
   ['passed', 1, 'completed', check],
   ['waiting', 1, 'running', { ...check, output: WAITING }],
+  ['pens', 3, 'completed', examples],
+  ['fails', 1, 'completed', examples],
+  ['same', 0, 'completed', examples],
+  ['before', 0, 'completed', examples],
   ['check', 1, 'completed', errand],
   ['reach', 0, 'failed', errand],
   [

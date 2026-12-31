@@ -119,6 +119,12 @@ describe('where a number comes from', () => {
       expect(find([write, ran('print', row, 'cat a.csv')], '1873'), row).toBeNull()
     }
   })
+  it('is also what the app got from an example, but not what the agent calls it', () => {
+    const examples = (label: string, before: string) =>
+      item('e', { _tag: 'Examples', rows: [{ label, before, now: '9' }] })
+    expect(find([examples('Rows', '1873 rows')], '1873')).not.toBeNull()
+    expect(find([examples('1873 rows', 'ok')], '1873')).toBeNull()
+  })
   it('is not in what is still running, or after the answer', () => {
     expect(find([{ ...ran('a', '1873'), status: 'running' }], '1873')).toBeNull()
     expect(sourceOf([answer, ran('a', '1873')], answer.id, decode('1873'), [])).toBeNull()

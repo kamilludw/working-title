@@ -627,6 +627,19 @@ export const ItemContent = Schema.Union([
   Schema.TaggedStruct('Findings', { findings: Schema.Array(Finding) }),
   /** What the agent, asked by the app after a long run, says that its reply left out. Its conversation doesn't have it. */
   Schema.TaggedStruct('LeftOut', { lines: Schema.Array(Schema.String) }),
+  /**
+   * What some commands of the agent's print on the files from before the request and on those now, as the app ran both.
+   * `fails` has why one only fails now.
+   */
+  Schema.TaggedStruct('Examples', {
+    rows: Schema.Array(
+      Schema.Struct({
+        label: Schema.String,
+        before: Schema.String,
+        now: Schema.Union([Schema.String, Schema.Struct({ fails: Schema.String })]),
+      }),
+    ),
+  }),
   /** The Mac slept while the agent was at work, in milliseconds. */
   Schema.TaggedStruct('Slept', { from: Schema.Number, until: Schema.Number }),
   /** A git command of the agent's threw away changes that were in no commit. `paths` can be put back. */

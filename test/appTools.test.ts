@@ -17,6 +17,7 @@ import { queryOptions } from '../src/backend/claude/config.ts'
 import { introFor, threadParams, withAppTools } from '../src/backend/codex/config.ts'
 import { Drivers, type Home, type ProviderDriver, ProviderError } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import { Examples } from '../src/backend/examples/Examples.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
@@ -343,12 +344,12 @@ describe('what is left of the plan', () => {
 describe('the tools of the app', () => {
   const layerOn = (dir: string, drivers = fakeDriver.layer) =>
     agentTools.pipe(
-      Layer.provideMerge(Layer.mergeAll(FollowUps.layer, Lookouts.layer)),
+      Layer.provideMerge(Layer.mergeAll(Examples.layer, FollowUps.layer, Lookouts.layer)),
       Layer.provideMerge(Threads.layer),
       Layer.provideMerge(appTools()),
       Layer.provideMerge(Preferences.layer),
       Layer.provide(pretending(dir, drivers)),
-      Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
+      Layer.provide(Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
       Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
       Layer.fresh,
     )
@@ -558,10 +559,16 @@ describe('the tools of the app', () => {
           })
           return result.tools.map(({ name }: { name: string }) => name)
         })
-        assert.deepStrictEqual(yield* offered('claude'), ['follow_up', 'keep_checking', 'plan_left', 'steps'])
-        assert.deepStrictEqual(yield* offered('codex'), ['follow_up', 'keep_checking', 'plan_left'])
+        assert.deepStrictEqual(yield* offered('claude'), [
+          'follow_up',
+          'keep_checking',
+          'before_and_now',
+          'plan_left',
+          'steps',
+        ])
+        assert.deepStrictEqual(yield* offered('codex'), ['follow_up', 'keep_checking', 'before_and_now', 'plan_left'])
         // A model on this computer has no plan.
-        assert.deepStrictEqual(yield* offered('local'), ['follow_up', 'keep_checking'])
+        assert.deepStrictEqual(yield* offered('local'), ['follow_up', 'keep_checking', 'before_and_now'])
 
         const [one, two] = [yield* admit(id, 'claude'), yield* admit(id, 'claude')]
         if (!one || !two) return assert.fail('no tools')

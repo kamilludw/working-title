@@ -1,5 +1,6 @@
 import { didText, isInStep } from '../shared/did.ts'
 import { type Item, type ItemId, lineInstead } from '../shared/domain.ts'
+import { nowText, splitRows } from '../shared/examples.ts'
 import { type Finding, findingsIn, placeOf } from '../shared/findings.ts'
 import { sleptText } from '../shared/obstacleText.ts'
 import { printed } from '../shared/printed.ts'
@@ -49,6 +50,15 @@ const textOf = ({ content, status }: Item): string => {
       return rowsOf(content.findings)
     case 'LeftOut':
       return content.lines.map(drawnText).join('\n')
+    case 'Examples': {
+      const { changed, same } = splitRows(content.rows)
+      return [
+        ...changed.map((row) => [row.label, row.before, nowText(row)]),
+        ...same.map((row) => [row.label, row.before]),
+      ]
+        .flat()
+        .join('\n')
+    }
     case 'Slept':
       return sleptText(content)
     case 'Sent':

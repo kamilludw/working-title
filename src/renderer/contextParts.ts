@@ -42,7 +42,7 @@ export const estimateParts = (items: ReadonlyArray<Item>, used: number): Readonl
         .slice(at)
         .find(
           ({ content }) =>
-            !['Notice', 'Check', 'Sent', 'Did', 'ThrownAway', 'FilesRestored', 'LeftOut', 'Slept'].includes(
+            !['Notice', 'Check', 'Sent', 'Did', 'ThrownAway', 'FilesRestored', 'LeftOut', 'Examples', 'Slept'].includes(
               content._tag,
             ),
         )?.content._tag !== 'UserMessage'

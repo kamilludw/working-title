@@ -1,5 +1,6 @@
 import type { Item, ItemId } from '../shared/domain.ts'
 import { isLookBack } from '../shared/earlierChats.ts'
+import { nowText } from '../shared/examples.ts'
 import { printed } from '../shared/printed.ts'
 import { COMPANY, counts, type Figure, figuresIn, isRare, isSame, type Place } from './figures.ts'
 
@@ -34,6 +35,13 @@ const sidesOf = (item: Item): { readonly written: string; readonly output: strin
       // Of another chat: what its agent said is no proof.
       if (isLookBack(content)) return { written: content.output, output: null, ran: '' }
       return { written: content.input, output: told(content.output), ran: `${content.name}\n${content.input}`.trim() }
+    // The agent only chose what to run: the values are what the app measured.
+    case 'Examples':
+      return {
+        written: content.rows.map(({ label }) => label).join('\n'),
+        output: content.rows.map((row) => `${row.before} → ${nowText(row)}`).join('\n'),
+        ran: 'Before and now',
+      }
     case 'UserMessage':
       if (content.ran)
         return { written: content.ran.command, output: told(content.text), ran: `$ ${content.ran.command}` }

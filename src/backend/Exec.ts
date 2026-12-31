@@ -24,6 +24,8 @@ export interface ExecOptions {
   readonly timeout?: number
   /** Gets what it prints as it comes, both kinds, for tools that take long. */
   readonly onOutput?: (text: string) => void
+  /** Ends what it leaves running too, unless that left its process group. */
+  readonly leavesNothing?: boolean
 }
 
 const MAX_OUTPUT = 64 * 1024 * 1024
@@ -66,7 +68,7 @@ export class Exec extends Context.Service<
         run: Effect.fnUntraced(function* (
           command,
           args,
-          { cwd, encoding = 'utf8', env: extra, input, onOutput, timeout = 30_000 },
+          { cwd, encoding = 'utf8', env: extra, input, leavesNothing = false, onOutput, timeout = 30_000 },
         ) {
           const env = yield* login
           const program = command === 'git' ? realGit(env) : command
@@ -130,6 +132,7 @@ export class Exec extends Context.Service<
             child.on('exit', async (code, signal) => {
               if (stopped) return
               cancel()
+              if (leavesNothing && child.pid !== undefined) signalGroup(child.pid, 'SIGKILL')
               const said = () => output.stdout.length + output.stderr.length
               for (const last = performance.now() + LONGEST; performance.now() < last; ) {
                 const before = said()

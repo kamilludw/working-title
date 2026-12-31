@@ -12,6 +12,7 @@ import {
   Provider,
   type ThreadEvent,
 } from './domain.ts'
+import { rowsText } from './examples.ts'
 import { listOf, readable } from './findings.ts'
 import { printed } from './printed.ts'
 import { labelOf } from './sent.ts'
@@ -53,6 +54,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Subagent':
     case 'Workflow':
     case 'LeftOut':
+    case 'Examples':
     case 'Findings':
     case 'Slept':
       return content
@@ -196,7 +198,14 @@ export const itemsAfter = (items: ReadonlyArray<Item>, last: ItemId | null) =>
   items.slice(items.findIndex(({ id }) => id === last) + 1)
 
 /** What is in a chat without any agent having done something. */
-const NOT_BY_AGENT: ReadonlyArray<ItemContent['_tag']> = ['UserMessage', 'Notice', 'FilesRestored', 'Check', 'Slept']
+const NOT_BY_AGENT: ReadonlyArray<ItemContent['_tag']> = [
+  'UserMessage',
+  'Notice',
+  'FilesRestored',
+  'Check',
+  'Examples',
+  'Slept',
+]
 
 /** What an agent that joins a thread has to be told about. Empty when no agent has done anything yet. */
 export const toHandOver = (items: ReadonlyArray<Item>) => {
@@ -297,6 +306,8 @@ const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArr
         .join('\n')
     case 'Findings':
       return `${agent} found:\n${listOf(content.findings)}`
+    case 'Examples':
+      return `The app ran examples on the code from before and on that of now:\n${rowsText(content.rows)}`
     case 'LeftOut':
       return `${agent} had left out of its reply:\n${numbered(content.lines)}`
     case 'Reasoning':

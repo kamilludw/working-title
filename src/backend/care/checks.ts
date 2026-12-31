@@ -8,6 +8,7 @@ import { WAITING, WAITING_FOR_CHAT } from '../../shared/transcript.ts'
 import { works } from '../Announcements.ts'
 import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
+import { Examples } from '../examples/Examples.ts'
 import { findRoot, goneSince, isStill, type SeenFiles, seeFiles } from '../git/checkpoints.ts'
 import { unhurried } from '../git/handlers.ts'
 import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
@@ -47,6 +48,7 @@ const plain = (text: string) => text.replace(/\u001B\[[\d;?]*[A-Za-z]/g, '')
 /** Runs a project's check command after the turns that changed files, and hands failures to the agent if asked to. */
 export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const threads = yield* Threads
+  const examples = yield* Examples
   const exec = yield* Exec
   const login = yield* LoginEnv
   const folderEnv = yield* FolderEnv
@@ -365,11 +367,13 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     Effect.tap(keepGoing.afterTurn(id, failed), (waits) => (waits ? Effect.void : threads.settle(id, stopped)))
   /** Apart from `running`, as the chat is done: whoever starts something in it needn't wait. */
   const asking = yield* FiberMap.make<ThreadId>()
-  const askWhatIsLeftOut = (id: ThreadId) =>
+  const addToReply = (id: ThreadId) =>
     FiberMap.run(
       asking,
       id,
-      askLeftOut(threads, id, { hasChanged, itemsOf }).pipe(
+      examples.show(id).pipe(
+        Effect.catchCause((cause) => Effect.logWarning('no examples of a change', cause)),
+        Effect.andThen(askLeftOut(threads, id, { hasChanged, itemsOf })),
         Effect.raceFirst(goesOn(id)),
         Effect.catchCause((cause) => Effect.logWarning('not asked what a reply left out', cause)),
         threads.underway,
@@ -405,7 +409,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
               news.afterTurn(finished.threadId, 'done').pipe(
                 Effect.andThen(seconds.afterTurn(finished.threadId)),
                 Effect.andThen(goOnOrSettle(finished.threadId)),
-                Effect.tap((waits) => (waits ? Effect.void : askWhatIsLeftOut(finished.threadId))),
+                Effect.tap((waits) => (waits ? Effect.void : addToReply(finished.threadId))),
               ),
         ),
         threads.underway,

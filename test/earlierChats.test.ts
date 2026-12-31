@@ -9,6 +9,7 @@ import { AppTools } from '../src/backend/appTools/access.ts'
 import { agentTools } from '../src/backend/appTools/followUp.ts'
 import { layer as appTools } from '../src/backend/appTools/layer.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import { Examples } from '../src/backend/examples/Examples.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
@@ -167,12 +168,12 @@ describe('what an agent reads of an earlier chat', () => {
 describe('earlier_chats', () => {
   const layerOn = (dir: string) =>
     agentTools.pipe(
-      Layer.provideMerge(Layer.mergeAll(FollowUps.layer, Lookouts.layer)),
+      Layer.provideMerge(Layer.mergeAll(Examples.layer, FollowUps.layer, Lookouts.layer)),
       Layer.provideMerge(Threads.layer),
       Layer.provideMerge(appTools()),
       Layer.provideMerge(Preferences.layer),
       Layer.provide(pretending(dir)),
-      Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
+      Layer.provide(Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
       Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
       Layer.fresh,
     )

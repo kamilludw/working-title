@@ -101,7 +101,7 @@ export const onlyWhole = (listed: ReadonlyArray<string>) =>
   listed.filter((path, index) => !(path.endsWith('/') && listed[index + 1]?.startsWith(path)))
 
 /** What git ignores: whole folders, or files by themselves. */
-const listIgnored = Effect.fnUntraced(function* (root: string, env: Record<string, string>) {
+export const listIgnored = Effect.fnUntraced(function* (root: string, env: Record<string, string>) {
   const args = ['ls-files', '-oiz', '--exclude-standard', '--directory']
   return onlyWhole(paths(yield* git(args, { cwd: root, env })))
 })

@@ -4,6 +4,7 @@ import { goesAlone } from '../../shared/followUp.ts'
 import { FollowUps, isLowered } from '../FollowUps.ts'
 import { Threads } from '../Threads.ts'
 import { AppTools } from './access.ts'
+import { BEFORE_AND_NOW, makeBeforeAndNow } from './beforeAndNow.ts'
 import { EARLIER_CHATS, makeEarlierChats } from './earlierChats.ts'
 import { KEEP_CHECKING, makeKeepChecking } from './keepChecking.ts'
 import type { Tool, ToolResult } from './mcpServer.ts'
@@ -32,8 +33,9 @@ const textOf = (value: unknown) => (typeof value === 'string' ? value.trim() : '
 const said = (text: string, isError = false): ToolResult => ({ content: [{ type: 'text', text }], isError })
 
 /**
- * Lets an agent set the follow-up of its own chat, have the app keep an eye on something, see what is left of the plan and look in earlier chats, and Claude
- * tell its steps. The app asks the user of the first two itself, so that Full access doesn't skip it.
+ * Lets an agent set the follow-up of its own chat, have the app keep an eye on something, see what is left of the plan,
+ * look in earlier chats and show what its change does, and Claude tell its steps. The app asks the user of the first two
+ * itself, so that Full access doesn't skip it.
  */
 export const agentTools = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -43,6 +45,7 @@ export const agentTools = Layer.effectDiscard(
     const planLeft = yield* makePlanLeft
     const earlierChats = yield* makeEarlierChats
     const keepChecking = yield* makeKeepChecking
+    const beforeAndNow = yield* makeBeforeAndNow
     const run = Effect.runForkWith(yield* Effect.context())
 
     const setFollowUp = Effect.fnUntraced(function* (threadId: ThreadId, input: Readonly<Record<string, unknown>>) {
@@ -83,6 +86,7 @@ export const agentTools = Layer.effectDiscard(
     const offered = (provider: Provider, looksBack: boolean) => [
       FOLLOW_UP,
       KEEP_CHECKING,
+      BEFORE_AND_NOW,
       ...(looksBack ? [EARLIER_CHATS] : []),
       // A model on this computer has no plan.
       ...(provider === 'local' ? [] : [PLAN_LEFT]),
@@ -94,6 +98,8 @@ export const agentTools = Layer.effectDiscard(
           return setFollowUp(threadId, Object(input))
         case KEEP_CHECKING.name:
           return keepChecking(threadId, Object(input))
+        case BEFORE_AND_NOW.name:
+          return beforeAndNow(threadId, Object(input))
         case PLAN_LEFT.name:
           return planLeft(threadId)
         case EARLIER_CHATS.name:

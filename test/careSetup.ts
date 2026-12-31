@@ -5,11 +5,15 @@ import { dirname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { Context, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import * as Announcements from '../src/backend/Announcements.ts'
+import { agentTools } from '../src/backend/appTools/followUp.ts'
+import { layer as appTools } from '../src/backend/appTools/layer.ts'
 import { Continuations } from '../src/backend/Continuations.ts'
 import { careHandlers } from '../src/backend/care/handlers.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import { Examples } from '../src/backend/examples/Examples.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
 import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Lookouts } from '../src/backend/Lookouts.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Schedules } from '../src/backend/Schedules.ts'
 import { Store } from '../src/backend/Store.ts'
@@ -23,7 +27,7 @@ import { pretending } from './agents.ts'
 import { FakeGh } from './fakeGh.ts'
 
 /** The app's backend with some agents, on a repo with a branch `basket`. */
-export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending) {
+export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending, hasTools = false) {
   const dir = yield* Effect.acquireRelease(
     Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'care-')))),
     (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
@@ -48,7 +52,12 @@ export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending)
           Layer.provide(FollowUps.layer),
           Layer.provide(Continuations),
           Layer.provideMerge(Schedules.layer),
+          Layer.provideMerge(
+            hasTools ? agentTools.pipe(Layer.provide([FollowUps.layer, Lookouts.layer])) : Layer.empty,
+          ),
+          Layer.provideMerge(Examples.layer),
           Layer.provideMerge(Threads.layer),
+          Layer.provideMerge(hasTools ? appTools() : Layer.empty),
           // Without the copy only what the agent says tells what changed, and the pretend one doesn't say what it writes.
           Layer.provide(Layer.succeed(UndoPatience, '1 day')),
           Layer.provideMerge(Preferences.layer),

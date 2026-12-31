@@ -13,6 +13,7 @@ import {
   WRONG,
 } from '../shared/domain.ts'
 import { lookIn } from '../shared/earlierChats.ts'
+import { type ExampleRow, nowText, sameText, splitRows } from '../shared/examples.ts'
 import { readable } from '../shared/findings.ts'
 import { commandsIn } from '../shared/neverRun.ts'
 import { sleptText } from '../shared/obstacleText.ts'
@@ -102,6 +103,61 @@ const Details = (props: {
     </details>
   )
 }
+
+/** What a change does, by examples: what they gave before and give now. Those that stayed the same only count. */
+const ExamplesTable = (props: {
+  readonly id: ItemId
+  readonly rows: ReadonlyArray<ExampleRow>
+  readonly revealed: boolean
+}) => {
+  const { changed, same } = splitRows(props.rows)
+  return (
+    <section aria-label="Before and now" className="space-y-2">
+      {changed.length > 0 && (
+        <table className="w-full text-left [&_td]:py-1 [&_td]:pr-4 [&_td]:align-top [&_td]:wrap-anywhere [&_th]:pr-4 [&_th]:pb-1 [&_th]:font-normal">
+          <thead data-repeated className="text-muted">
+            <tr>
+              <th className="w-1/2">Example</th>
+              <th>Before</th>
+              <th>Now</th>
+            </tr>
+          </thead>
+          <tbody className="border-t border-line tabular-nums">
+            {changed.map((row, at) => (
+              <tr key={at} className="border-b border-line">
+                <td>{row.label}</td>
+                <td className="text-muted">{row.before}</td>
+                <td className={typeof row.now === 'string' ? '' : 'text-bad'}>{nowText(row)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {same.length > 0 && (
+        <Details
+          of={[props.id]}
+          revealed={props.revealed}
+          className="px-3 py-2"
+          summary={
+            <span data-repeated className="text-muted">
+              {sameText({ changed, same })}
+            </span>
+          }
+        >
+          <dl className="space-y-1">
+            {same.map(({ before, label }, at) => (
+              <div key={at} className="flex gap-4 wrap-anywhere">
+                <dt className="flex-1">{label}</dt>
+                <dd className="flex-1 text-muted tabular-nums">{before}</dd>
+              </div>
+            ))}
+          </dl>
+        </Details>
+      )}
+    </section>
+  )
+}
+
 /** The name of a step leaves room for what it does now. */
 const nameLook = (hasNow: boolean) => (hasNow ? 'max-w-1/2 shrink-0 truncate' : 'flex-1 truncate')
 /** `repeated` when what it opens has the same text. */
@@ -499,6 +555,8 @@ const ItemView = ({
           <Prose text={numbered(content.lines)} />
         </div>
       )
+    case 'Examples':
+      return <ExamplesTable id={item.id} rows={content.rows} revealed={revealed} />
     case 'Notice': {
       const text = (
         <p className={`whitespace-pre-wrap ${status === 'failed' && !content.obstacle ? 'text-bad' : 'text-muted'}`}>

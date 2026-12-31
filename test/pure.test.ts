@@ -92,6 +92,8 @@ it('opens an unread chat at its last reply, unless something came after it', () 
   const leftOut = item('leftOut', { _tag: 'LeftOut', lines: ['x'] })
   expect(replyAtEnd([asked, said, leftOut])?.id).toBe('said')
   expect(replyAtEnd([asked, said, leftOut], asked.id)?.id).toBe('said')
+  const examples = item('examples', { _tag: 'Examples', rows: [] })
+  expect(replyAtEnd([asked, said, examples])?.id).toBe('said')
   const sent = item('sent', { _tag: 'Sent', what: 'message', text: 'x' })
   expect(replyAtEnd([asked, said, sent])?.id).toBe('said')
   expect(afterReply([asked, said, sent], 'said')).toBeNull()
@@ -134,6 +136,7 @@ it('tells whether a reply was only a remark, as its turn went on', () => {
     item('empty', { _tag: 'AgentMessage', text: '' }),
     item('check', { _tag: 'Check', command: 'x', output: '' }, 'failed'),
     item('leftOut', { _tag: 'LeftOut', lines: ['x'] }),
+    item('examples', { _tag: 'Examples', rows: [] }),
     item('news', { _tag: 'Notice', text: 'Done: x', news: true }),
   ]
   expect(after(...others)).toBeNull()

@@ -9,6 +9,7 @@ import {
   type PlanStep,
   WRONG,
 } from './domain.ts'
+import { type ExampleRow, nowText } from './examples.ts'
 import { listOf, readable } from './findings.ts'
 import { sleptText } from './obstacleText.ts'
 import { printed } from './printed.ts'
@@ -59,6 +60,16 @@ const closed = (text: string) => {
   }
   return open ? `${text}\n${open.end}` : text
 }
+/** Text in a cell, in which nothing counts as Markdown. */
+const cell = (text: string) => text.replace(/[\\`*_~<>[\]|]/g, '\\$&')
+const exampleTable = (rows: ReadonlyArray<ExampleRow>) =>
+  [
+    ['Example', 'Before', 'Now'],
+    ['---', '---', '---'],
+    ...rows.map((row) => [row.label, row.before, nowText(row)].map(cell)),
+  ]
+    .map((cells) => `| ${cells.join(' | ')} |`)
+    .join('\n')
 const quote = (text: string) => text.trim().replace(/^/gm, '> ')
 export const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
 
@@ -102,6 +113,8 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
       return agent(listOf(content.findings))
     case 'LeftOut':
       return agent(`**Not in the reply**\n\n${numbered(content.lines)}`)
+    case 'Examples':
+      return agent(exampleTable(content.rows))
     case 'Notice':
       return agent(content.text.trim() && quote(content.text))
     case 'Slept':

@@ -27,6 +27,7 @@ import { Drivers } from './Driver.ts'
 import { draftHandlers } from './draft/handlers.ts'
 import { makeNamer } from './draft/nameChat.ts'
 import { Exec } from './Exec.ts'
+import { Examples } from './examples/Examples.ts'
 import { FollowUps } from './FollowUps.ts'
 import * as fakeDriver from './fakeDriver.ts'
 import { filesHandlers } from './files/files.ts'
@@ -229,6 +230,7 @@ const runtime = ManagedRuntime.make(
   ).pipe(
     Layer.provide(Schedules.layer),
     Layer.provide(FollowUps.layer),
+    Layer.provide(Examples.layer),
     Layer.provide(Lookouts.layer),
     Layer.provide(Threads.layer),
     Layer.provide(appTools()),
