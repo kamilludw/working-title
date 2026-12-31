@@ -915,6 +915,36 @@ describe('handing a thread over', () => {
       'It gets the start of your first message, the plan and the latest ones, not all in between.',
     )
   })
+  it('gives Claude’s newest summary along when there is too much, and only then', () => {
+    const replies = Array.from({ length: 300 }, (_, at) => agent(`reply ${at} ${'x'.repeat(300)}`))
+    const summary = (text: string): ItemContent => ({
+      ...{ _tag: 'Notice', text: Transcript.SUMMARISED.claude, summary: { text, keptLast: false } },
+    })
+    const plan: ItemContent = { _tag: 'Plan', steps: [{ text: 'do it', status: 'pending' }] }
+    const all = handOverAll(
+      items(user('the goal'), summary('old one'), plan, summary('push it'), ...replies, user('b')),
+    )
+    expect(all?.text).toMatch(
+      /User: the goal\n\nClaude’s summary .* Newer messages .* over:\npush it\n\nAgent’s plan:\n- do it \(pending\)\n\n\[…\]\n/,
+    )
+    expect(all?.text).not.toContain('old one')
+    expect(all?.text.split('push it')).toHaveLength(2)
+    expect(all?.text.length).toBeLessThan(60_200)
+    expect(all?.leftOut).toBe(
+      'It gets your first message, Claude’s summary, the plan and the latest ones, not all in between.',
+    )
+    // The end never has it, however late it came.
+    const late = handOver(items(user('the goal'), ...replies, summary('s'.repeat(40_000)), agent('end'), user('b')))
+    expect(late).toMatch(/over:\ns{15000}\n\[…\]\n/)
+    expect(late?.length).toBeLessThan(60_200)
+    const short = handOverAll(items(user('the goal'), summary('push it'), agent('ok'), user('b')))
+    expect(short?.text).not.toContain('push it')
+    expect(short?.leftOut).toBeNull()
+    const clearing: ItemContent = { _tag: 'Notice', text: clearedBy('claude') }
+    expect(handOver(items(user('a'), summary('push it'), clearing, user('c'), ...replies, user('b')))).not.toContain(
+      'push it',
+    )
+  })
   it('hands over work without words, says how it went, and respects /clear', () => {
     const run: ItemContent = { _tag: 'Command', command: 'rm x', output: '' }
     const [task, command, next] = items(user('task'), run, user('go on'))

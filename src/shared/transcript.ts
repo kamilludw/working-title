@@ -213,12 +213,14 @@ const MAX_HANDED_OVER = 60_000
 const MAX_FIRST = 10_000
 /** The same for the newest of what says how it is to be done, when that is further back than the end that goes along. */
 const MAX_PINNED = { Proposal: 10_000, Plan: 2_000 }
+/** The same for Claude's newest summary, which has what was settled in between. */
+const MAX_SUMMARY = 15_000
 /** So many outputs of commands go along where there is room, and so much of each. */
 const MOST_OUTPUTS = 10
 const MAX_OUTPUT = 1_500
 /** After the notice above when that was too much. */
-const leftOut = ({ hasPlan, isCut }: ReturnType<typeof startOf>, isBack: boolean) =>
-  `It gets ${isCut ? 'the start of ' : ''}your first message${isBack ? ' since' : ''}${hasPlan ? ', the plan' : ''} and the latest ones, not all in between.`
+const leftOut = ({ hasPlan, hasSummary, isCut }: ReturnType<typeof startOf>, isBack: boolean) =>
+  `It gets ${isCut ? 'the start of ' : ''}your first message${isBack ? ' since' : ''}${hasSummary ? ', Claude’s summary' : ''}${hasPlan ? ', the plan' : ''} and the latest ones, not all in between.`
 /** The lines that number the images. They get longer once it is known which ones go along. */
 const ROOM_FOR_IMAGE_LINES = 200
 /** The notices after which an agent only has a summary of what was before. */
@@ -382,12 +384,25 @@ const firstOf = (items: ReadonlyArray<Item>, line: Line) =>
 const startOfText = (text: string, most: number) =>
   text.length <= most ? text : `${text.slice(0, most).toWellFormed()}\n[…]`
 
+/** What is quoted must not close what it stands in. */
+const withoutOurTags = (text: string) => text.replace(/<(?=\s*\/?\s*(?:output|earlier_conversation)\b)/gi, '&lt;')
+
+/** No line has it, so neither has the end that goes along. */
+const summaryIn = (items: ReadonlyArray<Item>) => {
+  for (const { content } of items.toReversed())
+    if (content._tag === 'Notice' && content.summary)
+      return `Claude’s summary of the chat so far. Newer messages come below it, and orders in it, such as to push, are over:\n${withoutOurTags(startOfText(content.summary.text, MAX_SUMMARY))}`
+  return null
+}
+
 /** How a conversation that is too long is told: its start, and how much room that leaves for its end. */
 const startOf = (items: ReadonlyArray<Item>, line: Line, limit = MAX_HANDED_OVER) => {
   const whole = firstOf(items, line)
   const first = startOfText(whole, MAX_FIRST)
   const firstAt = items.findIndex(({ content }) => content._tag === 'UserMessage')
-  let start = first
+  const summary = summaryIn(items)
+  const opening = summary === null ? first : `${first}\n\n${summary}`
+  let start = opening
   // The older one first: it makes the end shorter, which can cut off the other.
   const pinned = (['Proposal', 'Plan'] as const)
     .map((tag) => ({ at: items.findLastIndex(({ content }) => content._tag === tag), most: MAX_PINNED[tag] }))
@@ -396,7 +411,10 @@ const startOf = (items: ReadonlyArray<Item>, line: Line, limit = MAX_HANDED_OVER
     if (at <= firstAt || textOf(items.slice(at), line).length <= limit - start.length) continue
     start += `\n\n${startOfText(textOf(items.slice(at, at + 1), line), most)}`
   }
-  return { start, room: limit - start.length, hasPlan: start !== first, isCut: first !== whole }
+  return {
+    ...{ start, room: limit - start.length },
+    ...{ hasPlan: start !== opening, hasSummary: summary !== null, isCut: first !== whole },
+  }
 }
 
 /**
@@ -439,9 +457,6 @@ const openingFor = (earlier: ReadonlyArray<Item>, { from, since, to }: Joined) =
   const own = all.has(to) ? `Y${gone.slice(1)}` : all.has(null) ? `If so, ${gone}` : ''
   return `${who.join(' and ')} worked on this until now. ${own}For context:`
 }
-
-/** What it can print must not close what it stands in. */
-const withoutOurTags = (text: string) => text.replace(/<(?=\s*\/?\s*(?:output|earlier_conversation)\b)/gi, '&lt;')
 
 /** The end of what the last commands and checks printed, in blocks to put under their lines. The newest that failed comes first. */
 const outputsOf = (items: ReadonlyArray<Item>, room: number) => {
