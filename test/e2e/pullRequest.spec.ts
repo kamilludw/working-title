@@ -136,7 +136,7 @@ test('a new pull request ends with what the examples of the chat give, once each
   await hearthside.send(`example ${JSON.stringify({ examples, write, says: 'Rounded per order.' })}`)
   const card = page.getByRole('region', { name: 'Run 2 examples, before and now?' })
   await card.getByRole('button', { name: /^(Yes|Allow once)$/ }).click()
-  await expect(hearthside.transcript().getByRole('region', { name: 'Before and now' })).toBeVisible()
+  await expect(hearthside.transcript().getByRole('region', { name: 'Before and now', exact: true })).toBeVisible()
   git('add', '.')
   git('commit', '-qm', 'Round per order')
 
