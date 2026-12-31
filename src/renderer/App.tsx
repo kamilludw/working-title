@@ -169,13 +169,15 @@ export const App = () => {
   )
 
   const seeSetAside = useSeeSetAside()
+  /** Whether it went on. */
   const archiveThread = async (threadId: ThreadId, on: boolean) => {
-    if (on && !(await seeSetAside(threadId, 'Archive'))) return
+    if (on && !(await seeSetAside(threadId, 'Archive'))) return false
     if (on && threadId === opened) {
       const others = inOrder(groups).filter((chat) => !chat.archived || chat.id === threadId)
       setOpened(nextAfter(others, threadId) ?? openedThread?.projectId ?? null)
     }
     void call((client) => client('ArchiveThread', { threadId, on }))
+    return true
   }
   const deleteThread = useDeleteThread()
   const pinThread = (threadId: ThreadId, on: boolean) => void call((client) => client('PinThread', { threadId, on }))

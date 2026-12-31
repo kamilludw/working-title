@@ -143,3 +143,19 @@ test('entries that would have the same branch each start a chat', async ({ heart
   const name = 'fetchorders-hides-the-error-of-the-last'
   await expect.poll(made).toEqual([`${name}-2`, `${name}-3`, `kim/${name}`])
 })
+
+test('the overview stays at a chat whose archiving is cancelled', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('one')
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  await hearthside.newThread()
+  await hearthside.send('two')
+  await expect(hearthside.transcript()).toContainText('Echo: two')
+  await notice(hearthside, 'Next', 'Look at next.ts:1.')
+  await page.keyboard.press('Meta+Shift+d')
+  const row = (title: string) => page.locator('[data-chat]').filter({ hasText: title }).locator('[data-open]')
+  await expect(row('two')).toBeFocused()
+  await page.keyboard.press('Meta+Backspace')
+  await dialog(hearthside).getByRole('button', { name: 'Cancel' }).click()
+  await expect(row('two')).toBeFocused()
+})

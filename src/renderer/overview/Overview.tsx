@@ -451,7 +451,8 @@ export const Overview = (props: {
   readonly onOpen: (id: ThreadId, panel?: 'pullRequest') => void
   readonly onPin: (id: ThreadId, on: boolean) => void
   readonly onMarkUnread: (id: ThreadId) => void
-  readonly onArchive: (id: ThreadId, on: boolean) => void
+  /** Whether it went on. */
+  readonly onArchive: (id: ThreadId, on: boolean) => Promise<boolean>
   readonly onExport: (id: ThreadId) => void
   readonly onFollowUp: (id: ThreadId) => void
   readonly onFork: (id: ThreadId) => void
@@ -536,8 +537,8 @@ export const Overview = (props: {
         return props.onPin(id, !thread.pinned)
       case 'archive': {
         const next = neighbourOf(id)
-        if (next) focus(next)
-        return props.onArchive(id, true)
+        if ((await props.onArchive(id, true)) && next) focus(next)
+        return
       }
       case 'finish': {
         const next = neighbourOf(id)
