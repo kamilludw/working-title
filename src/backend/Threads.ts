@@ -829,8 +829,10 @@ export class Threads extends Context.Service<
         readonly stopped: Deferred.Deferred<void>
       }>()
 
+      /** Later than the last, as each piece of news is told once, by its moment. */
+      const newsAt = ({ unread }: ThreadRow) => Math.max(Date.now(), (unread ?? 0) + 1)
       const saveUnread = Effect.fnUntraced(function* (row: ThreadRow) {
-        const saved = { ...row, unread: Date.now() }
+        const saved = { ...row, unread: newsAt(row) }
         yield* store.saveThread(saved)
         return saved
       })
@@ -1284,7 +1286,7 @@ export class Threads extends Context.Service<
       const noteMissed = (thread: Live) =>
         Effect.suspend(() => {
           if (!isMissed(thread)) return Effect.void
-          return (isChecking(stateOf(thread.row.id)) ? saveRow : update)(thread, { unread: Date.now() })
+          return (isChecking(stateOf(thread.row.id)) ? saveRow : update)(thread, { unread: newsAt(thread.row) })
         })
 
       /** For every end of an agent but a quit: the chat says what went with it, and after a timer offers to go on. */
@@ -1348,7 +1350,7 @@ export class Threads extends Context.Service<
           })
         }
         // Saved with whatever can be saved next.
-        const unread = isMissed(thread) ? Date.now() : thread.row.unread
+        const unread = isMissed(thread) ? newsAt(thread.row) : thread.row.unread
         const worked = workedUntil(thread, yield* Clock.currentTimeMillis)
         thread.row = { ...thread.row, unread, worked }
         const { queue } = thread.row
@@ -1464,7 +1466,7 @@ export class Threads extends Context.Service<
         }
         thread.workingSince = null
         yield* noteWorking
-        const unread = isNews ? Date.now() : thread.row.unread
+        const unread = isNews ? newsAt(thread.row) : thread.row.unread
         const worked = workedUntil(thread, thread.endedAt)
         yield* saveRow(thread, { unread, worked })
         if (offered && isGood && !(forCheck && next && !next.ran)) yield* offerReplies(thread, offered)

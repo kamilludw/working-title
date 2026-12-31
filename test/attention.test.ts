@@ -566,6 +566,22 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live('is each of two that come in the same millisecond', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const { news, newThread, threads, until } = yield* launch
+      const bodies = () => news().flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
+      const id = yield* newThread
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+      yield* Effect.addFinalizer(() => Effect.sync(() => clock.mockRestore()))
+      yield* threads.sendTurn(id, 'say Done.')
+      yield* until(() => bodies().length === 1)
+      yield* threads.tell(id, 'It was merged.')
+      yield* until(() => bodies().length === 2)
+    }),
+  )
+
   it('can allow a message to others only when all that the call says is in sight', () => {
     const about = 'to: a@x.y\nbcc: b@x.y'
     const told = (text: string) =>
