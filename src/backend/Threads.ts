@@ -652,6 +652,8 @@ export class Threads extends Context.Service<
     readonly askUser: (
       id: ThreadId,
       question: { readonly title: string; readonly detail: string; readonly reason: string | null },
+      /** What a yes is called. Whoever asks remembers one for the project. */
+      yes?: 'accept' | 'acceptInProject',
     ) => Effect.Effect<'accept' | 'decline' | Refusal | null, Rejected>
     /** For what the user should hear about in an idle thread, unless they look at it. */
     readonly markUnread: (id: ThreadId) => Effect.Effect<void, Rejected>
@@ -3760,14 +3762,14 @@ export class Threads extends Context.Service<
           yield* stopTurn(thread)
         }),
 
-        askUser: Effect.fn('Threads.askUser')(function* (id, question) {
+        askUser: Effect.fn('Threads.askUser')(function* (id, question, yes = 'accept') {
           const thread = yield* open(id)
           if (!isActive(stateOf(id)) || isAlone(thread) || isAskedToReview(thread.transcript.items)) return null
           const approval = {
             _tag: 'Action',
             id: ApprovalId.make(randomUUID()),
             ...question,
-            options: ['accept', 'decline'],
+            options: [yes, 'decline'],
           } as const
           const answer = yield* Deferred.make<Answer | null>()
           thread.asking.set(approval.id, answer)
@@ -3779,7 +3781,8 @@ export class Threads extends Context.Service<
               return onEvent(thread, { _tag: 'ApprovalResolved', id: approval.id })
             }),
           )
-          return given === null || given === 'accept' || isRefusal(given) ? given : 'decline'
+          if (given === null || isRefusal(given)) return given
+          return given === yes ? 'accept' : 'decline'
         }),
         respond,
         stay,

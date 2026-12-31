@@ -145,11 +145,15 @@ export const makeReview = Effect.gen(function* () {
     ])}`.pipe(Effect.orDie)
     if (agreed || isMet(all, main, provider)) return null
     const agent = PROVIDER_NAMES[provider]
-    const answer = yield* threads.askUser(id, {
-      title: `Let ${agent} review the changes?`,
-      detail: `Your code and your messages here go to ${MAKERS[provider]}.`,
-      reason: `${agent} hasn’t worked in this project yet. If you allow it, you aren’t asked again here.`,
-    })
+    const answer = yield* threads.askUser(
+      id,
+      {
+        title: `Let ${agent} review the changes?`,
+        detail: `Your code and your messages here go to ${MAKERS[provider]}.`,
+        reason: `${agent} hasn’t worked in this project yet. If you allow it, you aren’t asked again here.`,
+      },
+      'acceptInProject',
+    )
     if (answer === null) return noReview('the user has to agree first, and isn’t there')
     if (isRefusal(answer)) return `The user declined this and said: ${answer.because}`
     if (answer !== 'accept') return 'The user said no. Don’t ask again unless they want it.'

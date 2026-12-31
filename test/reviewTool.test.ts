@@ -165,14 +165,14 @@ const play = Effect.gen(function* () {
     Effect.promise((signal) => callTool(tools.at(-1) as AppAccess, REVIEW_TOOL, {}, signal)),
   )
   const awaiting = app.until(app.threads.findThread(main), ({ state }) => state._tag === 'AwaitingApproval')
-  const answer = Effect.fnUntraced(function* (how: 'accept' | 'decline') {
+  const answer = Effect.fnUntraced(function* (how: 'acceptInProject' | 'decline') {
     const { state } = yield* awaiting
     if (state._tag === 'AwaitingApproval') yield* app.threads.respond(main, state.approvalId, how)
   })
   /** The first time in the project, with the user's yes. */
   const firstly = Effect.gen(function* () {
     const calling = yield* Effect.forkChild(call)
-    yield* answer('accept')
+    yield* answer('acceptInProject')
     return yield* Fiber.join(calling)
   })
   const lines = Effect.map(
@@ -257,12 +257,14 @@ describe('a review that the agent asks for', () => {
       yield* awaiting
       const [card] = (yield* app().threads.peek(main))?.approvals ?? []
       assert.deepInclude(card, { title: 'Let Codex review the changes?', _tag: 'Action' })
+      // It holds from then on, so no “Allow once”, which is also all that a notification has.
+      assert.deepStrictEqual(card?._tag === 'Action' && card.options, ['acceptInProject', 'decline'])
       yield* answer('decline')
       assert.include(yield* Fiber.join(calling), 'The user said no')
       assert.deepStrictEqual([yield* count, (yield* chats).length], [0, 1])
 
       const again = yield* Effect.forkChild(call)
-      yield* answer('accept')
+      yield* answer('acceptInProject')
       assert.include(yield* Fiber.join(again), 'Two points.')
       const [review] = yield* reviewers
       yield* app().threads.deleteThread((review ?? assert.fail('no review')).id)
@@ -513,7 +515,7 @@ describe('a review that the agent asks for', () => {
       yield* awaiting
       const [card] = (yield* app().threads.peek(main))?.approvals ?? []
       assert.deepInclude(card, { detail: 'Your code and your messages here go to Anthropic.' })
-      yield* answer('accept')
+      yield* answer('acceptInProject')
       assert.match(yield* Fiber.join(calling), /^Claude’s review /)
       assert.strictEqual((yield* reviewers)[0]?.provider, 'claude')
     }),

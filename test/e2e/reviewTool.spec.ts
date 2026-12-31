@@ -23,7 +23,7 @@ const picture = async (hearthside: Hearthside, name: string) => {
 }
 /** What the other agent does when it is asked. */
 const reviewer = ({ home }: Hearthside, does: string) => writeFileSync(join(home, 'reviewer'), does)
-const agree = ({ page }: Hearthside) => page.getByRole('button', { name: 'Allow once' }).click()
+const agree = ({ page }: Hearthside) => page.getByRole('button', { name: 'Always allow in this project' }).click()
 
 test('the other agent reviews before the first one is done', async ({ hearthside }) => {
   const { page } = hearthside
