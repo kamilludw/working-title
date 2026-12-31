@@ -613,6 +613,17 @@ describe('transcript', () => {
     ] as const
     expect(events.reduce(Transcript.apply, Transcript.empty).items).toEqual([command('a\n', 'completed')])
   })
+  it('puts the exit code above streamed output when a failed item has only that', () => {
+    const failed = { _tag: 'ItemUpserted', item: command('Exit code 1', 'failed') } as const
+    const events = [
+      { _tag: 'ItemUpserted', item: command('', 'running') },
+      { _tag: 'ItemDelta', itemId: ItemId.make('c'), text: 'a\n' },
+      failed,
+      failed,
+    ] as const
+    expect(events.reduce(Transcript.apply, Transcript.empty).items).toEqual([command('Exit code 1\na\n', 'failed')])
+    expect([failed, failed].reduce(Transcript.apply, Transcript.empty).items).toEqual([failed.item])
+  })
   it('caps output, keeping the end', () => {
     const { items } = Transcript.apply(Transcript.empty, {
       _tag: 'ItemUpserted',

@@ -65,12 +65,19 @@ const append = (content: ItemContent, delta: string): ItemContent => {
   }
 }
 
-/** A finished command may omit the output that was already streamed, so an empty one never erases it. */
+/** All that some say of a command that failed. */
+const ONLY_CODE = /^Exit code \d+$/
+/** A finished command may omit the output that was already streamed, so one without any never erases it. */
+const wholeOutput = (streamed: string, output: string) => {
+  if (output === '' || (ONLY_CODE.test(output) && streamed.startsWith(output))) return streamed
+  return ONLY_CODE.test(output) && streamed !== '' ? `${output}\n${streamed}` : output
+}
+
 const merge = (previous: Item | undefined, next: Item): Item => {
   if (next.content._tag === 'Check') return { ...next, content: { ...next.content, output: clip(next.content.output) } }
   if (next.content._tag !== 'Command') return next
   const streamed = previous?.content._tag === 'Command' ? previous.content.output : ''
-  return { ...next, content: { ...next.content, output: clip(next.content.output || streamed) } }
+  return { ...next, content: { ...next.content, output: clip(wholeOutput(streamed, next.content.output)) } }
 }
 
 const outputOf = (content: ItemContent) =>
