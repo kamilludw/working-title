@@ -10,6 +10,7 @@ import { FileLink, InLink } from './files/FileLink.tsx'
 import { FORMULA } from './formulas.ts'
 import { linkCommits } from './linkCommits.ts'
 import { markFigures } from './markFigures.ts'
+import { addressAt } from './markQuotes.ts'
 import { hasLongParagraph, lateAddresses, mended, type Plugins, pluginsFor } from './parsing.ts'
 import { RunLink } from './RunLink.tsx'
 import { useTicketAddress } from './TicketLink.tsx'
@@ -24,11 +25,31 @@ const decoded = (href: string) => {
   }
 }
 /** What isn't opened still says where it points. */
-const Address = ({ children, href }: { readonly children: ReactNode; readonly href: string }) => {
+const Address = ({
+  children,
+  href,
+  quote,
+}: {
+  readonly children: ReactNode
+  readonly href: string
+  readonly quote?: string | undefined
+}) => {
   const inLink = useContext(InLink)
   return !inLink && /^(https?|mailto):/i.test(href) ? (
     // Opened by the main process in the user's browser. Its text may name another place.
-    <a href={href} title={href} target="_blank" rel="noreferrer">
+    <a
+      href={href}
+      title={href}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(event) => {
+        const address = quote === undefined ? null : addressAt(href, quote)
+        if (address === null) return
+        // Not as its `href`, which the pointer shows and Copy Link takes.
+        event.preventDefault()
+        window.open(address, '_blank', 'noreferrer')
+      }}
+    >
       <InLink value>{children}</InLink>
     </a>
   ) : (
@@ -43,9 +64,11 @@ const Address = ({ children, href }: { readonly children: ReactNode; readonly hr
 const addressOf = (url: string) => (/^data:/i.test(url) ? '' : url.replace(/^file:\/\/(?:localhost)?(?=\/)/i, ''))
 const components: Components = {
   a: ({ children, href = '', node }) => {
-    const commit = node?.properties.dataCommit
+    const { dataCommit: commit, dataQuote } = node?.properties ?? {}
     return commit === undefined ? (
-      <Address href={href}>{children ?? href}</Address>
+      <Address href={href} quote={dataQuote === undefined ? undefined : String(dataQuote)}>
+        {children ?? href}
+      </Address>
     ) : (
       <CommitLink commit={String(commit)}>{children}</CommitLink>
     )

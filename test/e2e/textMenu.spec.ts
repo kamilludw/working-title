@@ -101,6 +101,22 @@ test('quote passages of a chat in one message', async ({ hearthside }) => {
   expect(await app.evaluate(() => (globalThis as unknown as { opened: string }).opened)).toBe('https://example.com/a')
 })
 
+test('a source opens at what was quoted from it, and is copied without that', async ({ hearthside }) => {
+  const { app } = hearthside
+  await hearthside.send('They say “the most specific rule wins” ([Docs](https://example.com/a)).')
+  await app.evaluate(({ shell }) => {
+    shell.openExternal = async (url) => void Object.assign(globalThis, { opened: url })
+  })
+  const link = hearthside.transcript().getByRole('link', { name: 'Docs' }).last()
+  await expect(link).toHaveAttribute('title', 'https://example.com/a')
+  await link.click()
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as unknown as { opened?: string }).opened))
+    .toBe('https://example.com/a#:~:text=the%20most%20specific%20rule%20wins')
+  await rightClick(hearthside, link, { pick: 'Copy Link', x: 5, y: 8 })
+  await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe('https://example.com/a')
+})
+
 test('right-click in Quick ask', async ({ hearthside }) => {
   const { app } = hearthside
   await app.evaluate(() => {

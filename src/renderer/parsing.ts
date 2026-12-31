@@ -6,6 +6,7 @@ import { limitMarkdown } from './limitMarkdown.ts'
 import { lineBreaks } from './lineBreaks.ts'
 import { linkTickets } from './linkTickets.ts'
 import { loneDefinitions } from './loneDefinitions.ts'
+import { markQuotes } from './markQuotes.ts'
 import { markSpacedPaths } from './spacedPaths.ts'
 import { wholeRows } from './wholeRows.ts'
 import { widenFences } from './widenFences.ts'
@@ -32,7 +33,7 @@ export const pluginsFor = (how: {
   readonly ticketAddress: string | undefined
 }): Plugins => [
   ...plugins,
-  ...(how.keepsLines ? [loneDefinitions, keepLines] : []),
+  ...(how.keepsLines ? [loneDefinitions, keepLines, markQuotes] : []),
   ...(how.plugins ?? []),
   ...(how.ticketAddress === undefined ? [] : [[linkTickets, how.ticketAddress] as [typeof linkTickets, string]]),
 ]
