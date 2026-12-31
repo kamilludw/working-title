@@ -52,10 +52,10 @@ test('go on by itself after a limit once that is switched on, and take it back w
   const settings = hearthside.page.getByRole('navigation', { name: 'Settings' })
   await hearthside.page.keyboard.press('Meta+,')
   await settings.getByRole('button', { name: 'General' }).click()
-  const choice = hearthside.page.getByRole('switch', { name: 'Go on after a plan limit' })
-  await expect(choice).not.toBeChecked()
-  await choice.click()
-  await expect(choice).toBeChecked()
+  const choice = hearthside.page.getByRole('group', { name: 'Go on after a plan limit' })
+  await expect(choice.getByRole('radio', { name: 'Off' })).toBeChecked()
+  await choice.getByText('Within 12 hours').click()
+  await expect(choice.getByRole('radio', { name: 'Within 12 hours' })).toBeChecked()
   await settings.getByRole('button', { name: 'Back' }).click()
   await hearthside.send('limit 3600')
   await expect(card(hearthside.page)).toContainText(/Plan limit reached \(5 hours\)\. Goes on by itself at \d/)
@@ -71,6 +71,35 @@ test('go on by itself after a limit once that is switched on, and take it back w
   await expect(stopped.getByRole('button', { name: /^Continue at/ })).toBeVisible()
   await expect(stopped).toContainText('Resets')
   await expect(hearthside.sidebar()).not.toContainText('Goes on at')
+})
+
+test('go on days after a limit only with Always, and say so without it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const choose = async (name: string) => {
+    const settings = page.getByRole('navigation', { name: 'Settings' })
+    await page.keyboard.press('Meta+,')
+    await settings.getByRole('button', { name: 'General' }).click()
+    const choice = page.getByRole('group', { name: 'Go on after a plan limit' })
+    await choice.getByText(name).click()
+    await expect(choice.getByRole('radio', { name })).toBeChecked()
+    await settings.getByRole('button', { name: 'Back' }).click()
+  }
+  const tooFar = card(page).getByText('That is more than 12 hours away, so this chat waits for you.')
+  await hearthside.send('limit 172800')
+  await expect(card(page)).toContainText('Resets')
+  await expect(tooFar).toBeHidden()
+  await choose('Within 12 hours')
+  await expect(tooFar).toBeVisible()
+  await card(page)
+    .getByRole('button', { name: /^Continue at/ })
+    .click()
+  await expect(tooFar).toBeHidden()
+
+  await choose('Always')
+  await hearthside.newThread()
+  await hearthside.send('limit 172800')
+  await expect(queue(page)).toContainText('Go on where you stopped.')
+  await expect(card(page)).toContainText('Goes on by itself at')
 })
 
 test('go on once a limit turns out to be over early', async ({ hearthside }) => {

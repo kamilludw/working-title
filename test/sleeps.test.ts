@@ -158,8 +158,8 @@ describe('a sleep of the Mac', () => {
       state: { _tag: 'Failed', reason: 'x', obstacle },
     } as unknown as Parameters<typeof mayGoOnAlone>[0]
     const again = item('again', { _tag: 'UserMessage', text: 'x', by: 'limit' })
-    assert.isTrue(mayGoOnAlone(thread, [asked, again, said], Date.now()))
-    assert.isFalse(mayGoOnAlone(thread, [asked, again, slept], Date.now()))
+    assert.isTrue(mayGoOnAlone(thread, [asked, again, said], 'hours', Date.now()))
+    assert.isFalse(mayGoOnAlone(thread, [asked, again, slept], 'hours', Date.now()))
   })
 
   it.live('stays behind when the chat is forked', () =>

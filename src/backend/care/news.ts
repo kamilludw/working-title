@@ -10,7 +10,7 @@ import {
   type Thread,
   type ThreadId,
 } from '../../shared/domain.ts'
-import { mayGoOnAlone } from '../../shared/limits.ts'
+import { mayGoOnAlone, waitsOf } from '../../shared/limits.ts'
 import { isUnseenNotice } from '../../shared/memoryIndex.ts'
 import type { Rejected } from '../../shared/rejected.ts'
 import { HELD_BACK } from '../Driver.ts'
@@ -101,8 +101,8 @@ export const makeNews = Effect.fnUntraced(function* ({
     if (tied.length > 0 || (yield* threads.isNeeded(id))) return true
     const items = yield* itemsOf(id)
     // The message for that is queued at the same moment as this looks.
-    const goesOnLater =
-      (yield* preferences.current).limits.goOn && mayGoOnAlone(thread, items, yield* Clock.currentTimeMillis)
+    const waits = waitsOf((yield* preferences.current).limits)
+    const goesOnLater = mayGoOnAlone(thread, items, waits, yield* Clock.currentTimeMillis)
     return goesOnLater || hasTheirWords(items)
   })
 

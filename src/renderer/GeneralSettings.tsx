@@ -2,9 +2,16 @@ import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useState } from 'react'
 import { type General, QUICK_ASK_KEYS } from '../shared/general.ts'
+import { type Waits, waitsOf } from '../shared/limits.ts'
 import { About } from './About.tsx'
 import { type Call, preferencesAtom } from './backend.ts'
 import { Segments, Switch } from './Switch.tsx'
+
+const WAITS: ReadonlyArray<{ readonly id: Waits; readonly name: string }> = [
+  { id: 'off', name: 'Off' },
+  { id: 'hours', name: 'Within 12 hours' },
+  { id: 'always', name: 'Always' },
+]
 
 export const GeneralSettings = ({ call }: { readonly call: (request: Call) => Promise<boolean> }) => {
   const preferences = useAtomValue(preferencesAtom)
@@ -55,18 +62,23 @@ export const GeneralSettings = ({ call }: { readonly call: (request: Call) => Pr
         </About>
       </div>
       <div>
-        <div className="w-fit">
-          <Switch
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span>Go on after a plan limit</span>
+          <Segments
             label="Go on after a plan limit"
-            checked={AsyncResult.isSuccess(preferences) && preferences.value.limits.goOn}
+            options={WAITS}
+            value={AsyncResult.isSuccess(preferences) ? waitsOf(preferences.value.limits) : null}
             disabled={!AsyncResult.isSuccess(preferences)}
-            onChange={(goOn) => void call((client) => client('SetPreferences', { changes: { limits: { goOn } } }))}
+            onChange={(id) => {
+              const limits = { goOn: id !== 'off', always: id === 'always' }
+              void call((client) => client('SetPreferences', { changes: { limits } }))
+            }}
           />
         </div>
         <About>
-          When a plan is used up, its chats go on by themselves once it resets, if that is within 12 hours, with the
-          same account, model and permission, Full access too. This uses your plan while you are away. At most three
-          times until you write.
+          When a plan is used up, its chats go on by themselves once it resets, with the same account, model and
+          permission, Full access too. This uses your plan while you are away. With Always, work can start days later.
+          At most three times until you write.
         </About>
       </div>
       <div>

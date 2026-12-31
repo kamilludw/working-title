@@ -9,9 +9,9 @@ import {
   UNSET,
   withoutExtras,
 } from '../shared/domain.ts'
-import { continuesAt, limitReached, resumesAt } from '../shared/limits.ts'
+import { continuesAt, FEW_HOURS, limitReached, resumesAt, waitsOf } from '../shared/limits.ts'
 import { BUSY, limitText, momentOf, OFFLINE, signedOutText } from '../shared/obstacleText.ts'
-import { statusAtom, usageAtom, workspaceAtom } from './backend.ts'
+import { preferencesAtom, statusAtom, usageAtom, workspaceAtom } from './backend.ts'
 import { nowAtom } from './now.ts'
 import { once } from './once.ts'
 import { OwnSignIn } from './Settings.tsx'
@@ -90,6 +90,14 @@ export const ObstacleCard = (props: {
   const setSettings = useAtomSet(settingsAtom)
   const resetsAt = obstacle._tag === 'Limit' ? obstacle.resetsAt : null
   const isOver = useIsOver(resetsAt === null ? null : continuesAt(resetsAt))
+  const preferences = useAtomValue(preferencesAtom)
+  const isSoon = useIsOver(resetsAt === null ? null : resetsAt - FEW_HOURS)
+  const isTooFar =
+    resetsAt !== null &&
+    !isSoon &&
+    resumesAt(thread) === undefined &&
+    AsyncResult.isSuccess(preferences) &&
+    waitsOf(preferences.value.limits) === 'hours'
   const goOn = <GoOnButton obstacle={obstacle} thread={thread} onGoOn={props.onGoOn} onWait={props.onWait} />
   if (obstacle._tag === 'CutOff') return goOn
   if (obstacle._tag === 'Busy' || obstacle._tag === 'Offline')
@@ -121,6 +129,7 @@ export const ObstacleCard = (props: {
         {isSignedOut
           ? signedOutText(thread.provider)
           : limitText(obstacle, isOver, isOver ? undefined : resumesAt(thread))}
+        {isTooFar && <span className="block">That is more than 12 hours away, so this chat waits for you.</span>}
       </p>
       {signIn === 'own' && <OwnSignInAgain id={thread.account} />}
       <div className="flex flex-wrap gap-2">

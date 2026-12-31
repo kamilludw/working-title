@@ -56,8 +56,8 @@ describe('reviews for one message', () => {
     const obstacle = { _tag: 'Limit', limit: null, resetsAt: 2_000 } as const
     const state = { _tag: 'Failed', reason: 'Limit', obstacle } as const
     const thread = { account: 'codex', providerThreadOf: 'codex', archived: false, queue: [], state } as never
-    assert.isTrue(mayGoOnAlone(thread, [asked('review it')], 1_000))
-    assert.isFalse(mayGoOnAlone(thread, [asked('review it', { by: 'review' })], 1_000))
+    assert.isTrue(mayGoOnAlone(thread, [asked('review it')], 'hours', 1_000))
+    assert.isFalse(mayGoOnAlone(thread, [asked('review it', { by: 'review' })], 'hours', 1_000))
   })
 })
 

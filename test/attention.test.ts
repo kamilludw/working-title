@@ -43,6 +43,7 @@ import {
 } from '../src/shared/domain.ts'
 import type { FollowUp } from '../src/shared/followUp.ts'
 import { type Answer, fullTitle, PAGE_GONE, type ToMain } from '../src/shared/host.ts'
+import { waitsOf } from '../src/shared/limits.ts'
 import { momentOf } from '../src/shared/obstacleText.ts'
 import { DEFAULT_PREFERENCES } from '../src/shared/preferences.ts'
 import { placesOf, snippetOf, wordsIn } from '../src/shared/search.ts'
@@ -878,12 +879,15 @@ describe('what the user hears about', () => {
         sound: false,
       })
       yield* store.saveSetting('notifications', '{"sound":true}')
+      // As it was before it could be Always.
+      yield* store.saveSetting('limits', '{"goOn":true}')
       const last = yield* launch
       assert.deepStrictEqual((yield* last.preferences.current).notifications, {
         finished: true,
         needsYou: true,
         sound: true,
       })
+      assert.strictEqual(waitsOf((yield* last.preferences.current).limits), 'hours')
     }),
   )
 

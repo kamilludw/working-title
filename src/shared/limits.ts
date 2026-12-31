@@ -15,6 +15,7 @@ import {
   type Timer,
   type UsageLimit,
 } from './domain.ts'
+import type { LimitPreferences } from './preferences.ts'
 import { isCleared, toHandOver } from './transcript.ts'
 
 /** The agent's clock may be a little behind, and too early would only fail again. */
@@ -172,18 +173,24 @@ export const liftedIn = (items: ReadonlyArray<Item>, now: number) => {
 
 /** How often a thread goes on by itself before the user says something. */
 const TIMES = 3
-/** A limit that lasts longer is for the user to deal with, and what goes then would surprise them. */
-const LONGEST = 12 * 3_600_000
+/** What goes later would be a surprise, unless the user wants that. */
+export const FEW_HOURS = 12 * 3_600_000
+
+/** How long a chat waits for the end of a limit, to go on by itself: at most those hours, or as long as it takes. */
+export type Waits = 'off' | 'hours' | 'always'
+export const waitsOf = ({ always, goOn }: LimitPreferences): Waits => (goOn ? (always ? 'always' : 'hours') : 'off')
 
 /** Whether a thread that a limit has stopped may go on by itself. Not again after a time that led to nothing. */
 export const mayGoOnAlone = (
   thread: Owner & Pick<Thread, 'archived' | 'queue' | 'state'>,
   items: ReadonlyArray<Item>,
+  waits: Waits,
   now: number,
 ) => {
   const limit = limitOf(thread)
-  if (!limit || thread.archived || resumesAt(thread) !== undefined || isAskedToReview(items)) return false
-  if (limit.resetsAt <= now || limit.resetsAt - now > LONGEST) return false
+  if (waits === 'off' || !limit || thread.archived || resumesAt(thread) !== undefined || isAskedToReview(items))
+    return false
+  if (limit.resetsAt <= now || (waits === 'hours' && limit.resetsAt - now > FEW_HOURS)) return false
   const since = items.slice(
     items.findLastIndex(({ content }) => content._tag === 'UserMessage' && content.by === undefined) + 1,
   )

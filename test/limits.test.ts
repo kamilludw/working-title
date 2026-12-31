@@ -44,6 +44,7 @@ import {
   obstacleIn,
   takeOver,
   unsentIn,
+  type Waits,
   weekOf,
 } from '../src/shared/limits.ts'
 import { progressOf } from '../src/shared/obstacleText.ts'
@@ -1027,10 +1028,12 @@ describe('going on by itself after a limit', () => {
   const failed = item({ _tag: 'Notice', text: 'x' }, 'failed')
 
   it('is for a limit that is over within 12 hours, and not twice', () => {
-    const may = (thread: Thread) => mayGoOnAlone(thread, [said(), failed], now)
+    const may = (thread: Thread, waits: Waits = 'hours') => mayGoOnAlone(thread, [said(), failed], waits, now)
     assert.isTrue(may(chat(now + HOUR)))
     assert.isFalse(may(chat(now + 13 * HOUR)))
-    assert.isFalse(may(chat(null)))
+    assert.isTrue(may(chat(now + 50 * HOUR), 'always'))
+    assert.isFalse(may(chat(now + HOUR), 'off'))
+    assert.isFalse(may(chat(null), 'always'))
     assert.isFalse(may(chat(now - 1)), 'it would fail again at once')
     assert.isFalse(may(chat(now + HOUR, { archived: true })))
     assert.isFalse(may(chat(now + HOUR, { account: AccountId.make('codex') })))
@@ -1040,7 +1043,7 @@ describe('going on by itself after a limit', () => {
     assert.isTrue(may(chat(now + HOUR, { queue: signIn })), 'nobody knows when the user signs in')
   })
   it('ends when it led to nothing, and after three times, until the user writes', () => {
-    const may = (...items: ReadonlyArray<Item>) => mayGoOnAlone(chat(now + HOUR), items, now)
+    const may = (...items: ReadonlyArray<Item>) => mayGoOnAlone(chat(now + HOUR), items, 'hours', now)
     const round = [said('limit'), did, failed]
     assert.isFalse(may(said(), did, failed, said('limit'), failed))
     assert.isTrue(may(said(), ...round, ...round))
@@ -1071,7 +1074,7 @@ describe('going on by itself after a limit', () => {
       const id = yield* start(yield* temporary, 'limit 3600')
       yield* until(id, 'Failed')
       assert.deepStrictEqual(yield* queued(id), [])
-      yield* (yield* Preferences).set({ limits: { goOn: true } })
+      yield* (yield* Preferences).set({ limits: { goOn: true, always: false } })
       yield* (yield* Threads).sendTurn(id, 'limit 3600')
       yield* until(id, 'Failed')
       assert.deepStrictEqual(yield* queued(id), [own])
@@ -1082,10 +1085,35 @@ describe('going on by itself after a limit', () => {
     }).pipe(Effect.provide(today)),
   )
 
+  it.effect('waits for days only with Always, and no longer once that is taken back', () =>
+    Effect.gen(function* () {
+      const preferences = yield* Preferences
+      const stopped = Effect.fnUntraced(function* (seconds: number) {
+        const id = yield* start(yield* temporary, `limit ${seconds}`)
+        yield* until(id, 'Failed')
+        return id
+      })
+      const twoDays = 48 * 3_600
+      yield* preferences.set({ limits: { goOn: true, always: false } })
+      assert.deepStrictEqual(yield* queued(yield* stopped(twoDays)), [])
+      yield* preferences.set({ limits: { goOn: true, always: true } })
+      const [soon, goes, late] = [yield* stopped(3_600), yield* stopped(twoDays), yield* stopped(3 * twoDays)]
+      for (const id of [soon, goes, late]) assert.deepStrictEqual(yield* queued(id), [own])
+      yield* TestClock.adjust('47 hours')
+      assert.deepStrictEqual(yield* sent(soon), ['user', 'limit'])
+      yield* preferences.set({ limits: { goOn: true, always: false } })
+      assert.deepStrictEqual(yield* queued(goes), [own])
+      assert.deepStrictEqual(yield* queued(late), [])
+      yield* TestClock.adjust('62 minutes')
+      yield* until(goes, 'Idle')
+      assert.deepStrictEqual(yield* sent(goes), ['user', 'limit'])
+    }).pipe(Effect.provide(today)),
+  )
+
   it.effect('does not call it that when the user sends it', () =>
     Effect.gen(function* () {
       const threads = yield* Threads
-      yield* (yield* Preferences).set({ limits: { goOn: true } })
+      yield* (yield* Preferences).set({ limits: { goOn: true, always: false } })
       const id = yield* start(yield* temporary, 'limit 3600')
       yield* until(id, 'Failed')
       assert.deepStrictEqual(yield* queued(id), [own])
@@ -1098,7 +1126,7 @@ describe('going on by itself after a limit', () => {
   it.effect('leaves alone what the user stopped, and ends with the switch or with another account', () =>
     Effect.gen(function* () {
       const [preferences, threads] = [yield* Preferences, yield* Threads]
-      yield* preferences.set({ limits: { goOn: true } })
+      yield* preferences.set({ limits: { goOn: true, always: false } })
       const id = yield* start(yield* temporary, 'wait')
       yield* until(id, 'Running')
       yield* threads.interrupt(id)
@@ -1113,9 +1141,9 @@ describe('going on by itself after a limit', () => {
         assert.deepStrictEqual(yield* queued(id), [own])
       })
       yield* again
-      yield* preferences.set({ limits: { goOn: false } })
+      yield* preferences.set({ limits: { goOn: false, always: false } })
       assert.deepStrictEqual(yield* queued(id), [])
-      yield* preferences.set({ limits: { goOn: true } })
+      yield* preferences.set({ limits: { goOn: true, always: false } })
       yield* again
       yield* threads.configureThread(id, AccountId.make('codex'), UNSET)
       assert.deepStrictEqual(yield* queued(id), [])

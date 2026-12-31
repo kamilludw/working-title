@@ -1,7 +1,7 @@
 import { Cache, Clock, Effect, Exit } from 'effect'
 import { SqlClient } from 'effect/sql'
 import type { AccountId, ThreadId, UsageLimit } from '../../shared/domain.ts'
-import { isOver } from '../../shared/limits.ts'
+import { isOver, type Waits, waitsOf } from '../../shared/limits.ts'
 import { isKeptGoing } from '../care/CareStore.ts'
 import { Preferences } from '../Preferences.ts'
 import { Threads } from '../Threads.ts'
@@ -29,8 +29,8 @@ const littleLeft = (limits: ReadonlyArray<UsageLimit>) => {
   return [`Little is left ${what.join(' and ')}: ${start}, and leave what you began so that it can be picked up.`]
 }
 
-/** `goesOn`: whether the chat goes on by itself once a limit that stopped it is over. */
-export const planText = (all: ReadonlyArray<UsageLimit>, goesOn: boolean, now: number) => {
+/** `waits`: whether the chat goes on by itself once a limit that stopped it is over. */
+export const planText = (all: ReadonlyArray<UsageLimit>, waits: Waits, now: number) => {
   const limits = all.filter((limit) => !isOver(limit, now))
   const time = `Now ${moment(now)}.`
   if (limits.length === 0) return `${time}\nNo plan limit is known for this account.`
@@ -38,7 +38,11 @@ export const planText = (all: ReadonlyArray<UsageLimit>, goesOn: boolean, now: n
     const resets = resetsAt === null ? '' : `, resets ${moment(resetsAt)} (in ${distance(resetsAt - now)})`
     return `${period}${model === null ? '' : `, only ${model}`}: ${Math.round(percent)}% used${resets}.`
   })
-  const then = goesOn ? 'it goes on by itself, unless that resets in more than 12 hours' : 'it waits for the user'
+  const then = {
+    off: 'it waits for the user',
+    hours: 'it goes on by itself, unless that resets in more than 12 hours',
+    always: 'it goes on by itself',
+  }[waits]
   return [time, ...used, ...littleLeft(limits), `If a limit stops this chat, ${then}.`].join('\n')
 }
 
@@ -58,7 +62,8 @@ export const makePlanLeft = Effect.gen(function* () {
       Effect.catch(() => Effect.succeed(null)),
     )
     if (limits === null) return 'Error: nobody knows now how much of the plan is left. Go on as before.'
-    const goesOn = (yield* preferences.current).limits.goOn || (yield* isKeptGoing(sql, id))
-    return planText(limits, goesOn, yield* Clock.currentTimeMillis)
+    const waits = waitsOf((yield* preferences.current).limits)
+    const isKept = waits === 'off' && (yield* isKeptGoing(sql, id))
+    return planText(limits, isKept ? 'hours' : waits, yield* Clock.currentTimeMillis)
   })
 })

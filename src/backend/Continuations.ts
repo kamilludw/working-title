@@ -1,6 +1,6 @@
 import { Clock, Effect, Layer, Option, Schedule as Repeat, Stream } from 'effect'
 import { isActive, type QueuedId, type QueuedMessage, type Thread, type ThreadId } from '../shared/domain.ts'
-import { continuesAt, LATE, limitOf, mayGoOnAlone } from '../shared/limits.ts'
+import { continuesAt, FEW_HOURS, LATE, limitOf, mayGoOnAlone, waitsOf } from '../shared/limits.ts'
 import { askSignIn } from './awsSignIn.ts'
 import { Preferences } from './Preferences.ts'
 import { makeSteady } from './steady.ts'
@@ -81,23 +81,26 @@ export const Continuations = Layer.effectDiscard(
     yield* threads.limited.pipe(
       Stream.runForEach((id) =>
         Effect.gen(function* () {
-          if (!(yield* preferences.current).limits.goOn) return
+          const waits = waitsOf((yield* preferences.current).limits)
           const items = (yield* threads.peek(id))?.items ?? []
-          if (mayGoOnAlone(yield* threads.findThread(id), items, yield* Clock.currentTimeMillis))
+          if (mayGoOnAlone(yield* threads.findThread(id), items, waits, yield* Clock.currentTimeMillis))
             yield* threads.continueAfterLimit(id, 'limit')
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('a chat will not go on', cause))),
       ),
       Effect.forkScoped,
     )
-    // Switching it off also takes back what it has added.
+    // Another choice also takes back what it would not have added.
     yield* preferences.changes.pipe(
-      Stream.filter(({ limits }) => !limits.goOn),
-      Stream.runForEach(() =>
+      Stream.map(({ limits }) => waitsOf(limits)),
+      Stream.changes,
+      Stream.filter((waits) => waits !== 'always'),
+      Stream.runForEach((waits) =>
         Effect.gen(function* () {
+          const latest = waits === 'off' ? 0 : continuesAt(yield* Clock.currentTimeMillis) + FEW_HOURS
           const workspace = Option.getOrThrow(yield* Stream.runHead(threads.workspace))
           for (const thread of workspace.threads)
-            for (const { by, id } of thread.queue)
-              if (by === 'limit') yield* Effect.ignore(threads.unqueueMessage(thread.id, id))
+            for (const { at = 0, by, id } of thread.queue)
+              if (by === 'limit' && at > latest) yield* Effect.ignore(threads.unqueueMessage(thread.id, id))
         }),
       ),
       Effect.forkScoped,

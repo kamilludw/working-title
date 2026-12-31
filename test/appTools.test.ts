@@ -316,12 +316,13 @@ describe('what is left of the plan', () => {
       'Little is left for Fable: start nothing big with it, and leave what you began so that it can be picked up.',
     ]
     const limits = [limit(67), limit(91, 'Fable')]
-    expect(planText(limits, false, now)).toBe([...lines, WAITS].join('\n'))
-    expect(planText(limits, true, now)).toBe([...lines, GOES_ON].join('\n'))
+    expect(planText(limits, 'off', now)).toBe([...lines, WAITS].join('\n'))
+    expect(planText(limits, 'hours', now)).toBe([...lines, GOES_ON].join('\n'))
+    expect(planText(limits, 'always', now)).toMatch(/\nIf a limit stops this chat, it goes on by itself\.$/)
   })
   it('says nothing of a little at 90%, and names all that it is so of', () => {
     const little = (...limits: ReadonlyArray<UsageLimit>) =>
-      planText(limits, false, now)
+      planText(limits, 'off', now)
         .split('\n')
         .filter((line) => line.startsWith('Little'))
     const rest = 'and leave what you began so that it can be picked up.'
@@ -333,11 +334,11 @@ describe('what is left of the plan', () => {
     expect(little(limit(93), limit(97, 'Fable'))).toEqual([`Little is left of the week: start nothing big, ${rest}`])
   })
   it('leaves out what isn’t known', () => {
-    expect(planText([limit(5, null, 'Week', null)], false, now)).toContain('\nWeek: 5% used.\n')
+    expect(planText([limit(5, null, 'Week', null)], 'off', now)).toContain('\nWeek: 5% used.\n')
     const none = 'Now Sat, 26 Dec 2026, 02:10.\nNo plan limit is known for this account.'
-    expect(planText([], true, now)).toBe(none)
+    expect(planText([], 'hours', now)).toBe(none)
     // Nobody knows what was used since.
-    expect(planText([limit(95, null, '5 hours', now - 1)], true, now)).toBe(none)
+    expect(planText([limit(95, null, '5 hours', now - 1)], 'hours', now)).toBe(none)
   })
 })
 
@@ -613,8 +614,8 @@ describe('the tools of the app', () => {
         yield* care.save(ids[0] ?? assert.fail(), { going: { ...going, empty: 0, next: { _tag: 'AfterTurn' } } })
         assert.include(yield* ask(ids[0]), 'it goes on by itself')
         assert.include(yield* ask(ids[1]), 'it waits for the user.')
-        yield* (yield* Preferences).set({ limits: { goOn: true } })
-        assert.include(yield* ask(ids[1]), 'it goes on by itself')
+        yield* (yield* Preferences).set({ limits: { goOn: true, always: true } })
+        assert.include(yield* ask(ids[1]), 'it goes on by itself.')
         assert.strictEqual(readings, 1)
       }).pipe(Effect.provide(layerOn(dir, counting)))
     }).pipe(Effect.scoped),
