@@ -109,3 +109,37 @@ test('Finish shows it before the question about the worktree', async ({ hearthsi
   expect(await hasAsked()).toBe(true)
   await expect(dialog(hearthside)).toBeHidden()
 })
+
+test('entries that would have the same branch each start a chat', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  hearthside.git('branch', 'fetchorders-hides-the-error-of-the-last')
+  const titleOf = (end: string) => `fetchOrders hides the error of the last ${end}`
+  for (const end of ['try', 'timeout', 'page']) await notice(hearthside, titleOf(end), 'src/orders.ts:12')
+  await command(hearthside, 'set aside in')
+  const start = async (end: string) => {
+    const row = dialog(hearthside)
+      .getByRole('listitem')
+      .filter({ hasText: titleOf(end) })
+    await row.getByRole('button', { name: 'Start' }).click()
+    await expect(row).toContainText('Started')
+  }
+  await start('try')
+  await start('timeout')
+  await dialog(hearthside).getByRole('button', { name: 'Close' }).click()
+
+  // One that names only tickets gives nothing for what has none.
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await hearthside.openRow('Branches')
+  await page.getByLabel('Ticket branches').fill('kim/{{ticket}}')
+  await page.keyboard.press('Enter')
+  await hearthside.sidebar().getByRole('button', { name: 'Claude hello' }).click()
+  await command(hearthside, 'set aside in')
+  await start('page')
+  await dialog(hearthside).getByRole('button', { name: 'Close' }).click()
+
+  const made = () => hearthside.git('worktree', 'list', '--porcelain').match(/(?<=refs\/heads\/)\S*fetchorders\S*/g)
+  const name = 'fetchorders-hides-the-error-of-the-last'
+  await expect.poll(made).toEqual([`${name}-2`, `${name}-3`, `kim/${name}`])
+})

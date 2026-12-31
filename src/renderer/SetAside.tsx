@@ -4,13 +4,14 @@ import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { type ThreadId, withoutExtras } from '../shared/domain.ts'
 import type { SetAside } from '../shared/rpc/setAside.ts'
-import { BRANCH_PATTERN, branchFor, ticketFrom } from '../shared/ticket.ts'
+import { BRANCH_PATTERN, suggestBranch } from '../shared/ticket.ts'
 import { setAsideAtom, workspaceAtom } from './backend.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
 import { Icon, IconButton } from './Icon.tsx'
-import { draftsAtom } from './ui.ts'
+import { draftsAtom, placeOf } from './ui.ts'
 import { useModal } from './useModal.ts'
+import { makingsAtom } from './worktrees.ts'
 
 /** What is shown of a chat. `next`: what the user is about to do with it, which waits for the answer. */
 interface Shown {
@@ -104,6 +105,7 @@ const SetAsideDialog = ({ shown }: { readonly shown: Shown }) => {
     next?.answer(false)
     setShown((now) => (now === shown ? null : now))
   })
+  const registry = useContext(RegistryContext)
   const call = useCall()
   const setDraft = useAtomSet(draftsAtom)
   const workspace = useAtomValue(workspaceAtom)
@@ -120,12 +122,24 @@ const SetAsideDialog = ({ shown }: { readonly shown: Shown }) => {
     const isStarted = await call((client) =>
       Effect.gen(function* () {
         const pattern = (yield* client('ReadBranchPattern', { projectId })) ?? BRANCH_PATTERN
+        // There are none outside git, where the chat needs none either.
+        const branches = yield* Effect.orElseSucceed(
+          client('ListBranches', { place: placeOf(projectId, null) }),
+          () => [],
+        )
+        const taken = [
+          ...branches.map(({ name }) => name.replace(/^origin\//, '')),
+          ...(registry.get(makingsAtom) ?? []).map(({ branch }) => branch),
+        ]
         const id = yield* client('StartThread', {
           ...{ projectId, accountId, title, planning: false, text: null },
           settings: withoutExtras(settings),
           // As for every new chat, full access is the user's to give.
           permission: permission === 'full' ? 'ask' : permission,
-          branch: branchFor(pattern, ticketFrom(title)),
+          branch:
+            suggestBranch(pattern, [title], taken) ||
+            // One for tickets alone gives nothing for most titles.
+            suggestBranch(`${pattern}-{{slug}}`, [title, 'set aside'], taken),
         })
         setDraft({ id, message: { text, images: [] } })
         yield* client('DropSetAside', { threadId, title, text })
