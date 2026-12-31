@@ -233,7 +233,7 @@ export const ProjectView = (props: {
               <Group name="Git">
                 <Row
                   name="Worktrees"
-                  about="Copies of the project for chats that work on something at the same time, each on a branch of its own."
+                  about="Copies of the project for chats that work on something at the same time, each on a branch of its own. Once a day the switch clears away merged ones that nothing and nobody has used for a week, and archives their chats. Branches stay."
                 >
                   <WorktreeList project={project} />
                 </Row>

@@ -1,21 +1,25 @@
-import { RegistryContext, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext, useLayoutEffect, useRef, useState } from 'react'
-import { isActive, type Project, type ProjectId } from '../shared/domain.ts'
+import type { Project, ProjectId } from '../shared/domain.ts'
 import { count } from '../shared/markdown.ts'
-import type { ListedWorktree, Loss, WorktreeState } from '../shared/rpc/worktrees.ts'
+import type { ListedWorktree, WorktreeState } from '../shared/rpc/worktrees.ts'
 import { BRANCH_PATTERN } from '../shared/ticket.ts'
+import { nameSome } from '../shared/transcript.ts'
 import { age } from './ages.ts'
 import { Backend, type Call, workspaceAtom } from './backend.ts'
 import { errorAtom, useCall } from './call.ts'
 import { chatsIn } from './chats.ts'
+import { clearingAtom, isClearingAtom, startClearing } from './clearAway.ts'
+import { busyWith, isLossless, isOver, type Known, keptFor, lately } from './clearing.ts'
 import { unsavedIn } from './files/state.ts'
 import { sizeOf } from './healthReport.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { usePorts } from './Ports.tsx'
 import { holds } from './projectRows.ts'
 import { inspectWorktree, removeWorktrees } from './removeWorktrees.ts'
+import { Switch } from './Switch.tsx'
 import { branchPatternAtom } from './startAtoms.ts'
 import { openedAtom } from './ui.ts'
 import { branchOf, makingsAtom, nameOf, setupAtom, statesAtom, worktreesAtom } from './worktrees.ts'
@@ -23,12 +27,6 @@ import { branchOf, makingsAtom, nameOf, setupAtom, statesAtom, worktreesAtom } f
 /** How many are shown at first. */
 const FEW = 10
 const LINK = 'rounded text-muted hover:text-text disabled:opacity-50 disabled:hover:text-muted'
-const FIXED: Record<NonNullable<ListedWorktree['fixed']>, string> = {
-  main: 'The repo itself',
-  project: 'The folder of a project',
-  parent: 'Has other worktrees inside',
-  locked: 'Locked with git worktree lock',
-}
 
 /** Two lists of the same worktrees must share an atom, so this goes by text. */
 const sizeAtom = Atom.family((key: string) => {
@@ -45,12 +43,20 @@ const Size = (props: { readonly projectId: ProjectId; readonly path: string }) =
 
 /** Whether this Mac has work of it that no server has. */
 const isOnlyHere = (state: WorktreeState | null | undefined) => !!state && (!isLossless(state.loss) || !!state.unpushed)
-const isLossless = ({ commits, files, repositories }: Loss) => commits + files + repositories === 0
 
-const Facts = ({ gone, state }: { readonly gone: boolean; readonly state: WorktreeState | null | undefined }) => {
+const Facts = ({
+  clears,
+  gone,
+  state,
+}: {
+  /** Whether merged ones clear themselves away. */
+  readonly clears: boolean
+  readonly gone: boolean
+  readonly state: WorktreeState | null | undefined
+}) => {
   if (state === undefined) return <span>…</span>
   if (state === null) return <span className="text-warn">can’t be read</span>
-  const { ahead, behind, loss, merged, unpushed } = state
+  const { ahead, behind, ignored, loss, merged, unpushed } = state
   return (
     <>
       {gone && <span className="text-warn">folder gone</span>}
@@ -60,6 +66,11 @@ const Facts = ({ gone, state }: { readonly gone: boolean; readonly state: Worktr
       {!!unpushed && (
         <span className="text-warn" title={`${count(unpushed, 'commit')} on no server`}>
           {unpushed} not pushed
+        </span>
+      )}
+      {clears && ignored && ignored.length > 0 && (
+        <span className="max-w-40 truncate" title={`Stays: only it has ${nameSome(ignored)}, which git ignores`}>
+          ignored: {nameSome(ignored)}
         </span>
       )}
       {merged ? (
@@ -83,6 +94,7 @@ export const WorktreeList = ({ project }: { readonly project: Project }) => {
   const inspected = useAtomValue(statesAtom(projectId))
   const makings = useAtomValue(makingsAtom)
   const ports = usePorts(projectId)
+  const clears = useAtomValue(clearingAtom(projectId)).on
   const registry = useContext(RegistryContext)
   const call = useCall()
   const setOpened = useAtomSet(openedAtom)
@@ -103,21 +115,16 @@ export const WorktreeList = ({ project }: { readonly project: Project }) => {
   const worktrees = result.value
   const states = AsyncResult.isSuccess(inspected) ? inspected.value : new Map<string, WorktreeState | null>()
   const looking = AsyncResult.isInitial(inspected) || inspected.waiting
-  /** Why it can't go now, or null. */
-  const busyWith = (path: string) => {
-    if (makings?.some((making) => making.path === path)) return 'Still being made'
-    return chatsIn(workspace.value, path).some(({ state }) => isActive(state)) ? 'A chat is working here' : null
-  }
-  /** Why it can't go without a second thought, or null. */
-  const keptFor = ({ fixed, path }: ListedWorktree) => {
-    if (fixed) return FIXED[fixed]
-    const busy = busyWith(path)
-    if (busy) return busy
-    if (unsavedIn(registry, path).length > 0) return 'Has unsaved text'
-    const state = states.get(path)
-    return state && isLossless(state.loss) ? null : 'Has work that is nowhere else'
-  }
-  const chosen = worktrees.filter((it) => ticked?.has(it.path) && keptFor(it) === null)
+  const making = (makings ?? []).flatMap(({ path }) => path ?? [])
+  const whyBusy = (worktree: ListedWorktree) => busyWith(worktree, workspace.value, making)
+  const knownOf = ({ path }: ListedWorktree): Known => ({
+    all: workspace.value,
+    making,
+    state: states.get(path),
+    hasUnsaved: unsavedIn(registry, path).length > 0,
+  })
+  const whyKept = (worktree: ListedWorktree) => keptFor(worktree, knownOf(worktree))
+  const chosen = worktrees.filter((it) => ticked?.has(it.path) && whyKept(it) === null)
 
   const remove = (which: ReadonlyArray<ListedWorktree>, known: ReadonlyMap<string, WorktreeState | null>): Call => {
     const wanted = which.flatMap((worktree) => {
@@ -204,13 +211,7 @@ export const WorktreeList = ({ project }: { readonly project: Project }) => {
                 className={LINK}
                 title="Pick the merged ones to remove"
                 onClick={() =>
-                  setTicked(
-                    new Set(
-                      worktrees
-                        .filter((it) => states.get(it.path)?.merged && keptFor(it) === null)
-                        .map(({ path }) => path),
-                    ),
-                  )
+                  setTicked(new Set(worktrees.filter((it) => isOver(it, knownOf(it))).map(({ path }) => path)))
                 }
               >
                 {looking ? 'Checking…' : 'Clean up'}
@@ -221,8 +222,8 @@ export const WorktreeList = ({ project }: { readonly project: Project }) => {
       </div>
       <ul>
         {shown.map((worktree) => {
-          const { fixed, gone, path } = worktree
-          const [name, branch, state, kept] = [nameOf(path), branchOf(worktree), states.get(path), keptFor(worktree)]
+          const { gone, path } = worktree
+          const [name, branch, state, kept] = [nameOf(path), branchOf(worktree), states.get(path), whyKept(worktree)]
           const chats = chatsIn(workspace.value, path).length
           return (
             <li key={path} data-row className={`flex items-center gap-x-3 ${ticked ? '' : 'flex-wrap'}`}>
@@ -245,8 +246,8 @@ export const WorktreeList = ({ project }: { readonly project: Project }) => {
                 )}
                 <span className="truncate">{branch}</span>
               </label>
-              <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted">
-                <Facts gone={gone} state={state} />
+              <span className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-x-2 text-xs text-muted">
+                <Facts clears={clears} gone={gone} state={state} />
                 {ports[path] !== undefined && <span title="Its first port">:{ports[path]}</span>}
                 {chats > 0 && <span>{count(chats, 'chat')}</span>}
                 {sizes && !gone && <Size projectId={projectId} path={path} />}
@@ -270,8 +271,8 @@ export const WorktreeList = ({ project }: { readonly project: Project }) => {
                     <IconButton
                       icon="trash"
                       label={`Remove ${name}`}
-                      title={(fixed ? FIXED[fixed] : busyWith(path)) ?? undefined}
-                      disabled={fixed !== null || busyWith(path) !== null || removing !== null}
+                      title={whyBusy(worktree) ?? undefined}
+                      disabled={whyBusy(worktree) !== null || removing !== null}
                       onClick={() => removeOne(worktree)}
                     />
                   </span>
@@ -284,6 +285,43 @@ export const WorktreeList = ({ project }: { readonly project: Project }) => {
       {shown.length < listed.length && (
         <button type="button" className={LINK} onClick={() => setAll(true)}>
           Show all {worktrees.length}
+        </button>
+      )}
+      <ClearingSwitch projectId={projectId} />
+    </div>
+  )
+}
+
+/** Has merged worktrees go by themselves, and tells which ones did. */
+const ClearingSwitch = ({ projectId }: { readonly projectId: ProjectId }) => {
+  const [clearing, setClearing] = useAtom(clearingAtom(projectId))
+  const isClearing = useAtomValue(isClearingAtom)
+  const registry = useContext(RegistryContext)
+  const call = useCall()
+  const [all, setAll] = useState(false)
+  const cleared = lately(clearing, Date.now())
+  const names = cleared.map(({ name }) => name)
+  return (
+    <div>
+      <div className="flex">
+        <Switch
+          label="Clear away merged ones after a week"
+          checked={clearing.on}
+          disabled={isClearing}
+          onChange={(on) => {
+            if (on) void call((client) => startClearing(client, registry, projectId))
+            else setClearing({ ...clearing, on: false })
+          }}
+        />
+      </div>
+      {names.length > 0 && (
+        <button
+          type="button"
+          className={`${LINK} max-w-full pt-0.5 text-left text-xs ${all ? 'wrap-anywhere' : 'truncate'}`}
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
+        >
+          {names.length} cleared away in 30 days: {names.join(', ')}
         </button>
       )}
     </div>

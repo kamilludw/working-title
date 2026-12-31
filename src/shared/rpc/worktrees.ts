@@ -81,6 +81,8 @@ export const WorktreeState = Schema.Struct({
   unpushed: Schema.NullOr(Schema.Number),
   /** When its last commit was made, in milliseconds. */
   committedAt: Schema.NullOr(Schema.Number),
+  /** Of a merged one: what git ignores there and only it has, but for what a tool makes again. Null when not known. */
+  ignored: Schema.NullOr(Schema.Array(Schema.String)),
 })
 export type WorktreeState = typeof WorktreeState.Type
 
@@ -183,9 +185,19 @@ export const WorktreesRpc = RpcGroup.make(
     success: Thread,
     error: Rejected,
   }),
-  /** `losing` is what the user agreed to lose. When there is anything else to lose by now, nothing happens. */
+  /** Why a merged one with nothing to lose has to stay while nobody watches: it was used lately, for example. Null when it can go. */
+  Rpc.make('WhyStays', { payload: ofWorktree, success: Schema.NullOr(Schema.String), error: Rejected }),
+  /**
+   * `losing` is what the user agreed to lose. When there is anything else to lose by now, nothing happens. `unwatched`:
+   * nor when it isn't merged, or `WhyStays` has a reason by now.
+   */
   Rpc.make('RemoveWorktree', {
-    payload: { ...ofWorktree, losing: Loss, deleteBranch: Schema.Boolean },
+    payload: {
+      ...ofWorktree,
+      losing: Loss,
+      deleteBranch: Schema.Boolean,
+      unwatched: Schema.optionalKey(Schema.Literal(true)),
+    },
     error: Rejected,
   }),
   /** The command that prepares every new worktree. Null when there is none. */

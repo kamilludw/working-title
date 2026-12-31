@@ -24,6 +24,7 @@ import { readHead } from './head.ts'
 import { copyIncluded } from './include.ts'
 import { Ports } from './Ports.ts'
 import * as Repo from './repo.ts'
+import { makeClockCheck, whyStays } from './unwatched.ts'
 
 const SETUP_TIMEOUT = 900_000
 /** Of what a failed setup command said. */
@@ -223,6 +224,16 @@ export const worktreeHandlers = Effect.gen(function* () {
     )
   })
 
+  const checkClock = makeClockCheck()
+  const isClockRight = Effect.sync(() => checkClock(Date.now(), performance.now()))
+  yield* Effect.forkScoped(Effect.repeat(isClockRight, Schedule.spaced('20 seconds')))
+  const staysFor = Effect.fnUntraced(function* (cwd: string, path: string) {
+    if (!(yield* isClockRight)) return 'The Mac’s clock was set.'
+    const chats = (yield* workspace).threads.filter(({ archived, worktree }) => !archived && worktree?.path === path)
+    const news = yield* Effect.forEach(chats, ({ id }) => store.lastAt(id))
+    return yield* whyStays(cwd, path, [...news, ...chats.flatMap(({ worked }) => worked?.to ?? [])])
+  })
+
   const heads = threads.workspace.pipe(
     Stream.map(foldersOf),
     whenDifferent,
@@ -382,17 +393,27 @@ export const worktreeHandlers = Effect.gen(function* () {
       return yield* threads.createThread(projectId, { worktree, aside: aside ? 'review' : undefined, like })
     }),
 
-    RemoveWorktree: ({ projectId, path, losing, deleteBranch }) =>
+    WhyStays: Effect.fnUntraced(function* ({ projectId, path }) {
+      const { cwd } = yield* find(projectId, path)
+      return yield* staysFor(cwd, path).pipe(run)
+    }),
+
+    RemoveWorktree: ({ projectId, path, losing, deleteBranch, unwatched }) =>
       Effect.gen(function* () {
         const { cwd, worktree } = yield* find(projectId, path)
         if (worktree.fixed !== null) return yield* new Rejected({ message: `${path} has to stay.` })
         const remove = Effect.gen(function* () {
           const base = yield* Repo.defaultBranch(cwd)
-          // Only a branch that goes too has to be merged.
-          const onGitHub = deleteBranch ? yield* askGitHub(cwd, true) : () => Effect.succeed(false)
+          // Only a branch that goes too has to be merged, or what goes unseen.
+          const onGitHub = deleteBranch || unwatched ? yield* askGitHub(cwd, true) : () => Effect.succeed(false)
           const { loss, merged } = yield* Repo.inspect(cwd, worktree, base, onGitHub)
           if (!same(loss, { files: losing.files, commits: losing.commits, repositories: losing.repositories }))
             return yield* new Rejected({ message: `${path} has changed meanwhile. Nothing was removed.` })
+          if (unwatched) {
+            // Asked last, right before it goes.
+            const why = merged ? yield* staysFor(cwd, path) : 'It isn’t merged.'
+            if (why !== null) return yield* new Rejected({ message: `${path} stays. ${why}` })
+          }
           // Not even by a quit: git deletes `.git` early, and nothing can remove the rest of the folder then.
           yield* Effect.uninterruptible(
             Effect.gen(function* () {
@@ -401,6 +422,9 @@ export const worktreeHandlers = Effect.gen(function* () {
             }),
           )
         })
+        // Before anything there is ended for it.
+        const why = unwatched ? yield* staysFor(cwd, path).pipe(run) : null
+        if (why !== null) return yield* new Rejected({ message: `${path} stays. ${why}` })
         // First the agents: they could still change something.
         yield* threads.vacate(path, remove.pipe(run), worktree.branch)
       }).pipe(

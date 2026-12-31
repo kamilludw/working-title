@@ -35,6 +35,7 @@ import {
   nextNeeding,
   shownProjects,
 } from './chats.ts'
+import { useClearing } from './clearAway.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { hasMenuFocus, openMenu } from './contextMenu.ts'
 import { DayReport } from './DayReport.tsx'
@@ -153,6 +154,7 @@ export const App = () => {
   useEffect(() => window.bridge.onOpenThread(showChat), [])
   /** The opened thread and those beside it, when they are compared. */
   const sides = openedThread && compared === openedThread.id ? group : null
+  useClearing()
   useLooking(
     settings === null ? `${opened} ${compared === opened}` : 'settings',
     settings === null && openedThread ? (sides?.map(({ id }) => id) ?? [openedThread.id]) : [],

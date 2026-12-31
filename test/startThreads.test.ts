@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1222,6 +1223,70 @@ describe('comparing', () => {
       assert.isFalse(existsSync(path))
       assert.strictEqual(git(shop, 'worktree', 'list').split('\n').length, 1)
       assert.strictEqual(git(shop, 'branch', '--list', 'x'), '')
+    }).pipe(Effect.scoped),
+  )
+  it.live('has a merged worktree go unseen a week after the last word there, and not before', () =>
+    Effect.gen(function* () {
+      const dir = yield* makeFolder
+      const scope = yield* Scope.make()
+      const { answered, fakeGh, git, plain, shop, threads, worktrees } = yield* launch(dir).pipe(Scope.provide(scope))
+      fakeGh('')
+      const { id: projectId } = yield* threads.addProject(shop)
+      yield* threads.addProject(plain)
+      const { id } = yield* threads.createThread(projectId)
+      yield* worktrees.CreateWorktree({ threadId: id, branch: 'two' })
+      const path = `${shop}-two`
+      yield* threads.sendTurn(id, 'hello')
+      yield* answered(id)
+      const WEEK = 8 * 24 * 60 * 60_000
+      const date = new Date(Date.now() - WEEK)
+      const old = { ...process.env, GIT_COMMITTER_DATE: date.toISOString(), GIT_AUTHOR_DATE: date.toISOString() }
+      const before = (cwd: string, ...args: ReadonlyArray<string>) =>
+        execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@e', ...args], { cwd, env: old })
+      writeFileSync(join(path, 'two.txt'), 'two')
+      git(path, 'add', '.')
+      before(path, 'commit', '-qm', 'Two')
+      git(shop, 'merge', '-q', '--squash', 'two')
+      git(shop, 'commit', '-qm', 'Merged')
+      // The app made it today, and so says the log. Someone who cut that off left the last line.
+      const own = git(path, 'rev-parse', '--absolute-git-dir')
+      const log = readFileSync(join(own, 'logs/HEAD'), 'utf8').trimEnd().split('\n')
+      writeFileSync(join(own, 'logs/HEAD'), `${log.at(-1)}\n`)
+      const rest = () => {
+        for (const name of ['HEAD', 'index']) utimesSync(join(own, name), date, date)
+      }
+      rest()
+      const losing = { files: 0, commits: 0, repositories: 0 }
+      const unwatched = { projectId, path, losing, deleteBranch: false, unwatched: true } as const
+      assert.strictEqual(yield* worktrees.WhyStays({ projectId, path }), 'It was used in the last week.')
+      const { message } = yield* Effect.flip(worktrees.RemoveWorktree(unwatched))
+      assert.strictEqual(message, `${path} stays. It was used in the last week.`)
+      yield* Scope.close(scope, Exit.void)
+
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      db.prepare('UPDATE items SET at = ?').run(date.getTime())
+      db.prepare('UPDATE threads SET worked = NULL').run()
+      db.close()
+      const later = yield* launch(dir)
+      const { worktrees: again } = later
+      git(path, 'switch', '-qc', 'three')
+      writeFileSync(join(path, 'three.txt'), 'three')
+      git(path, 'add', '.')
+      before(path, 'commit', '-qm', 'Three')
+      rest()
+      assert.isNull(yield* again.WhyStays({ projectId, path }))
+      // Another branch by now, with work that isn't merged.
+      assert.strictEqual(
+        (yield* Effect.flip(again.RemoveWorktree(unwatched))).message,
+        `${path} stays. It isn’t merged.`,
+      )
+      before(path, 'switch', '-q', 'two')
+      rest()
+      yield* again.RemoveWorktree(unwatched)
+      assert.isFalse(existsSync(path))
+      assert.strictEqual(git(shop, 'branch', '--list', 'two'), 'two')
+      // “New worktree…” with that name brings it back.
+      assert.strictEqual((yield* later.threads.findThread(id)).worktree?.branch, 'two')
     }).pipe(Effect.scoped),
   )
   it.live('does not set up a stranger’s branch that came while the worktree was made', () =>

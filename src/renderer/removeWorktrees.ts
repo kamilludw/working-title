@@ -2,10 +2,12 @@ import { Effect, Option, Stream } from 'effect'
 import { AsyncResult, type AtomRegistry } from 'effect/reactivity'
 import type { ProjectId, Thread, ThreadId } from '../shared/domain.ts'
 import { isAhead } from '../shared/limits.ts'
-import type { ListedWorktree, WorktreeState } from '../shared/rpc/worktrees.ts'
+import type { ListedWorktree, Loss, WorktreeState } from '../shared/rpc/worktrees.ts'
 import { type Backend, workspaceAtom } from './backend.ts'
 import { forgetFiles, unsavedOnlyIn } from './files/state.ts'
 import { nameOf } from './worktrees.ts'
+
+export const NOTHING_LOST: Loss = { files: 0, commits: 0, repositories: 0 }
 
 /** A worktree as the user has seen it, and the chats that work there. */
 export interface Unwanted {
@@ -51,7 +53,7 @@ export const removeWorktrees = Effect.fnUntraced(function* (
         timers: waking.filter(({ id }) => chats.includes(id)).length,
         terminals: open.filter(({ root }) => root === path).length,
       })),
-      finishing,
+      finishing === null ? { _tag: 'Remove' } : { _tag: 'Finish', title: finishing },
     ),
   )
   if (answer === null) return null

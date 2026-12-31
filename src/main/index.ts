@@ -27,7 +27,7 @@ import {
   type WebContents,
 } from 'electron'
 import type { DesktopReply, DesktopRequest } from '../backend/Desktop.ts'
-import type { Bridge, RemovedWorktree } from '../preload/index.ts'
+import type { Bridge, Removal, RemovedWorktree } from '../preload/index.ts'
 import type { Appearance } from '../shared/appearance.ts'
 import { VERSION } from '../shared/build.ts'
 import { type Shortcuts, shortcutsWith } from '../shared/commands.ts'
@@ -579,7 +579,7 @@ const count = (number: number, one: string, more = `${one}s`) => `${number} ${nu
 /** Null when the user keeps them, or else whether their merged branches go too. */
 ipcMain.handle(
   'confirm-remove-worktrees',
-  async (event, worktrees: ReadonlyArray<RemovedWorktree>, finishing: string | null) => {
+  async (event, worktrees: ReadonlyArray<RemovedWorktree>, removal: Removal) => {
     const [first] = worktrees
     if (!isOurs(event) || !window || !first) return null
     const sum = (of: Exclude<keyof RemovedWorktree, 'name' | 'mergedBranch'>) =>
@@ -595,26 +595,29 @@ ipcMain.handle(
     ].join(' and ')
     const merged = worktrees.flatMap(({ mergedBranch }) => mergedBranch ?? [])
     const shown = worktrees.slice(0, 20).map(({ name }) => name)
-    const remove = finishing === null ? 'Remove' : 'Finish'
+    const finishing = removal._tag === 'Finish' ? removal.title : null
+    const isClearing = removal._tag === 'ClearAway'
+    const remove = { Remove: 'Remove', Finish: 'Finish', ClearAway: 'Clear Away' }[removal._tag]
+    const which = worktrees.length === 1 ? `the worktree “${first.name}”` : `${worktrees.length} worktrees`
     const { checkboxChecked, response } = await dialog.showMessageBox(window, {
       type: 'warning',
       message:
-        finishing !== null
-          ? `Finish “${finishing}”?`
-          : worktrees.length === 1
-            ? `Remove the worktree “${first.name}”?`
-            : `Remove ${worktrees.length} worktrees?`,
+        finishing !== null ? `Finish “${finishing}”?` : isClearing ? `Clear away ${which} now?` : `Remove ${which}?`,
       detail: [
         ...(finishing === null ? [] : [`This archives the chat and removes its worktree “${first.name}”.`]),
         ...(worktrees.length === 1 ? [] : [shown.join('\n')]),
-        ...(worktrees.length > shown.length ? [`And ${worktrees.length - shown.length} more that you ticked.`] : []),
+        ...(worktrees.length > shown.length
+          ? [`And ${worktrees.length - shown.length} more${isClearing ? '' : ' that you ticked'}.`]
+          : []),
         ...(lost === '' ? [] : [`You lose ${lost}. This can’t be undone.`]),
         ...(chats === 0
           ? []
           : [
-              finishing === null
-                ? `${count(chats, 'chat works', 'chats work')} there and will need another folder.`
-                : `${count(chats, 'archived chat')} worked there too and will need another folder.`,
+              isClearing
+                ? `${count(chats, 'chat')} there will be archived.`
+                : finishing === null
+                  ? `${count(chats, 'chat works', 'chats work')} there and will need another folder.`
+                  : `${count(chats, 'archived chat')} worked there too and will need another folder.`,
             ]),
         ...(followUps === 0 ? [] : [`${count(followUps, 'follow-up')} can’t be sent until then.`]),
         ...(lookouts === 0
@@ -622,7 +625,7 @@ ipcMain.handle(
           : [`${count(lookouts, 'chat keeps', 'chats keep')} an eye on something, and can’t look until then.`]),
         ...(timers === 0 ? [] : [`${count(timers, 'timer')} that an agent has set will end.`]),
         ...(terminals === 0 ? [] : [`${count(terminals, 'terminal')} there will be closed.`]),
-        `Ignored files, such as node_modules, go too.${finishing === null ? ' Branches stay unless you tick them.' : merged.length === 0 ? ' The branch stays.' : ''}`,
+        `Ignored files, such as node_modules, go too.${isClearing ? ' Branches stay. From now on this happens once a day, without a question.' : finishing === null ? ' Branches stay unless you tick them.' : merged.length === 0 ? ' The branch stays.' : ''}`,
       ].join('\n\n'),
       ...(merged.length > 0 && {
         checkboxLabel:

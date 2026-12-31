@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { realpath, rm, stat } from 'node:fs/promises'
+import { readFile, realpath, rm, stat } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import { Effect, Exit } from 'effect'
@@ -15,6 +15,7 @@ import { lostTo, NOTHING } from '../git/overwritten.ts'
 import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
 import { gitDirOf, isFromFork, markAsFork, readHead, topOf } from './head.ts'
+import { listOwnIgnored } from './ignored.ts'
 
 const FETCH_TIMEOUT = 20_000
 const GH_TIMEOUT = 15_000
@@ -54,11 +55,18 @@ const mtime = (path: string) =>
     (it) => it.mtimeMs,
     () => 0,
   )
+/** By what the last line says: `git gc` writes the file anew in every worktree. */
+const loggedAt = (log: string) =>
+  readFile(log, 'utf8').then(
+    (text) => Number(/> (\d+) [+-]\d+(?:\t.*)?\n?$/.exec(text)?.[1] ?? 0) * 1000,
+    () => 0,
+  )
 /** When something last switched, staged or committed there. */
-const usedAt = async (folder: string) => {
+export const usedAt = async (folder: string) => {
   const dir = await gitDirOf(folder).catch(() => null)
   if (dir === null) return null
-  return Math.max(...(await Promise.all(['HEAD', 'index', 'logs/HEAD'].map((name) => mtime(join(dir, name)))))) || null
+  const moments = [loggedAt(join(dir, 'logs/HEAD')), ...['HEAD', 'index'].map((name) => mtime(join(dir, name)))]
+  return Math.max(...(await Promise.all(moments))) || null
 }
 
 const askPath = (cwd: string, option: string) =>
@@ -252,7 +260,7 @@ const isMerged = Effect.fnUntraced(function* (
 })
 
 /** The repos inside that git has noted down: submodules, and those that somebody committed without making them one. */
-const listLinks = Effect.fnUntraced(function* (path: string) {
+export const listLinks = Effect.fnUntraced(function* (path: string) {
   const entries = (yield* git(['ls-files', '--stage', '-z'], { cwd: path })).split('\0')
   const links = entries
     .filter((entry) => entry.startsWith('160000 '))
@@ -329,7 +337,7 @@ export const inspect = Effect.fnUntraced(function* (
       : Number(yield* git(['rev-list', '--count', commit, '--not', '--branches', '--tags', '--remotes'], { cwd }))
   const repositories = nested + (gone ? 0 : yield* countLinked(path))
   const loss = { files, commits, repositories }
-  const none = { loss, ahead: null, behind: null, merged: false }
+  const none = { loss, ahead: null, behind: null, merged: false, ignored: null }
   if (empty) return { ...none, unpushed: 0, committedAt: null } satisfies WorktreeState
   const committedAt = Number(yield* git(['log', '-1', '--format=%ct', commit, '--'], { cwd })) * 1000
   if (base === null)
@@ -342,7 +350,14 @@ export const inspect = Effect.fnUntraced(function* (
       noted !== base &&
       (yield* isMerged(cwd, worktree, noted, (yield* distance(cwd, noted, commit)).ahead, onGitHub)))
   const unpushed = merged ? 0 : yield* countUnpushed(cwd, commit)
-  return { loss, ahead, behind, merged, unpushed, committedAt } satisfies WorktreeState
+  const ignored =
+    merged && !gone && worktree.fixed === null
+      ? yield* Effect.promise(() => topOf(cwd)).pipe(
+          Effect.flatMap((project) => listOwnIgnored(path, project)),
+          Effect.orElseSucceed(() => null),
+        )
+      : null
+  return { loss, ahead, behind, merged, unpushed, committedAt, ignored } satisfies WorktreeState
 })
 
 /**

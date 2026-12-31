@@ -580,6 +580,8 @@ export class Store extends Context.Service<
     readonly items: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
     /** The newest item of a thread that says something, with when anything last happened. Empty when there is none. */
     readonly lastWord: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
+    /** When its newest item began, in milliseconds. Null without one, or when that wasn't noted. */
+    readonly lastAt: (threadId: ThreadId) => Effect.Effect<number | null>
     /** The newest message and why it got no further, of every thread that a plan limit, a quit or a crash stopped. */
     readonly stopped: Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<Item>>>
     /** Where its tickets are. Null when the user hasn't said. */
@@ -861,6 +863,11 @@ export class Store extends Context.Service<
                 Effect.map(decodeItem(json), (item): Item => ({ ...item, ...(at !== null && { at }) })),
               ),
             ),
+            Effect.orDie,
+          ),
+        lastAt: (threadId) =>
+          sql<{ at: number | null }>`SELECT at FROM items WHERE threadId = ${threadId} ORDER BY seq DESC LIMIT 1`.pipe(
+            Effect.map(([row]) => row?.at ?? null),
             Effect.orDie,
           ),
         // Like `lastWord`, but for all threads at once, as the app waits for it when it starts.

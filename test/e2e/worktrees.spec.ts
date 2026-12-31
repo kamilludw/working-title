@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const where = ({ page }: Hearthside) => page.getByRole('button', { name: /^Works in/ })
@@ -597,6 +598,88 @@ test('see the worktrees of a project, and clean them up', async ({ hearthside })
   await page.getByRole('navigation').getByRole('button', { name: 'Delete shop' }).click()
   await expect(page.getByText('Add a project folder to start.')).toBeVisible()
   expect(existsSync(busy)).toBe(true)
+})
+
+test('merged worktrees clear themselves away once nobody used them for a week', async ({ hearthside }) => {
+  const { page } = hearthside
+  const old = new Date(Date.now() - 8 * 24 * 60 * 60_000)
+  const before = (cwd: string, ...args: ReadonlyArray<string>) =>
+    execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@e', ...args], {
+      cwd,
+      env: { ...process.env, GIT_AUTHOR_DATE: old.toISOString(), GIT_COMMITTER_DATE: old.toISOString() },
+      encoding: 'utf8',
+    }).trim()
+  hearthside.write('.gitignore', '.env\nnode_modules\noutputs\n')
+  commit(hearthside.project, 'ignored.txt')
+  hearthside.write('.env', 'KEY=1')
+  const make = (name: string) => {
+    const folder = sibling(hearthside, `shop-${name}`)
+    before(hearthside.project, 'worktree', 'add', '-q', '-b', name, folder)
+    writeFileSync(join(folder, `${name}.txt`), name)
+    before(folder, 'add', '.')
+    before(folder, 'commit', '-qm', name)
+    hearthside.git('merge', '-q', '--squash', name)
+    commit(hearthside.project, `after-${name}.txt`)
+    return folder
+  }
+  const rest = (folder: string) => {
+    const own = before(folder, 'rev-parse', '--absolute-git-dir')
+    for (const name of ['HEAD', 'index']) utimesSync(join(own, name), old, old)
+  }
+  const [gone, kept, fresh] = [make('gone'), make('kept'), make('fresh')]
+  mkdirSync(join(gone, 'node_modules'))
+  writeFileSync(join(gone, 'node_modules/a.js'), '')
+  writeFileSync(join(gone, '.env'), 'KEY=1')
+  mkdirSync(join(kept, 'outputs'))
+  writeFileSync(join(kept, 'outputs/report.csv'), '1')
+  for (const folder of [gone, kept]) rest(folder)
+
+  await where(hearthside).click()
+  await menu(hearthside).getByRole('button', { name: 'gone' }).click()
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const title = await page.getByRole('heading', { level: 1 }).innerText()
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  db.prepare('UPDATE items SET at = ?').run(old.getTime())
+  db.prepare('UPDATE threads SET worked = NULL').run()
+  db.close()
+  for (const folder of [gone, kept]) rest(folder)
+  await hearthside.launch()
+
+  const { page: later } = hearthside
+  await openProject(hearthside)
+  const row = (name: string) =>
+    later
+      .getByRole('main')
+      .getByRole('listitem')
+      .filter({ has: later.getByText(name, { exact: true }) })
+  const clears = later.getByRole('switch', { name: 'Clear away merged ones after a week' })
+  await expect(clears).not.toBeChecked()
+  await answer(hearthside, 1, false)
+  await clears.click()
+  await expect.poll(async () => (await asked(hearthside))?.message).toBe('Clear away the worktree “shop-gone” now?')
+  const { checkboxLabel, detail } = await asked(hearthside)
+  expect(detail).toContain('1 chat there will be archived.')
+  expect(checkboxLabel).toBeUndefined()
+  await expect(clears).toBeEnabled()
+  await expect(clears).not.toBeChecked()
+  expect(existsSync(gone)).toBe(true)
+
+  await answer(hearthside, 0, false)
+  await clears.click()
+  const line = later.getByRole('button', { name: '1 cleared away in 30 days: shop-gone' })
+  await expect(line).toBeVisible()
+  await expect(clears).toBeChecked()
+  await expect(row('gone')).toHaveCount(0)
+  await expect(row('kept')).toContainText('ignored: outputs/')
+  expect([gone, kept, fresh].map((folder) => existsSync(folder))).toEqual([false, true, true])
+  expect(hearthside.git('branch', '--list', 'gone')).toBe('gone')
+  await expect(later.getByRole('navigation').getByText(title, { exact: true })).toHaveCount(0)
+  await expect(later.getByRole('navigation').getByRole('button', { name: /^Archived/ })).toBeVisible()
+  await expect(later.getByRole('alert')).toBeHidden()
+  await hearthside.restart()
+  await expect(hearthside.page.getByRole('switch', { name: 'Clear away merged ones after a week' })).toBeChecked()
 })
 
 test('keep a worktree that is still being made', async ({ hearthside }) => {

@@ -53,6 +53,10 @@ export interface RemovedWorktree {
   readonly terminals: number
 }
 
+/** Why worktrees go. `Finish`: the chat `title` is archived with its worktree. `ClearAway`: from now on by themselves. */
+export type Removal =
+  { readonly _tag: 'Remove' } | { readonly _tag: 'Finish'; readonly title: string } | { readonly _tag: 'ClearAway' }
+
 const bridge = {
   /** `open` runs when the user picks Settings in a menu. Returns what stops that. */
   onOpenSettings: listenTo<[]>('open-settings'),
@@ -74,12 +78,12 @@ const bridge = {
   /** Asks about a project. `unsaved`: how many files have text that would be lost. */
   confirmDelete: (name: string, path: string, unsaved: number): Promise<boolean> =>
     ipcRenderer.invoke('confirm-delete', name, path, unsaved),
-  /** Says what goes and what would be lost. Null when the user keeps them. `finishing`: the chat that is archived with its worktree. */
+  /** Says what goes and what would be lost. Null when the user keeps them. */
   confirmRemoveWorktrees: (
     worktrees: ReadonlyArray<RemovedWorktree>,
-    finishing: string | null,
+    removal: Removal,
   ): Promise<{ readonly deleteBranches: boolean } | null> =>
-    ipcRenderer.invoke('confirm-remove-worktrees', worktrees, finishing),
+    ipcRenderer.invoke('confirm-remove-worktrees', worktrees, removal),
   confirmDeleteForGood: (what: 'template' | 'schedule' | 'MCP server', name: string): Promise<boolean> =>
     ipcRenderer.invoke('confirm-delete-for-good', what, name),
   confirmRemoveAccount: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-remove-account', name),
