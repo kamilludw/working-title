@@ -465,6 +465,18 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('stay in Claude’s own folder when only the capitals of the project’s folder change', () =>
+    Effect.gen(function* () {
+      const { claudes, dir, repo, use, write } = yield* apart
+      write(`${claudes}/a.md`, 'a')
+      yield* use
+      const respelled = join(dir, 'Shop')
+      renameSync(repo, respelled)
+      yield* moveMemory(repo, respelled)
+      assert.strictEqual(yield* findMemory(respelled), join(dir, claudes))
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('come along as a copy where Claude’s folder can’t be the memory of both places', () =>
     Effect.gen(function* () {
       const { claudes, dir, read, repo, use, write } = yield* apart
