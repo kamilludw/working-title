@@ -1,4 +1,4 @@
-import type { Ran } from './domain.ts'
+import type { Item, ItemContent, Ran } from './domain.ts'
 import { printed } from './printed.ts'
 
 /** As Markdown. The fence is longer than any in the text. */
@@ -19,8 +19,26 @@ const withEnd = (what: string, output: string) => {
 /** A failed command for the agent, with the end of what it printed. */
 export const failureAsText = (what: string, output: string) => withEnd(`${what} failed.`, output)
 
+const overAsText = (intro: string, command: string, how: string, output: string) => {
+  const over = `${intro}:\n\n${inCodeBlock(command)}\nIt ${how}`
+  return printed(output).trim() === '' ? `${over} and printed nothing.` : withEnd(`${over}.`, output)
+}
+
 /** The same for one that the user ran in the chat, however it ended. */
-export const ranAsText = ({ code, command }: Ran, output: string) => {
-  const how = `I ran this in a terminal of this chat:\n\n${inCodeBlock(command)}\nIt ${code === 0 ? 'succeeded' : `failed with code ${code}`}`
-  return printed(output).trim() === '' ? `${how} and printed nothing.` : withEnd(`${how}.`, output)
+export const ranAsText = ({ code, command }: Ran, output: string) =>
+  overAsText(
+    'I ran this in a terminal of this chat',
+    command,
+    code === 0 ? 'succeeded' : `failed with code ${code}`,
+    output,
+  )
+
+type Ended = Pick<Item, 'status'> & Pick<Extract<ItemContent, { _tag: 'Command' }>, 'command' | 'output'>
+/** The same for those that the agent had left running. */
+export const endedAsText = (commands: ReadonlyArray<Ended>) => {
+  const ends = commands.map(({ command, output, status }) => {
+    const how = status === 'failed' ? 'failed' : 'ended well'
+    return overAsText('This command, which you left running, is over', command, how, output).trimEnd()
+  })
+  return [...ends, 'Go on with what you were waiting for.'].join('\n\n')
 }

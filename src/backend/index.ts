@@ -174,6 +174,7 @@ const handlers = BackendRpc.toLayer(
           Effect.tap(({ text }) => nameChat([threadId], text)),
           Effect.asVoid,
         ),
+      TellEnded: ({ threadId }) => threads.tellEnded(threadId),
       UnqueueMessage: ({ threadId, id }) => threads.unqueueMessage(threadId, id),
       StopTask: ({ threadId, id }) => threads.stopTask(threadId, id),
       AskSide: ({ earlier, question, threadId }) => threads.askSide(threadId, question, earlier),

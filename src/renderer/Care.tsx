@@ -8,7 +8,7 @@ import { keepGoingIn, keepGoingLabel, keepGoingTitle } from '../shared/keepGoing
 import { besideSignIn } from '../shared/limits.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import type { Care } from '../shared/rpc/care.ts'
-import { checkIn, isMerged, waitingNews } from '../shared/transcript.ts'
+import { checkIn, endedUnheard, isMerged, waitingNews } from '../shared/transcript.ts'
 import { Backend, type Call } from './backend.ts'
 import { useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
@@ -229,6 +229,24 @@ export const NewsButton = (props: {
         className={className}
         onClick={once(goesOn ? onGoOn : onSend)}
       >
+        Go on
+      </button>
+    </div>
+  )
+}
+
+/** Tells an agent that doesn't hear of it how what it left running ended. */
+export const EndedButton = (props: {
+  readonly thread: Thread
+  readonly items: ReadonlyArray<Item>
+  readonly className: string
+  readonly onSend: () => void
+}) => {
+  const { className, items, onSend, thread } = props
+  if (thread.provider === 'claude' || thread.archived || endedUnheard(items).length === 0) return null
+  return (
+    <div data-asks>
+      <button type="button" title="Tells the agent how its command ended" className={className} onClick={once(onSend)}>
         Go on
       </button>
     </div>

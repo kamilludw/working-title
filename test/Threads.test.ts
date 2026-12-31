@@ -3162,6 +3162,35 @@ describe('Threads', () => {
       )
       assert.deepStrictEqual(notices, ['Done: good', 'Failed: bad', 'Done: seen', 'Failed: during'])
 
+      // One click tells Codex of those since your last message, once.
+      yield* threads.tellEnded(id)
+      yield* threads.tellEnded(id)
+      yield* stateIs(threads, id, 'Running')
+      yield* end
+      yield* threads.tellEnded(id)
+      const told = () =>
+        Effect.map(snapshot(threads, id), ({ items }) =>
+          items.flatMap(({ content }) =>
+            content._tag === 'UserMessage' && content.by === 'ended' ? [content.text] : [],
+          ),
+        )
+      assert.deepStrictEqual(yield* told(), [
+        'This command, which you left running, is over:\n\n```\nduring\n# more\n```\n\nIt failed and printed nothing.\n\nGo on with what you were waiting for.',
+      ])
+      assert.isFalse(yield* threads.isAlone(id))
+      yield* begin
+      for (const name of ['one', 'two']) yield* step(name, 'running')
+      yield* end
+      yield* step('one', 'completed')
+      yield* step('two', 'failed')
+      yield* isTold('Failed: two')
+      yield* threads.tellEnded(id)
+      yield* stateIs(threads, id, 'Running')
+      yield* end
+      const [, both, ...more] = yield* told()
+      assert.deepStrictEqual(more, [])
+      assert.match(both ?? '', /one\n# more\n```\n\nIt ended well[\s\S]*two\n# more\n```\n\nIt failed/)
+
       // Claude hears of it and goes on by itself.
       yield* threads.configureThread(id, CLAUDE, UNSET)
       yield* run
@@ -3169,7 +3198,7 @@ describe('Threads', () => {
       yield* step('bad', 'failed')
       yield* snapshotIs(threads, id, ({ items }) => items.findLast((it) => it.id === 'bad')?.status === 'failed')
       const texts = JSON.stringify((yield* snapshot(threads, id)).items)
-      assert.strictEqual(texts.split('"Failed: ').length, 3)
+      assert.strictEqual(texts.split('"Failed: ').length, 4)
     }).pipe(Effect.scoped),
   )
 

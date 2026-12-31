@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -752,6 +752,40 @@ test('a command that runs for a while shows the newest line that it printed', as
   hearthside.goOn()
   await expect(step).toHaveText('pnpm test')
   await expect(log.locator('pre')).toHaveText('$ pnpm test\nPassed')
+})
+
+test('one click tells Codex how the command ended that it left running', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  const goOn = log.getByRole('button', { name: 'Go on', exact: true })
+  const leave = async () => {
+    await hearthside.send('test-run left')
+    await expect(log.getByText('I report back.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+    hearthside.goOn()
+    await expect.poll(() => existsSync(join(hearthside.home, 'go-on'))).toBe(false)
+    hearthside.goOn()
+    await expect.poll(() => existsSync(join(hearthside.home, 'go-on'))).toBe(false)
+  }
+  // Claude hears of it itself.
+  await leave()
+  await log.locator('summary', { hasText: 'pnpm test' }).click()
+  await expect(log.locator('pre')).toContainText('Passed')
+  await expect(goOn).toBeHidden()
+
+  await hearthside.newThread()
+  await page.getByRole('button', { name: 'Model:' }).click()
+  await page.getByRole('menuitem', { name: 'Sol' }).click()
+  await page.getByRole('menuitemradio').first().click()
+  await leave()
+  await expect(log.getByText('Done: pnpm test')).toBeVisible()
+  await expect(goOn).toBeInViewport()
+  await goOn.click()
+  await expect(goOn).toBeHidden()
+  const line = log.getByText('Told the agent how its command ended')
+  await expect(line).toBeVisible()
+  await expect(log).toContainText(/It ended well\. The end of its output[\s\S]*Passed[\s\S]*Go on with what you were/)
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
 })
 
 test('answer the question at the end with one of its replies, or say that there is nothing to answer', async ({

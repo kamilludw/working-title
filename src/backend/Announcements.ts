@@ -17,7 +17,7 @@ import {
 import { withoutBlock } from '../shared/findings.ts'
 import type { FollowUp } from '../shared/followUp.ts'
 import { type Answer, type BusyChat, fullTitle, PAGE_GONE, type ToMain } from '../shared/host.ts'
-import { limitOf, resumesAt } from '../shared/limits.ts'
+import { isGoingOn, limitOf, resumesAt } from '../shared/limits.ts'
 import { limitText, progressOf, runsText } from '../shared/obstacleText.ts'
 import { askingIn, offerIn, questionsIn } from '../shared/openQuestions.ts'
 import { checkIn, isLastWord, type Transcript } from '../shared/transcript.ts'
@@ -148,7 +148,7 @@ const limitIn = (thread: Thread, items: Transcript['items']) => {
 const isTry = (items: Transcript['items'], wokenAt: number | null) => {
   const last = items.findLast(({ content }) => content._tag === 'UserMessage')
   if (last?.content._tag !== 'UserMessage' || (wokenAt !== null && (last.at ?? 0) < wokenAt)) return false
-  return last.content.by === undefined || last.content.by === 'limit' || last.content.by === 'signIn'
+  return last.content.by === undefined || isGoingOn(last.content)
 }
 
 /**

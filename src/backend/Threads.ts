@@ -82,6 +82,7 @@ import {
   type Worktree,
   withoutExtras,
 } from '../shared/domain.ts'
+import { endedAsText } from '../shared/failure.ts'
 import { reported } from '../shared/findings.ts'
 import { goesAlone, SET_BY_AGENT } from '../shared/followUp.ts'
 import { legible } from '../shared/legible.ts'
@@ -95,7 +96,6 @@ import {
   idleOf,
   isAhead,
   isAskedToReview,
-  isGoingOn,
   isLifted,
   isTimed,
   LATE,
@@ -714,6 +714,8 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<void, Rejected>
     /** Sends what a failure kept from the agent, for the user, and returns it. */
     readonly sendAgain: (id: ThreadId) => Effect.Effect<Message, Rejected>
+    /** Tells the agent, for the user, how the commands ended that it left running. */
+    readonly tellEnded: (id: ThreadId) => Effect.Effect<void, Rejected>
     /**
      * Sends a message when the turn ends, or with `now` stops the turn for it if that can't take it. `join` gives it to
      * the turn, but never stops that. At once when there is none.
@@ -1855,7 +1857,7 @@ export class Threads extends Context.Service<
             const wasLeft = before?.status === 'completed' && thread.row.provider !== 'claude'
             if (content._tag !== 'Command' || !wasLeft || (status !== 'completed' && status !== 'failed')) return
             const text = `${status === 'failed' ? 'Failed' : 'Done'}: ${firstLine(content.command)}`
-            yield* addItem(thread, { _tag: 'Notice', text, news: true })
+            yield* addItem(thread, { _tag: 'Notice', text, news: true, ended: item.id })
             // The end of a turn says so itself.
             return yield* isActive(stateOf(thread.row.id)) ? Effect.void : Effect.ignore(markUnread(thread.row.id))
           }
@@ -3876,8 +3878,18 @@ export class Threads extends Context.Service<
           if (preparing.has(id)) return yield* beingMade
           yield* claimTurn(thread)
           // What the app sent to go on is the user's now, unlike what an agent has set.
-          yield* orGiveUp(thread, beginTurn(thread, unsent, isGoingOn(unsent) ? undefined : unsent.by, true))
+          const isToGoOn = unsent.by === 'limit' || unsent.by === 'signIn'
+          yield* orGiveUp(thread, beginTurn(thread, unsent, isToGoOn ? undefined : unsent.by, true))
           return unsent
+        }),
+
+        tellEnded: Effect.fn('Threads.tellEnded')(function* (id) {
+          const thread = yield* open(id)
+          const ended = Transcript.endedUnheard(thread.transcript.items)
+          if (ended.length === 0) return
+          yield* claimTurn(thread)
+          const message = { text: endedAsText(ended), images: [] }
+          yield* orGiveUp(thread, beginTurn(thread, message, 'ended', true, undefined, false, null))
         }),
 
         queueMessage,

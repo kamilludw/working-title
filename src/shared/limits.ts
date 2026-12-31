@@ -272,7 +272,7 @@ export const belongsToUser = ({ queue }: Pick<Thread, 'queue'>, items: ReadonlyA
   queue.length > 0 || items.some(({ content }) => content._tag === 'UserMessage' && isOwnWords(content))
 /** Whether a message only makes the agent go on with what it was asked before, by itself or by a click. */
 export const isGoingOn = ({ by, text }: { readonly by?: Errand; readonly text: string }) =>
-  by === 'limit' || by === 'signIn' || (by === undefined && APPS_WORDS.includes(text))
+  by === 'limit' || by === 'signIn' || by === 'ended' || (by === undefined && APPS_WORDS.includes(text))
 
 /** Makes another agent go on. When none has done anything yet, nothing is handed over, so it gets the messages again. */
 export const takeOver = (items: ReadonlyArray<Item>): Message => {

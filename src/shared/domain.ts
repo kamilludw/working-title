@@ -496,6 +496,7 @@ export const Errand = Schema.Literals([
   'signIn',
   'keepGoing',
   'review',
+  'ended',
 ])
 export type Errand = typeof Errand.Type
 const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> = {
@@ -530,6 +531,10 @@ const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> 
   review: {
     sent: 'Asked for a review of the changes',
     lost: 'The request for a review did not reach the agent',
+  },
+  ended: {
+    sent: 'Told the agent how its command ended',
+    lost: 'How its command ended did not reach the agent',
   },
 }
 /** What became of it. Its message is `interrupted` when the user stopped it before the agent had it. */
@@ -688,6 +693,8 @@ export const ItemContent = Schema.Union([
     over: Schema.optionalKey(
       Schema.Struct({ number: Schema.Int, branch: Schema.String, state: Schema.Literals(['merged', 'closed']) }),
     ),
+    /** The command that it tells the end of, when its agent doesn't hear of that. */
+    ended: Schema.optionalKey(ItemId),
     /** The chat that it tells of. */
     chat: Schema.optionalKey(ThreadId),
     /** Whoever does something from here on. Older notices only say so. */
