@@ -180,3 +180,37 @@ export const queryOptions = (input: {
     },
   } satisfies Options
 }
+
+/** More steps than a search for a bug takes in its quarter of an hour. */
+const MOST_STEPS = 150
+
+/**
+ * For `startAlone`. Its own sandbox lets every command run without a question, so nothing has to be judged. No settings are
+ * read: the user's could let commands out of the sandbox or give them hosts, and a project's start hooks.
+ */
+export const aloneOptions = (cwd: string, instructions: string) => {
+  const edits = editsIn(cwd)
+  return {
+    cwd,
+    settingSources: [],
+    mcpServers: {},
+    strictMcpConfig: true,
+    persistSession: false,
+    permissionMode: 'default',
+    tools: ['Bash', 'Read', 'Glob', 'Grep', 'Edit', 'Write'],
+    maxTurns: MOST_STEPS,
+    systemPrompt: { type: 'preset', preset: 'claude_code', append: instructions },
+    settingsDelivery: 'initialize',
+    settings: {
+      autoMemoryEnabled: false,
+      sandbox: {
+        enabled: true,
+        failIfUnavailable: true,
+        autoAllowBashIfSandboxed: true,
+        allowUnsandboxedCommands: false,
+        network: { allowedDomains: [], strictAllowlist: true },
+      },
+      permissions: { allow: edits === null ? [] : [`Edit(${edits})`] },
+    },
+  } satisfies Options
+}

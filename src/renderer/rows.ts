@@ -21,7 +21,7 @@ const isFoldable = ({ content, status }: Item) =>
   status === 'completed' && ['Command', 'Tool', 'Reasoning'].includes(content._tag)
 
 /** What can come after the last words of a turn, and be of it. */
-const TOLD_LATER: ReadonlyArray<Item['content']['_tag']> = ['Examples', 'LeftOut', 'Sent', 'Did']
+const TOLD_LATER: ReadonlyArray<Item['content']['_tag']> = ['Examples', 'LeftOut', 'BugSearch', 'Sent', 'Did']
 const isGiven = ({ content }: Item) => content._tag === 'Sent' || content._tag === 'Did'
 
 export const toRows = (items: ReadonlyArray<Item>): ReadonlyArray<Row> => {

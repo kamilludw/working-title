@@ -20,6 +20,7 @@ import { Store } from '../src/backend/Store.ts'
 import { Threads, UndoPatience } from '../src/backend/Threads.ts'
 import { Watch } from '../src/backend/Watch.ts'
 import { Ports } from '../src/backend/worktrees/Ports.ts'
+import { makeSetUp } from '../src/backend/worktrees/setUp.ts'
 import { isActive, type ThreadId } from '../src/shared/domain.ts'
 import type { ToMain } from '../src/shared/host.ts'
 import type { Care } from '../src/shared/rpc/care.ts'
@@ -88,7 +89,11 @@ export const setupWith = Effect.fnUntraced(function* (agents: typeof pretending,
     const ports = Context.get(context, Ports)
     const preferences = Context.get(context, Preferences)
     const schedules = Context.get(context, Schedules)
-    const care = yield* careHandlers.pipe(Effect.provide(context), Scope.provide(scope))
+    const care = yield* makeSetUp(join(dir, 'packages')).pipe(
+      Effect.flatMap(careHandlers),
+      Effect.provide(context),
+      Scope.provide(scope),
+    )
     const { id: projectId } = yield* threads.addProject(folder)
     const itemsOf = (id: ThreadId) =>
       threads.watch(id).pipe(

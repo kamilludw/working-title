@@ -30,6 +30,17 @@ export const findLibraries = (root: string) =>
     ignored.flatMap((path) => (LIBRARIES.test(path) ? [path.slice(0, -1)] : [])),
   )
 
+/** Gives the files of the repo at `root` that are in `to` its libraries too. */
+export const linkLibraries = (root: string, libraries: ReadonlyArray<string>, to: string) =>
+  Effect.promise(async () => {
+    for (const path of libraries) {
+      // A link in place of a folder above it could lead anywhere, also into the project.
+      if ((await isReplaced(to, path)) || !(await look(join(to, dirname(path))))) continue
+      if (path.endsWith('.venv')) await symlink(join(root, path), join(to, path))
+      else await linkInto(join(root, path), join(to, path))
+    }
+  })
+
 /** Writes the files of a checkpoint to the empty folder `to`, with the libraries as they are now, but no secrets. */
 export const layOut = Effect.fnUntraced(function* (
   { commit, root }: Pick<Checkpoint, 'commit' | 'root'>,
@@ -42,11 +53,5 @@ export const layOut = Effect.fnUntraced(function* (
   yield* run('read-tree', commit)
   yield* run('rm', '-rfq', '--cached', '--sparse', '--ignore-unmatch', '--', ...SECRETS)
   yield* run('checkout-index', '-a', '--ignore-skip-worktree-bits', `--prefix=${to}/`)
-  for (const path of libraries)
-    yield* Effect.promise(async () => {
-      // A link in place of a folder above it could lead anywhere, also into the project.
-      if ((await isReplaced(to, path)) || !(await look(join(to, dirname(path))))) return
-      if (path.endsWith('.venv')) await symlink(join(root, path), join(to, path))
-      else await linkInto(join(root, path), join(to, path))
-    })
+  yield* linkLibraries(root, libraries, to)
 }, Effect.scoped)

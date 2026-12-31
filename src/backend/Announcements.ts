@@ -1,4 +1,5 @@
 import { Clock, Effect, FiberMap, Layer, Option, Stream } from 'effect'
+import { bugSearchLine } from '../shared/bugSearch.ts'
 import {
   type AccountId,
   askedAt,
@@ -205,7 +206,9 @@ export const notification = (
         ? last.text
         : last?._tag === 'Check'
           ? cut(checkFailed(last.command))
-          : ''
+          : last?._tag === 'BugSearch'
+            ? cut(bugSearchLine(last, 'completed'))
+            : ''
   // Not below questions, as their options aren't in it.
   if (said && state._tag === 'Idle' && last?._tag === 'AgentMessage' && !last.asks)
     return { ...about, body: said, approvalId: null, canReply: true }

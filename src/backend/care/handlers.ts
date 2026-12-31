@@ -2,15 +2,16 @@ import { Effect, Stream } from 'effect'
 import { isActive } from '../../shared/domain.ts'
 import { CareRpc } from '../../shared/rpc/care.ts'
 import { Threads } from '../Threads.ts'
+import type { SetUp } from '../worktrees/setUp.ts'
 import { makeCareStore } from './CareStore.ts'
 import { makeChecks } from './checks.ts'
 import { makePullRequestCare } from './pullRequests.ts'
 
 /** Answers `CareRpc`, and does what is switched on for as long as the app runs, also without a window. */
-export const careHandlers = Effect.gen(function* () {
+export const careHandlers = Effect.fnUntraced(function* (setUp: SetUp) {
   const threads = yield* Threads
   const store = yield* makeCareStore
-  const checks = yield* makeChecks(store)
+  const checks = yield* makeChecks(store, setUp)
   const pullRequests = yield* makePullRequestCare(store, checks)
   return CareRpc.of({
     WatchCare: () => store.changes,
@@ -25,6 +26,7 @@ export const careHandlers = Effect.gen(function* () {
     }),
     KeepGoing: ({ going, threadId }) => checks.keepGoing(threadId, going),
     StopCheck: ({ threadId }) => checks.stop(threadId),
+    StopSearch: ({ threadId }) => checks.stopSearch(threadId),
     WatchPassed: ({ place }) => Stream.unwrap(Effect.map(threads.folderOf(place), checks.watchPassed)),
     LookAfter: ({ pullRequest, threadId }) => pullRequests.lookAfter(threadId, pullRequest),
     WatchSecondAnswers: () => checks.seconds.changes,

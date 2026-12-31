@@ -852,6 +852,7 @@ export class Store extends Context.Service<
               json ->> '$.content._tag' IN ('AgentMessage', 'Proposal')
               OR (json ->> '$.content._tag' = 'Notice'
                 AND (json ->> '$.status' = 'failed' OR json ->> '$.content.news'))
+              OR (json ->> '$.content._tag' = 'BugSearch' AND json ->> '$.content.find' IS NOT NULL)
               OR (json ->> '$.content._tag' = 'Check' AND json ->> '$.status' = 'failed' AND NOT EXISTS (
                 SELECT 1 FROM items WHERE threadId = ${threadId} AND seq > item.seq
                   AND json ->> '$.content._tag' IN ('UserMessage', 'Check')

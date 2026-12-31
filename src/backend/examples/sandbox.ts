@@ -34,7 +34,7 @@ const within = (folders: ReadonlyArray<string>) => folders.map((path) => `(subpa
  * way to have another program do it, such as an app, `launchd` or the clipboard. All paths have to be real ones. macOS's
  * bash keeps the text after `<<` in `sh-thd-…`, whatever `TMPDIR` says, and first looks whether it may write there.
  */
-const rulesFor = ({ closed }: Side, scratch: string) => `(version 1)
+export const sealed = (scratch: string) => `(version 1)
 (allow default)
 (deny network* appleevent-send lsopen job-creation user-preference-write signal file-write*)
 (deny mach-lookup (global-name "com.apple.pasteboard.1") (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))
@@ -44,7 +44,9 @@ const rulesFor = ({ closed }: Side, scratch: string) => `(version 1)
 (allow file-write* (regex #"^/private/var/tmp/sh-thd-[0-9]+$"))
 (allow file-write-data (literal "/private/var/tmp"))
 (allow network* ${within([scratch])})
-(allow file-write-xattr (literal ${JSON.stringify(dirname(scratch))}))
+(allow file-write-xattr (literal ${JSON.stringify(dirname(scratch))}))`
+
+const rulesFor = ({ closed }: Side, scratch: string) => `${sealed(scratch)}
 ${closed ? `(deny file-read-data process-exec* ${within([closed.folder])})` : ''}
 ${closed && closed.but.length > 0 ? `(allow file-read-data process-exec* ${within(closed.but)})` : ''}
 (deny file-read* (regex #"/\\.env(rc|\\.[^/]*)?$"))`
@@ -127,7 +129,7 @@ const isRunning = (pid: number) => {
 }
 
 /**
- * Tells the processes in a sandbox of `rulesFor` with this folder, as nobody leaves a sandbox. It asks as `sandbox_check`
+ * Tells the processes in a sandbox of `sealed` with this folder, as nobody leaves a sandbox. It asks as `sandbox_check`
  * does: only those may do the first there and not the second. The kernel hides the variables of Apple's own programs.
  */
 const FIND = String.raw`

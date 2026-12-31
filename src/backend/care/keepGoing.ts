@@ -39,10 +39,13 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
     hasChanged,
     isChecking,
     itemsOf,
+    whenDone,
   }: {
     readonly hasChanged: (work: Work) => Effect.Effect<boolean, Rejected>
     readonly isChecking: (id: ThreadId) => boolean
     readonly itemsOf: (id: ThreadId) => Effect.Effect<ReadonlyArray<Item>, Rejected>
+    /** Once nothing is left. The chat waits for this. */
+    readonly whenDone: (id: ThreadId, going: Going) => Effect.Effect<unknown>
   },
 ) {
   const threads = yield* Threads
@@ -107,6 +110,7 @@ export const makeKeepGoing = Effect.fnUntraced(function* (
         case 'End':
           yield* switchOff(id)
           yield* tellWhy(id, going, step.why)
+          if (step.why === 'done') yield* whenDone(id, going)
           return false
         case 'Send':
           yield* send(id, step.going).pipe(

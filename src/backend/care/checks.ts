@@ -17,6 +17,8 @@ import { Threads, type Work } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { isStrange, seemsStrange } from '../worktrees/repo.ts'
+import type { SetUp } from '../worktrees/setUp.ts'
+import { makeBugSearch } from './bugSearch.ts'
 import type { CareStore } from './CareStore.ts'
 import {
   afterFailure,
@@ -32,6 +34,7 @@ import {
 import { makeKeepGoing } from './keepGoing.ts'
 import { askLeftOut } from './leftOut.ts'
 import { makeNews } from './news.ts'
+import type { Going } from './rounds.ts'
 import { makeSecondAnswers } from './secondAnswers.ts'
 
 const MINUTES = 15
@@ -47,7 +50,7 @@ const STRANGE = 'From a fork: the check doesn’t run by itself.'
 const plain = (text: string) => text.replace(/\u001B\[[\d;?]*[A-Za-z]/g, '')
 
 /** Runs a project's check command after the turns that changed files, and hands failures to the agent if asked to. */
-export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
+export const makeChecks = Effect.fnUntraced(function* (store: CareStore, setUp: SetUp) {
   const threads = yield* Threads
   const examples = yield* Examples
   const exec = yield* Exec
@@ -356,7 +359,21 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   }, Effect.scoped)
 
   const isRunning = (id: ThreadId) => FiberMap.hasUnsafe(running, id)
-  const keepGoing = yield* makeKeepGoing(store, { hasChanged, isChecking: isRunning, itemsOf })
+  const lookForBug = yield* makeBugSearch(store, setUp, itemsOf)
+  /** Apart from `running` too. */
+  const searching = yield* FiberMap.make<ThreadId>()
+  const search = (id: ThreadId, going: Going) =>
+    FiberMap.run(
+      searching,
+      id,
+      Effect.flatMap(threads.findThread(id), ({ projectId }) => threads.folderOf({ projectId, threadId: id })).pipe(
+        Effect.flatMap((cwd) => threads.workIn(cwd, Effect.scoped(lookForBug(id, going)))),
+        Effect.raceFirst(goesOn(id)),
+        Effect.catchCause((cause) => Effect.logWarning('no search for a bug', cause)),
+        threads.underway,
+      ),
+    )
+  const keepGoing = yield* makeKeepGoing(store, { hasChanged, isChecking: isRunning, itemsOf, whenDone: search })
   const isTended = (id: ThreadId) => {
     const { fixingSince, going, pullRequest } = store.of(id)
     return fixingSince !== null || going !== null || pullRequest?.since != null
@@ -504,6 +521,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
           news.seen(id).pipe(Effect.andThen(seconds.afterTurn(id)), Effect.andThen(goOnOrSettle(id, true))),
         ),
       ),
+    stopSearch: (id: ThreadId) => FiberMap.remove(searching, id),
     fix,
     /** The command that passed in a folder, for as long as the files are exactly those that it saw. Otherwise null. */
     watchPassed: (folder: string) =>

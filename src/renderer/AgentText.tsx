@@ -8,7 +8,7 @@ import { openIn, stateOf, titleOf } from './reviewFindings.ts'
 import { cardOf, decisionsAtom, useFindings } from './tour.ts'
 import { nameOf } from './worktrees.ts'
 
-const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel'
+export const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel'
 
 /** What a review found. Each finding is one line that leads to its place in the changes. */
 export const FindingsCard = (props: {

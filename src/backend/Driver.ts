@@ -241,6 +241,12 @@ export interface SessionConfig {
   readonly tools: AppAccess | null
 }
 
+export interface AloneConfig {
+  readonly cwd: string
+  readonly home: Home
+  readonly neverRules: NeverRules
+}
+
 /** Something to write that belongs to no conversation. */
 export interface DraftRequest {
   readonly instructions: string
@@ -299,6 +305,11 @@ export const isClearing = (text: string) => /^\/clear(\s|$)/.test(text)
 export interface ProviderDriver {
   /** The session, and any process behind it that nothing else uses, lives as long as the scope. */
   readonly start: (config: SessionConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
+  /**
+   * A conversation that nobody sees and nobody keeps. The agent reads and runs what it likes, but writes only in `cwd`,
+   * and has no network, no helpers and none of the user's servers. Whatever it still asks for is to be declined.
+   */
+  readonly startAlone: (config: AloneConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
   /** The models the user can pick in a project. Slow: it may have to start the agent. */
   readonly models: (cwd: string, home: Home) => Effect.Effect<Catalog, ProviderError>
   /** The skills that are installed for a project, and `COMPACT`. Slow too. */

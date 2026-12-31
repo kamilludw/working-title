@@ -1,6 +1,8 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { createContext, type MouseEvent, memo, type ReactNode, type RefCallback, useContext, useMemo } from 'react'
 import { flushSync } from 'react-dom'
+import { askToFixBug } from '../shared/asks.ts'
+import { bugSearchLine } from '../shared/bugSearch.ts'
 import { didText } from '../shared/did.ts'
 import {
   changeLine,
@@ -21,7 +23,7 @@ import { newestLine, printed } from '../shared/printed.ts'
 import { capital, firstWords, kindOf, labelOf, type Sent } from '../shared/sent.ts'
 import { isWaiting, numbered, thrownAwayText } from '../shared/transcript.ts'
 import { progressOf } from '../shared/workflow.ts'
-import { AgentText, FindingsCard } from './AgentText.tsx'
+import { AgentText, BUTTON, FindingsCard } from './AgentText.tsx'
 import { timeOf } from './ages.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
@@ -46,6 +48,7 @@ import { lineOf, onlyStep, type Row, summaryOf } from './rows.ts'
 import { Sourced } from './Sourced.tsx'
 import { StayContext } from './stay.ts'
 import { useTicketAddress } from './TicketLink.tsx'
+import { useHandToChat } from './useGit.ts'
 import { useIsOver } from './useIsOver.ts'
 import { WorkflowBody } from './WorkflowBody.tsx'
 
@@ -297,6 +300,80 @@ const Said = (props: {
     {props.item.at !== undefined && <Time at={props.item.at} late={props.late === true} />}
   </div>
 )
+
+/** What came of the search for a bug once a long run was over. */
+const BugSearchView = (props: {
+  readonly item: Item
+  readonly content: Extract<Item['content'], { _tag: 'BugSearch' }>
+  readonly revealed: boolean
+  readonly threadId: ThreadId
+}) => {
+  const { content, item, revealed, threadId } = props
+  const { find } = content
+  const call = useCall()
+  const hand = useHandToChat()
+  if (find === null)
+    return (
+      <div className="flex items-center gap-2">
+        <p data-repeated className="text-muted">
+          {bugSearchLine(content, item.status)}
+        </p>
+        {item.status === 'running' && (
+          <IconButton
+            icon="stop"
+            label="Stop looking for a bug"
+            onClick={() => void call((client) => client('StopSearch', { threadId }))}
+          />
+        )}
+      </div>
+    )
+  const { changes, line, should, why } = find
+  return (
+    <section aria-label="Found a bug" className="overflow-hidden rounded-lg border border-line">
+      <div className="flex min-h-9 flex-wrap items-center gap-2 px-3 py-1.5">
+        <Icon name="review" className="text-muted" />
+        <span data-repeated className="flex-1">
+          Found a bug in what changed
+        </span>
+        <button type="button" className={BUTTON} onClick={() => hand(threadId, askToFixBug(find))}>
+          Fix it
+        </button>
+      </div>
+      <div className="space-y-2 border-t border-line px-3 py-2 wrap-anywhere">
+        <p>
+          <InlineCode text={line} />
+        </p>
+        <p className="text-muted">
+          <span data-repeated>Should be: </span>
+          <InlineCode text={should} />
+        </p>
+        <p className="text-muted">
+          <span data-repeated>Because: </span>
+          <InlineCode text={why} />
+        </p>
+        <Details
+          of={[item.id]}
+          revealed={revealed}
+          className="space-y-3 px-3 py-2"
+          summary={
+            <>
+              <span data-repeated className="flex-1">
+                The test and a possible fix
+              </span>
+              <span data-repeated className="text-muted">
+                {changes.length} files
+              </span>
+            </>
+          }
+        >
+          {changes.map((change) => (
+            <FileDiff key={change.path} change={change} written={null} />
+          ))}
+        </Details>
+      </div>
+    </section>
+  )
+}
 
 /** The project's check command after a turn. */
 const CheckView = (props: {
@@ -576,6 +653,8 @@ const ItemView = ({
       )
       return content.chat ? <WithPlace place={{ threadId: content.chat, itemId: null }}>{text}</WithPlace> : text
     }
+    case 'BugSearch':
+      return <BugSearchView item={item} content={content} revealed={revealed} threadId={threadId} />
     case 'Slept':
       return <p className="text-muted">{sleptText(content)}</p>
     case 'Sent':

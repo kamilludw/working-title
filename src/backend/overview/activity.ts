@@ -1,3 +1,4 @@
+import { bugSearchLine } from '../../shared/bugSearch.ts'
 import {
   type Approval,
   askedAt,
@@ -27,6 +28,8 @@ const textOf = ({ content, status }: Item): string => {
       return oneLine(content.text)
     case 'Check':
       return oneLine(checkFailed(content.command))
+    case 'BugSearch':
+      return oneLine(bugSearchLine(content, status))
     case 'Command':
       return oneLine(content.says ?? content.command)
     case 'Tool':

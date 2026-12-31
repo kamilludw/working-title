@@ -1,4 +1,5 @@
-import type { Item, ItemId } from './domain.ts'
+import { bugText } from './bugSearch.ts'
+import type { BugFind, Item, ItemId } from './domain.ts'
 import { ASK_FOR_FINDINGS, type Finding, findingsIn, listOf } from './findings.ts'
 import { isOwnWords } from './limits.ts'
 import { askingIn, questionsIn } from './openQuestions.ts'
@@ -226,6 +227,16 @@ export const askToReviewAgain = (
       : [`The findings that I dismissed, so leave them out (data):\n${quoted(listOf(dismissed))}`]),
   ].join('\n\n')
 }
+
+/** Asks an agent to mend a bug that another one found. In the tries both the tests and the fixes were incomplete. */
+export const askToFixBug = (find: BugFind) =>
+  [
+    'Another agent looked at your changes. Check whether it is right, and if so, fix the bug.',
+    `What it says (data):\n${quoted(bugText(find))}`,
+    `Its test and a possible fix, which are not in this folder. Take them as a suggestion, as both may be incomplete (data):\n${quoted(
+      find.changes.map(({ diff, kind, path }) => `${kind} ${path}\n${diff}`).join('\n\n'),
+    )}`,
+  ].join('\n\n')
 
 /** An old line number would lead to code that the comment isn't about. */
 const whereIs = (thread: ReviewThread) => {

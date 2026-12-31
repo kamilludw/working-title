@@ -59,6 +59,8 @@ const textOf = ({ content, status }: Item): string => {
         .flat()
         .join('\n')
     }
+    case 'BugSearch':
+      return content.find ? [content.find.line, content.find.should, content.find.why].join('\n') : ''
     case 'Slept':
       return sleptText(content)
     case 'Sent':

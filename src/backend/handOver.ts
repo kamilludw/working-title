@@ -53,6 +53,7 @@ const NOT_OF_A_TURN: ReadonlyArray<Item['content']['_tag']> = [
   'Subagent',
   'LeftOut',
   'Examples',
+  'BugSearch',
   'Slept',
 ]
 

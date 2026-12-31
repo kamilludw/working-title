@@ -138,7 +138,7 @@ const handlers = BackendRpc.toLayer(
       ...(yield* gitHubHandlers),
       ...terminals,
       ...(yield* overviewHandlers),
-      ...(yield* careHandlers),
+      ...(yield* careHandlers(setUp)),
       ...(yield* ticketHandlers),
       ...(yield* reportHandlers),
       ...(yield* neverRunHandlers),

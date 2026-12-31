@@ -572,6 +572,8 @@ describe('asked of the backend', () => {
         [{ _tag: 'Notice', text: 'It can be merged.', news: true }, 'completed'],
         [{ _tag: 'Check', command: 'pnpm test', output: '' }, 'failed'],
         [{ _tag: 'Check', command: 'pnpm test', output: '' }, 'completed'],
+        [{ _tag: 'BugSearch', find: null }, 'completed'],
+        [{ _tag: 'BugSearch', find: { line: 'x', should: 'x', why: 'x', changes: [] } }, 'completed'],
       ]
       const items: Array<Item> = []
       // Each after each, as a check only counts until the next message or check.

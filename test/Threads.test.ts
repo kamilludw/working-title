@@ -161,6 +161,7 @@ const setup = Effect.gen(function* () {
     return `in ${basename(home)} `
   }
   const driver = (name: string): ProviderDriver => ({
+    startAlone: () => new ProviderError({ message: 'Not here.' }),
     status: (home) => Effect.sync(() => (home === null ? { _tag: 'SignedIn', as: 'me' } : login.status)),
     signIn: (home, codes) =>
       Stream.concat(

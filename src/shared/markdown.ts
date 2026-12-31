@@ -1,3 +1,4 @@
+import { bugSearchLine, bugText } from './bugSearch.ts'
 import { didText, isInStep } from './did.ts'
 import {
   changeLine,
@@ -148,6 +149,8 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
       return agent(`**Not in the reply**\n\n${numbered(content.lines)}`)
     case 'Examples':
       return agent(exampleTable(content.rows))
+    case 'BugSearch':
+      return agent(quote(content.find ? bugText(content.find) : bugSearchLine(content, status)))
     case 'Notice':
       return agent(content.text.trim() && quote(content.text))
     case 'Slept':

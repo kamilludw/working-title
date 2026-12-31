@@ -220,3 +220,23 @@ export const draftParams = (
     projects: { [cwd]: { trust_level: 'trusted' } },
   },
 })
+
+/** For `startAlone`. `ownServers` as above. The user's own config could open the network to the sandbox. */
+export const aloneParams = (cwd: string, instructions: string, ownServers: ReadonlyArray<string>) => ({
+  approvalPolicy: 'never',
+  sandbox: 'workspace-write',
+  cwd,
+  ephemeral: true,
+  developerInstructions: instructions,
+  config: {
+    project_doc_fallback_filenames: ['CLAUDE.md'],
+    project_doc_max_bytes: 1_000_000,
+    mcp_servers: Object.fromEntries(ownServers.map((name) => [name, { enabled: false }])),
+    features: { multi_agent: false },
+    skills: { include_instructions: false },
+    web_search: 'disabled',
+    sandbox_workspace_write: { writable_roots: [], network_access: false },
+    // So that nothing of the project's own config starts.
+    projects: { [cwd]: { trust_level: 'untrusted' } },
+  },
+})

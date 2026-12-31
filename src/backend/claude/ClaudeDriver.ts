@@ -36,6 +36,7 @@ import { mayFillFile } from '../commandRules.ts'
 import { claudesMessageIn, isHeldTool, partsIn } from '../connectors.ts'
 import { nestedInstructions } from '../context/nestedInstructions.ts'
 import {
+  type AloneConfig,
   type AroundCommand,
   COMPACT,
   type DraftRequest,
@@ -62,7 +63,17 @@ import { seemsStrange } from '../worktrees/repo.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
 import { changeAhead } from './changeAhead.ts'
-import { AUTO, DAY, editsIn, instructHelper, queryOptions, remind, resolveServers, settingsFor } from './config.ts'
+import {
+  AUTO,
+  aloneOptions,
+  DAY,
+  editsIn,
+  instructHelper,
+  queryOptions,
+  remind,
+  resolveServers,
+  settingsFor,
+} from './config.ts'
 import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
 import { heldIn } from './held.ts'
@@ -804,6 +815,26 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
         ),
       )
     })
+    const startAlone = Effect.fn('ClaudeDriver.startAlone')(function* ({ cwd, home, neverRules }: AloneConfig) {
+      const env = yield* login
+      const { PATH: path }: EnvChange = yield* folderEnv(cwd)
+      const options = {
+        ...aloneOptions(cwd, yield* Effect.promise(SharedContext.readInstructions)),
+        env: {
+          ...envOf(env, home),
+          // A `pkill` of its own ends what has this mark.
+          HEARTHSIDE_CHAT: randomUUID(),
+          ...(shell !== null && { CLAUDE_ENV_FILE: shell }),
+          ...(path !== undefined && { HEARTHSIDE_PATH: path }),
+        },
+        pathToClaudeCodeExecutable: yield* locate(CLAUDE, env),
+        // Or it has another model make one.
+        title: 'Hearthside',
+      }
+      const noGuess = Effect.succeed(false)
+      const launcher = yield* makeLauncher
+      return yield* openSession(options, launcher, null, [], neverRules, undefined, false, false, noGuess)
+    })
     const models = Effect.fn('ClaudeDriver.models')(function* (cwd: string, home: Home) {
       const env = yield* login
       const binary = yield* locate(CLAUDE, env)
@@ -845,6 +876,7 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
     return {
       start: (config) =>
         start(config).pipe(orNotRead(login, shellAnswer), orSignIn(config.home), Effect.provideContext(services)),
+      startAlone: (config) => startAlone(config).pipe(orSignIn(config.home), Effect.provideContext(services)),
       draft: (request, home) => draft(request, home).pipe(orSignIn(home), Effect.provideContext(services)),
       models: (cwd, home) => models(cwd, home).pipe(orSignIn(home), Effect.provideContext(services)),
       skills: (cwd, home) => skills(cwd, home).pipe(orSignIn(home), Effect.provideContext(services)),

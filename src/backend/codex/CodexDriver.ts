@@ -37,6 +37,7 @@ import { seemsStrange } from '../worktrees/repo.ts'
 import * as AppServer from './AppServer.ts'
 import { skippedInstructions } from './claudeMd.ts'
 import {
+  aloneParams,
   draftParams,
   introFor,
   type ThreadParams,
@@ -902,6 +903,16 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
         return { ...session, events: Stream.merge(session.events, told, { haltStrategy: 'left' }) }
       },
       orNotRead(login, shellAnswer),
+      (session, { home }) => orSignIn(home)(session),
+    ),
+    startAlone: Effect.fn('CodexDriver.startAlone')(
+      function* ({ cwd, home, neverRules }) {
+        const server = yield* startServer(cwd, home, true, [])
+        const { config } = yield* readConfigured(server, cwd)
+        const instructions = yield* Effect.promise(SharedContext.readInstructions)
+        const params = aloneParams(cwd, instructions, Object.keys(config.mcp_servers ?? {}))
+        return yield* openSession(server, params, null, [], [], true, neverRules)
+      },
       (session, { home }) => orSignIn(home)(session),
     ),
     draft: Effect.fn('CodexDriver.draft')(

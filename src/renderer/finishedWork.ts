@@ -48,6 +48,7 @@ const isStep = (item: Item) => {
     case 'Findings':
     case 'LeftOut':
     case 'Examples':
+    case 'BugSearch':
     case 'Slept':
     case 'Sent':
     case 'Did':

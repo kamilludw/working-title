@@ -1,3 +1,4 @@
+import { bugText } from './bugSearch.ts'
 import { didText } from './did.ts'
 import {
   type AccountId,
@@ -55,6 +56,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Workflow':
     case 'LeftOut':
     case 'Examples':
+    case 'BugSearch':
     case 'Findings':
     case 'Slept':
       return content
@@ -135,6 +137,7 @@ export const isLastWord = ({ content, id, status }: Item, check: ReturnType<type
   content._tag === 'AgentMessage' ||
   content._tag === 'Proposal' ||
   (content._tag === 'Notice' && (content.news === true || status === 'failed')) ||
+  (content._tag === 'BugSearch' && content.find !== null) ||
   (check?.status === 'failed' && id === check.id)
 
 /** The output of a check that has yet to start, as too many others run. */
@@ -204,6 +207,7 @@ const NOT_BY_AGENT: ReadonlyArray<ItemContent['_tag']> = [
   'FilesRestored',
   'Check',
   'Examples',
+  'BugSearch',
   'Slept',
 ]
 
@@ -310,6 +314,8 @@ const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArr
       return `The app ran examples on the code from before and on that of now:\n${rowsText(content.rows)}`
     case 'LeftOut':
       return `${agent} had left out of its reply:\n${numbered(content.lines)}`
+    case 'BugSearch':
+      return content.find && `Another agent looked for a bug in the changes.\n${bugText(content.find)}`
     case 'Reasoning':
     case 'Notice':
     case 'Slept':

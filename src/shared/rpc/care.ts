@@ -48,6 +48,8 @@ export const CareRpc = RpcGroup.make(
     error: Rejected,
   }),
   Rpc.make('StopCheck', { payload: { threadId: ThreadId } }),
+  /** Ends the search for a bug in what a long run had changed. */
+  Rpc.make('StopSearch', { payload: { threadId: ThreadId } }),
   /** The command that passed on exactly the files that are in the place's folder now. Null unless that is certain. */
   Rpc.make('WatchPassed', {
     payload: { place: Place },

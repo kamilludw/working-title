@@ -1,10 +1,11 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { Effect, Fiber, Layer, Queue, Schedule, Stream } from 'effect'
+import { promisify } from 'node:util'
+import { Deferred, Effect, Fiber, Layer, Queue, Schedule, Stream } from 'effect'
 import {
   ApprovalId,
   type Catalog,
@@ -39,7 +40,7 @@ import {
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command, which a rule of the user's can stop, `approve for a subagent` for one, `approve both` two commands at once, `approve twice` the second one after the first answer), `ask` has questions (`ask otherwise` other ones with the same ids, `ask with previews` one with sketches, `ask for a password` a secret one, `ask for a subagent` those of one, `ask aside` goes on without the answer, `ask aside one` has a single one, `ask aside twice` the second one a moment after a command is approved, `ask aside later` once there is a file `~/go-on`), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `rest 600` waits for so many seconds while a command prints, or until there is a file `~/go-on` or another message, `slow` takes a second, `hold` until there is a file `~/go-on`, which it removes (`hold 60` after so many commands that failed), `crash` kills the provider, `settings` shows
- * what the message was sent with, `write name` writes itself to a file (`write name asks` ends with a question that has replies), `toil 61 name` does too and takes that many minutes (`toil 61 name serving` leaves a server running, `toil 61 name limit` ends at a limit, `toil 61 name done` with nothing left), `ask after 60` asks after so many, `outside /path` to one anywhere, as a change (`outside /path unseen` as a subagent, which has no step in the chat), `force-push main` says that a command did so to a branch, `git restore docs/` runs just that, `say text` replies with only that, `guess commit this` guesses that the user writes that next (`guess commit this asks` after a question that has replies, `guess commit this writes` after it wrote a file), `grow 90` writes a reply of so many paragraphs, one after another (`grow 90 more` 20 further ones once there is a `~/go-on`; with `run`, `ask`, `fail` or `end` it runs a command, asks to, fails or just ends then, with `again` it writes as many as another item, and `leave` leaves something running, whose Stop wakes it), `aws s3 ls` runs that and misses a sign-in (with ` &` at the end it leaves something running, whose Stop wakes it), `print text` runs a command that prints that and is for making the report, `think text` thinks that until there is a `~/go-on` and then replies (`rethink text` after ten commands), `enter /path` goes to work in another folder (`enter /path name` makes a file there with a command), `elsewhere /path name` makes one with five commands in another repo (`elsewhere /path name serving` leaves a dev server running, `elsewhere /path name hold` ends once there is a `~/go-on`), `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one (`wake a limit` runs into the plan's limit then, `wake a limit 2026-12-31T09:30` into one that resets at that time), `serve` leaves a dev server running (`serve and print` one that prints a line, and another once there is a `~/go-on`), `test-run` runs a command that does the same and is over after another `~/go-on`, `timer 60` sets one for in so many minutes, `forward 2` puts the app's clock forward by so many, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, or at a time like `2026-12-31T09:30` (`limit` alone doesn't say when, `limit 60 name` makes a file first), `busy` into a service that is, `offline` into one that can’t be reached, `expired` into a login that no longer works, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back (`remind 180 look` in so many minutes), `watch 120 cat left` has the app run that script every so many minutes (`watch 2026-12-31T09:30 cat left` once more then), `recall words` looks for them in earlier chats and reads the first, `retry` waits for one, `nearly` uses up most of the plan (`nearly 100` all of it, until there is a file `~/plan-reset`). `todo write a, busy, hello` does the first of these, and the next each time that the app keeps it going, until nothing is left. Asked to fix a check, it adds a line to `fixes.txt`, or runs the project’s `on-fix.sh`; asked about files that are gone, it runs `on-gone.sh`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. Asked on the side, it
+ * what the message was sent with, `write name` writes itself to a file (`write name asks` ends with a question that has replies), `toil 61 name` does too and takes that many minutes (`toil 61 name serving` leaves a server running, `toil 61 name limit` ends at a limit, `toil 61 name done` with nothing left), `ask after 60` asks after so many, `outside /path` to one anywhere, as a change (`outside /path unseen` as a subagent, which has no step in the chat), `force-push main` says that a command did so to a branch, `git restore docs/` runs just that, `say text` replies with only that, `guess commit this` guesses that the user writes that next (`guess commit this asks` after a question that has replies, `guess commit this writes` after it wrote a file), `grow 90` writes a reply of so many paragraphs, one after another (`grow 90 more` 20 further ones once there is a `~/go-on`; with `run`, `ask`, `fail` or `end` it runs a command, asks to, fails or just ends then, with `again` it writes as many as another item, and `leave` leaves something running, whose Stop wakes it), `aws s3 ls` runs that and misses a sign-in (with ` &` at the end it leaves something running, whose Stop wakes it), `print text` runs a command that prints that and is for making the report, `think text` thinks that until there is a `~/go-on` and then replies (`rethink text` after ten commands), `enter /path` goes to work in another folder (`enter /path name` makes a file there with a command), `elsewhere /path name` makes one with five commands in another repo (`elsewhere /path name serving` leaves a dev server running, `elsewhere /path name hold` ends once there is a `~/go-on`), `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one (`wake a limit` runs into the plan's limit then, `wake a limit 2026-12-31T09:30` into one that resets at that time), `serve` leaves a dev server running (`serve and print` one that prints a line, and another once there is a `~/go-on`), `test-run` runs a command that does the same and is over after another `~/go-on`, `timer 60` sets one for in so many minutes, `forward 2` puts the app's clock forward by so many, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, or at a time like `2026-12-31T09:30` (`limit` alone doesn't say when, `limit 60 name` makes a file first), `busy` into a service that is, `offline` into one that can’t be reached, `expired` into a login that no longer works, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back (`remind 180 look` in so many minutes), `watch 120 cat left` has the app run that script every so many minutes (`watch 2026-12-31T09:30 cat left` once more then), `recall words` looks for them in earlier chats and reads the first, `retry` waits for one, `nearly` uses up most of the plan (`nearly 100` all of it, until there is a file `~/plan-reset`). `todo write a, busy, hello` does the first of these, and the next each time that the app keeps it going, until nothing is left. Asked to fix a check, it adds a line to `fixes.txt`, or runs the project’s `on-fix.sh`; asked about files that are gone, it runs `on-gone.sh`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. Asked to look for a bug, it says what the project’s `on-search.sh` prints, and of a find what `on-judge.sh` does: `wait` never ends, `limit` fails, `ask` first asks for something. Asked on the side, it
  * echoes too, never answers what ends with `for ever`, and needs a tool for `in the file`. Asked what a reply left out, it says what is in the project's `left-out.txt`, half a minute later when that begins with `later`. A draft says
  * which model wrote it, and two answers to one question say the same unless there is a `differs`; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent; while there is a file `~/still-reading`, a search says that it reads them. With a file `~/no-local-models` there are none on this computer, with
@@ -203,6 +204,49 @@ const driver = (provider: Provider): ProviderDriver => ({
     ]
     return Effect.succeed({ limits, allowed: true })
   },
+  startAlone: ({ cwd }) =>
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope
+      const events = yield* Queue.make<ProviderEvent, ProviderError>()
+      const answered = yield* Deferred.make<void>()
+      const end = (text: string): ReadonlyArray<ProviderEvent> => {
+        const total = { input: 9_000, cached: 0, output: 1_500, cost: null }
+        const failure = text === 'limit\n' ? { reason: 'You’ve hit your limit.' } : null
+        const content = { _tag: 'AgentMessage', text } as const
+        return [
+          { _tag: 'ItemUpdated', item: { id: ItemId.make('said'), status: 'completed', content } },
+          { _tag: 'TokensUsed', conversation: randomUUID(), total, first: total },
+          { _tag: 'TurnEnded', failure },
+        ]
+      }
+      const none = new ProviderError({ message: 'Not when alone.' })
+      return {
+        providerThreadId: 'alone',
+        events: Stream.fromQueue(events),
+        sendTurn: (text, settings) =>
+          Effect.gen(function* () {
+            const script = text.startsWith('Another agent says') ? 'on-judge.sh' : 'on-search.sh'
+            const env = { ...process.env, ASKED: text, MODEL: settings.model ?? '' }
+            const said = existsSync(join(cwd, script))
+              ? yield* Effect.promise(() => promisify(execFile)('/bin/sh', [script], { cwd, env }))
+              : { stdout: '{"found": false}' }
+            if (said.stdout === 'wait\n') return
+            if (said.stdout.startsWith('ask\n')) {
+              const id = ApprovalId.make(randomUUID())
+              const about = { title: 'Run', detail: 'git push', reason: null, options: ['accept', 'decline'] } as const
+              yield* Queue.offer(events, { _tag: 'ApprovalRequested', approval: { _tag: 'Action', id, ...about } })
+              yield* Deferred.await(answered)
+            }
+            yield* Queue.offerAll(events, end(said.stdout))
+          }).pipe(Effect.forkIn(scope), Effect.asVoid),
+        respond: (_, answer) => (answer === 'decline' ? Deferred.succeed(answered, undefined) : none),
+        interrupt: Effect.void,
+        steer: () => none,
+        stopTask: () => Effect.void,
+        askSide: () => none,
+        isNeeded: Effect.succeed(false),
+      } satisfies Session
+    }),
   start: ({ aroundCommand, cwd, env, grants, neverRules = NO_RULES, permission, resume, tools }) =>
     Effect.gen(function* () {
       if (existsSync(join(homedir(), 'no-agent')))

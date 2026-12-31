@@ -427,6 +427,18 @@ export const FileChange = Schema.Struct({
 })
 export type FileChange = typeof FileChange.Type
 
+/** A bug that a test shows: the app saw it fail without the changes and pass with them. */
+export const BugFind = Schema.Struct({
+  /** What goes wrong for the user. */
+  line: Schema.String,
+  /** What should happen, and where that is written. */
+  should: Schema.String,
+  why: Schema.String,
+  /** The test and a possible fix. */
+  changes: Schema.Array(FileChange),
+})
+export type BugFind = typeof BugFind.Type
+
 /** What went wrong in a command, where that is known. */
 export const Wrong = Schema.Literals(['tests', 'errors'])
 export type Wrong = typeof Wrong.Type
@@ -657,6 +669,11 @@ export const ItemContent = Schema.Union([
       }),
     ),
   }),
+  /**
+   * What came of a search for a bug in what a long run had changed. Only a `completed` one can have a find. `why` it ended
+   * early, unless the user did that.
+   */
+  Schema.TaggedStruct('BugSearch', { find: Schema.NullOr(BugFind), why: Schema.optionalKey(Schema.String) }),
   /** The Mac slept while the agent was at work, in milliseconds. */
   Schema.TaggedStruct('Slept', { from: Schema.Number, until: Schema.Number }),
   /** A git command of the agent's threw away changes that were in no commit. `paths` can be put back. */
