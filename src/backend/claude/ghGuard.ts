@@ -124,13 +124,16 @@ for (my $at = 0; $at < @ARGV; $at++) {
   }
   my $isFile = $flag =~ /^--(body-file|notes-file|input)$/ || ($flag eq '-F' && !$isApi);
   my $isField = $isApi && $flag =~ /^(-f|-F|--field|--raw-field)$/;
-  my $takes = $isFile || $isField || $text{$flag} || $flag =~ /^(--repo|-R|--method|-X|--hostname)$/;
+  # Nothing that is sent as text. But what follows is no endpoint.
+  my $isAside = $isApi && $flag =~ /^(-H|--header|-q|--jq|-t|--template|-p|--preview|--cache)$/;
+  my $takes = $isFile || $isField || $isAside || $text{$flag} || $flag =~ /^(--repo|-R|--method|-X|--hostname)$/;
   if (!defined $value) {
     # Whether the next one belongs to it nobody knows here, but it is looked at in any case.
     next unless $takes && $at < $#ARGV;
     $value = $ARGV[++$at];
   }
   if ($isFile) {
+  next if $isAside;
     push @files, [$at, $start, $value];
     $hasFields = 1;
   } elsif ($isField) {

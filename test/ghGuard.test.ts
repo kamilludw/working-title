@@ -125,6 +125,8 @@ describe('gh for the commands of Claude', () => {
       'gh issue comment https://github.com/me/open-shop/issues/7 --body acme-billing',
     ])
       isRefused(line)
+      'gh api --method POST -H "Accept: application/vnd.github+json" /repos/me/open-shop/issues -f body=acme-billing',
+      'gh api --jq .html_url --cache 1h -t {{.id}} -p corsair repos/me/open-shop/issues -f body=acme-billing',
     isRefused('gh issue create --title acme-billing', { GH_REPO: 'me/open-shop' })
     assert.include(
       isRefused('gh issue create --title "acme/backend, moonlit-notes"'),
@@ -174,6 +176,7 @@ describe('gh for the commands of Claude', () => {
       `gh release create v1 --draft '${join(dir, 'shot.png')}#Shot'`,
       'echo "a  b" | gh issue create --title x --body-file -',
     ])
+      'gh api -H "X-From: acme-billing" repos/me/open-shop/issues -f body=fine --jq .acme-billing',
       assert.isNull(isSent(line).asked, line)
     assert.strictEqual(
       isSent('gh issue create --title "a  b" --body ""').got,
