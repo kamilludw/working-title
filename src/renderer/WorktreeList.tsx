@@ -307,10 +307,10 @@ const ClearingSwitch = ({ projectId }: { readonly projectId: ProjectId }) => {
         <Switch
           label="Clear away merged ones after a week"
           checked={clearing.on}
-          disabled={isClearing}
+          disabled={isClearing && !clearing.on}
           onChange={(on) => {
             if (on) void call((client) => startClearing(client, registry, projectId))
-            else setClearing({ ...clearing, on: false })
+            else setClearing((now) => ({ ...now, on: false }))
           }}
         />
       </div>

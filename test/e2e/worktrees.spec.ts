@@ -679,7 +679,34 @@ test('merged worktrees clear themselves away once nobody used them for a week', 
   await expect(later.getByRole('navigation').getByRole('button', { name: /^Archived/ })).toBeVisible()
   await expect(later.getByRole('alert')).toBeHidden()
   await hearthside.restart()
-  await expect(hearthside.page.getByRole('switch', { name: 'Clear away merged ones after a week' })).toBeChecked()
+  const again = hearthside.page.getByRole('switch', { name: 'Clear away merged ones after a week' })
+  await expect(again).toBeChecked()
+
+  // Switched off while the first of two goes, the second stays.
+  await again.click()
+  const two = [make('first'), make('second')]
+  for (const folder of two) rest(folder)
+  const [held, begun] = [join(hearthside.home, 'held'), join(hearthside.home, 'begun')]
+  writeFileSync(held, '')
+  mkdirSync(join(hearthside.home, 'bin'))
+  const git = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  writeFileSync(
+    join(hearthside.home, 'bin/git'),
+    `#!/bin/sh\ncase "$*" in *"worktree remove"*) touch '${begun}'; while [ -e '${held}' ]; do sleep 0.1; done;; esac\nexec '${git}' "$@"\n`,
+  )
+  chmodSync(join(hearthside.home, 'bin/git'), 0o755)
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: `${join(hearthside.home, 'bin')}:${process.env.PATH}` })
+  await answer(hearthside, 0, false)
+  const last = hearthside.page.getByRole('switch', { name: 'Clear away merged ones after a week' })
+  await last.click()
+  await expect.poll(() => existsSync(begun)).toBe(true)
+  await last.click()
+  await expect(last).not.toBeChecked()
+  rmSync(held)
+  await expect(hearthside.page.getByRole('button', { name: /^2 cleared away in 30 days/ })).toBeVisible()
+  await expect(last).toBeEnabled()
+  expect(two.filter((folder) => existsSync(folder))).toHaveLength(1)
 })
 
 test('keep a worktree that is still being made', async ({ hearthside }) => {
