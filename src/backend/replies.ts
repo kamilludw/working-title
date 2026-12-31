@@ -17,8 +17,8 @@ const PERHAPS = new RegExp(`${START}$|<replies>${INSIDE}(?:</replies>[ \\t]*)?$`
 /** The same once nothing more comes: after a sentence, so not where the agent writes about it. */
 const CUT_OFF = new RegExp(`(?<=(?:^|\\n|[.?!:]["”’)*_]*)[ \\t]*)(?:${START}|<replies>${INSIDE})$`)
 
-/** As long as the text, with nothing in its code that looks like a tag. */
-const withoutCode = (text: string) => text.replace(CODE, (code) => code.replace(/[^\n]/g, 'x'))
+/** As long as the text, with an `x` for each character of its code. */
+export const withoutCode = (text: string) => text.replace(CODE, (code) => code.replace(/[^\n]/g, 'x'))
 const tagsIn = (text: string, from = 0) =>
   [...text.matchAll(TAG)].flatMap(({ 0: { length }, index }) =>
     index < from ? [] : [{ from: index, to: index + length }],

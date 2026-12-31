@@ -652,6 +652,7 @@ describe('what the user hears about', () => {
       [{ _tag: 'AwaitingApproval', since: 1, approvalId: ApprovalId.make('a') }],
       [idle, said('It is ready.\n\nShall I push? It takes a minute.')],
       [idle, said(`Shall I push? ${'It takes a while. '.repeat(20)}`)],
+      [idle, said('Shall I run `a?.b` with this?\n```sh\npnpm build\n```')],
       [idle, item({ _tag: 'AgentMessage', text: 'Which', asks })],
       [idle, item({ _tag: 'AgentMessage', text: 'Where to?\n\n- A: a branch\n- B: the PR', replies: ['A', 'B'] })],
       [idle, item({ _tag: 'Proposal', text: 'First this.' })],
@@ -669,6 +670,8 @@ describe('what the user hears about', () => {
       said('All 212 tests pass.'),
       said('Why did it fail? A race.\n\nIt is mended.'),
       said('See https://x.y/?a=b for more.'),
+      said('All pass. It now reads `a?.b ?? c`.'),
+      said('It now reads:\n\n```ts\nconst a = b\n\nconst c = a ? b : d\n```'),
       told('Pull request #3: all checks passed.', false),
     ]) {
       assert.strictEqual(soundOf(idle, [last]), 'click', JSON.stringify(last))

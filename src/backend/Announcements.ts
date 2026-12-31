@@ -24,6 +24,7 @@ import { checkIn, isLastWord, type Transcript } from '../shared/transcript.ts'
 import { FollowUps } from './FollowUps.ts'
 import { Preferences } from './Preferences.ts'
 import { askedIn } from './questions.ts'
+import { withoutCode } from './replies.ts'
 import { Threads } from './Threads.ts'
 
 const LONGEST = 180
@@ -57,8 +58,8 @@ const wholeParagraph = (markdown: string) => {
     .replace(/\s+/g, ' ')
     .trim()
 }
-/** Not the one in an address. */
-const hasQuestion = (markdown: string) => /[?？](?!\w)/.test(wholeParagraph(withoutBlock(markdown).text))
+/** Not the one in an address or in code. */
+const hasQuestion = (markdown: string) => /[?？](?!\w)/.test(wholeParagraph(withoutCode(withoutBlock(markdown).text)))
 
 export const checkFailed = (command: string) => `Check failed: ${command}`
 
