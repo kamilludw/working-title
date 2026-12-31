@@ -29,7 +29,7 @@ import {
   UNSET,
 } from '../src/shared/domain.ts'
 import { lookIn, lostToAgent, MOST_READ, placeIn, placeText, readingOf } from '../src/shared/earlierChats.ts'
-import { clearedBy, FORKED_FROM, SUMMARISED } from '../src/shared/transcript.ts'
+import { clearedBy, FORKED_FROM, FROM_SUMMARY, SUMMARISED } from '../src/shared/transcript.ts'
 import { pretending } from './agents.ts'
 
 const LAST_WEEK = new Date(2026, 11, 19, 12).getTime()
@@ -142,6 +142,9 @@ describe('what an agent reads of an earlier chat', () => {
     assert.deepStrictEqual(idsOf(lostToAgent(items)), ['c'])
     assert.deepStrictEqual(idsOf(lostToAgent(items.slice(0, 3))), [])
     assert.deepStrictEqual(idsOf(lostToAgent([...items, notice('f', clearedBy('claude'))])), [])
+    // The message that a summary went on with is above the line that says so.
+    const short = [user('a', '1'), agent('b', '2'), user('c', '3'), notice('d', `${FROM_SUMMARY}.`), agent('e', '4')]
+    assert.deepStrictEqual(idsOf(lostToAgent(short)), ['a', 'b'])
     const joined = { from: 'claude', to: 'codex', since: null } as const
     const taken = item('g', { _tag: 'Notice', text: 'Codex takes over.', joined })
     assert.deepStrictEqual(idsOf(lostToAgent([...items, taken, user('h', '4')])), ['c', 'd'])

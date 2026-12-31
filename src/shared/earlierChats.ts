@@ -1,6 +1,6 @@
 import { type Item, type ItemContent, ItemId, ThreadId } from './domain.ts'
 import { toMarkdown } from './markdown.ts'
-import { FORKED_FROM, isCleared, isSummarised, joinedIn } from './transcript.ts'
+import { FORKED_FROM, FROM_SUMMARY, isCleared, isSummarised, joinedIn } from './transcript.ts'
 
 /** What an agent finds, and gives back to read it. Without an item only the name of the chat was found. */
 export interface FoundPlace {
@@ -38,9 +38,11 @@ export const lookIn = (
 export const lostToAgent = (items: ReadonlyArray<Item>) => {
   const start = items.findLastIndex(isCleared) + 1
   const joined = items.findLastIndex(
-    ({ content }) => content._tag === 'Notice' && joinedIn(content) !== null && !content.text.startsWith(FORKED_FROM),
+    ({ content }) =>
+      content._tag === 'Notice' &&
+      (content.text.startsWith(FROM_SUMMARY) || (joinedIn(content) !== null && !content.text.startsWith(FORKED_FROM))),
   )
-  // An agent comes with a message, which the notice is below.
+  // An agent comes with a message, or goes on from a summary with one, which the notice is below.
   const message = items.slice(0, Math.max(0, joined)).findLastIndex(({ content }) => content._tag === 'UserMessage')
   return items.slice(start, Math.max(start, message, items.findLastIndex(isSummarised)))
 }
