@@ -420,7 +420,7 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
-  it.effect('come along from Claude’s own when the project moves, and are apart from it again', () =>
+  it.effect('stay in Claude’s own folder when the project moves, where an agent that runs still writes', () =>
     Effect.gen(function* () {
       const { claudes, dir, read, repo, use, write } = yield* apart
       const store = join(dir, 'store')
@@ -440,13 +440,54 @@ describe('shared docs', () => {
       const found = yield* findClaudes(repo, undefined)
       assert.strictEqual(read(`${(found?._tag === 'Used' && found.before?.slice(2)) || ''}/b.md`), 'b')
 
-      const third = join(dir, 'third')
+      const [third, fourth] = [join(dir, 'third'), join(dir, 'fourth')]
+      // Somebody was there before.
+      write(`.agents/memory/${memoryKey(third)}/c.md`, 'c')
+      write(`.agents/memory/${memoryKey(third)}/MEMORY.md`, '- [C](c.md)\n')
       yield* move(repo, third)
-      const memory = yield* findMemory(third)
-      assert.strictEqual(dirname(memory), join(dir, '.agents/memory'))
-      assert.deepStrictEqual(readdirSync(memory).sort(), ['MEMORY.md', 'a.md', 'b.md'])
-      assert.deepStrictEqual(readdirSync(join(dir, claudes)).sort(), ['MEMORY.md', 'a.md', 'b.md'])
-      assert.strictEqual(yield* findClaudes(third, undefined), null)
+      write(`${claudes}/late.md`, 'late')
+      yield* move(third, fourth)
+      for (const place of [repo, store, third, fourth])
+        assert.strictEqual(yield* findMemory(place), join(dir, claudes), place)
+      const notes = ['MEMORY.md', 'a.md', 'b.md', 'c.md', 'late.md']
+      assert.deepStrictEqual(readdirSync(join(dir, claudes)).sort(), notes)
+      assert.strictEqual(read(`${claudes}/MEMORY.md`), '- [A](a.md)\n- [C](c.md)\n')
+      assert.strictEqual(yield* findClaudes(fourth, undefined), null)
+
+      // Claude begins one for the new place, and the user takes that.
+      const next = claudeMemoryDir(fourth)
+      write(`${next.slice(dir.length + 1)}/d.md`, 'd')
+      assert.deepStrictEqual(yield* findClaudes(fourth, undefined), { _tag: 'Apart', notes: 1 })
+      yield* useClaudes(fourth, undefined)
+      // Also for a worktree that knows only the first place.
+      for (const place of [repo, third, fourth]) assert.strictEqual(yield* findMemory(place), next, place)
+      assert.deepStrictEqual(readdirSync(next).sort(), [...notes, 'd.md'].sort())
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('come along as a copy where Claude’s folder can’t be the memory of both places', () =>
+    Effect.gen(function* () {
+      const { claudes, dir, read, repo, use, write } = yield* apart
+      write(`${claudes}/a.md`, 'a')
+      yield* use
+      const memoryOf = (path: string) => `.agents/memory/${memoryKey(join(dir, path))}`
+      const isCopied = Effect.fnUntraced(function* (to: string) {
+        assert.strictEqual(yield* findMemory(join(dir, to)), join(dir, memoryOf(to)))
+        assert.strictEqual(read(`${memoryOf(to)}/a.md`), 'a')
+      })
+      // The old repo is still there, and only a project in it went to another one.
+      write('other/.git/HEAD', 'ref: refs/heads/main')
+      write('other/app/x', '')
+      yield* moveMemory(join(repo, 'app'), join(dir, 'other/app'))
+      yield* isCopied('other')
+      assert.strictEqual(yield* findMemory(repo), join(dir, claudes))
+
+      chmodSync(join(dir, claudes), 0o500)
+      renameSync(repo, join(dir, 'store'))
+      yield* moveMemory(repo, join(dir, 'store')).pipe(
+        Effect.ensuring(Effect.sync(() => chmodSync(join(dir, claudes), 0o700))),
+      )
+      yield* isCopied('store')
     }).pipe(Effect.scoped),
   )
 

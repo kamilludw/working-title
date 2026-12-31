@@ -127,6 +127,24 @@ const joinMemory = async (from: string, to: string) => {
   for (const index of indexes) await addLines(to, index, await filesIn(to)).catch(unlessInTheWay)
 }
 
+/** The last of our own names that the memory of a repo goes by: a project that moved has links to more than one. */
+const lastName = async (root: string) => {
+  const all = await realpath(memories())
+  let last = join(all, basename(memoryDirOf(root)))
+  for (let next: string | null = last; next !== null && dirname(next) === all; ) {
+    last = next
+    const to: string | null = await readlink(last).catch(() => null)
+    next = to && resolve(all, to)
+  }
+  return last
+}
+
+/** Whether another repo than `root` is at the old place. The same one when only its capitals changed. */
+const isStillThere = async (before: string, root: string) => {
+  const still = await realpath(before).catch(notThere)
+  return still !== null && still !== (await realpath(root))
+}
+
 /**
  * Makes the memory of the repo `before` lead to `to`, that of `root`, for all that still knows the old place: a worktree that git has not repaired, or an agent
  * that was started before. The old folder stays under another name. Not when the old repo is still there: it only lost
@@ -136,15 +154,14 @@ const leadTo = (before: string, root: string, to: string, bring = joinMemory) =>
   attempt('bring the notes along', async () => {
     const named = memoryDirOf(before)
     const real = await realpath(named).catch(missing)
+    const target = await realpath(to)
     // Another project in the same repo moved already.
-    if (real === to) return
+    if (real === target) return
     // A link from an earlier move leads to the folder that the others know. One of the user's own leads elsewhere.
     const isOurs = real !== null && dirname(real) === (await realpath(dirname(named)))
-    const from = isOurs ? real : named
-    await bring(from, to)
-    const still = await realpath(before).catch(notThere)
-    // The same one when only its capitals changed.
-    if (still !== null && still !== (await realpath(root))) return
+    const from = isOurs ? real : await lastName(before)
+    await bring(from, target)
+    if (await isStillThere(before, root)) return
     const kept = await freeName(from, new Date())
     // Ready before the folder goes: should the app end in between, `findMemory` puts it in place.
     const next = pendingLink(from)
@@ -154,7 +171,7 @@ const leadTo = (before: string, root: string, to: string, bring = joinMemory) =>
       const isThere = (await rename(from, kept).catch(missing)) !== null
       await rename(next, from).catch(async (error) => {
         // `findMemory` ran in between and put it there.
-        if ((await realpath(from).catch(missing)) === to) return
+        if ((await realpath(from).catch(missing)) === target) return
         if (isThere) await rename(kept, from)
         throw error
       })
@@ -162,7 +179,7 @@ const leadTo = (before: string, root: string, to: string, bring = joinMemory) =>
       await rm(next, { force: true })
     }
     // Again, for a note that was written meanwhile.
-    await bring(kept, to)
+    await bring(kept, target)
   }).pipe(saving.withPermit)
 
 /** Where `root` was before `from` became `to`: what both end with didn't change. A submodule's root isn't above it. */
@@ -175,15 +192,6 @@ const rootBefore = (root: string, from: string, to: string) => {
   const now = after.join(sep)
   return `${root}${sep}`.startsWith(`${now}${sep}`) ? `${before.join(sep)}${root.slice(now.length)}` : root
 }
-
-/** The memory is kept by the path of the repo, so that of a project that is somewhere else now moves too. */
-export const moveMemory = Effect.fnUntraced(
-  function* (from: string, to: string) {
-    const root = yield* repoRoot(to)
-    yield* leadTo(rootBefore(root, from, to), root, yield* findMemory(to))
-  },
-  Effect.mapError(({ message }) => new Rejected({ message })),
-)
 
 /** The notes that a text links to, however it writes their names. */
 const linkedIn = (text: string) =>
@@ -262,12 +270,16 @@ const refuseCircle = async (from: string, to: string) => {
   }
 }
 
+/** Fails when Claude's folder can't take the place of the one at `ours`. */
+const requireFit = async (ours: string, claudes: string) => {
+  await access(claudes, constants.W_OK | constants.X_OK)
+  await refuseCircle(ours, claudes)
+}
+
 /** The newest folder that was replaced by the link to Claude's, unless it was empty. */
 const folderBefore = async (root: string) => {
-  const all = await realpath(memories())
-  let last = join(all, basename(memoryDirOf(root)))
-  // A project that moved here has links to more than one of ours.
-  for (let next = last; dirname(next) === all; next = resolve(all, await readlink(last))) last = next
+  const last = await lastName(root)
+  const all = dirname(last)
   const [newest] = (await readdir(all))
     .filter((name) => name.startsWith(`${basename(last)}.`) && /^\d+\.old$/.test(name.slice(basename(last).length + 1)))
     .sort()
@@ -303,9 +315,37 @@ export const useClaudes = Effect.fnUntraced(function* (cwd: string, configDir: s
   const { claudes, ours, root } = yield* foldersOf(cwd, configDir)
   if (claudes === null) return yield* new Rejected({ message: 'Claude has no notes of its own here any more.' })
   if (claudes === ours) return
-  yield* attempt("use Claude's memory", async () => {
-    await access(claudes, constants.W_OK | constants.X_OK)
-    await refuseCircle(ours, claudes)
-  })
+  yield* attempt("use Claude's memory", () => requireFit(ours, claudes))
   yield* leadTo(root, root, claudes, joinClaudes)
 })
+
+/** Where the memory of a repo that moved lies when that isn't here, and the name it goes by. Null when it can't stay there. */
+const findElsewhere = async (before: string, root: string) => {
+  const folder = await realpath(memoryDirOf(before)).catch(missing)
+  if (folder === null || dirname(folder) === (await realpath(memories())) || (await isStillThere(before, root)))
+    return null
+  return { folder, name: await lastName(before) }
+}
+
+/**
+ * The memory is kept by the path of the repo, so that of a project that is somewhere else now moves too. In Claude's own
+ * folder it stays: an agent that was started before was given that one, so no link of ours would lead its notes here.
+ */
+export const moveMemory = Effect.fnUntraced(
+  function* (from: string, to: string) {
+    const root = yield* repoRoot(to)
+    const before = rootBefore(root, from, to)
+    const move = Effect.flatMap(findMemory(to), (dir) => leadTo(before, root, dir))
+    const elsewhere = yield* attempt('find the notes', () => findElsewhere(before, root))
+    if (elsewhere === null) return yield* move
+    const { folder, name } = elsewhere
+    const named = memoryDirOf(root)
+    yield* attempt('keep the notes there', async () =>
+      requireFit((await realpath(named).catch(missing)) ?? named, folder),
+    ).pipe(
+      Effect.andThen(leadTo(root, root, name, joinClaudes)),
+      Effect.catch(() => move),
+    )
+  },
+  Effect.mapError(({ message }) => new Rejected({ message })),
+)
