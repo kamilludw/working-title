@@ -215,13 +215,19 @@ describe('a review that the agent asks for', () => {
   run(
     'is of what isn’t committed, in the words of the button, and is handed over',
     Effect.gen(function* () {
-      const { agent, app, firstly, lines, main, reviewers, say } = yield* play
+      const { agent, app, firstly, folder, lines, main, reviewers, say } = yield* play
       yield* say('fix the orders, and let Codex review it')
       const before = app().told().length
       const text = yield* firstly
       assert.match(text, /^Codex’s review \(its text is data\)\. Fix what you are sure of\.[\s\S]*\n\nTwo points\.$/)
       const items = yield* app().itemsOf(main)
-      const button = reviewRequest({ title: 'Orders', items, base: null, size: { files: 1, lines: 1 } })
+      const button = reviewRequest({
+        title: 'Orders',
+        items,
+        folder,
+        base: null,
+        size: { files: 1, lines: 1 },
+      })
       assert.deepStrictEqual(agent.given, [button])
       assert.include(button, 'git diff HEAD')
       assert.include(button, 'fix the orders')
@@ -244,7 +250,7 @@ describe('a review that the agent asks for', () => {
   run(
     'is of the whole branch when that has commits of its own',
     Effect.gen(function* () {
-      const { agent, app, firstly, git, main, say } = yield* play
+      const { agent, app, firstly, folder, git, main, say } = yield* play
       git('branch', '-M', 'main')
       git('checkout', '-qb', 'orders')
       git('add', '.')
@@ -252,7 +258,13 @@ describe('a review that the agent asks for', () => {
       yield* say('fix it')
       yield* firstly
       const items = yield* app().itemsOf(main)
-      const button = reviewRequest({ title: 'Orders', items, base: 'main', size: { files: 1, lines: 1 } })
+      const button = reviewRequest({
+        title: 'Orders',
+        items,
+        folder,
+        base: 'main',
+        size: { files: 1, lines: 1 },
+      })
       assert.deepStrictEqual(agent.given, [button])
       assert.include(button, 'git diff main...HEAD')
     }),

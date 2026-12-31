@@ -16,6 +16,7 @@ import type { DiffSize } from '../shared/rpc/git.ts'
 import { nextReviewRequest, otherAgent, type Reviewable, reviewRequest, reviewTitle } from '../shared/secondOpinion.ts'
 import { transcriptAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
+import { folderAtom } from './files/state.ts'
 import { type Decisions, stateOf } from './reviewFindings.ts'
 import { cardOf, decisionsAtom, reviewedAtom, reviewedChatAtom } from './tour.ts'
 import { draftsAtom, openedAtom, revealAtom, unsentAtom } from './ui.ts'
@@ -53,7 +54,8 @@ const dismissedIn = (items: ReadonlyArray<Item>, decisionsOf: (item: ItemId) => 
  * there, `again` in the one with its last review. `base` is what a whole branch is compared with, `size` how much is
  * shown: without any there is nothing to begin with, but what was committed since can still be looked at `again`.
  */
-export const useSecondOpinion = ({ threadId }: Place, base: string | null, size: DiffSize) => {
+export const useSecondOpinion = (place: Place, base: string | null, size: DiffSize) => {
+  const { threadId } = place
   const workspace = useAtomValue(workspaceAtom)
   const review = useAtomValue(reviewOfAtom(threadId))
   const registry = useContext(RegistryContext)
@@ -65,7 +67,7 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null, size:
   const changes = (): Reviewable => {
     const transcript = registry.get(transcriptAtom(thread.id))
     const items = AsyncResult.isSuccess(transcript) ? transcript.value.items : []
-    return { title: thread.title, items, base, size }
+    return { title: thread.title, items, folder: registry.get(folderAtom(place)), base, size }
   }
   const show = (id: ThreadId) => {
     registry.set(openedAtom, id)

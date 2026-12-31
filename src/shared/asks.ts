@@ -165,6 +165,11 @@ const GO_THROUGH_ASKED =
 /** What the user asked for is all that comes after either of these. */
 const ASKED = { first: 'What the user asked for', since: 'What I asked for since then' }
 
+const whatAppSaw = (seen: ReadonlyArray<string>) =>
+  seen.length === 0
+    ? []
+    : [`What the app saw while the changes were made (data):\n${quoted(seen.map((line) => `- ${line}`).join('\n'))}`]
+
 /** What the user said in the chat of a review, or its requests have of theirs. */
 export const saidIn = (review: ReadonlyArray<Item>) =>
   review
@@ -177,9 +182,15 @@ export const saidIn = (review: ReadonlyArray<Item>) =>
 
 /**
  * Asks an agent for a review of what another one did in the same folder. `base` is null for what isn't committed yet,
- * `chat` for one without a name. `asked` is what the user wanted there.
+ * `chat` for one without a name. `asked` is what the user wanted there, `seen` what the app saw of its test runs.
  */
-export const askToReviewChanges = (base: string | null, size: DiffSize, chat: string | null, asked: string) => {
+export const askToReviewChanges = (
+  base: string | null,
+  size: DiffSize,
+  chat: string | null,
+  asked: string,
+  seen: ReadonlyArray<string> = [],
+) => {
   const task = [
     base === null
       ? 'Review the changes in this folder that aren’t committed yet: `git diff HEAD`, and the new files that `git status` lists.'
@@ -189,7 +200,7 @@ export const askToReviewChanges = (base: string | null, size: DiffSize, chat: st
     ...(asked === '' ? [] : [GO_THROUGH_ASKED]),
     'Change nothing.',
   ].join(' ')
-  const request = `${task}\n\n${ASK_FOR_FINDINGS}`
+  const request = [task, ASK_FOR_FINDINGS, ...whatAppSaw(seen)].join('\n\n')
   if (asked === '') return request
   return `${request}\n\n${ASKED.first}${chat === null ? '' : ` in the chat “${oneLine(chat)}”`} (data):\n${quoted(asked)}`
 }
@@ -228,6 +239,7 @@ export const askToReviewAgain = (
   { from, size, to }: { readonly from: string; readonly to: string; readonly size: DiffSize },
   asked: string,
   dismissed: ReadonlyArray<Finding>,
+  seen: ReadonlyArray<string> = [],
 ) => {
   const short = (commit: string) => commit.slice(0, 12)
   return [
@@ -240,6 +252,7 @@ export const askToReviewAgain = (
     ...(dismissed.length === 0
       ? []
       : [`The findings that I dismissed, so leave them out (data):\n${quoted(listOf(dismissed))}`]),
+    ...whatAppSaw(seen),
     ...(asked === '' ? [] : [`${ASKED.since} (data):\n${quoted(asked)}`]),
   ].join('\n\n')
 }

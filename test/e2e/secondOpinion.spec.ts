@@ -50,6 +50,18 @@ test('the other agent reviews what one did, and what it says goes back', async (
   )
 })
 
+test('a reviewer is told of a test run that failed last', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('write new.txt')
+  await hearthside.send('print Test Files  1 failed (3)')
+  await expect(hearthside.transcript()).toContainText('It ran.')
+  await hearthside.panel('Changes')
+  await page.getByRole('button', { name: 'Review with Codex' }).click()
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(
+    /\n\nWhat the app saw while the changes were made \(data\):\n```text\n- `make -s all` failed when it last ran\.\n```\n\nWhat the user asked for/,
+  )
+})
+
 test('a review of many files asks to read them one by one', async ({ hearthside }) => {
   const { page } = hearthside
   for (let at = 0; at < 16; at++) hearthside.write(`new-${at}.txt`, 'new\n')

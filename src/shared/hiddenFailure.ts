@@ -1,5 +1,5 @@
-import type { Item, ItemContent, Wrong } from '../shared/domain.ts'
-import { printed } from '../shared/printed.ts'
+import type { Item, ItemContent, Wrong } from './domain.ts'
+import { printed } from './printed.ts'
 import { commandsIn, gitIn } from './shellLine.ts'
 
 /** Commands that only read or tidy up: what they print of a failure is that of another run. */
@@ -101,17 +101,25 @@ const outcomesIn = (output: string) => {
   return { runs: [...runs.values()].map(({ isRed }) => isRed), hasErrors }
 }
 
+/** What the output of a command says of its tests, null without any, and whether anything else found errors. Null when it only reads. */
+export const outcomeOf = (command: string, output: string) => {
+  if (commandsIn(command).every(reads)) return null
+  const { hasErrors, runs } = outcomesIn(output)
+  const tests = runs.length === 0 ? null : runs.includes(true) ? ('failed' as const) : ('passed' as const)
+  return { tests, hasErrors }
+}
+
 /**
  * What went wrong in a command that ended well, as in `pnpm test | tail`: a shell only tells how the last part ended.
  * Null when nothing says so. `noticed` is what the agent's own look at it found.
  */
 export const hiddenFailure = (command: string, output: string, noticed: Wrong | null = null): Wrong | null => {
-  if (commandsIn(command).every(reads)) return null
-  const { hasErrors, runs } = outcomesIn(output)
-  if (runs.includes(true)) return 'tests'
-  if (hasErrors) return 'errors'
+  const found = outcomeOf(command, output)
+  if (found === null) return null
+  if (found.tests === 'failed') return 'tests'
+  if (found.hasErrors) return 'errors'
   // Claude still tells of a red run that a green one followed.
-  return noticed === 'tests' && runs.length > 0 ? null : noticed
+  return noticed === 'tests' && found.tests !== null ? null : noticed
 }
 
 /** What an agent did, and calls done, as it really ended. */

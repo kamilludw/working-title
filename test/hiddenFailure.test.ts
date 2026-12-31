@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { makeConversation } from '../src/backend/claude/translate.ts'
 import { translateNotification } from '../src/backend/codex/translate.ts'
-import { hiddenFailure } from '../src/backend/hiddenFailure.ts'
 import { toRows } from '../src/renderer/rows.ts'
 import type { Item } from '../src/shared/domain.ts'
+import { hiddenFailure } from '../src/shared/hiddenFailure.ts'
 
 /** The ends of what each prints, red and green. */
 const RUNS: Readonly<Record<string, readonly [command: string, red: string, green: string]>> = {

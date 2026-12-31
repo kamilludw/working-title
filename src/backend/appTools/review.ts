@@ -121,7 +121,7 @@ export const makeReview = Effect.gen(function* () {
       const base = now.base !== null && now.base.ahead > 0 ? now.base.from : null
       const all = base === null ? now : yield* read('branch')
       const size = diffSizeOf(all._tag === 'Repository' ? all.groups : [])
-      return { title, items, base, size } satisfies Reviewable
+      return { title, items, folder, base, size } satisfies Reviewable
     },
     Effect.provideService(Exec, exec),
   )

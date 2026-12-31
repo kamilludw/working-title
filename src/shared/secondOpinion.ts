@@ -13,6 +13,7 @@ import {
 } from './domain.ts'
 import type { Finding } from './findings.ts'
 import type { DiffSize, ReviewStart, SinceReview } from './rpc/git.ts'
+import { seenRuns } from './seenRuns.ts'
 
 /** The other of the two agents, as it was used last. Null without one. A local model is no match for either. */
 export const otherAgent = ({ accounts, threads }: Workspace, provider: Provider | undefined) => {
@@ -43,6 +44,8 @@ export const isUsedIn = (
 export interface Reviewable {
   readonly title: string
   readonly items: ReadonlyArray<Item>
+  /** Where its agent works. */
+  readonly folder: string
   /** What a whole branch is compared with. Null for what isn't committed. */
   readonly base: string | null
   readonly size: DiffSize
@@ -56,8 +59,8 @@ export const reviewTitle = (title: string) => {
   return name === null ? null : `Review: ${name.replace(/^Review: /, '')}`
 }
 
-export const reviewRequest = ({ base, items, size, title }: Reviewable) =>
-  askToReviewChanges(base, size, nameOf(title), askedFor(items))
+export const reviewRequest = ({ base, folder, items, size, title }: Reviewable) =>
+  askToReviewChanges(base, size, nameOf(title), askedFor(items), seenRuns(items, folder))
 
 /**
  * What the agent that looked before, in a chat with these items, is asked now: only about what is new since, where `see`
@@ -74,7 +77,12 @@ export const nextReviewRequest = <E>(
     const since = last && (yield* see(last.start))
     if (since?._tag === 'Same') return null
     if (last && since?._tag === 'New')
-      return askToReviewAgain(since, askedFor(of.items, since.at ?? last.at), dismissedIn(last.later))
+      return askToReviewAgain(
+        since,
+        askedFor(of.items, since.at ?? last.at),
+        dismissedIn(last.later),
+        seenRuns(of.items, of.folder),
+      )
     return of.size.files === 0 ? null : reviewRequest(of)
   })
 

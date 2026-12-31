@@ -11,10 +11,10 @@ import {
   type Obstacle,
   type TokenUse,
 } from '../../shared/domain.ts'
+import { judged } from '../../shared/hiddenFailure.ts'
 import { SUMMARISED } from '../../shared/transcript.ts'
 import { messageIn } from '../connectors.ts'
 import type { EndedCall, ProviderEvent, ShellCommand, WrittenFile } from '../Driver.ts'
-import { judged } from '../hiddenFailure.ts'
 import { saysOf } from '../legible.ts'
 import { signInNotice } from '../SharedContext.ts'
 import type { Incoming, Reply } from './AppServer.ts'
