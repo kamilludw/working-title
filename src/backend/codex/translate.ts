@@ -42,6 +42,7 @@ const CodexItem = Schema.Union([
     cwd: nullable(Str),
     status: Str,
     aggregatedOutput: nullable(Str),
+    exitCode: nullable(Schema.Number),
     durationMs: optionalKey(Schema.Unknown),
   }),
   Struct({
@@ -185,6 +186,13 @@ const lasting = (milliseconds: number) => {
   return parts.flatMap(([count, unit]) => (count > 0 ? [`${count} ${unit}${count === 1 ? '' : 's'}`] : [])).join(' ')
 }
 
+/** Above the output, in the words that Claude has. Codex says -1 when nothing could be started. */
+const exitOf = ({ exitCode, status }: Extract<CodexItem, { type: 'commandExecution' }>) =>
+  status === 'failed' && (exitCode ?? 0) > 0 ? `Exit code ${exitCode}` : ''
+/** For one that the user stopped, which Codex tells as failed. */
+export const withoutExit = (content: ItemContent): ItemContent =>
+  content._tag === 'Command' ? { ...content, output: content.output.replace(/^Exit code \d+(\n|$)/, '') } : content
+
 const contentOf = (item: CodexItem): ItemContent => {
   switch (item.type) {
     case 'agentMessage':
@@ -207,7 +215,11 @@ const contentOf = (item: CodexItem): ItemContent => {
     case 'reasoning':
       return { _tag: 'Reasoning', text: item.summary.join('\n\n') }
     case 'commandExecution':
-      return { _tag: 'Command', command: bare(item.command), output: item.aggregatedOutput ?? '' }
+      return {
+        _tag: 'Command',
+        command: bare(item.command),
+        output: [exitOf(item), item.aggregatedOutput].filter(Boolean).join('\n'),
+      }
     case 'fileChange':
       return {
         _tag: 'FileChange',

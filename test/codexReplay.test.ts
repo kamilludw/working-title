@@ -1720,10 +1720,11 @@ describe('Codex edge cases', () => {
       assert.deepStrictEqual(told(), [['dev'], ['dev', 'unnamed']])
       // Codex tells the end of what the user stopped as a failure.
       yield* session.stopTask('dev')
-      const item = { type: 'commandExecution', id: 'dev', command: 'dev', status: 'failed' }
+      const failed = { status: 'failed', exitCode: 143, aggregatedOutput: 'ready' }
+      const item = { type: 'commandExecution', id: 'dev', command: 'dev', ...failed }
       yield* push({ method: 'item/completed', params: { threadId: 't', turnId: '1', item } })
       yield* settle
-      assert.deepStrictEqual(summary(events.slice(-2, -1)), ['Command interrupted'])
+      assert.deepStrictEqual(summary(events.slice(-2, -1)), ['Command interrupted ready'])
       // Without waiting for the next look.
       assert.deepStrictEqual(told().at(-1), ['unnamed'])
     }),
@@ -1838,6 +1839,21 @@ describe('Codex edge cases', () => {
         output,
       })
     }
+  })
+
+  it('says with which code a command failed, as Claude does', () => {
+    const shown = (status: string, end: object, aggregatedOutput: string | null = null) => {
+      const item = { type: 'commandExecution', id: 'c', command: 'make', status, aggregatedOutput, ...end }
+      const told = translateNotification('item/completed', { turnId: '1', item })
+      return told?._tag === 'ItemUpdated' && told.item.content._tag === 'Command' ? told.item.content.output : null
+    }
+    assert.strictEqual(shown('failed', { exitCode: 127 }), 'Exit code 127')
+    assert.strictEqual(shown('failed', { exitCode: 1 }, 'no\n'), 'Exit code 1\nno\n')
+    // Codex says -1 when nothing could be started.
+    for (const none of [{ exitCode: 0 }, { exitCode: -1 }, { exitCode: null }, {}])
+      assert.strictEqual(shown('failed', none, 'no'), 'no')
+    assert.strictEqual(shown('declined', { exitCode: 1 }), '')
+    assert.strictEqual(shown('completed', { exitCode: 0 }, 'yes'), 'yes')
   })
 
   it('says where a command ran, if not in its folder', () => {

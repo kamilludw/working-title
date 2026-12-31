@@ -73,6 +73,7 @@ import {
   translateRequest,
   turnIdOf,
   type Unreadable,
+  withoutExit,
 } from './translate.ts'
 import { readUsage, useReset } from './usage.ts'
 
@@ -485,8 +486,11 @@ export const openSession = Effect.fnUntraced(function* (
       }
       return end
     }
-    if (event?._tag === 'ItemUpdated' && event.item.status !== 'running' && running.wasEnded(event.item.id))
-      return { ...event, item: { ...event.item, status: 'interrupted' as const } }
+    if (event?._tag === 'ItemUpdated' && event.item.status !== 'running' && running.wasEnded(event.item.id)) {
+      const { content, status } = event.item
+      const shown = status === 'failed' ? withoutExit(content) : content
+      return { ...event, item: { ...event.item, status: 'interrupted' as const, content: shown } }
+    }
     return event
   })
 
