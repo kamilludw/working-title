@@ -15,6 +15,7 @@ import { lostTo, NOTHING } from '../git/overwritten.ts'
 import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
 import { gitDirOf, isFromFork, markAsFork, readHead, topOf } from './head.ts'
+import { keepOwn } from './ownCommits.ts'
 
 const FETCH_TIMEOUT = 20_000
 const GH_TIMEOUT = 15_000
@@ -947,6 +948,7 @@ export const removeWorktree = Effect.fnUntraced(function* (cwd: string, path: st
   const claude = claudeIn(found?.lock ?? null)
   if (claude && isRunning(claude)) return yield* new Rejected({ message: 'Claude still runs there.' })
   if (claude || found?.isHalfMade) yield* git(['worktree', 'unlock', '--', path], { cwd })
+  yield* keepOwn(path)
   const isForced = force || (existsSync(path) && (yield* listLinks(path)).length > 0)
   yield* git(['worktree', 'remove', ...(isForced ? ['--force'] : []), '--', path], {
     cwd,
@@ -973,6 +975,7 @@ const isNeeded = Effect.fnUntraced(function* (cwd: string, pull: string) {
 export const deleteBranch = Effect.fnUntraced(function* (cwd: string, branch: string) {
   const ref = yield* setting(cwd, `branch.${branch}.merge`)
   const commit = /^refs\/pull\/\d+\/head$/.test(ref) ? yield* commitAt(cwd, ref) : null
+  yield* keepOwn(cwd)
   yield* git(['branch', '-D', '--', branch], { cwd })
   // The branch is gone by now, so not being able to look is no failure.
   if (commit === null || (yield* Effect.orElseSucceed(isNeeded(cwd, ref), () => true))) return null

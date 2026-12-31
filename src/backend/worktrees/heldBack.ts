@@ -3,10 +3,9 @@ import { join, relative } from 'node:path'
 import { Effect } from 'effect'
 import type { HeldBack } from '../../shared/rpc/worktrees.ts'
 import { branchRef, git, tryGit } from '../git/git.ts'
+import { changesIn, FILES, type Own, ownCommits, RAW } from './ownCommits.ts'
 import { defaultBranch, isStrange } from './repo.ts'
 
-/** What starts commands as soon as an agent starts, without a question. */
-const FILES = ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json', '.codex/config.toml']
 /** In the repo's own config, which no commit can change: a version of a file that the user said yes to. */
 const AGREED = 'hearthside.agreed'
 const noted = ({ path, version }: HeldBack) => `${version} ${path}`
@@ -21,49 +20,16 @@ const placesOf = async (top: string, prefix: string) => {
   return [...new Set([...paths, ...linked.filter((path) => !path.startsWith('..'))])]
 }
 
-const RAW = ['--raw', '--no-abbrev', '--no-renames']
-/** The content of a file before and after each commit that `--raw` tells of. */
-const changesIn = (lines: ReadonlyArray<string>) =>
-  lines.flatMap((line) => {
-    const [, before, after] = /^:\d+ \d+ (\w+) (\w+) /.exec(line) ?? []
-    return before === undefined || after === undefined ? [] : [{ before, after }]
-  })
-
-/** The words of git itself. With `rebase (pick): `, `cherry-pick: ` and the like, others' words follow. */
-const MADE_HERE = /^(?:(?:commit(?: \((?:initial|merge)\))?|revert): |(?:merge|pull)\b[^:(]*: Merge made by )/
-
-/** By git's logs of this Mac: anybody can make up an author. What others made comes in by fetching, not by these. */
-const ownCommits = Effect.fnUntraced(function* (top: string) {
-  const own = new Set<string>()
-  const amended: Array<{ readonly commit: string; readonly of: string }> = []
-  for (const which of ['--branches', 'HEAD']) {
-    const args = ['log', '--walk-reflogs', '--no-show-signature', '--format=%H %gD %gs', which, '--']
-    const moves = (yield* tryGit(args, { cwd: top })).stdout.split('\n').flatMap((line) => {
-      const [, commit, ref, what] = /^(\w+) (.+?)@\{.*?\} (.*)$/.exec(line) ?? []
-      return commit === undefined || what === undefined ? [] : [{ commit, ref, what }]
-    })
-    for (const [at, { commit, ref, what }] of moves.entries()) {
-      const before = moves[at + 1]
-      // It can be of somebody else's commit.
-      if (what.startsWith('commit (amend): ')) {
-        if (before?.ref === ref && before !== undefined) amended.push({ commit, of: before.commit })
-      } else if (MADE_HERE.test(what)) own.add(commit)
-    }
-  }
-  // The oldest first, as one can be amended again.
-  for (const { commit, of } of amended.reverse()) if (own.has(of)) own.add(commit)
-  return own
-})
-
 /** Whether each commit of the branch that changed the file was made on this Mac, or only repeats what those did. */
-const isOwn = Effect.fnUntraced(function* (top: string, path: string, base: string, own: ReadonlySet<string>) {
+const isOwn = Effect.fnUntraced(function* (top: string, path: string, base: string, own: Own) {
   const log = (args: ReadonlyArray<string>, input = '') =>
     git(['log', ...RAW, '--format=%H', ...args, '--', `:(top,literal)${path}`], { cwd: top, input })
   const commits = (yield* log([`${base}..HEAD`])).split(/^(?=[0-9a-f]{40,}$)/m).filter(Boolean)
-  const others = commits.map((text) => text.split('\n')).filter(([commit = '']) => !own.has(commit))
+  const others = commits.map((text) => text.split('\n')).filter(([commit = '']) => !own.commits.has(commit))
   if (others.length === 0) return true
-  if (own.size === 0) return false
-  const steps = changesIn((yield* log(['--no-walk', '--ignore-missing', '--stdin'], [...own].join('\n'))).split('\n'))
+  if (own.commits.size === 0) return false
+  const made = yield* log(['--no-walk', '--ignore-missing', '--stdin'], [...own.commits].join('\n'))
+  const steps = [...changesIn(made.split('\n')), ...own.steps.filter((step) => step.path === path)]
   // A rebase or a squash makes commits anew, of one step or of several.
   const leadsTo = (from: string, to: string) => {
     const reached = new Set([from])

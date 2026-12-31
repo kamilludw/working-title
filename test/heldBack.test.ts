@@ -217,6 +217,41 @@ describe('what somebody else’s branch brings', () => {
     }),
   )
 
+  it.live('stays the user’s own once its branch and worktree are gone, also when that was rebased', () =>
+    Effect.gen(function* () {
+      const { bring, commit, dir, git, names, shop, tools } = yield* setup
+      const child = join(dir, 'child')
+      const finish = Effect.fnUntraced(function* (branch: string) {
+        yield* Repo.removeWorktree(shop, child, false)
+        yield* Repo.deleteBranch(shop, branch)
+        // As git does after a while.
+        git(shop, 'gc', '-q', '--prune=now')
+      }, Effect.provide(tools))
+      git(shop, 'switch', '-qc', 'feature')
+      git(shop, 'worktree', 'add', '-q', '-b', 'child', child)
+      commit(child, { [SERVERS]: '1' })
+      git(shop, 'merge', '-q', '--ff-only', 'child')
+      yield* finish('child')
+      assert.deepStrictEqual(yield* names(), [])
+
+      git(shop, 'worktree', 'add', '-q', '-b', 'next', child)
+      commit(child, { [HOOK]: '1' })
+      commit(shop, { 'a.txt': 'two\n' })
+      git(child, 'rebase', '-q', 'feature')
+      git(shop, 'merge', '-q', '--ff-only', 'next')
+      yield* finish('next')
+      assert.deepStrictEqual(yield* names(), [])
+
+      // What came from somebody else is theirs, also after such a branch of it.
+      bring({ [HOOK]: '2' })
+      git(shop, 'worktree', 'add', '-q', '-b', 'on-theirs', child)
+      commit(child, { [HOOK]: '2 and mine' })
+      git(shop, 'merge', '-q', '--ff-only', 'on-theirs')
+      yield* finish('on-theirs')
+      assert.deepStrictEqual(yield* names(), [HOOK])
+    }),
+  )
+
   it.live('counts where an agent looks: here, above, behind a link and in capitals', () =>
     Effect.gen(function* () {
       const { bring, colleague, git, names, shop } = yield* setup
