@@ -116,7 +116,7 @@ const packageIn = async (root: string, folder: string): Promise<Package | null> 
   try {
     const { dependencies, devDependencies, scripts } = JSON.parse(text)
     const installed = { ...dependencies, ...devDependencies }
-    const uses = Object.values(scripts ?? {}).some((script) => /\bnode\b.*\s--test\b/.test(String(script)))
+    const uses = Object.values(scripts ?? {}).some((script) => /\b(?:node|tsx)\b.*\s--test\b/.test(String(script)))
     return {
       folder,
       runners: [
@@ -193,21 +193,22 @@ const scriptLine: LineOf = async (root, { path, tests }, project) => {
   }
 }
 
+const PYTHON_SETTINGS = ['pyproject.toml', 'pytest.ini', 'tox.ini', 'setup.cfg']
+const PYTESTS = ['.venv/bin/pytest', 'venv/bin/pytest', 'uv.lock', 'poetry.lock']
 /** Whether a file of settings has some for pytest. */
 const isForPytest = async (path: string) => /^\[(tool[.:])?pytest\b/m.test((await textOf(path)) ?? '')
 
 const pythonLine: LineOf = async (root, { path, tests }, project) => {
   const folders = foldersUp(path)
-  const settings = ['pyproject.toml', 'pytest.ini', 'tox.ini', 'setup.cfg']
   // Above the project they may be for other tools only. Its tests can count on its own folder then.
-  const home = await firstWith(root, folders, settings, (file) =>
+  const home = await firstWith(root, folders, PYTHON_SETTINGS, (file) =>
     isInside(join(root, project), file) ? exists(file) : isForPytest(file),
   )
   const cwd = join(root, home?.folder ?? project)
   const names = tests._tag === 'One' ? tests.names.map((name) => name.join('')) : []
   const target = [join(root, path), ...names].join('::')
   // In one search: the lockfile of a package counts for more than an environment further up.
-  const own = await firstWith(root, folders, ['.venv/bin/pytest', 'venv/bin/pytest', 'uv.lock', 'poetry.lock'])
+  const own = await firstWith(root, folders, PYTESTS)
   if (own === null) return { file: 'pytest', args: [target], cwd }
   if (own.name.endsWith('.lock')) return { file: own.name.slice(0, -5), args: ['run', 'pytest', target], cwd }
   return { file: join(root, own.folder, own.name), args: [target], cwd }
@@ -294,3 +295,35 @@ export const testLine = (root: string, run: TestRun) =>
             (error as NodeJS.ErrnoException).code === 'ENOENT' ? `${run.path} is not there any more.` : `${error}`,
           ),
   })
+
+export interface NearbyRunner {
+  readonly name: string
+  /** Its whole path, or only a name for one that is on the PATH. */
+  readonly program: string
+}
+/**
+ * The runners that `testLine` would find for a new test beside `path`, if it can run alone: without a network, a browser
+ * or a cache in the home folder, as in a sandbox. So neither Playwright nor what `uv run` or `poetry run` starts.
+ */
+export const runnersNear = async (root: string, path: string, isThere: (program: string) => Promise<boolean>) => {
+  const folders = foldersUp(path)
+  const found: Array<NearbyRunner> = []
+  const packages = await Promise.all(folders.map((folder) => packageIn(root, folder)))
+  const runners = new Set(packages.flatMap((one) => one?.runners ?? []))
+  if (runners.has('node')) found.push({ name: 'node:test', program: 'node' })
+  for (const [runner, name] of [
+    ['vitest', 'Vitest'],
+    ['jest', 'Jest'],
+  ] as const) {
+    const bin = runners.has(runner) && (await firstWith(root, folders, [`node_modules/.bin/${runner}`], isThere))
+    if (bin) found.push({ name, program: join(root, bin.folder, bin.name) })
+  }
+  if (path.endsWith('.py') || (await firstWith(root, folders, PYTHON_SETTINGS))) {
+    const own = await firstWith(root, folders, PYTESTS, (file) => (file.endsWith('.lock') ? exists : isThere)(file))
+    if (!own?.name.endsWith('.lock'))
+      found.push({ name: 'pytest', program: own ? join(root, own.folder, own.name) : 'pytest' })
+  }
+  if (await firstWith(root, folders, ['go.mod'])) found.push({ name: 'go test', program: 'go' })
+  const areThere = await Promise.all(found.map(({ program }) => isThere(program)))
+  return found.filter((_, index) => areThere[index])
+}

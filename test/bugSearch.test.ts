@@ -236,7 +236,7 @@ describe('after a run that is done early', () => {
   it.live('tells once of a bug that a test and a second look agree on, and leaves nothing behind', () =>
     Effect.gen(function* () {
       // What it asks for is declined, and it has the libraries and the chat's model.
-      const search = `echo ask\n[ "$MODEL" = opus ] && [ -f node_modules/lib/index.js ] || exit\n${finds('fixed', 'fixed')}`
+      const search = `echo ask\ncase "$ASKED" in *'for node:test, that fails'*) ;; *) exit ;; esac\n[ "$MODEL" = opus ] && [ -f node_modules/lib/index.js ] || exit\n${finds('fixed', 'fixed')}`
       const { app, folder, id, launch, own, run } = yield* prepare({ search })
       mkdirSync(join(folder, 'node_modules/lib'), { recursive: true })
       writeFileSync(join(folder, 'node_modules/lib/index.js'), '')
@@ -303,6 +303,20 @@ describe('after a run that is done early', () => {
         yield* app.quit
       }),
     )
+
+  it.live('doesn’t look where no test could be run, such as in Rust', () =>
+    Effect.gen(function* () {
+      const { app, folder, git, id, run } = yield* prepare({})
+      rmSync(join(folder, 'package.json'))
+      writeFileSync(join(folder, 'Cargo.toml'), '[package]\nname = "shop"\n')
+      git('add', '-A')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'Rust')
+      yield* run(31)
+      yield* app.settled
+      assert.deepStrictEqual(yield* searchesIn(app, id), [])
+      yield* app.quit
+    }),
+  )
 
   it.live('stops for good when the user says so, writes there or archives the chat, and at a quit', () =>
     Effect.gen(function* () {

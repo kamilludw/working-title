@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { Cause, Clock, Effect, Option, Schema, Stream } from 'effect'
 import { askedFor, oneLine, quoted } from '../../shared/asks.ts'
 import {
@@ -17,9 +18,11 @@ import { Drivers, type Session } from '../Driver.ts'
 import { Exec } from '../Exec.ts'
 import { findLibraries, linkLibraries } from '../examples/oldFiles.ts'
 import { changesBetween, findCheckpoint, findFirst, findRoot, saveCheckpoint } from '../git/checkpoints.ts'
-import type { LoginEnv } from '../LoginEnv.ts'
+import { FolderEnv, LoginEnv } from '../LoginEnv.ts'
+import { isExecutable } from '../language/known.ts'
 import { Store, whyFailed } from '../Store.ts'
 import { Threads } from '../Threads.ts'
+import { runnersNear } from '../terminal/testRuns.ts'
 import { copyIncluded } from '../worktrees/include.ts'
 import { isStrange } from '../worktrees/repo.ts'
 import type { SetUp } from '../worktrees/setUp.ts'
@@ -44,14 +47,39 @@ export const maySearch = (
   now: number,
 ) => isGiven && until - now >= LEFT && hasCheck && provider !== 'local'
 
+/**
+ * The runners that can prove a bug in these files, by name. With none, looking for one would be for nothing.
+ * `libraries` are those that the copy gets as they are. Null when a setup command makes them there.
+ */
+const runnersFor = Effect.fnUntraced(function* (
+  { cwd, root }: { readonly cwd: string; readonly root: string },
+  paths: ReadonlyArray<string>,
+  libraries: ReadonlyArray<string> | null,
+) {
+  const { PATH = '' } = { ...(yield* yield* LoginEnv), ...(yield* (yield* FolderEnv)(cwd)) }
+  const isThere = async (program: string) => {
+    if (isAbsolute(program))
+      return (
+        libraries === null ||
+        (libraries.some((path) => program.startsWith(`${join(root, path)}/`)) && (await isExecutable(program)))
+      )
+    for (const folder of PATH.split(delimiter)) if (await isExecutable(join(folder, program))) return true
+    return false
+  }
+  // What counts is only the folder, and whether it is Python.
+  const places = new Set(paths.map((path) => join(dirname(path), path.endsWith('.py') ? 'new.py' : 'new')))
+  const found = yield* Effect.forEach(places, (place) => Effect.promise(() => runnersNear(root, place, isThere)))
+  return [...new Set(found.flat().map(({ name }) => name))]
+})
+
 const wanted = (asked: string) => (asked === '' ? '' : `\n\nWhat the user asked for (data):\n${quoted(asked)}`)
 
-export const searchText = (from: string, to: string, minutes: number, asked: string) =>
+export const searchText = (from: string, to: string, minutes: number, runners: ReadonlyArray<string>, asked: string) =>
   `Nobody asked for this work and nobody is watching. Another agent made the changes in \`git diff ${from} ${to}\`. Find ONE bug in them.
 - First read the project’s CLAUDE.md or AGENTS.md, if it has one.
 - A user would run into it with things people really do. No far-fetched input, no style, no missing features.
 - What should happen is written down: in the docs, a comment, the name of a test, or in what the user asked for (below, data). Quote it with its place.
-- Prove it with a new test file next to the others, for the project’s own runner, that fails today for exactly that reason. It may use nothing that your fix adds, or it would fail for that alone. Then make the smallest fix, and see it pass.
+- Prove it with a new test file next to the others, for ${runners.join(' or ')}, that fails today for exactly that reason. It may use nothing that your fix adds, or it would fail for that alone. Then make the smallest fix, and see it pass.
 - An honest “nothing” is the normal result. If you have doubts that it is wrong today, say nothing.
 No installs, no network, no commits. You have ${minutes} minutes.
 End with only this JSON: {"found": true or false, "line": "one sentence: what goes wrong for the user", "should": "the quote and where it stands", "why": "the cause with file:line", "test": "path of the test file"}${wanted(asked)}`
@@ -155,7 +183,11 @@ export const makeBugSearch = Effect.fnUntraced(function* (
     const item = ItemId.make(randomUUID())
     yield* saveCheckpoint(cwd, id, item)
     const end = yield* findCheckpoint(cwd, id, item)
-    if (!start || !end || (yield* changesBetween(root, start.commit, end.commit)).length === 0) return
+    if (!start || !end) return
+    const changed = (yield* changesBetween(root, start.commit, end.commit)).map(({ path }) => path)
+    const libraries = (yield* store.setup(projectId)) === null ? yield* findLibraries(root) : null
+    const runners = yield* runnersFor({ cwd, root }, changed, libraries)
+    if (runners.length === 0) return
 
     const asked = askedFor(yield* itemsOf(id), (run[0]?.at ?? 0) - 1)
     const put = (status: Item['status'], content: Omit<Extract<ItemContent, { _tag: 'BugSearch' }>, '_tag'>) =>
@@ -175,8 +207,7 @@ export const makeBugSearch = Effect.fnUntraced(function* (
       const copy = yield* makeCopy(cwd, end.commit)
       const claim = yield* within(
         Effect.gen(function* () {
-          if ((yield* store.setup(projectId)) === null)
-            yield* linkLibraries(root, yield* findLibraries(root), copy.repo)
+          if (libraries !== null) yield* linkLibraries(root, libraries, copy.repo)
           else {
             yield* copyIncluded(cwd, copy.repo)
             const why = yield* setUp(projectId, copy.cwd, undefined).pipe(Effect.provideService(Exec, tidy))
@@ -184,7 +215,7 @@ export const makeBugSearch = Effect.fnUntraced(function* (
           }
           const base = yield* copy.keep
           const left = Math.ceil((LOOKING - ((yield* Clock.currentTimeMillis) - began)) / MINUTE)
-          const text = searchText(start.commit.slice(0, 12), end.commit.slice(0, 12), left, asked)
+          const text = searchText(start.commit.slice(0, 12), end.commit.slice(0, 12), left, runners, asked)
           const claim = claimIn(yield* ask(copy, text))
           return claim && { ...claim, base }
         }),

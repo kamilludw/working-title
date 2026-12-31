@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit } from 'effect'
-import { importedRunner, nameFilter, sawPass, testLine } from '../src/backend/terminal/testRuns.ts'
+import { importedRunner, nameFilter, runnersNear, sawPass, testLine } from '../src/backend/terminal/testRuns.ts'
 import { editorShortcuts, loadLanguage } from '../src/renderer/editor.ts'
 import { allTests, isTestFile, testAt, testOn } from '../src/renderer/tests/testsIn.ts'
 import { failureAsText } from '../src/shared/failure.ts'
@@ -383,6 +383,45 @@ describe('what runs a test', () => {
       assert(Exit.isFailure(yield* Effect.exit(testLine(root, file('../a.test.js')))))
       write('notes.md')
       assert.include(yield* refusal(file('notes.md')), 'no tests')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('is one that can run alone, or none', () =>
+    Effect.gen(function* () {
+      const root = yield* setup
+      const write = (path: string, text = '') => {
+        mkdirSync(dirname(join(root, path)), { recursive: true })
+        writeFileSync(join(root, path), text)
+      }
+      const onPath = ['go', 'node']
+      const near = (path: string) =>
+        Effect.promise(() =>
+          runnersNear(root, path, async (program) => onPath.includes(program) || existsSync(program)),
+        ).pipe(Effect.map((all) => all.map(({ name }) => name)))
+
+      write('Cargo.toml')
+      assert.deepStrictEqual(yield* near('src/main.rs'), [])
+      write('web/package.json', JSON.stringify({ devDependencies: { vitest: '1', '@playwright/test': '1' } }))
+      write('web/node_modules/.bin/playwright')
+      assert.deepStrictEqual(yield* near('web/src/a.ts'), [])
+      write('web/node_modules/.bin/vitest')
+      assert.deepStrictEqual([yield* near('web/src/a.ts'), yield* near('src/main.rs')], [['Vitest'], []])
+      write('cli/package.json', JSON.stringify({ scripts: { test: 'tsx --test' } }))
+      assert.deepStrictEqual(yield* near('cli/a.ts'), ['node:test'])
+
+      assert.deepStrictEqual(yield* near('tool.py'), [])
+      onPath.push('pytest')
+      assert.deepStrictEqual([yield* near('tool.py'), yield* near('tool.sh')], [['pytest'], []])
+      write('py/pyproject.toml')
+      write('py/uv.lock')
+      assert.deepStrictEqual(yield* near('py/prices.csv'), [])
+      write('py/.venv/bin/pytest')
+      assert.deepStrictEqual(yield* near('py/prices.csv'), ['pytest'])
+
+      write('api/go.mod')
+      assert.deepStrictEqual(yield* near('api/shop/a.go'), ['go test'])
+      onPath.length = 0
+      assert.deepStrictEqual(yield* near('api/shop/a.go'), [])
     }).pipe(Effect.scoped),
   )
 })
