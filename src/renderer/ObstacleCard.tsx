@@ -83,6 +83,7 @@ const RESULTS: Record<Exclude<UsedReset, 'goesOn'>, string> = {
   nothingToReset: 'Codex found nothing to reset, so the saved one is still there.',
   noCredit: 'There is no saved reset left.',
   noEffect: 'The reset was used, but the limit is still reached.',
+  usedBefore: 'An earlier try had used that reset, but the limit is still reached.',
 }
 const noResetsAtom = Atom.make(AsyncResult.success(null))
 

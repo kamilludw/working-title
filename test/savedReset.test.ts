@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Fiber, Layer } from 'effect'
+import { Clock, Effect, Fiber, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Drivers, ProviderError, type ResetAttempt, type ResetOutcome } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
@@ -25,6 +25,7 @@ const temporary = Effect.acquireRelease(
 const makePlan = (outcome: ResetOutcome = 'reset') => ({
   outcome,
   percent: 100,
+  resetsAt: null as number | null,
   /** What Codex says of it, if not what the percentage does. */
   allowed: undefined as boolean | null | undefined,
   /** A model whose own week is used up. */
@@ -50,7 +51,7 @@ const layerOn = (dir: string, plan: Plan) =>
               usage: () =>
                 Effect.sync((): PlanUse => {
                   const [first] = plan.saved
-                  const limit = { period: 'Week', model: null, percent: plan.percent, resetsAt: null }
+                  const limit = { period: 'Week', model: null, percent: plan.percent, resetsAt: plan.resetsAt }
                   const resets = first && { count: plan.saved.length, first }
                   const { allowed = plan.percent < 100 } = plan
                   const own = plan.model === null ? [] : [{ ...limit, model: plan.model, percent: 100 }]
@@ -77,11 +78,11 @@ const layerOn = (dir: string, plan: Plan) =>
     Layer.fresh,
   )
 
-const stopped = Effect.fnUntraced(function* (dir: string, text = 'limit 3600') {
+const stopped = Effect.fnUntraced(function* (dir: string, model: string | null = null) {
   const threads = yield* Threads
   const { id } = yield* threads.createThread((yield* threads.addProject(dir)).id)
-  yield* threads.configureThread(id, CODEX, UNSET)
-  yield* threads.sendTurn(id, text)
+  yield* threads.configureThread(id, CODEX, { ...UNSET, model })
+  yield* threads.sendTurn(id, 'limit 3600')
   yield* settled(id, 'Failed')
   return id
 })
@@ -170,7 +171,7 @@ describe('a saved reset of Codex', () => {
       }).pipe(Effect.provide(layerOn(dir, plan)), Effect.scoped)
       yield* Effect.gen(function* () {
         plan.lost = false
-        assert.strictEqual(yield* using(id), 'noEffect')
+        assert.strictEqual(yield* using(id), 'usedBefore')
         assert.deepStrictEqual(plan.tries[1], plan.tries[0])
         assert.lengthOf(plan.saved, 1)
         // That one is settled, so the next click means another.
@@ -202,6 +203,50 @@ describe('a saved reset of Codex', () => {
         yield* TestClock.adjust('10 seconds')
         assert.strictEqual(yield* Fiber.join(fiber), 'goesOn')
         assert.strictEqual(plan.tries[1]?.key, plan.tries[0]?.key)
+      }),
+    )
+  })
+
+  it.effect.each(['a click finds it over', 'its time has passed'] as const)(
+    'is a new one at a later limit, once %s',
+    (end) => {
+      const plan = makePlan()
+      plan.lost = true
+      return on(plan, (dir) =>
+        Effect.gen(function* () {
+          plan.resetsAt = (yield* Clock.currentTimeMillis) + 3_600_000
+          const id = yield* stopped(dir)
+          yield* Effect.flip(using(id))
+          plan.lost = false
+          if (end === 'its time has passed') yield* TestClock.adjust('2 hours')
+          else assert.strictEqual(yield* using(id), 'goesOn')
+          plan.percent = 100
+          plan.resetsAt = null
+          plan.saved = [{ id: 'b', until: null }]
+          assert.strictEqual(yield* using(yield* stopped(dir)), 'goesOn')
+          assert.deepStrictEqual(
+            plan.tries.map(({ creditId }) => creditId),
+            ['a', 'b'],
+          )
+          assert.notStrictEqual(plan.tries[1]?.key, plan.tries[0]?.key)
+        }),
+      )
+    },
+  )
+
+  it.effect('is still tried again as it was after a chat went on that this limit doesn’t stop', () => {
+    const plan = makePlan()
+    plan.percent = 3
+    plan.model = 'GPT-6-Sol'
+    plan.lost = true
+    return on(plan, (dir) =>
+      Effect.gen(function* () {
+        const id = yield* stopped(dir)
+        yield* Effect.flip(using(id))
+        plan.lost = false
+        assert.strictEqual(yield* using(yield* stopped(dir, 'sol-5')), 'goesOn')
+        assert.strictEqual(yield* using(id), 'usedBefore')
+        assert.deepStrictEqual(plan.tries[1], plan.tries[0])
       }),
     )
   })
