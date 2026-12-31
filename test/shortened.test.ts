@@ -222,6 +222,26 @@ describe('a long chat of Claude', () => {
     )
 
   it.effect(
+    'has no copy that could never be used, as its agent has yet to hear something',
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(START)
+        const agents = remembering()
+        const app = yield* longChat(yield* setupWith(agents.agents))
+        const [whole] = yield* goOnShort(app, 'an hour later')
+        assert.isDefined(whole)
+        if (!whole) return
+        yield* app.threads.takeWhole(app.id, whole.item)
+        const { size } = agents.all
+        yield* app.pass(51)
+        yield* app.pass(1)
+        assert.deepStrictEqual([agents.all.size, (yield* app.row()).short], [size, null])
+        yield* app.quit
+      }),
+    60_000,
+  )
+
+  it.effect(
     'deletes the copy, and never the whole, when it is not needed or did not come about',
     () =>
       Effect.gen(function* () {

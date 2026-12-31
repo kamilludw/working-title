@@ -2280,11 +2280,13 @@ export class Threads extends Context.Service<
 
       const shorten = Effect.fn('Threads.shorten')(function* (id: ThreadId) {
         const thread = yield* open(id)
-        const { account, moves, projectId, providerThreadId, settings, short } = thread.row
+        const { account, moves, projectId, providerThreadId, settings, short, upTo } = thread.row
         const isBusy = isActive(stateOf(id)) || thread.session !== null || thread.shortening !== null
         if (isBusy || held.has(account) || providerThreadId === null || short?.of === providerThreadId) return
         // The whole one has to be found again where the copy was made.
         if (moves?.isConversationLeft) return
+        // The next message tells it what it has yet to hear, which the copy wouldn't have.
+        if (upTo !== null) return
         const cwd = yield* folderOf({ projectId, threadId: id })
         const whose = yield* Effect.provideService(whoseCode(cwd), Exec, exec)
         const own = yield* roomFor(thread)
