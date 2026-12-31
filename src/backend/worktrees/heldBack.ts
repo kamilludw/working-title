@@ -29,6 +29,9 @@ const changesIn = (lines: ReadonlyArray<string>) =>
     return before === undefined || after === undefined ? [] : [{ before, after }]
   })
 
+/** The words of git itself. With `rebase (pick): `, `cherry-pick: ` and the like, others' words follow. */
+const MADE_HERE = /^(?:(?:commit(?: \((?:initial|merge)\))?|revert): |(?:merge|pull)\b[^:(]*: Merge made by )/
+
 /** By git's logs of this Mac: anybody can make up an author. What others made comes in by fetching, not by these. */
 const ownCommits = Effect.fnUntraced(function* (top: string) {
   const own = new Set<string>()
@@ -44,7 +47,7 @@ const ownCommits = Effect.fnUntraced(function* (top: string) {
       // It can be of somebody else's commit.
       if (what.startsWith('commit (amend): ')) {
         if (before?.ref === ref && before !== undefined) amended.push({ commit, of: before.commit })
-      } else if (/^(?:commit(?: \((?:initial|merge)\))?|revert): |: Merge made by /.test(what)) own.add(commit)
+      } else if (MADE_HERE.test(what)) own.add(commit)
     }
   }
   // The oldest first, as one can be amended again.

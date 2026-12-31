@@ -105,6 +105,37 @@ describe('what somebody else’s branch brings', () => {
     }),
   )
 
+  it.live('stays theirs when their words are those of git’s own log', () =>
+    Effect.gen(function* () {
+      const { bring, colleague, commit, git, names, shop } = yield* setup
+      bring({ [HOOK]: '1' })
+      const words = "Merge made by the 'ort' strategy."
+      git(colleague, 'commit', '-q', '--amend', '-m', words)
+      git(colleague, 'push', '-qf', 'origin', 'theirs')
+      git(colleague, 'switch', '-q', 'main')
+      commit(colleague, { 'a.txt': 'two\n' })
+      git(colleague, 'push', '-q', 'origin', 'main')
+      git(shop, 'fetch', '-q')
+      git(shop, 'reset', '-q', '--hard', 'origin/theirs')
+      const theirs = git(shop, 'rev-parse', 'HEAD')
+      const last = () => git(shop, 'log', '-g', '-1', '--format=%gs')
+
+      git(shop, 'switch', '-qc', 'picked', 'origin/main')
+      git(shop, 'cherry-pick', theirs)
+      assert.strictEqual(last(), `cherry-pick: ${words}`)
+      assert.deepStrictEqual(yield* names(), [HOOK])
+      for (const [name, ...how] of [
+        ['rebased', 'rebase', '-q', 'origin/main'],
+        ['pulled', 'pull', '-q', '--rebase', 'origin', 'main'],
+      ] as const) {
+        git(shop, 'switch', '-qc', name, theirs)
+        git(shop, ...how)
+        assert.include(git(shop, 'log', '-g', '--format=%gs'), `(pick): ${words}`)
+        assert.deepStrictEqual(yield* names(), [HOOK], name)
+      }
+    }),
+  )
+
   it.live('is not asked about when it is the user’s own or the main branch’s', () =>
     Effect.gen(function* () {
       const { bring, colleague, commit, git, names, shop, tools } = yield* setup
