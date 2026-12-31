@@ -884,6 +884,29 @@ test('the last picture shows on the line of its steps, and leads to the others o
   await expect(log.getByRole('button', { name: 'Enlarge image' })).toHaveCount(0)
 })
 
+test('an enlarged picture stays when the agent takes another one', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  const dialog = page.getByRole('dialog', { name: 'Image' })
+  // Its step is alone at first, and then one of several.
+  for (const [message, seen] of [
+    ['screenshot 2 later', 1],
+    ['screenshot 3 later', 2],
+  ] as const) {
+    await hearthside.send(message)
+    const picture = log.getByRole('button', { name: 'Enlarge image' }).last()
+    await expect(log.locator('summary').last()).toContainText(seen === 1 ? 'screenshot' : `${seen}`)
+    await picture.click()
+    await expect(dialog).toBeVisible()
+    writeFileSync(join(hearthside.home, 'go-on'), '')
+    await expect(log.getByText('I saw it.')).toHaveCount(seen)
+    await expect(log.locator('summary').last()).toContainText(`${seen + 1}`)
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+  }
+})
+
 test('a click beside a dialog closes it, and does nothing to what is behind', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.send('screenshot please')

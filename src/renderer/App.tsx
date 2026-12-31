@@ -49,6 +49,7 @@ import { IconButton } from './Icon.tsx'
 import { Farewells, useDeleteThread } from './Leaving.tsx'
 import { Overview } from './overview/Overview.tsx'
 import { topAtom } from './overview/state.ts'
+import { EnlargedPicture } from './Picture.tsx'
 import { Pointer } from './Pointer.tsx'
 import { ProjectView } from './ProjectView.tsx'
 import { PullRequestInbox } from './PullRequestInbox.tsx'
@@ -568,6 +569,7 @@ export const App = () => {
       )}
       {settings === null && place && <TerminalCommands place={place} />}
       <TicketCommands />
+      <EnlargedPicture />
       <DayReport onOpen={openThread} />
       <BringIn onOpen={() => setSettings(null)} />
       {palette && <CommandPalette onOpen={show} onClose={() => setPalette(false)} />}
