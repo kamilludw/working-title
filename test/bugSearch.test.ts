@@ -19,9 +19,10 @@ import { aloneOptions } from '../src/backend/claude/config.ts'
 import { aloneParams } from '../src/backend/codex/config.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { findLibraries, linkLibraries } from '../src/backend/examples/oldFiles.ts'
+import { saidIn } from '../src/backend/handOver.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { askToFixBug } from '../src/shared/asks.ts'
-import { type Item, type ThreadId, UNSET } from '../src/shared/domain.ts'
+import { type Item, ItemId, ThreadId, UNSET } from '../src/shared/domain.ts'
 import { keepGoingTitle } from '../src/shared/keepGoing.ts'
 import { setup } from './careSetup.ts'
 
@@ -307,6 +308,30 @@ describe('after a run that is done early', () => {
       yield* next.quit
     }),
   )
+
+  it.live('leaves no line in the chat that its own is merged into while it looks', () =>
+    Effect.gen(function* () {
+      const { app, id, run } = yield* prepare({ search: 'echo wait' })
+      yield* run(31)
+      yield* app.until(searchesIn(app, id), ([search]) => search?.status === 'running')
+      const main = yield* app.newThread
+      yield* app.threads.mergeFork({ id, upTo: ItemId.make('none'), model: 'opus' }, main, (save) => save)
+      yield* outcome(app, id, 'interrupted')
+      const merged = yield* app.itemsOf(main)
+      assert.include(
+        merged.map(({ content }) => content._tag),
+        'AgentMessage',
+      )
+      assert.deepStrictEqual(yield* searchesIn(app, main), [])
+      yield* app.quit
+    }),
+  )
+
+  it('goes along with a merge once it has found one', () => {
+    const find = { line: 'x', should: 'x', why: 'x', changes: [] }
+    const item: Item = { id: ItemId.make('a'), status: 'completed', content: { _tag: 'BugSearch', find } }
+    assert.deepStrictEqual(saidIn(ThreadId.make('fork'), [item]), [{ ...item, id: ItemId.make('fork/a') }])
+  })
 
   it.live('doesn’t take what the setup command changes for the agent’s', () =>
     Effect.gen(function* () {

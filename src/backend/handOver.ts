@@ -104,6 +104,9 @@ export const saidIn = (fork: ThreadId, items: ReadonlyArray<Item>): ReadonlyArra
       case 'FilesRestored':
       case 'Slept':
         return []
+      // One that runs ends with the fork, and nothing would say so here.
+      case 'BugSearch':
+        return content.find === null ? [] : [item]
       case 'Notice':
         return at > first && content.joined
           ? [{ ...item, content: { _tag: 'Notice', text: content.text, joined: content.joined } }]
