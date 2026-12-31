@@ -28,26 +28,30 @@ const openIn = (items: ReadonlyArray<Item>, { handed, queue }: Waiting, isQuesti
   const seen = Math.max(
     -1,
     ...items.flatMap(({ content }, at) =>
-      content._tag === 'UserMessage' && isOwnWords(content)
-        ? [seenBy(content, at)]
-        : content._tag === 'Answers' && content.typed
-          ? [at]
-          : [],
+      content._tag === 'UserMessage' && isOwnWords(content) ? [seenBy(content, at)] : [],
     ),
     ...queue.flatMap((message) =>
       handed.includes(message.id) && isOwnWords(message) ? [seenBy(message, items.length)] : [],
     ),
   )
-  return asking.filter(({ id }) => ids.indexOf(id) > seen)
+  const typed = items.findLastIndex(({ content }) => content._tag === 'Answers' && content.typed)
+  return asking.filter(({ content, id }) => {
+    // A card hides the questions that are open, but not an offer in a reply.
+    const isHidden = content._tag === 'AgentMessage' && content.asks !== undefined
+    return ids.indexOf(id) > (isHidden ? seen : Math.max(seen, typed))
+  })
 }
 
 /**
- * The messages of the agent with a question that the user hasn't answered: with a message in the chat, with one that the
- * agent has but didn't read yet, or with what they typed at a card. What the app sends by itself is no answer, nor is Go on.
+ * The messages of the agent with a question that the user hasn't answered: with a message in the chat, or with one that
+ * the agent has but didn't read yet. What the app sends by itself is no answer, nor is Go on.
  */
 export const askingIn = (items: ReadonlyArray<Item>, waiting: Waiting) => openIn(items, waiting, ({ asks }) => !!asks)
 
-/** The same for the newest question that offers replies, which is there only while the agent rests. */
+/**
+ * The same for the newest question that offers replies, which is there only while the agent rests. What they typed at a
+ * card answers it too.
+ */
 export const offerIn = (items: ReadonlyArray<Item>, waiting: Waiting) =>
   openIn(items, waiting, ({ replies }) => !!replies).at(-1)
 export const repliesIn = (items: ReadonlyArray<Item>, waiting: Waiting): ReadonlyArray<string> => {

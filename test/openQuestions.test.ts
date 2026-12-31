@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Schema } from 'effect'
-import { answeredItem } from '../src/backend/questions.ts'
+import { answeredItem, openItem } from '../src/backend/questions.ts'
 import {
   Answer,
   ApprovalId,
@@ -47,6 +47,15 @@ describe('a question that the agent goes on without', () => {
     assert.strictEqual(openAfter(answeredItem(card, { db: ['Postgres'] })), 2)
     assert.strictEqual(openAfter(answeredItem(card, 'decline')), 2)
     assert.strictEqual(openAfter(answeredItem(card, { _tag: 'Words', text: 'Postgres, and yes, open the PR' })), 0)
+  })
+
+  it('stays open when the user types an answer to a later card, which hid it', () => {
+    const card = { _tag: 'Questions', id: ApprovalId.make('1'), questions: [asks] } as const
+    const table = openItem({ ...card, questions: [{ ...asks, text: 'Which table?' }] }, 0, 600_000)
+    const typed = answeredItem(card, { _tag: 'Words', text: 'Postgres' })
+    assert.deepStrictEqual(askingIn([table, typed], { queue: [], handed: [] }), [table])
+    const said = item({ _tag: 'UserMessage', text: 'Call it prices' }, 1)
+    assert.deepStrictEqual(askingIn([table, typed, said], { queue: [], handed: [] }), [])
   })
 
   it('is only answered by a message that was written after it', () => {
