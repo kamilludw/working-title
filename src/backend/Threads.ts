@@ -85,6 +85,7 @@ import { reported } from '../shared/findings.ts'
 import { goesAlone, SET_BY_AGENT } from '../shared/followUp.ts'
 import { legible } from '../shared/legible.ts'
 import {
+  belongsToUser,
   besideSignIn,
   continuesAt,
   endedAs,
@@ -95,7 +96,6 @@ import {
   isAskedToReview,
   isGoingOn,
   isLifted,
-  isTakenUp,
   isTimed,
   LATE,
   liftedIn,
@@ -867,7 +867,7 @@ export class Threads extends Context.Service<
             )
             const chat = SubscriptionRef.getUnsafe(workspace).threads.find(({ id }) => id === row.id)
             const lost = chat && leftIn(chat, Date.now())
-            if (workingSince !== null && isAskedToReview(transcript.items) && !isTakenUp(row, transcript.items)) {
+            if (workingSince !== null && isAskedToReview(transcript.items) && !belongsToUser(row, transcript.items)) {
               // The chat that waited for it says what was cut off.
               thread.workingSince = null
               yield* store.saveThread({ ...row, archived: true })
@@ -927,7 +927,7 @@ export class Threads extends Context.Service<
       const crashed: Array<ThreadRow> = []
       for (const row of [...rows.values()].filter(({ id }) => lost.includes(id))) {
         const items = row.reviewOf === null ? [] : yield* store.items(row.id)
-        if (isAskedToReview(items) && !isTakenUp(row, items)) {
+        if (isAskedToReview(items) && !belongsToUser(row, items)) {
           rows.set(row.id, { ...row, archived: true })
           yield* store.saveThread({ ...row, archived: true })
           continue

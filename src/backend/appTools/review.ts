@@ -15,7 +15,7 @@ import {
   type Workspace,
 } from '../../shared/domain.ts'
 import { readable } from '../../shared/findings.ts'
-import { isOwnWords, isTakenUp } from '../../shared/limits.ts'
+import { belongsToUser, isOwnWords } from '../../shared/limits.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { diffSizeOf } from '../../shared/rpc/git.ts'
 import { isCutOff, saidLast } from '../../shared/secondAnswer.ts'
@@ -173,7 +173,7 @@ export const makeReview = Effect.gen(function* () {
         yield* within(untilRests(chat), PATIENCE, () => Effect.void)
       }
       const thread = yield* threads.findThread(chat)
-      const isTheirs = isTakenUp(thread, yield* itemsOf(chat)) || threads.isLookedAt(chat)
+      const isTheirs = belongsToUser(thread, yield* itemsOf(chat)) || threads.isLookedAt(chat)
       if (thread.archived || (!isActive(thread.state) && isTheirs)) return
       yield* threads.archive(chat, true)
     },
