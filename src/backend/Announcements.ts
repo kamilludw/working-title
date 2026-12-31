@@ -232,6 +232,8 @@ export const layer = (main: MainPort) =>
       const told = new Map<ThreadId, string>()
       /** The question that a thread goes on without, once told. It is there again after everything that comes in between. */
       const aside = new Map<ThreadId, string>()
+      /** Since when a thread waits, or has waited, for an answer. */
+      const waited = new Map<ThreadId, number>()
       /** By account, the limit that was announced last, and the chats that began a turn since. */
       const limits = new Map<AccountId, { readonly key: string; readonly tried: Set<ThreadId> }>()
       /** What is told unless it changes before. */
@@ -324,6 +326,12 @@ export const layer = (main: MainPort) =>
         const news = newsIn(thread)
         const before = told.get(thread.id) ?? null
         if (news === before) return
+        if (thread.state._tag === 'AwaitingApproval') waited.set(thread.id, thread.state.since)
+        // Its agent went on without the answer, and the user knows the question.
+        else if (news !== null && askedAtWork(thread.state) === waited.get(thread.id)) {
+          aside.set(thread.id, news)
+          return void told.set(thread.id, news)
+        }
         // Whether what is sent answers its question shows once it runs. What the app sends doesn't.
         if (thread.state._tag === 'Starting' && before !== null && before === aside.get(thread.id)) return
         yield* FiberMap.remove(late, thread.id)

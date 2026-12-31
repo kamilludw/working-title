@@ -36,6 +36,7 @@ import {
   questionsIn,
   repliesIn,
   seenIn,
+  wentOnIn,
 } from '../shared/openQuestions.ts'
 import { checkIn, itemsAfter, type Transcript as Said, toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
@@ -45,7 +46,7 @@ import { withoutGaps } from './blankRuns.ts'
 import { CareSwitches, FixButton, NewsButton, useAskedToKeepGoing, useKeptGoing } from './Care.tsx'
 import { ChooseModels, useCompare } from './ChooseModels.tsx'
 import { Composer, renameCommand, type Send, sideCommand } from './Composer.tsx'
-import { errorAtom } from './call.ts'
+import { errorAtom, useCall } from './call.ts'
 import { type Chosen, stillWaiting } from './chosen.ts'
 import { FileDiff } from './Diff.tsx'
 import { Since } from './FinishLine.tsx'
@@ -306,10 +307,13 @@ export const AsideCard = (props: {
   readonly onSend: (message: Message) => Promise<boolean>
 }) => {
   const { asking, threadId } = props
+  const call = useCall()
   const questions = questionsIn(asking)
+  const wentOn = wentOnIn(asking)
   const answer = (answer: Answer) => {
     const answers = answersIn(answer)
-    const text = answers ? answersAsText(questions, answers) : DECIDE_YOURSELF
+    if (!answers && wentOn !== null) return call((client) => client('LeaveUnanswered', { threadId }))
+    const text = answers ? answersAsText(questions, answers, wentOn !== null) : DECIDE_YOURSELF
     return props.onSend({ text, images: [], upTo: asking.at(-1)?.id ?? null })
   }
   return (
@@ -318,6 +322,7 @@ export const AsideCard = (props: {
       key={asking[0]?.id}
       threadId={threadId}
       approval={{ _tag: 'Questions', id: ASIDE, questions }}
+      wentOn={wentOn}
       onAnswer={answer}
     />
   )

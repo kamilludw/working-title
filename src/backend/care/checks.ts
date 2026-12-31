@@ -498,6 +498,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore, setUp: 
     (thread) => keepGoing.decides(thread) || news.decides(thread) || seconds.decides(thread) || isFixing(thread),
     (thread) => keepGoing.triesAgain(thread) || news.mayBeKnown(thread),
     isFixing,
+    keepGoing.decides,
   )
 
   /** What was still due when the app quit. Not in the middle of a turn that has yet to go on: then it runs after that. */

@@ -1581,7 +1581,7 @@ describe('Threads', () => {
         approval: { _tag: 'Questions', id: ApprovalId.make('1'), questions: [] },
       })
       yield* stateIs(threads, id, 'AwaitingApproval')
-      assert.notProperty((yield* threads.peek(id))?.approvals[0], 'skipsAt')
+      assert.notProperty((yield* threads.peek(id))?.approvals[0], 'clock')
     }),
   )
 
@@ -2102,6 +2102,7 @@ describe('Threads', () => {
         () => true,
         () => false,
         () => false,
+        () => false,
       )
       const checked = Effect.gen(function* () {
         const id = yield* newThread(threads, dir)
@@ -2147,6 +2148,7 @@ describe('Threads', () => {
       assert.isNotNull(unread)
       yield* threads.decideBy(
         () => true,
+        () => false,
         () => false,
         () => false,
       )

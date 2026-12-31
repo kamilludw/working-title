@@ -1064,6 +1064,8 @@ describe('Claude requests', () => {
       updatedInput: { ...input, answers: { 'Which colour?': 'teal', 'Which fruit?': 'Blue, Red' } },
     })
     expect(answer('decline')).toMatchObject({ behavior: 'deny' })
+    const unanswered = answer({ _tag: 'Unanswered' })
+    expect(unanswered.behavior === 'deny' && unanswered.message).toContain('The user is away and hasn’t answered.')
     // Claude goes by one or the other.
     expect(answer({ _tag: 'Words', text: 'Teal, and no fruit' })).toEqual({
       behavior: 'allow',

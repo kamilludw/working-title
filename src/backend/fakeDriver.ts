@@ -200,7 +200,8 @@ const driver = (provider: Provider): ProviderDriver => ({
     const isReset = existsSync(join(homedir(), 'plan-reset'))
     const limits = [
       { period: '5 hours', model: null, percent: isReset ? 0 : used, resetsAt: Date.now() + 1.5 * HOUR },
-      { period: 'Week', model: null, percent: Math.min(27 + turns, 99), resetsAt: Date.now() + 96 * HOUR },
+      // Never so much that something else happens in the tests of a long file.
+      { period: 'Week', model: null, percent: Math.min(27 + turns, 90), resetsAt: Date.now() + 96 * HOUR },
       { period: 'Week', model: 'Fable', percent: isReset ? 0 : 95, resetsAt: null },
     ]
     return Effect.succeed({ limits, allowed: true })

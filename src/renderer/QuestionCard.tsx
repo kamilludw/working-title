@@ -137,10 +137,10 @@ const QuestionField = (props: {
   )
 }
 
-/** For what the user clicks and types in: keeps a card that would skip itself. */
+/** For what the user clicks and types in: keeps a card that would not wait for ever. */
 export const useStay = (threadId: ThreadId, approvals: ReadonlyArray<Approval>) => {
   const call = useCall()
-  const timed = approvals.find((it) => it._tag === 'Questions' && it.skipsAt !== undefined)
+  const timed = approvals.find((it) => it._tag === 'Questions' && it.clock !== undefined)
   if (!timed) return {}
   const stay = () => void call((client) => client('Stay', { threadId, approvalId: timed.id }))
   return { onPointerDownCapture: stay, onInputCapture: stay }
@@ -164,10 +164,12 @@ export const useChosen = (threadId: ThreadId) => {
 export const QuestionCard = (props: {
   readonly threadId: ThreadId
   readonly approval: Card
+  /** When Claude went on without an answer. */
+  readonly wentOn?: number | null
   readonly onAnswer: (answer: Answer) => Promise<boolean>
 }) => {
-  const { approval } = props
-  const { by, id, questions, skipsAt } = approval
+  const { approval, wentOn = null } = props
+  const { by, id, clock, questions } = approval
   const stay = useStay(props.threadId, [approval])
   const [choices, setChoices] = useAtom(choicesAtom(props.threadId))
   const [secrets, setSecrets] = useAtom(secretsAtom(props.threadId))
@@ -210,7 +212,8 @@ export const QuestionCard = (props: {
           onChange={(choice) => choose(question, choice)}
         />
       ))}
-      <div className="flex items-center gap-2">
+      {wentOn !== null && <p className="text-muted">Claude went on without an answer at {momentOf(wentOn)}.</p>}
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="submit"
           disabled={busy || !isReady}
@@ -222,15 +225,15 @@ export const QuestionCard = (props: {
         <button
           type="button"
           disabled={busy}
-          title="The agent decides by itself"
+          title={wentOn === null ? 'The agent decides by itself' : 'Leaves it as the agent decided'}
           className="rounded border border-line px-3 py-1 hover:bg-panel disabled:opacity-50"
           onClick={once(() => answer('decline'))}
         >
           Skip
         </button>
-        {skipsAt !== undefined && (
+        {clock && (
           <span className="text-xs text-muted" title="Unless you click or type here or in the message box">
-            Skips itself at {momentOf(skipsAt)}
+            {clock.does === 'skip' ? 'Skips itself' : 'Claude goes on without you'} at {momentOf(clock.at)}
           </span>
         )}
       </div>

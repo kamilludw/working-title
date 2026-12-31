@@ -7,6 +7,7 @@ import { Effect, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { vi } from 'vitest'
 import { AccountId, type Approval, askedAt, isResting, type ThreadId, UNSET } from '../src/shared/domain.ts'
+import { askingIn } from '../src/shared/openQuestions.ts'
 import { pretendingIn } from './agents.ts'
 import { setup, setupWith } from './careSetup.ts'
 
@@ -166,14 +167,14 @@ describe('a chat that is kept going', () => {
           (chat) => chat?.approvals[0] as Extract<Approval, { _tag: 'Questions' }>,
         )
         const first = yield* card
-        assert.strictEqual(first.skipsAt, START + 5 * 60_000)
+        assert.deepStrictEqual(first.clock, { at: START + 5 * 60_000, does: 'skip' })
         yield* app.until(isAwake(app), (is) => is)
         yield* TestClock.adjust('4 minutes')
         yield* moment
         assert.isTrue(yield* isAwake(app))
         if (isTouched) {
           yield* threads.stay(id, first.id)
-          assert.notProperty(yield* card, 'skipsAt')
+          assert.notProperty(yield* card, 'clock')
           yield* TestClock.adjust('10 minutes')
           yield* moment
           assert.strictEqual((yield* card).id, first.id)
@@ -182,17 +183,98 @@ describe('a chat that is kept going', () => {
         } else {
           yield* TestClock.adjust('1 minute')
           yield* untilRounds(app, id, 1)
-          // It asks again in a round, and that waits.
-          assert.notProperty(yield* card, 'skipsAt')
-          yield* app.until(isAwake(app), (is) => !is)
-          yield* TestClock.adjust('10 minutes')
+          // It asks again in a round, and that waits longer.
+          assert.deepStrictEqual((yield* card).clock, { at: START + 15 * 60_000, does: 'goOn' })
+          yield* TestClock.adjust('9 minutes')
           yield* moment
           assert.strictEqual(yield* rounds(app, id), 1)
         }
         yield* app.quit
       }))
 
-  test('waits with what Claude asks an hour into its work, also as the first question', ({ launch }) =>
+  /** A chat with Claude that is kept going, and what it asks. */
+  const asking = Effect.fnUntraced(function* (app: App, text: string, isKept = true) {
+    const { care, threads } = app
+    const id = yield* app.newThread
+    yield* threads.configureThread(id, AccountId.make('claude'), UNSET)
+    if (isKept) yield* care.KeepGoing({ threadId: id, going: { until: null } })
+    yield* threads.queueMessage(id, { text, images: [] }, 'afterTurn')
+    const card = Effect.map(
+      app.until(threads.peek(id), (chat) => chat?.approvals[0]?._tag === 'Questions'),
+      (chat) => chat?.approvals[0] as Extract<Approval, { _tag: 'Questions' }>,
+    )
+    const open = Effect.gen(function* () {
+      return askingIn(yield* app.itemsOf(id), yield* threads.findThread(id)).map(({ content }) =>
+        content._tag === 'AgentMessage' ? content.wentOn : null,
+      )
+    })
+    return { card, id, open }
+  })
+
+  test('has Claude go on after ten minutes without an answer, which can still be given', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const { card, id, open } = yield* asking(app, 'todo ask, wait')
+      assert.deepStrictEqual((yield* card).clock, { at: START + 10 * 60_000, does: 'goOn' })
+      yield* app.until(Effect.sync(app.told), (all) => all.length === 1)
+      yield* TestClock.adjust('9 minutes')
+      yield* moment
+      assert.isTrue(yield* isAwake(app))
+      assert.strictEqual(yield* rounds(app, id), 0)
+      yield* TestClock.adjust('1 minute')
+      yield* untilRounds(app, id, 1)
+      assert.deepStrictEqual(yield* open, [START + 10 * 60_000])
+      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Running' && askedAt(state) !== null)
+      yield* moment
+      // The user knows it already.
+      assert.lengthOf(app.told(), 1)
+      assert.isFalse(app.isWithdrawnLast())
+      yield* app.quit
+
+      const next = yield* launch
+      yield* TestClock.adjust('65 seconds')
+      yield* next.until(next.threads.findThread(id), ({ state }) => state._tag === 'Idle' && askedAt(state) !== null)
+      yield* next.threads.queueMessage(id, { text: 'Which database?\nSQLite', images: [] }, 'now')
+      yield* next.until(
+        next.threads.findThread(id),
+        ({ state }) => state._tag !== 'Starting' && askedAt(state) === null,
+      )
+      yield* next.quit
+    }))
+
+  test('can leave what Claude decided itself', ({ launch }) =>
+    Effect.gen(function* () {
+      const app = yield* launch
+      const { card, id, open } = yield* asking(app, 'todo ask, wait')
+      yield* card
+      yield* TestClock.adjust('10 minutes')
+      yield* untilRounds(app, id, 1)
+      yield* app.until(app.threads.findThread(id), ({ state }) => state._tag === 'Running')
+      yield* app.threads.leaveUnanswered(id)
+      assert.deepStrictEqual(yield* open, [])
+      const { state } = yield* app.threads.findThread(id)
+      assert.deepStrictEqual([state._tag, askedAt(state)], ['Running', null])
+      yield* app.quit
+    }))
+
+  for (const why of ['touched', 'in any other chat', 'switched off'])
+    test(`waits with a card that is ${why}`, ({ launch }) =>
+      Effect.gen(function* () {
+        const app = yield* launch
+        const { card, id, open } = yield* asking(app, 'ask', why !== 'in any other chat')
+        const first = yield* card
+        assert.strictEqual(first.clock !== undefined, why !== 'in any other chat')
+        if (why === 'touched') yield* app.threads.stay(id, first.id)
+        if (why === 'switched off') yield* app.care.KeepGoing({ threadId: id, going: null })
+        yield* TestClock.adjust('1 hour')
+        yield* moment
+        assert.strictEqual((yield* card).id, first.id)
+        assert.isFalse(yield* isAwake(app))
+        assert.deepStrictEqual(yield* open, [])
+        yield* app.quit
+      }))
+
+  test('gives what Claude asks an hour into its work ten minutes, also as the first question', ({ launch }) =>
     Effect.gen(function* () {
       const app = yield* launch
       const { care, threads } = app
@@ -204,7 +286,7 @@ describe('a chat that is kept going', () => {
       yield* moment
       yield* TestClock.adjust('1 hour')
       const chat = yield* app.until(threads.peek(id), (chat) => chat?.approvals[0]?._tag === 'Questions')
-      assert.notProperty(chat?.approvals[0], 'skipsAt')
+      assert.deepInclude(chat?.approvals[0], { clock: { at: START + HOUR + 10 * 60_000, does: 'goOn' } })
       yield* app.quit
     }))
 
@@ -226,7 +308,7 @@ describe('a chat that is kept going', () => {
         yield* moment
         yield* care.KeepGoing({ threadId: id, going: null })
         yield* TestClock.adjust('1 minute')
-        assert.notProperty((yield* card)?.approvals[0], 'skipsAt')
+        assert.notProperty((yield* card)?.approvals[0], 'clock')
         yield* app.quit
       }))
 

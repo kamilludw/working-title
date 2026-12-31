@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { GO_ON } from '../../src/shared/limits.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from '../fakeGh.ts'
 import { expect, test } from './harness.ts'
+import { store } from './stored.ts'
 
 test('a check after a turn fails, goes to the agent, and passes', async ({ hearthside }) => {
   const { page } = hearthside
@@ -373,7 +374,7 @@ test('what Claude asks before a long run skips itself, unless you touch it', asy
   const { page } = hearthside
   await page.getByLabel('Message', { exact: true }).fill('todo ask, ask, keep going')
   await expect(
-    page.getByTitle(/What Claude asks at the start skips itself after five minutes, other questions wait/),
+    page.getByTitle(/What Claude asks waits for ten minutes, at the start for five, then it goes on without you/),
   ).toBeVisible()
   await hearthside.send('todo ask, ask, keep going')
   const card = page.getByRole('form', { name: 'Questions' })
@@ -383,11 +384,39 @@ test('what Claude asks before a long run skips itself, unless you touch it', asy
   await page.getByLabel('Message', { exact: true }).press('x')
   await expect(clock).toBeHidden()
   await card.getByRole('button', { name: 'Skip' }).click()
-  // The next one comes in a round, and waits.
+  // The next one comes in a round, and can still be answered after that.
   await expect(hearthside.transcript().getByText('Went on with what is left')).toHaveCount(1)
-  await expect(card).toBeVisible()
+  const later = card.getByText(/^Claude goes on without you at \d\d:\d\d$/)
+  await expect(later).toBeVisible()
   await expect(clock).toBeHidden()
+  await card.getByText('SQLite').click()
+  await expect(later).toBeHidden()
+  await expect(card).toBeVisible()
 })
+
+for (const how of ['answered later', 'left'])
+  test(`a question that Claude went on without can be ${how}`, async ({ hearthside }) => {
+    const question = {
+      ...{ id: 'q', text: 'What should the table be called?', many: false, open: true, secret: false },
+      options: ['invoices (Recommended)', 'bills'].map((label) => ({ label, description: '' })),
+    }
+    const text = `${question.text}\n\nClaude went on without an answer.`
+    await store(hearthside, [
+      [{ _tag: 'AgentMessage', text, asks: [question], wentOn: Date.now() }],
+      [{ _tag: 'AgentMessage', text: 'I took invoices.' }],
+    ])
+    const card = hearthside.page.getByRole('form', { name: 'Questions' })
+    await expect(card.getByText(/^Claude went on without an answer at \d\d:\d\d\.$/)).toBeVisible()
+    if (how === 'left') await card.getByRole('button', { name: 'Skip' }).click()
+    else {
+      await card.getByText('bills').click()
+      await card.getByRole('button', { name: 'Answer' }).click()
+    }
+    await expect(card).toBeHidden()
+    await expect(hearthside.transcript().getByText('Claude went on without an answer.')).toBeVisible()
+    const reply = hearthside.transcript().getByText(/echo: What should the table be called\?\s+bills/i)
+    await expect(reply).toHaveCount(how === 'left' ? 0 : 1)
+  })
 
 test('a message that you take back from the queue still has Claude ask first', async ({ hearthside }) => {
   const { page } = hearthside

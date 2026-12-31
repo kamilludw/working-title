@@ -70,12 +70,21 @@ export const questionsIn = (asking: ReadonlyArray<Item>): ReadonlyArray<Question
     content._tag === 'AgentMessage' ? (content.asks ?? []).map((it) => ({ ...it, id: `${id}/${it.id}` })) : [],
   )
 
-/** The answers as a message, without the questions that have none. The only question needs no words. */
-export const answersAsText = (questions: ReadonlyArray<Question>, answers: Answers) =>
+/** When Claude went on without an answer to all of these. Null when an agent never waited for one. */
+export const wentOnIn = (asking: ReadonlyArray<Item>) => {
+  const times = asking.map(({ content }) => (content._tag === 'AgentMessage' && content.wentOn) || null)
+  return times.includes(null) ? null : (times.at(-1) ?? null)
+}
+
+/**
+ * The answers as a message, without the questions that have none. The only question needs no words, unless it was asked
+ * `longAgo`.
+ */
+export const answersAsText = (questions: ReadonlyArray<Question>, answers: Answers, longAgo = false) =>
   questions
     .flatMap(({ id, text }) => {
       const answer = (answers[id] ?? []).join(', ')
-      return answer === '' ? [] : [questions.length === 1 ? answer : `${text}\n${answer}`]
+      return answer === '' ? [] : [questions.length === 1 && !longAgo ? answer : `${text}\n${answer}`]
     })
     .join('\n\n')
 

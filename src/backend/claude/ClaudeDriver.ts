@@ -23,6 +23,7 @@ import {
   ItemId,
   isRefusal,
   isRewritten,
+  isUnanswered,
   type Timer,
   UNSET,
 } from '../../shared/domain.ts'
@@ -688,10 +689,11 @@ export const openSession = Effect.fnUntraced(function* (
         const waiting = asks.get(id)
         if (!waiting) return
         asks.delete(id)
-        if (answer === 'decline' || isRefusal(answer)) afters.delete(id)
+        const isNo = answer === 'decline' || isRefusal(answer) || isUnanswered(answer)
+        if (isNo) afters.delete(id)
         if (isRewritten(answer)) rewritten.add(id)
         waiting.resolve(waiting.ask.answer(answer))
-        if (answer === 'decline' || isRefusal(answer)) conversation.declined(id)
+        if (isNo) conversation.declined(id)
         emit([{ _tag: 'ApprovalResolved', id }])
       }),
     stopTask: (id) => Effect.tryPromise({ try: () => claude.stopTask(id), catch: failed }),

@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { type Answer, type Approval, answersIn, type Item, ItemId, isWords, type Refusal } from '../shared/domain.ts'
+import {
+  type Answer,
+  type Approval,
+  answersIn,
+  askedBy,
+  type Item,
+  ItemId,
+  isWords,
+  type Refusal,
+} from '../shared/domain.ts'
 
 type Questions = Extract<Approval, { _tag: 'Questions' }>
 
@@ -45,6 +54,20 @@ export const answeredItem = ({ questions }: Questions, answer: Answer): Item => 
     },
   }
 }
+
+const WENT_ON = 'Claude went on without an answer.'
+/** The questions, once Claude goes on without an answer. They have been open `since` they were asked. */
+export const openItem = ({ by, questions }: Questions, since: number, now: number): Item => ({
+  id: ItemId.make(randomUUID()),
+  status: 'completed',
+  at: since,
+  content: {
+    _tag: 'AgentMessage',
+    text: [...(by ? [askedBy(by)] : []), ...questions.map(({ text }) => text), WENT_ON].join('\n\n'),
+    asks: questions,
+    wentOn: now,
+  },
+})
 
 /** What stays of a request that the user declined with a reason. */
 export const refusedItem = (action: Action, { because }: Refusal) => saidItem(lineFor(action), because)

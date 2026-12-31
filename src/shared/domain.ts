@@ -598,6 +598,8 @@ export const ItemContent = Schema.Union([
     text: Schema.String,
     /** What it would like to know while it goes on. The text says it too. The next message of a user who saw it is the answer. */
     asks: Schema.optionalKey(Schema.Array(Question)),
+    /** When Claude went on without an answer to those, after it had waited for one. */
+    wentOn: Schema.optionalKey(Schema.Number),
     /** What the user may want to say to the question at its end, once the turn is over. Gone when they want to say nothing. */
     replies: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
@@ -753,12 +755,17 @@ export const isWords = Schema.is(Words)
 export const Rewritten = Schema.TaggedStruct('Rewritten', { text: Schema.String })
 export type Rewritten = typeof Rewritten.Type
 export const isRewritten = Schema.is(Rewritten)
-/** For questions, anything but answers and words means that the user skips them. */
-export const Answer = Schema.Union([Decision, Refusal, Words, Rewritten, Answers])
+/** Nobody was there to answer the questions, which stay open while Claude goes on. */
+export const Unanswered = Schema.TaggedStruct('Unanswered', {})
+export const isUnanswered = Schema.is(Unanswered)
+/** For questions, anything but answers, words and no answer means that the user skips them. */
+export const Answer = Schema.Union([Decision, Refusal, Words, Rewritten, Unanswered, Answers])
 export type Answer = typeof Answer.Type
 /** What was given to each question. Null when they were skipped, or answered in words. */
 export const answersIn = (answer: Answer): Answers | null =>
-  typeof answer === 'string' || isRefusal(answer) || isWords(answer) || isRewritten(answer) ? null : answer
+  typeof answer === 'string' || isRefusal(answer) || isWords(answer) || isRewritten(answer) || isUnanswered(answer)
+    ? null
+    : answer
 
 /** The subagent that asks, by its task. Without it, it is the agent itself or not known. */
 const by = Schema.optionalKey(Schema.String)
@@ -795,8 +802,8 @@ export const Approval = Schema.Union([
   Schema.TaggedStruct('Questions', {
     id: ApprovalId,
     questions: Schema.Array(Question),
-    /** When it is skipped, as `Date.now()`, unless the user touches it before. */
-    skipsAt: Schema.optionalKey(Schema.Number),
+    /** What happens then, as `Date.now()`, unless the user touches it before. After `goOn` it can still be answered. */
+    clock: Schema.optionalKey(Schema.Struct({ at: Schema.Number, does: Schema.Literals(['skip', 'goOn']) })),
     by,
   }),
 ])

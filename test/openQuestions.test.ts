@@ -82,6 +82,7 @@ describe('a question that the agent goes on without', () => {
 it('puts what was ticked into words, without the questions that have nothing', () => {
   const one = { ...asks, id: 'one', text: 'One?' }
   assert.strictEqual(answersAsText([one], { one: ['a', 'b'] }), 'a, b')
+  assert.strictEqual(answersAsText([one], { one: ['a'] }, true), 'One?\na')
   const two = { ...asks, id: 'two', text: 'Two?' }
   assert.strictEqual(answersAsText([one, two], { one: ['a'], two: ['b'] }), 'One?\na\n\nTwo?\nb')
   assert.strictEqual(answersAsText([one, two], { one: [], two: ['b'] }), 'Two?\nb')

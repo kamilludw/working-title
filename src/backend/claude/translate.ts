@@ -24,6 +24,7 @@ import {
   type ItemStatus,
   isRefusal,
   isRewritten,
+  isUnanswered,
   isWords,
   type Obstacle,
   type Printed,
@@ -1168,6 +1169,9 @@ export const translateAction = (
   }
 }
 
+const GO_ON_ALONE =
+  'The user is away and hasn’t answered. Take what you would recommend or, if you have no favourite, what is easiest to change later. Leave out what can’t be undone. Say in your reply what you took, and go on. The answer may still come as a message.'
+
 /** Null for a question that can't be read. */
 export const translateAsk = (
   name: string,
@@ -1193,6 +1197,7 @@ export const translateAsk = (
     answer: (answer) => {
       // It takes the place of the answers, so Claude would see nothing of those.
       if (isWords(answer)) return { behavior: 'allow', updatedInput: { ...input, answers: {}, response: answer.text } }
+      if (isUnanswered(answer)) return { behavior: 'deny', message: GO_ON_ALONE }
       const given = answersIn(answer)
       if (given === null)
         return { behavior: 'deny', message: 'The user skipped these questions. Use your own judgement.' }

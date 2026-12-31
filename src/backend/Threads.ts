@@ -19,6 +19,7 @@ import {
   Scope,
   Semaphore,
   Stream,
+  Struct,
   SubscriptionRef,
 } from 'effect'
 import { reminderOf } from '../shared/asks.ts'
@@ -47,6 +48,7 @@ import {
   isRefusal,
   isRestoring,
   isRewritten,
+  isUnanswered,
   isWords,
   type Message,
   type MoveAnswer,
@@ -148,7 +150,7 @@ import {
 } from './handOver.ts'
 import { Images } from './Images.ts'
 import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
-import { answeredItem, lineFor, refusedItem } from './questions.ts'
+import { answeredItem, lineFor, openItem, refusedItem } from './questions.ts'
 import { quoted } from './quoted.ts'
 import { holdBack, takeReplies, withoutReplies } from './replies.ts'
 import { type Moves, Store, type ThreadRow, whyFailed } from './Store.ts'
@@ -227,6 +229,8 @@ The user leaves for hours right after this message. Look around briefly (at most
 </before_you_start>`
 /** How long after the message such questions can come, and then wait for somebody to touch them. */
 const ALONE = 5 * 60_000
+/** How long any other question of Claude's waits in a chat that is kept going. */
+const AWAY = 10 * 60_000
 
 /** With the first message of a schedule. In a git project, as elsewhere there are no worktrees. */
 const WORK_APART = `<scheduled>
@@ -665,9 +669,9 @@ export class Threads extends Context.Service<
      * Which threads a check decides about: the end of a good turn of those is no news before `settle`. Whoever sets this
      * settles each thread that `finished` tells of. Saved is that it is unread, in case the app doesn't get that far.
      * `isKnown`: of these the user has heard that they fail for now. `isChecked`: what is queued in these waits for the
-     * check, until `afterCheck`.
+     * check, until `afterCheck`. `isKept`: Claude goes on in these though nobody answers.
      */
-    readonly decideBy: (isDecided: Decide, isKnown: Decide, isChecked: Decide) => Effect.Effect<void>
+    readonly decideBy: (isDecided: Decide, isKnown: Decide, isChecked: Decide, isKept: Decide) => Effect.Effect<void>
     /**
      * Sends what is queued if `mayGo`: the check has passed, or there is none. Whether something goes; if it can't, the
      * chat says why. From here on nothing waits for that check.
@@ -781,6 +785,7 @@ export class Threads extends Context.Service<
       let isDecided: Decide = () => false
       let isKnown: Decide = () => false
       let isChecked: Decide = () => false
+      let isKept: Decide = () => false
       let lookedAt: ReadonlyArray<ThreadId> = []
       let seesQuestions = false
       /** When something last ended in front of the user. */
@@ -1917,13 +1922,19 @@ export class Threads extends Context.Service<
             if (asked === null) return
             const { turn } = thread
             const now = yield* Clock.currentTimeMillis
-            const isTimed = turn != null && now < (turn.asksUntil ?? 0) && asked._tag === 'Questions' && !asked.by
-            const skipsAt = isTimed && { skipsAt: now + ALONE }
-            yield* emit(thread, { _tag: 'ApprovalAdded', approval: asLegible({ ...asked, ...skipsAt }) })
-            if (isTimed) {
-              turn.asksUntil = null
-              yield* Effect.forkIn(skipUntouched(thread, asked.id), thread.scope)
-            }
+            const isFirst = turn != null && now < (turn.asksUntil ?? 0) && asked._tag === 'Questions' && !asked.by
+            if (isFirst) turn.asksUntil = null
+            const goesOn = asked._tag === 'Questions' && thread.row.provider === 'claude' && isKept(thread.row)
+            const clock = isFirst
+              ? ({ at: now + ALONE, does: 'skip' } as const)
+              : goesOn
+                ? ({ at: now + AWAY, does: 'goOn' } as const)
+                : null
+            yield* emit(thread, {
+              _tag: 'ApprovalAdded',
+              approval: asLegible({ ...asked, ...(clock && { clock }) }),
+            })
+            if (clock) yield* Effect.forkIn(endUntouched(thread, asked.id, clock.at - now, clock.does), thread.scope)
             return yield* refreshRunning(thread)
           }
           case 'ApprovalResolved':
@@ -2742,16 +2753,20 @@ export class Threads extends Context.Service<
         if (isRewritten(answer) && !(approval._tag === 'Action' && approval.message?.canChange))
           return yield* new Rejected({ message: 'This can’t be sent with another text.' })
         const asked = thread.asking.get(approvalId)
+        const now = yield* Clock.currentTimeMillis
+        const state = stateOf(id)
         // Codex takes no reason, so it gets that as a message.
         const message = isRefusal(answer) && !asked && thread.row.provider !== 'claude' ? answer.because : null
         const said =
           approval._tag === 'Questions'
-            ? answeredItem(approval, answer)
+            ? isUnanswered(answer)
+              ? openItem(approval, state._tag === 'AwaitingApproval' ? state.since : now, now)
+              : answeredItem(approval, answer)
             : isRefusal(answer) && message === null
               ? refusedItem(approval, answer)
               : null
         if (said) {
-          const item = { ...said, at: yield* Clock.currentTimeMillis }
+          const item = { at: now, ...said }
           // Before it is shown: when it can't be saved, the agent doesn't get it either.
           yield* store.saveItems(id, [item])
           // Before the agent gets it, or what that does with the answers could come first.
@@ -2780,16 +2795,21 @@ export class Threads extends Context.Service<
       const stay = Effect.fnUntraced(function* (id: ThreadId, approvalId: ApprovalId) {
         const thread = yield* open(id)
         const approval = thread.transcript.approvals.find((it) => it.id === approvalId)
-        if (approval?._tag !== 'Questions' || approval.skipsAt === undefined) return
-        const { skipsAt: _, ...rest } = approval
+        if (approval?._tag !== 'Questions' || approval.clock === undefined) return
+        const { clock: _, ...rest } = approval
         yield* emit(thread, { _tag: 'ApprovalChanged', approval: rest })
       })
-      /** Skips questions that nobody touches. The Mac stays awake for that, or the work would never begin. */
-      const skipUntouched = (thread: Live, approvalId: ApprovalId): Effect.Effect<void> => {
+      /** Has the agent go on when nobody touches its questions. The Mac stays awake for that, or no work would be done. */
+      const endUntouched = (
+        thread: Live,
+        approvalId: ApprovalId,
+        ms: number,
+        does: 'skip' | 'goOn',
+      ): Effect.Effect<void> => {
         const isUntouched = () =>
-          thread.transcript.approvals.some((it) => it.id === approvalId && it._tag === 'Questions' && it.skipsAt)
-        return within(Effect.sleep('1 second').pipe(Effect.repeat({ while: isUntouched })), ALONE, () =>
-          Effect.ignore(respond(thread.row.id, approvalId, 'decline')),
+          thread.transcript.approvals.some((it) => it.id === approvalId && it._tag === 'Questions' && it.clock)
+        return within(Effect.sleep('1 second').pipe(Effect.repeat({ while: isUntouched })), ms, () =>
+          Effect.ignore(respond(thread.row.id, approvalId, does === 'skip' ? 'decline' : { _tag: 'Unanswered' })),
         ).pipe(underway)
       }
 
@@ -3597,11 +3617,12 @@ export class Threads extends Context.Service<
         appendText: (id, itemId, text) =>
           Effect.flatMap(open(id), (thread) => emit(thread, { _tag: 'ItemDelta', itemId, text })),
         markUnread,
-        decideBy: (decided, known, checked) =>
+        decideBy: (decided, known, checked, kept) =>
           Effect.sync(() => {
             isDecided = decided
             isKnown = known
             isChecked = checked
+            isKept = kept
           }),
         unsettle: Effect.fn('Threads.unsettle')(function* (id, how) {
           const thread = yield* open(id)
@@ -3829,8 +3850,17 @@ export class Threads extends Context.Service<
         stay,
         leaveUnanswered: Effect.fn('Threads.leaveUnanswered')(function* (id) {
           const thread = yield* open(id)
+          // Claude has decided that itself, so it needs no word of it.
+          for (const { content, ...item } of thread.transcript.items)
+            if (content._tag === 'AgentMessage' && content.wentOn !== undefined)
+              yield* putItem(thread, { ...item, content: Struct.omit(content, ['asks', 'wentOn']) })
           yield* dropReplies(thread)
-          yield* setState(id, restingAs(stateOf(id), thread.row))
+          const state = stateOf(id)
+          if (state._tag === 'Running') return yield* tellAsks(thread)
+          yield* setState(
+            id,
+            state._tag === 'Idle' && state.checking ? unsettled(state.checking, thread) : restingAs(state, thread.row),
+          )
         }),
         cancelLeave: Effect.fn('Threads.cancelLeave')(function* (id) {
           const thread = yield* open(id)
