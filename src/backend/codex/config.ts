@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Grant, Permission } from '../../shared/domain.ts'
 import { APP_INTRO, APP_SERVER, type AppAccess, EARLIER_INTRO } from '../appTools/access.ts'
+import type { AloneConfig } from '../Driver.ts'
 import { isBasic } from '../LoginEnv.ts'
 import { REPLIES_INTRO } from '../replies.ts'
 import { type McpServer, type SharedContext, withMemory } from '../SharedContext.ts'
@@ -222,7 +223,11 @@ export const draftParams = (
 })
 
 /** For `startAlone`. `ownServers` as above. The user's own config could open the network to the sandbox. */
-export const aloneParams = (cwd: string, instructions: string, ownServers: ReadonlyArray<string>) => ({
+export const aloneParams = (
+  { cwd, scratch }: Pick<AloneConfig, 'cwd' | 'scratch'>,
+  instructions: string,
+  ownServers: ReadonlyArray<string>,
+) => ({
   approvalPolicy: 'never',
   sandbox: 'workspace-write',
   cwd,
@@ -236,7 +241,15 @@ export const aloneParams = (cwd: string, instructions: string, ownServers: Reado
     features: { multi_agent: false, apps: false, plugins: false },
     skills: { include_instructions: false },
     web_search: 'disabled',
-    sandbox_workspace_write: { writable_roots: [], network_access: false },
+    // Without the last two it could write in all of `/tmp`.
+    sandbox_workspace_write: {
+      writable_roots: [scratch],
+      network_access: false,
+      exclude_slash_tmp: true,
+      exclude_tmpdir_env_var: true,
+    },
+    // zsh keeps the text after `<<` by its own variable.
+    shell_environment_policy: { set: { TMPDIR: scratch, TMPPREFIX: `${scratch}/zsh` } },
     // So that nothing of the project's own config starts.
     projects: { [cwd]: { trust_level: 'untrusted' } },
   },

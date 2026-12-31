@@ -79,6 +79,8 @@ export const makeCopy = Effect.fnUntraced(function* (cwd: string, commit: string
     repo,
     /** The project's folder in it. */
     cwd: join(repo, prefix),
+    /** For temporary files, next to it. */
+    scratch,
     /** Everything as it is now: what is changed from here on is the agent's. */
     keep,
     /**

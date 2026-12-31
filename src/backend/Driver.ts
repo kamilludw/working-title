@@ -243,6 +243,8 @@ export interface SessionConfig {
 
 export interface AloneConfig {
   readonly cwd: string
+  /** For temporary files. Claude has its own place for them, in `/tmp`. */
+  readonly scratch: string
   readonly home: Home
   readonly neverRules: NeverRules
 }
@@ -306,8 +308,8 @@ export interface ProviderDriver {
   /** The session, and any process behind it that nothing else uses, lives as long as the scope. */
   readonly start: (config: SessionConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
   /**
-   * A conversation that nobody sees and nobody keeps. The agent reads and runs what it likes, but writes only in `cwd`,
-   * and has no network, no helpers and none of the user's servers. Whatever it still asks for is to be declined.
+   * A conversation that nobody sees and nobody keeps. The agent reads and runs what it likes, but writes only in `cwd`
+   * and `scratch`, and has no network, no helpers and none of the user's servers. Whatever it still asks for is to be declined.
    */
   readonly startAlone: (config: AloneConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
   /** The models the user can pick in a project. Slow: it may have to start the agent. */

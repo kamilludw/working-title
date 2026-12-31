@@ -24,7 +24,7 @@ import { copyIncluded } from '../worktrees/include.ts'
 import { isStrange } from '../worktrees/repo.ts'
 import type { SetUp } from '../worktrees/setUp.ts'
 import type { CareStore } from './CareStore.ts'
-import { makeCopy } from './ownCopy.ts'
+import { type Copy, makeCopy } from './ownCopy.ts'
 import type { Going } from './rounds.ts'
 
 const MINUTE = 60_000
@@ -160,12 +160,12 @@ export const makeBugSearch = Effect.fnUntraced(function* (
     const asked = askedFor(yield* itemsOf(id), (run[0]?.at ?? 0) - 1)
     const put = (status: Item['status'], content: Omit<Extract<ItemContent, { _tag: 'BugSearch' }>, '_tag'>) =>
       threads.putItem(id, { id: item, status, content: { _tag: 'BugSearch', ...content } })
-    const ask = Effect.fnUntraced(function* (folder: string, text: string) {
+    const ask = Effect.fnUntraced(function* ({ cwd, scratch }: Copy, text: string) {
       const home = yield* accounts.home(yield* accounts.find(account))
       const neverRules = Effect.map(store.neverRules, (all) =>
         all.filter((rule) => rule.projectId === null || rule.projectId === projectId),
       )
-      const session = yield* drivers[provider].startAlone({ cwd: folder, home, neverRules })
+      const session = yield* drivers[provider].startAlone({ cwd, scratch, home, neverRules })
       return yield* converse(session, session.sendTurn(text, withoutExtras(thread.settings), []), (event) =>
         store.countTokens({ threadId: id, turn: item, account, provider, projectId }, event),
       )
@@ -185,7 +185,7 @@ export const makeBugSearch = Effect.fnUntraced(function* (
           const base = yield* copy.keep
           const left = Math.ceil((LOOKING - ((yield* Clock.currentTimeMillis) - began)) / MINUTE)
           const text = searchText(start.commit.slice(0, 12), end.commit.slice(0, 12), left, asked)
-          const claim = claimIn(yield* ask(copy.cwd, text))
+          const claim = claimIn(yield* ask(copy, text))
           return claim && { ...claim, base }
         }),
         LOOKING,
@@ -196,7 +196,7 @@ export const makeBugSearch = Effect.fnUntraced(function* (
       // Such as a test that no runner knows, or that hangs.
       const changes = yield* Effect.orElseSucceed(copy.prove(base, test), () => null)
       if (changes === null) return null
-      const verdict = yield* within(ask(copy.cwd, judgeText(told, asked)), JUDGING, () => Effect.succeed(''))
+      const verdict = yield* within(ask(copy, judgeText(told, asked)), JUDGING, () => Effect.succeed(''))
       return isToShow(verdict) ? { ...told, changes } : null
     }).pipe(Effect.scoped)
 

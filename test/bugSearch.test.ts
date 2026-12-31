@@ -64,9 +64,16 @@ describe('an agent that nobody watches', () => {
     assert.deepStrictEqual(settingSources, [])
     assert.deepInclude(settings.sandbox, { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false })
     assert.deepStrictEqual(settings.sandbox.network, { allowedDomains: [], strictAllowlist: true })
-    const { approvalPolicy, config, sandbox } = aloneParams('/repo', '', ['mail'])
+    const { approvalPolicy, config, sandbox } = aloneParams({ cwd: '/in/repo', scratch: '/in/tmp' }, '', ['mail'])
     assert.deepStrictEqual([approvalPolicy, sandbox], ['never', 'workspace-write'])
-    assert.isFalse(config.sandbox_workspace_write.network_access)
+    // `/tmp` and TMPDIR are open unless it says so.
+    assert.deepStrictEqual(config.sandbox_workspace_write, {
+      writable_roots: ['/in/tmp'],
+      network_access: false,
+      exclude_slash_tmp: true,
+      exclude_tmpdir_env_var: true,
+    })
+    assert.deepStrictEqual(config.shell_environment_policy.set, { TMPDIR: '/in/tmp', TMPPREFIX: '/in/tmp/zsh' })
     assert.deepStrictEqual(config.mcp_servers, { mail: { enabled: false } })
     // The user's connectors and plugins bring servers that no config names.
     assert.deepInclude(config.features, { apps: false, plugins: false })
