@@ -89,6 +89,7 @@ import {
   GO_ON,
   idleOf,
   isAhead,
+  isGoingOn,
   isLifted,
   isTimed,
   liftedIn,
@@ -3616,8 +3617,8 @@ export class Threads extends Context.Service<
           // Waiting for it would look as if nothing happened.
           if (preparing.has(id)) return yield* beingMade
           yield* claimTurn(thread)
-          // The app's own “Go on” is the user's now, unlike what an agent has set.
-          yield* orGiveUp(thread, beginTurn(thread, unsent, unsent.by === 'limit' ? undefined : unsent.by, true))
+          // What the app sent to go on is the user's now, unlike what an agent has set.
+          yield* orGiveUp(thread, beginTurn(thread, unsent, isGoingOn(unsent) ? undefined : unsent.by, true))
           return unsent
         }),
 

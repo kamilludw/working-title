@@ -3643,6 +3643,8 @@ describe('Threads', () => {
       yield* Deferred.succeed(ready, undefined)
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* threads.setPermission(id, 'edit')
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')
       yield* emit({ _tag: 'TurnStarted' })
@@ -3677,18 +3679,23 @@ describe('Threads', () => {
         soon,
       )
 
-      // “Go on” is no longer the app's own once the user sends it.
-      yield* emit({ _tag: 'TurnStarted' })
-      yield* emit({ _tag: 'TurnEnded', failure: null })
-      yield* stateIs(threads, id, 'Idle')
-      yield* threads.sendTurn(id, 'go on', [], 'limit')
-      yield* stateIs(threads, id, 'Running')
-      yield* crash()
-      yield* stateIs(threads, id, 'Failed')
-      yield* threads.sendAgain(id)
-      const last = (yield* snapshot(threads, id)).items.findLast(({ content }) => content._tag === 'UserMessage')
-      assert(last?.content._tag === 'UserMessage' && last.content.text === 'go on')
-      assert.isUndefined(last.content.by)
+      // What the app sends to go on is the user's own once they send it, and they are there.
+      for (const by of ['limit', 'signIn'] as const) {
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+        yield* threads.sendTurn(id, 'go on', [], by, undefined, undefined, { worksApart: false })
+        yield* stateIs(threads, id, 'Running')
+        assert.isTrue(yield* threads.isAlone(id))
+        yield* crash()
+        yield* stateIs(threads, id, 'Failed')
+        yield* threads.sendAgain(id)
+        const last = (yield* snapshot(threads, id)).items.findLast(({ content }) => content._tag === 'UserMessage')
+        assert(last?.content._tag === 'UserMessage' && last.content.text === 'go on')
+        assert.isUndefined(last.content.by)
+        assert.isFalse(yield* threads.isAlone(id))
+        yield* stateIs(threads, id, 'Running')
+      }
     }),
   )
 
