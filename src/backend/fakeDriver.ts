@@ -205,7 +205,7 @@ const driver = (provider: Provider): ProviderDriver => ({
     ]
     return Effect.succeed({ limits, allowed: true })
   },
-  startAlone: ({ cwd }) =>
+  startAlone: ({ cwd, env: extra }) =>
     Effect.gen(function* () {
       const scope = yield* Effect.scope
       const events = yield* Queue.make<ProviderEvent, ProviderError>()
@@ -227,7 +227,7 @@ const driver = (provider: Provider): ProviderDriver => ({
         sendTurn: (text, settings) =>
           Effect.gen(function* () {
             const script = text.startsWith('Another agent says') ? 'on-judge.sh' : 'on-search.sh'
-            const env = { ...process.env, ASKED: text, MODEL: settings.model ?? '' }
+            const env = { ...process.env, ...extra, ASKED: text, MODEL: settings.model ?? '' }
             const said = existsSync(join(cwd, script))
               ? yield* Effect.promise(() => promisify(execFile)('/bin/sh', [script], { cwd, env }))
               : { stdout: '{"found": false}' }

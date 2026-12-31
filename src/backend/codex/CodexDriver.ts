@@ -906,11 +906,11 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       (session, { home }) => orSignIn(home)(session),
     ),
     startAlone: Effect.fn('CodexDriver.startAlone')(
-      function* ({ cwd, home, neverRules, scratch }) {
+      function* ({ cwd, env, home, neverRules, scratch }) {
         const server = yield* startServer(cwd, home, true, [])
         const { config } = yield* readConfigured(server, cwd)
         const instructions = yield* Effect.promise(SharedContext.readInstructions)
-        const params = aloneParams({ cwd, scratch }, instructions, Object.keys(config.mcp_servers ?? {}))
+        const params = aloneParams({ cwd, env, scratch }, instructions, Object.keys(config.mcp_servers ?? {}))
         return yield* openSession(server, params, null, [], [], true, neverRules)
       },
       (session, { home }) => orSignIn(home)(session),

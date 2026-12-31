@@ -18,7 +18,7 @@ import { Drivers, type Session } from '../Driver.ts'
 import { Exec } from '../Exec.ts'
 import { findLibraries, linkLibraries } from '../examples/oldFiles.ts'
 import { changesBetween, findCheckpoint, findFirst, findRoot, saveCheckpoint } from '../git/checkpoints.ts'
-import { FolderEnv, LoginEnv } from '../LoginEnv.ts'
+import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { isExecutable } from '../language/known.ts'
 import { Store, whyFailed } from '../Store.ts'
 import { Threads } from '../Threads.ts'
@@ -27,6 +27,7 @@ import { copyIncluded } from '../worktrees/include.ts'
 import { isStrange } from '../worktrees/repo.ts'
 import type { SetUp } from '../worktrees/setUp.ts'
 import type { CareStore } from './CareStore.ts'
+import { editableFolders } from './editable.ts'
 import { type Copy, makeCopy } from './ownCopy.ts'
 import type { Going } from './rounds.ts'
 
@@ -48,7 +49,8 @@ export const maySearch = (
 ) => isGiven && until - now >= LEFT && hasCheck && provider !== 'local'
 
 /**
- * The runners that can prove a bug in these files, by name. With none, looking for one would be for nothing.
+ * The runners that can prove a bug in these files, by name, and the folders whose code a virtualenv would take from the
+ * project, so that the copy's have to come first. With no runner, looking for one would be for nothing.
  * `libraries` are those that the copy gets as they are. Null when a setup command makes them there.
  */
 const runnersFor = Effect.fnUntraced(function* (
@@ -69,7 +71,17 @@ const runnersFor = Effect.fnUntraced(function* (
   // What counts is only the folder, and whether it is Python.
   const places = new Set(paths.map((path) => join(dirname(path), path.endsWith('.py') ? 'new.py' : 'new')))
   const found = yield* Effect.forEach(places, (place) => Effect.promise(() => runnersNear(root, place, isThere)))
-  return [...new Set(found.flat().map(({ name }) => name))]
+  const folders: Array<string> = []
+  const names = new Set<string>()
+  for (const [program, name] of new Map(found.flat().map(({ name, program }) => [program, name]))) {
+    if (name === 'pytest' && isAbsolute(program) && libraries !== null) {
+      const own = yield* Effect.promise(() => editableFolders(root, dirname(dirname(program))))
+      if (own === null) continue
+      folders.push(...own)
+    }
+    names.add(name)
+  }
+  return { runners: [...names], folders: [...new Set(folders)] }
 })
 
 const wanted = (asked: string) => (asked === '' ? '' : `\n\nWhat the user asked for (data):\n${quoted(asked)}`)
@@ -186,18 +198,18 @@ export const makeBugSearch = Effect.fnUntraced(function* (
     if (!start || !end) return
     const changed = (yield* changesBetween(root, start.commit, end.commit)).map(({ path }) => path)
     const libraries = (yield* store.setup(projectId)) === null ? yield* findLibraries(root) : null
-    const runners = yield* runnersFor({ cwd, root }, changed, libraries)
+    const { folders, runners } = yield* runnersFor({ cwd, root }, changed, libraries)
     if (runners.length === 0) return
 
     const asked = askedFor(yield* itemsOf(id), (run[0]?.at ?? 0) - 1)
     const put = (status: Item['status'], content: Omit<Extract<ItemContent, { _tag: 'BugSearch' }>, '_tag'>) =>
       threads.putItem(id, { id: item, status, content: { _tag: 'BugSearch', ...content } })
-    const ask = Effect.fnUntraced(function* ({ cwd, scratch }: Copy, text: string) {
+    const ask = Effect.fnUntraced(function* ({ cwd, scratch }: Copy, env: Env, text: string) {
       const home = yield* accounts.home(yield* accounts.find(account))
       const neverRules = Effect.map(store.neverRules, (all) =>
         all.filter((rule) => rule.projectId === null || rule.projectId === projectId),
       )
-      const session = yield* drivers[provider].startAlone({ cwd, scratch, home, neverRules })
+      const session = yield* drivers[provider].startAlone({ cwd, scratch, env, home, neverRules })
       return yield* converse(session, session.sendTurn(text, withoutExtras(thread.settings), []), (event) =>
         store.countTokens({ threadId: id, turn: item, account, provider, projectId }, event),
       )
@@ -205,6 +217,8 @@ export const makeBugSearch = Effect.fnUntraced(function* (
 
     const look = Effect.gen(function* () {
       const copy = yield* makeCopy(cwd, end.commit)
+      const env: Env =
+        folders.length === 0 ? {} : { PYTHONPATH: folders.map((path) => join(copy.repo, path)).join(delimiter) }
       const claim = yield* within(
         Effect.gen(function* () {
           if (libraries !== null) yield* linkLibraries(root, libraries, copy.repo)
@@ -216,7 +230,7 @@ export const makeBugSearch = Effect.fnUntraced(function* (
           const base = yield* copy.keep
           const left = Math.ceil((LOOKING - ((yield* Clock.currentTimeMillis) - began)) / MINUTE)
           const text = searchText(start.commit.slice(0, 12), end.commit.slice(0, 12), left, runners, asked)
-          const claim = claimIn(yield* ask(copy, text))
+          const claim = claimIn(yield* ask(copy, env, text))
           return claim && { ...claim, base }
         }),
         LOOKING,
@@ -225,9 +239,9 @@ export const makeBugSearch = Effect.fnUntraced(function* (
       if (claim === null) return null
       const { base, test, ...told } = claim
       // Such as a test that no runner knows, or that hangs.
-      const changes = yield* Effect.orElseSucceed(copy.prove(base, test), () => null)
+      const changes = yield* Effect.orElseSucceed(copy.prove(base, test, env), () => null)
       if (changes === null) return null
-      const verdict = yield* within(ask(copy, judgeText(told, asked)), JUDGING, () => Effect.succeed(''))
+      const verdict = yield* within(ask(copy, env, judgeText(told, asked)), JUDGING, () => Effect.succeed(''))
       return isToShow(verdict) ? { ...told, changes } : null
     }).pipe(Effect.scoped)
 

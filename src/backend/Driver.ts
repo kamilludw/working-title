@@ -245,6 +245,8 @@ export interface AloneConfig {
   readonly cwd: string
   /** For temporary files. Claude has its own place for them, in `/tmp`. */
   readonly scratch: string
+  /** For what it runs. */
+  readonly env: Env
   readonly home: Home
   readonly neverRules: NeverRules
 }

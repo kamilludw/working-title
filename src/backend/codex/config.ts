@@ -224,7 +224,7 @@ export const draftParams = (
 
 /** For `startAlone`. `ownServers` as above. The user's own config could open the network to the sandbox. */
 export const aloneParams = (
-  { cwd, scratch }: Pick<AloneConfig, 'cwd' | 'scratch'>,
+  { cwd, env, scratch }: Pick<AloneConfig, 'cwd' | 'env' | 'scratch'>,
   instructions: string,
   ownServers: ReadonlyArray<string>,
 ) => ({
@@ -249,7 +249,7 @@ export const aloneParams = (
       exclude_tmpdir_env_var: true,
     },
     // zsh keeps the text after `<<` by its own variable.
-    shell_environment_policy: { set: { TMPDIR: scratch, TMPPREFIX: `${scratch}/zsh` } },
+    shell_environment_policy: { set: { ...env, TMPDIR: scratch, TMPPREFIX: `${scratch}/zsh` } },
     // So that nothing of the project's own config starts.
     projects: { [cwd]: { trust_level: 'untrusted' } },
   },

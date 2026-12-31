@@ -841,13 +841,19 @@ export const make = (folder: string, mayGuess: Effect.Effect<boolean> = Effect.s
         ),
       )
     })
-    const startAlone = Effect.fn('ClaudeDriver.startAlone')(function* ({ cwd, home, neverRules }: AloneConfig) {
+    const startAlone = Effect.fn('ClaudeDriver.startAlone')(function* ({
+      cwd,
+      env: extra,
+      home,
+      neverRules,
+    }: AloneConfig) {
       const env = yield* login
       const { PATH: path }: EnvChange = yield* folderEnv(cwd)
       const options = {
         ...aloneOptions(cwd, yield* Effect.promise(SharedContext.readInstructions)),
         env: {
           ...envOf(env, home),
+          ...extra,
           // A `pkill` of its own ends what has this mark.
           HEARTHSIDE_CHAT: randomUUID(),
           ...(shell !== null && { CLAUDE_ENV_FILE: shell }),

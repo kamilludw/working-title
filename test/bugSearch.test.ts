@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { claimIn, isToShow, maySearch } from '../src/backend/care/bugSearch.ts'
+import { editableFolders } from '../src/backend/care/editable.ts'
 import { makeCopy } from '../src/backend/care/ownCopy.ts'
 import { aloneOptions } from '../src/backend/claude/config.ts'
 import { aloneParams } from '../src/backend/codex/config.ts'
@@ -65,7 +66,11 @@ describe('an agent that nobody watches', () => {
     assert.deepStrictEqual(settingSources, [])
     assert.deepInclude(settings.sandbox, { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false })
     assert.deepStrictEqual(settings.sandbox.network, { allowedDomains: [], strictAllowlist: true })
-    const { approvalPolicy, config, sandbox } = aloneParams({ cwd: '/in/repo', scratch: '/in/tmp' }, '', ['mail'])
+    const { approvalPolicy, config, sandbox } = aloneParams(
+      { cwd: '/in/repo', scratch: '/in/tmp', env: { PYTHONPATH: '/in/repo/src' } },
+      '',
+      ['mail'],
+    )
     assert.deepStrictEqual([approvalPolicy, sandbox], ['never', 'workspace-write'])
     // `/tmp` and TMPDIR are open unless it says so.
     assert.deepStrictEqual(config.sandbox_workspace_write, {
@@ -74,7 +79,11 @@ describe('an agent that nobody watches', () => {
       exclude_slash_tmp: true,
       exclude_tmpdir_env_var: true,
     })
-    assert.deepStrictEqual(config.shell_environment_policy.set, { TMPDIR: '/in/tmp', TMPPREFIX: '/in/tmp/zsh' })
+    assert.deepStrictEqual<unknown>(config.shell_environment_policy.set, {
+      PYTHONPATH: '/in/repo/src',
+      TMPDIR: '/in/tmp',
+      TMPPREFIX: '/in/tmp/zsh',
+    })
     assert.deepStrictEqual(config.mcp_servers, { mail: { enabled: false } })
     // The user's connectors and plugins bring servers that no config names.
     assert.deepInclude(config.features, { apps: false, plugins: false })
@@ -232,6 +241,27 @@ it('has the price', () => expect(readFileSync('price.txt', 'utf8')).toBe('fixed'
   )
 })
 
+describe('a virtualenv', () => {
+  it.live('tells whose code of the repo it takes, if a copy could take its own instead', () =>
+    Effect.gen(function* () {
+      const root = yield* emptyFolder
+      const packages = join(root, '.venv/lib/python3.14/site-packages')
+      for (const folder of ['src/shop', 'libs/cart', 'odd', '.venv/lib/python3.14/site-packages/extra'])
+        mkdirSync(join(root, folder), { recursive: true })
+      writeFileSync(join(root, 'tax.py'), '')
+      const write = (name: string, text: string) => writeFileSync(join(packages, name), text)
+      const folders = Effect.promise(() => editableFolders(root, join(root, '.venv')))
+      write('other.pth', `import os\n# x\nextra\n/usr/lib\n${root}/gone\n`)
+      assert.deepStrictEqual(yield* folders, [])
+      write('_editable_impl_shop.pth', `${root}/src\n`)
+      write('__editable___cart_1_0_finder.py', `MAPPING = {'cart': '${root}/libs/cart', 'tax': '${root}/tax.py'}`)
+      assert.sameMembers([...((yield* folders) ?? [])], ['src', 'libs', ''])
+      write('__editable___odd_1_0_finder.py', `MAPPING = {'even': '${root}/odd'}`)
+      assert.isNull(yield* folders)
+    }).pipe(Effect.scoped),
+  )
+})
+
 describe('after a run that is done early', () => {
   it.live('tells once of a bug that a test and a second look agree on, and leaves nothing behind', () =>
     Effect.gen(function* () {
@@ -314,6 +344,43 @@ describe('after a run that is done early', () => {
       yield* run(31)
       yield* app.settled
       assert.deepStrictEqual(yield* searchesIn(app, id), [])
+      yield* app.quit
+    }),
+  )
+
+  it.live.skipIf(!has('python3'))('tries the copy’s code, not the project’s that its virtualenv was told of', () =>
+    Effect.gen(function* () {
+      const { app, folder, git, id, run } = yield* prepare({
+        search: `cat > test_price.py <<'END'
+from shop.price import price
+assert price() == 2
+END
+.venv/bin/pytest test_price.py > /dev/null 2>&1 && exit 1
+echo 'def price(): return 2' > src/shop/price.py
+.venv/bin/pytest test_price.py > /dev/null || { echo same code; exit 0; }
+${FOUND.replace('price.test.cjs', 'test_price.py')}`,
+      })
+      rmSync(join(folder, 'package.json'))
+      mkdirSync(join(folder, 'src/shop'), { recursive: true })
+      writeFileSync(join(folder, 'src/shop/price.py'), 'def price(): return 1\n')
+      writeFileSync(join(folder, '.gitignore'), '.venv\n')
+      writeFileSync(join(folder, 'pyproject.toml'), '[project]\nname = "shop"\n')
+      execFileSync('python3', ['-m', 'venv', '--without-pip', join(folder, '.venv')])
+      const lib = join(folder, '.venv/lib')
+      writeFileSync(join(lib, readdirSync(lib)[0] ?? '', 'site-packages/shop.pth'), `${folder}/src\n`)
+      writeFileSync(
+        join(folder, '.venv/bin/pytest'),
+        `#!${folder}/.venv/bin/python\nimport runpy, sys\nrunpy.run_path(sys.argv[1])\nprint('1 passed in 0.01s')\n`,
+        { mode: 0o755 },
+      )
+      git('add', '-A')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'Python')
+      yield* run(31)
+      const content = yield* outcome(app, id, 'completed')
+      assert.deepStrictEqual(
+        content?.find?.changes.map(({ path }) => path),
+        ['src/shop/price.py', 'test_price.py'],
+      )
       yield* app.quit
     }),
   )

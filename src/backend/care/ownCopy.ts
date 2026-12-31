@@ -6,7 +6,7 @@ import { Exec } from '../Exec.ts'
 import { envFor, makeFolder, sealed } from '../examples/sandbox.ts'
 import { QUIET } from '../git/checkpoints.ts'
 import { git } from '../git/git.ts'
-import { FolderEnv, LoginEnv } from '../LoginEnv.ts'
+import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { sawPass, testLine } from '../terminal/testRuns.ts'
 
 const TEST_TIME = 2 * 60_000
@@ -60,7 +60,7 @@ export const makeCopy = Effect.fnUntraced(function* (cwd: string, commit: string
     )
   })
 
-  const run = Effect.fnUntraced(function* (test: string) {
+  const run = Effect.fnUntraced(function* (test: string, extra: Env) {
     const { args, cwd, env, file } = yield* testLine(repo, {
       kind: 'test',
       path: test,
@@ -70,7 +70,7 @@ export const makeCopy = Effect.fnUntraced(function* (cwd: string, commit: string
     const { code, stderr, stdout } = yield* (yield* Exec).run(
       '/usr/bin/sandbox-exec',
       ['-p', sealed(inside), file, ...args],
-      { cwd, env: { ...chosen, ...env, TMPDIR: scratch }, timeout: TEST_TIME, leavesNothing: true },
+      { cwd, env: { ...chosen, ...extra, ...env, TMPDIR: scratch }, timeout: TEST_TIME, leavesNothing: true },
     )
     return { hasFailed: code !== 0, hasPassed: code === 0 && sawPass(test, `${stdout}\n${stderr}`) }
   })
@@ -87,7 +87,7 @@ export const makeCopy = Effect.fnUntraced(function* (cwd: string, commit: string
      * What was changed since `base`, if `test` is a new file among that which fails without the rest and passes with it.
      * Leaves the files as they were, with these changes for `git diff` and `git status`.
      */
-    prove: Effect.fnUntraced(function* (base: string, test: string) {
+    prove: Effect.fnUntraced(function* (base: string, test: string, env: Env = {}) {
       const fixed = yield* keep
       const changed = yield* changesBetween(base, fixed)
       const path = [join(repo, prefix), repo]
@@ -98,10 +98,10 @@ export const makeCopy = Effect.fnUntraced(function* (cwd: string, commit: string
         Effect.map(patchOf(base, fixed, it.path), (patch): FileChange => ({ ...it, ...patch })),
       )
       if (changes.reduce((sum, { diff }) => sum + diff.length, 0) > MOST) return null
-      if (!(yield* run(path)).hasPassed) return null
+      if (!(yield* run(path, env)).hasPassed) return null
       yield* lay(base)
       yield* own('--literal-pathspecs', 'checkout', '-q', fixed, '--', path)
-      if (!(yield* run(path)).hasFailed) return null
+      if (!(yield* run(path, env)).hasFailed) return null
       yield* lay(fixed)
       yield* own('read-tree', base)
       return changes satisfies BugFind['changes']

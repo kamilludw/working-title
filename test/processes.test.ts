@@ -1380,7 +1380,9 @@ esac; done; sleep 300`
       assert.strictEqual(yield* chromeFor(['chrome'], true), '0')
       assert.strictEqual(yield* chromeFor(['memory'], false), '0')
       yield* Effect.flip(
-        Effect.scoped(claude.startAlone({ cwd: dir, scratch: dir, home: null, neverRules: Effect.succeed([]) })),
+        Effect.scoped(
+          claude.startAlone({ cwd: dir, scratch: dir, env: {}, home: null, neverRules: Effect.succeed([]) }),
+        ),
       )
       assert.strictEqual(readFileSync(join(dir, 'claude.chrome'), 'utf8').trim(), '0')
     }).pipe(Effect.scoped, Effect.provide(agents({ CLAUDE_CODE_ENABLE_CFC: '1' }))),
