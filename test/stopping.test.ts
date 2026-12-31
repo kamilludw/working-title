@@ -39,7 +39,14 @@ const setup = Effect.gen(function* () {
   const git = (...args: ReadonlyArray<string>) =>
     execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
   const write = (path: string, text: string) => writeFileSync(join(root, path), text)
-  const text = (path: string) => (existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8').trim() : null)
+  /** Null without one, also while git replaces it. */
+  const text = (path: string) => {
+    try {
+      return readFileSync(join(root, path), 'utf8').trim()
+    } catch {
+      return null
+    }
+  }
   const commit = (word: string) => {
     for (const name of NAMES) write(name, `${word}\n`)
     git('add', '.')

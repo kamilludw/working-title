@@ -204,7 +204,11 @@ test('make a worktree for a chat, and send the message when it is ready', async 
   await expect(where(hearthside)).toHaveText('other')
 
   await where(hearthside).click()
-  await expect(menu(hearthside).getByRole('button')).toHaveText(['New chat here', 'Open the folder'])
+  await expect(menu(hearthside).getByRole('button')).toHaveText([
+    'New chat here',
+    'Go on in a new worktree…Commit or stash first',
+    'Open the folder',
+  ])
   await expect(menu(hearthside)).toContainText('shop-adplat1234')
   await menu(hearthside).getByRole('button', { name: 'New chat here' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
