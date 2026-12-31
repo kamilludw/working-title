@@ -3,9 +3,8 @@ import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, useState } from 'react'
 import { type Account, accountLabel, askedAt, type ProjectId } from '../shared/domain.ts'
-import { weekOf } from '../shared/limits.ts'
 import { momentOf } from '../shared/obstacleText.ts'
-import { Every, type LastRun, LEAST_LEFT, leftOverFrom, nextRun, type Schedule, type When } from '../shared/schedule.ts'
+import { Every, type LastRun, LEAST_LEFT, leftOverText, nextRun, type Schedule, type When } from '../shared/schedule.ts'
 import { About } from './About.tsx'
 import { dayMomentOf, localTime } from './amounts.ts'
 import { catalogsAtom, schedulesAtom, usageAtom, workspaceAtom } from './backend.ts'
@@ -14,6 +13,7 @@ import { submitOnKey } from './finishKey.ts'
 import { useEditing, useFormDraft, useIsAdding } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
 import { usable } from './modelLists.ts'
+import { nowAtom } from './now.ts'
 import { holds } from './projectRows.ts'
 import { Switch } from './Switch.tsx'
 import { openedAtom } from './ui.ts'
@@ -250,10 +250,7 @@ const saysOf = ({ at, how }: LastRun) => {
 /** When one starts for what is left over. */
 const LeftOver = ({ account, since }: Pick<Schedule, 'account' | 'since'>) => {
   const usage = useAtomValue(usageAtom(account))
-  const isKnown = AsyncResult.isSuccess(usage)
-  const resetsAt = isKnown && weekOf(usage.value, null, Date.now())?.resetsAt
-  const from = resetsAt ? `, from ${momentOf(leftOverFrom(since, resetsAt))}` : ''
-  const text = isKnown && !resetsAt ? 'never: this account has no weekly limit' : `if ${LEAST_LEFT}% is left${from}`
+  const text = leftOverText(AsyncResult.isSuccess(usage) ? usage.value : null, since, useAtomValue(nowAtom))
   return <span title={text}>{text}</span>
 }
 

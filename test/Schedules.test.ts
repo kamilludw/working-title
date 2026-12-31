@@ -12,8 +12,9 @@ import { type NewSchedule, Schedules } from '../src/backend/Schedules.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { refreshTimeZone } from '../src/backend/timeZone.ts'
-import { AccountId, isActive, UNSET } from '../src/shared/domain.ts'
-import { nextRun, ScheduleId, type When } from '../src/shared/schedule.ts'
+import { AccountId, isActive, UNSET, type UsageLimit } from '../src/shared/domain.ts'
+import { momentOf } from '../src/shared/obstacleText.ts'
+import { leftOverText, nextRun, ScheduleId, type When } from '../src/shared/schedule.ts'
 import { pretending, pretendingIn } from './agents.ts'
 import { sleepingMac } from './sleeping.ts'
 
@@ -78,6 +79,24 @@ describe('nextRun', () => {
     assert.strictEqual(nextRun(once, at('2027-01-01T00:00')), at('2027-01-04T09:30'))
     assert.isNull(nextRun(once, at('2027-01-04T09:30')))
   })
+})
+
+it('says from when one waits for what is left over, and never only without a limit of a week', () => {
+  const hour = 3_600_000
+  const now = Date.now()
+  const limit = (period: string, resetsAt: number | null): UsageLimit => ({
+    period,
+    model: null,
+    percent: 20,
+    resetsAt,
+  })
+  const text = (...limits: ReadonlyArray<UsageLimit>) => leftOverText(limits, 0, now)
+  const hours = limit('5 hours', now + hour)
+  assert.strictEqual(text(hours, limit('Week', now + 50 * hour)), `if 30% is left, from ${momentOf(now + 26 * hour)}`)
+  assert.strictEqual(text(hours, limit('Week', now - hour)), 'if 30% is left', 'read before the week was over')
+  assert.strictEqual(text(hours, limit('Week', null)), 'if 30% is left')
+  assert.strictEqual(text(hours), 'never: this account has no weekly limit')
+  assert.strictEqual(leftOverText(null, 0, now), 'if 30% is left')
 })
 
 describe('Schedules', () => {

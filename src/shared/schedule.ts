@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
-import { AccountId, askedAt, isActive, mayGoOn, ProjectId, type Thread, ThreadId } from './domain.ts'
-import { isAhead, isTimed, LATE } from './limits.ts'
+import { AccountId, askedAt, isActive, mayGoOn, ProjectId, type Thread, ThreadId, type UsageLimit } from './domain.ts'
+import { isAhead, isTimed, LATE, weekOf } from './limits.ts'
+import { momentOf } from './obstacleText.ts'
 
 export const ScheduleId = Schema.String.pipe(Schema.brand('ScheduleId'))
 export type ScheduleId = typeof ScheduleId.Type
@@ -76,6 +77,14 @@ export const STARTED_BECAUSE = 'Started because '
 export const leftOverFrom = (since: number, resetsAt: number) =>
   // By its last run rather than by the end of that week, which may move.
   since + 6 * DAY > resetsAt ? resetsAt + 6 * DAY : resetsAt - DAY
+
+/** When one starts for what is left over, by what its account has used. That is null while nobody knows. */
+export const leftOverText = (limits: ReadonlyArray<UsageLimit> | null, since: number, now: number) => {
+  // Also a week that is over since that was read.
+  if (limits && !weekOf(limits, null, 0)) return 'never: this account has no weekly limit'
+  const resetsAt = limits && weekOf(limits, null, now)?.resetsAt
+  return `if ${LEAST_LEFT}% is left${resetsAt ? `, from ${momentOf(leftOverFrom(since, resetsAt))}` : ''}`
+}
 
 /** The first moment after `since` that a schedule is due, or null when there is none, or only its plan says when. */
 export const nextRun = (when: When, since: number): number | null => {
