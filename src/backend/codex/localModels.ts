@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from 'effect'
-import { type Catalog, UNSET } from '../../shared/domain.ts'
+import { type Catalog, type Settings, UNSET } from '../../shared/domain.ts'
 import { ProviderError } from '../Driver.ts'
 
 interface Place {
@@ -116,6 +116,12 @@ export const catalogOf = ({ models }: Runtime): Catalog => ({
   })),
   defaults: { ...UNSET, model: models[0]?.id ?? null },
 })
+
+/** With the level that the app shows. Without one, Codex takes that of the user's config, which is for OpenAI's models. */
+export const withLevel = ({ models }: Runtime, settings: Settings): Settings => {
+  const model = settings.model === null ? models[0] : models.find(({ id }) => id === settings.model)
+  return { ...settings, effort: settings.effort ?? model?.defaultEffort ?? null }
+}
 
 /** Makes a conversation of Codex use the runtime instead of OpenAI. */
 export const runtimeConfig = ({ context, name, url }: Runtime) => ({

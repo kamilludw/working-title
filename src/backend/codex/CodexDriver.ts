@@ -47,7 +47,7 @@ import {
   withAppTools,
 } from './config.ts'
 import { forkConversation, listConversations, readConversation } from './history.ts'
-import { catalogOf, type Runtime } from './localModels.ts'
+import { catalogOf, type Runtime, withLevel } from './localModels.ts'
 import { effortOf, listModels, turnSettings } from './models.ts'
 import { commandAhead, hookArgs, refuse, trustedHooks } from './neverRun.ts'
 import { makeRunning } from './running.ts'
@@ -728,7 +728,7 @@ export const writeDraft = Effect.fnUntraced(function* (
   const { config } = yield* readConfigured(server, cwd)
   const params = draftParams(cwd, instructions, Object.keys(config.mcp_servers ?? {}), runtime)
   const session = yield* openSession(server, params, null, [])
-  yield* session.sendTurn(text, settings, [])
+  yield* session.sendTurn(text, runtime ? withLevel(runtime, settings) : settings, [])
   let written = ''
   let failure: string | null = 'It stopped early.'
   yield* session.events.pipe(
@@ -893,7 +893,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
         const params = hooks === null ? chosen : { ...chosen, config: { ...chosen.config, hooks } }
         const intro = introFor(context.memoryDir, permission, grants, tools)
         const said = [...mcp.notices, ...projects.notices, ...notices]
-        const session = yield* openSession(
+        const opened = yield* openSession(
           server,
           params,
           resume,
@@ -903,6 +903,13 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
           neverRules,
           hooks && (tools?.hook ?? null),
         )
+        const session: Session = {
+          ...opened,
+          ...(runtime && {
+            sendTurn: (text, settings, before, images, planning) =>
+              opened.sendTurn(text, withLevel(runtime, settings), before, images, planning),
+          }),
+        }
         // One that goes on said so when it was new.
         if (resume !== null) return session
         const refused = Effect.orElseSucceed(refusedSkills(server, cwd, leavesOut), () => [])

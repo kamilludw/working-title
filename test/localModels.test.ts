@@ -135,7 +135,7 @@ describe('findRuntime', () => {
 const CHATGPT = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
 
 /** The real Codex, in a home of its own, with a made-up runtime. */
-const codexWith = (url: string, more = {}) =>
+const codexWith = (url: string, more = {}, config = '') =>
   Effect.gen(function* () {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'local-')))
     const before = process.env.HOME
@@ -149,7 +149,7 @@ const codexWith = (url: string, more = {}) =>
     const home = join(dir, 'local')
     mkdirSync(home)
     // Or else it downloads OpenAI's list of plugins now and then, which takes a minute.
-    writeFileSync(join(home, 'config.toml'), '[features]\nplugins = false\n')
+    writeFileSync(join(home, 'config.toml'), `${config}[features]\nplugins = false\n`)
     const env = Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin', HOME: dir }))
     const services = yield* Layer.build(
       AgentProcesses.layer(join(dir, 'agents')).pipe(
@@ -219,13 +219,20 @@ describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
   )
 
   it.live(
-    'tells a local model how long to think, once that is chosen',
+    'tells a local model how long to think: what was chosen, or else its own default',
     () =>
       Effect.gen(function* () {
         const { seen, url } = yield* runtime(splashes)
-        const session = yield* (yield* codexWith(url, { context: '/v1/models', owner: 'splash' })).session
-        for (const effort of [null, 'xhigh', 'low']) {
-          yield* session.sendTurn('hello', { ...UNSET, model: 'qwen4', effort }, [])
+        // Which is for OpenAI's models.
+        const config = 'model_reasoning_effort = "medium"\n'
+        const session = yield* (yield* codexWith(url, { context: '/v1/models', owner: 'splash' }, config)).session
+        for (const [model, effort, planning] of [
+          [null, null, false],
+          ['qwen4', 'xhigh', false],
+          ['qwen4', null, true],
+          ['qwen4', 'low', false],
+        ] as const) {
+          yield* session.sendTurn('hello', { ...UNSET, model, effort }, [], [], planning)
           yield* session.events.pipe(
             Stream.takeUntil(({ _tag }) => _tag === 'TurnEnded'),
             Stream.runDrain,
@@ -233,7 +240,7 @@ describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
         }
         assert.deepStrictEqual(
           seen.map(({ body }) => JSON.parse(body).reasoning?.effort),
-          [undefined, 'xhigh', 'low'],
+          ['high', 'xhigh', 'high', 'low'],
         )
       }).pipe(Effect.scoped),
     120_000,
