@@ -208,7 +208,7 @@ describe('a long chat of Claude', () => {
             yield* app.send('an hour later')
             return (yield* app.threads.findThread(app.id)).wholes ?? []
           })
-          const isIn = Effect.map(app.row(), ({ agent }) => agents.all.get(agent ?? '')?.place)
+          const isIn = Effect.map(app.row(), ({ agent }) => agents.placeOf(agent))
           if (isBefore) assert.strictEqual(yield* isIn, other)
           else yield* go
           assert.isDefined(whole)
@@ -236,6 +236,25 @@ describe('a long chat of Claude', () => {
         yield* app.pass(51)
         yield* app.pass(1)
         assert.deepStrictEqual([agents.all.size, (yield* app.row()).short], [size, null])
+        yield* app.quit
+      }),
+    60_000,
+  )
+
+  it.effect(
+    'deletes the copy when another agent forgets all of it first',
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(START)
+        const agents = remembering()
+        const app = yield* longChat(yield* setupWith(agents.agents))
+        yield* app.pass(51)
+        yield* app.until(app.row(), ({ short }) => short !== null)
+        yield* app.threads.configureThread(app.id, AccountId.make('codex'), UNSET)
+        yield* app.threads.sendTurn(app.id, '/clear')
+        yield* app.until(app.itemsOf(app.id), (all) => all.some(isCleared))
+        yield* app.settled
+        assert.deepStrictEqual([[...agents.deleted], agents.wrong], [['copy 2'], []])
         yield* app.quit
       }),
     60_000,

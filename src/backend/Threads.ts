@@ -2403,9 +2403,9 @@ export class Threads extends Context.Service<
       const startTurn = Effect.fnUntraced(
         function* (thread: Live, sent: Message, turn: Turn, by: Unattended | undefined) {
           const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: thread.row.id })
+          yield* goOn(thread, sent.text)
           if (yield* clears(thread, sent.text, cwd)) return yield* clear(thread, sent, turn, cwd)
           const { images: added, text } = sent
-          yield* goOn(thread, sent.text)
           const { copyOf, providerThreadOf: before } = thread.row
           const taken = takeUp(thread.row, thread.transcript.items)
           if (taken) yield* update(thread, taken)

@@ -15,12 +15,16 @@ import { ItemId, type Provider } from '../src/shared/domain.ts'
 import { clearedBy, SUMMARISED } from '../src/shared/transcript.ts'
 import { pretending } from './agents.ts'
 
+interface Heard {
+  readonly message: ItemId | undefined
+  readonly text: string
+  /** The project that the agent takes for its own from then on. */
+  readonly place: string
+}
 interface Conversation {
   readonly id: string
   /** All that its agent has heard, by the message that it came with. A summary keeps all of it. */
-  heard: ReadonlyArray<{ readonly message: ItemId | undefined; readonly text: string }>
-  /** Of the project that its agent takes for its own. */
-  place: string
+  heard: ReadonlyArray<Heard>
   tokens: number
   /** The messages that were sent to this very one. */
   readonly sent: Array<string>
@@ -34,19 +38,20 @@ interface Conversation {
 export const remembering = () => {
   const all = new Map<string, Conversation>()
   const deleted = new Set<string>()
+  /** Summaries that nobody asked for, until a chat goes on from them. */
+  const unused = new Set<string>()
   /** What an agent or the app did that must never be. */
   const wrong: Array<string> = []
   /** The names of the notes by project. */
   const notes = new Map<string, Array<string>>()
-  /** Whether summaries take for ever. */
-  const is = { slow: false }
+  /** Whether summaries take for ever, and whether no agent starts. */
+  const is = { slow: false, down: false }
   let count = 0
 
   const notesOf = (cwd: string) => notes.get(cwd) ?? []
   const begin = (from: Partial<Conversation>, cwd: string, isCopy: boolean) => {
-    const heard = from.heard ?? [{ message: undefined, text: notesOf(cwd).join('\n') }]
-    const { place = cwd, tokens = 0 } = from
-    const made: Conversation = { id: `${isCopy ? 'copy' : 'own'} ${++count}`, heard, place, tokens, sent: [], isCopy }
+    const { heard = [{ message: undefined, text: notesOf(cwd).join('\n'), place: cwd }], tokens = 0 } = from
+    const made: Conversation = { id: `${isCopy ? 'copy' : 'own'} ${++count}`, heard, tokens, sent: [], isCopy }
     all.set(made.id, made)
     return made
   }
@@ -58,7 +63,9 @@ export const remembering = () => {
   const start = (provider: Provider) => (config: SessionConfig) =>
     Effect.gen(function* () {
       const { cwd, isFromElsewhere, resume } = config
+      if (is.down) return yield* new ProviderError({ message: 'It did not start.' })
       const known = resume === null ? undefined : find(resume)
+      unused.delete(resume ?? '')
       if (resume !== null && !known) return yield* new ProviderError({ message: 'It is gone.', isLost: true })
       const own = !known ? begin({}, cwd, false) : isFromElsewhere ? begin(known, cwd, true) : known
       const events = yield* Queue.make<ProviderEvent, ProviderError>()
@@ -79,24 +86,25 @@ export const remembering = () => {
         const [word, what = ''] = text.split(' ')
         yield* say({ _tag: 'TurnStarted' })
         own.sent.push(text)
+        const place =
+          /belongs to the project in (\S+) now, no longer/.exec(told.join('\n'))?.[1] ?? own.heard.at(-1)?.place ?? cwd
         if (word === '/compact') {
           if (message === undefined && own.sent.length > 1) wrong.push(`${own.id} was summarised unasked`)
           if (message === undefined && is.slow) return
-          own.heard = [{ message, text: [...own.heard.map(({ text }) => text), ...told].join('\n') }]
+          own.heard = [{ message, text: [...own.heard.map(({ text }) => text), ...told].join('\n'), place }]
           own.tokens = 21_000
+          if (message === undefined) unused.add(own.id)
           yield* say({ _tag: 'Notice', text: SUMMARISED.claude }, { _tag: 'StartedOver', readsMemory: true })
           return yield* end()
         }
         if (word === '/clear') {
-          own.heard = [{ message, text: notesOf(own.place).join('\n') }]
+          own.heard = [{ message, text: notesOf(cwd).join('\n'), place: cwd }]
           own.tokens = 0
           yield* say({ _tag: 'Notice', text: clearedBy(provider) }, { _tag: 'StartedOver', readsMemory: true })
           return yield* end()
         }
-        own.heard = [...own.heard, { message, text: [...told, text].join('\n') }]
+        own.heard = [...own.heard, { message, text: [...told, text].join('\n'), place }]
         own.tokens = own.tokens < 200_000 ? own.tokens + 120_000 : own.tokens
-        for (const news of told)
-          own.place = /belongs to the project in (\S+) now, no longer/.exec(news)?.[1] ?? own.place
         if (word === 'write') appendFileSync(join(cwd, what), `${text}\n`)
         if (word === 'go') {
           for (let step = 0; step < 5; step++)
@@ -131,6 +139,7 @@ export const remembering = () => {
       const one = find(id)
       if (!one?.isCopy || one.sent.some((text) => text !== '/compact')) wrong.push(`${id} is deleted`)
       deleted.add(id)
+      unused.delete(id)
     })
   const usage = () =>
     Effect.succeed({ limits: [{ period: 'Week', model: null, percent: 9, resetsAt: null }], allowed: true })
@@ -164,7 +173,8 @@ export const remembering = () => {
     )
   const note = (cwd: string, name: string) => notes.set(cwd, [...notesOf(cwd), name])
   const textOf = (id: string) => (all.get(id)?.heard ?? []).map(({ text }) => text).join('\n')
-  return { agents, all, deleted, is, note, notesOf, textOf, wrong }
+  const placeOf = (id: string | null) => all.get(id ?? '')?.heard.at(-1)?.place
+  return { agents, all, deleted, is, note, notesOf, placeOf, textOf, unused, wrong }
 }
 
 const contextOf = ({ tokens }: Conversation): ProviderEvent => ({
