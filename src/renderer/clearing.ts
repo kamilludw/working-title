@@ -111,13 +111,17 @@ export const chatsToArchive = (
 }
 
 const DAY = 24 * 60 * 60_000
-/** `last`: when it last looked. `cleared`: the names of those that went. All in milliseconds. */
+/**
+ * `last`: when it last looked. `cleared`: the names of those that went. `going`: the one that is being removed, as the
+ * window can close before it hears that it went. All in milliseconds.
+ */
 export interface Clearing {
   readonly on: boolean
   readonly last: number
   readonly cleared: ReadonlyArray<{ readonly name: string; readonly at: number }>
+  readonly going: { readonly worktree: ListedWorktree; readonly state: WorktreeState; readonly at: number } | null
 }
-export const OFF: Clearing = { on: false, last: 0, cleared: [] }
+export const OFF: Clearing = { on: false, last: 0, cleared: [], going: null }
 
 /**
  * What a look at the clock comes to. After more than two days, or with a last time that is still to come, the clock may

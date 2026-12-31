@@ -105,7 +105,20 @@ const noteGone = Effect.fnUntraced(function* (
   registry.update(clearingAtom(projectId), (clearing) => ({
     ...clearing,
     cleared: [{ name: nameOf(worktree.path), at: Date.now() }, ...lately(clearing, Date.now())],
+    going: null,
   }))
+})
+
+/** No removal takes longer, in milliseconds. */
+const HOUR = 60 * 60_000
+/** Catches up on one that was going when the window closed. The backend may still be at it. */
+const catchUp = Effect.fnUntraced(function* (client: Client, registry: Registry, projectId: ProjectId) {
+  const { going } = registry.get(clearingAtom(projectId))
+  if (going === null) return
+  const listed = yield* client('ListWorktrees', { projectId })
+  if (!listed.some(({ path }) => path === going.worktree.path)) yield* noteGone(client, registry, projectId, going)
+  else if (Date.now() - going.at > HOUR)
+    registry.update(clearingAtom(projectId), (clearing) => ({ ...clearing, going: null }))
 })
 
 /** Removes those that still may go. One that can't, or of which that can't be told, stays without a word. */
@@ -120,10 +133,16 @@ const clear = Effect.fnUntraced(function* (
     yield* Effect.gen(function* () {
       const chats = yield* look(client, registry, worktree, state)
       if (chats === null || !registry.get(clearingAtom(projectId)).on) return
+      const setGoing = (going: Clearing['going']) =>
+        registry.update(clearingAtom(projectId), (clearing) => ({ ...clearing, going }))
+      setGoing({ worktree, state, at: Date.now() })
       yield* client('RemoveWorktree', {
         ...{ projectId, path, losing: NOTHING_LOST, deleteBranch: false, unwatched: true },
-      })
-      yield* noteGone(client, registry, projectId, { worktree, state })
+      }).pipe(
+        Effect.andThen(noteGone(client, registry, projectId, { worktree, state })),
+        // Any other failure says nothing of the folder: the connection ends first when the app quits.
+        Effect.catchTag('Rejected', () => Effect.sync(() => setGoing(null))),
+      )
     }).pipe(Effect.ignore)
   }
   registry.refresh(worktreesAtom(projectId))
@@ -168,18 +187,19 @@ export const startClearing = (client: Client, registry: Registry, projectId: Pro
   )
 
 /** Clears a project's away once a day has passed since it last looked. */
-export const clearIfDue = (client: Client, registry: Registry, projectId: ProjectId) =>
-  Effect.suspend(() => {
-    const due = whatIsDue(registry.get(clearingAtom(projectId)), Date.now())
-    // Another round may be under way. That is not a look at this one.
-    if (due === 'nothing' || registry.get(isClearingAtom)) return Effect.void
-    registry.update(clearingAtom(projectId), (clearing) => ({ ...clearing, last: Date.now() }))
-    if (due === 'note') return Effect.void
-    return alone(
-      registry,
-      Effect.flatMap(findLeftovers(client, registry, projectId), (found) => clear(client, registry, projectId, found)),
-    ).pipe(Effect.ignore)
-  })
+export const clearIfDue = Effect.fnUntraced(function* (client: Client, registry: Registry, projectId: ProjectId) {
+  // Another round may be under way. That is not a look at this one.
+  if (registry.get(isClearingAtom)) return
+  yield* Effect.ignore(alone(registry, catchUp(client, registry, projectId)))
+  const due = whatIsDue(registry.get(clearingAtom(projectId)), Date.now())
+  if (due === 'nothing' || registry.get(isClearingAtom)) return
+  registry.update(clearingAtom(projectId), (clearing) => ({ ...clearing, last: Date.now() }))
+  if (due === 'note') return
+  yield* alone(
+    registry,
+    Effect.flatMap(findLeftovers(client, registry, projectId), (found) => clear(client, registry, projectId, found)),
+  ).pipe(Effect.ignore)
+})
 
 export const useClearing = () => {
   const registry = useContext(RegistryContext)

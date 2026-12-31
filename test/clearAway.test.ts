@@ -6,6 +6,7 @@ import { clearIfDue, clearingAtom, startClearing } from '../src/renderer/clearAw
 import { OFF } from '../src/renderer/clearing.ts'
 import { makingsAtom } from '../src/renderer/worktrees.ts'
 import { ProjectId, type Thread } from '../src/shared/domain.ts'
+import { Rejected } from '../src/shared/rejected.ts'
 
 const DAY = 24 * 60 * 60_000
 const SHOP = ProjectId.make('shop')
@@ -20,7 +21,8 @@ const chat = (id: string, path: string) =>
 const setup = () => {
   const asked: Array<string> = []
   const stays = new Map<string, string>()
-  const removing = { before: () => {} }
+  const removing = { before: (_path: string | undefined): void => {} }
+  const listed = ['/one', '/two', '/open']
   const streams: Record<string, ReadonlyArray<unknown>> = {
     InspectWorktrees: ['/one', '/two', '/open'].map((path) => ({
       path,
@@ -30,14 +32,13 @@ const setup = () => {
   const client = ((name: string, payload?: { path?: string; threadId?: string }) => {
     if (name in streams) return Stream.fromIterable(streams[name] ?? [])
     if (name.startsWith('Watch')) return Stream.make([])
-    if (name === 'ListWorktrees')
-      return Effect.succeed(['/one', '/two', '/open'].map((path) => ({ path, gone: false, fixed: null })))
+    if (name === 'ListWorktrees') return Effect.succeed(listed.map((path) => ({ path, gone: false, fixed: null })))
     const why = stays.get(payload?.path ?? '')
     if (name === 'WhyStays') return Effect.succeed(why ?? null)
     return Effect.suspend(() => {
       if (name === 'RemoveWorktree') {
-        removing.before()
-        if (why) return Effect.fail({ message: why })
+        removing.before(payload?.path)
+        if (why) return Effect.fail(new Rejected({ message: why }))
       }
       asked.push(`${name} ${payload?.path ?? payload?.threadId}`)
       return Effect.void
@@ -59,7 +60,7 @@ const setup = () => {
   const now = () => registry.get(clearingAtom(SHOP))
   const day = () => Effect.runPromise(clearIfDue(client, registry, SHOP))
   const start = () => Effect.runPromise(startClearing(client, registry, SHOP))
-  return { asked, day, now, registry, removing, set, start, stays, streams }
+  return { asked, day, listed, now, registry, removing, set, start, stays, streams }
 }
 const ALL = ['RemoveWorktree /one', 'ArchiveThread chat-1', 'RemoveWorktree /two', 'ArchiveThread chat-2']
 
@@ -177,4 +178,49 @@ it('keeps the chat and the files of one that the user came back to while it went
     expect(localStorage.getItem(key)).toBe(text)
     localStorage.removeItem(key)
   }
+})
+
+it('tells of one that went while the window closed, and archives its chat then', async () => {
+  const app = setup()
+  app.stays.set('/two', 'A program works there.')
+  app.set(Date.now() - DAY)
+  let kept: string | null = null
+  app.removing.before = (path) => {
+    if (path === '/one') kept = localStorage.getItem('clearing-shop')
+  }
+  await app.day()
+
+  // The backend is still at it when the window is back.
+  const later = setup()
+  later.registry.set(clearingAtom(SHOP), JSON.parse(kept ?? ''))
+  await later.day()
+  expect([later.asked, later.now().cleared]).toEqual([[], []])
+  later.listed.shift()
+  await later.day()
+  expect(later.asked).toEqual(['ArchiveThread chat-1'])
+  expect(later.now().cleared.map(({ name }) => name)).toEqual(['one'])
+  await later.day()
+  expect(later.asked).toHaveLength(1)
+})
+
+it('does not claim one that stayed and that somebody else removes later', async () => {
+  const app = setup()
+  app.stays.set('/one', 'A program works there.').set('/two', 'A program works there.')
+  app.set(Date.now() - DAY)
+  let kept = ''
+  app.removing.before = () => {
+    kept ||= localStorage.getItem('clearing-shop') ?? ''
+  }
+  await app.day()
+  app.listed.length = 0
+  await app.day()
+
+  const later = setup()
+  later.registry.set(clearingAtom(SHOP), JSON.parse(kept))
+  vi.useFakeTimers({ now: Date.now() + 2 * 60 * 60_000, toFake: ['Date'] })
+  await later.day()
+  later.listed.length = 0
+  await later.day()
+  vi.useRealTimers()
+  for (const { asked, now } of [app, later]) expect([asked, now().cleared]).toEqual([[], []])
 })
