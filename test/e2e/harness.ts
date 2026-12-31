@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { _electron, test as base, type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'
@@ -183,6 +183,18 @@ export const withBreakableGit = (hearthside: Hearthside, which: string) =>
 /** It waits instead. */
 export const withHeldGit = (hearthside: Hearthside, which: string) =>
   withOtherGit(hearthside, which, (file) => `echo "$*" >> '${file}.log'; while [ -e '${file}' ]; do sleep 0.1; done`)
+
+/** Takes a folder of the test for the app's own source, which is a folder of whoever runs this. */
+export const takeAsSource = async ({ page, project }: Hearthside, folder = project) => {
+  const args = ['rev-parse', '--path-format=absolute', '--git-common-dir']
+  const source = dirname(execFileSync('git', args, { cwd: import.meta.dirname, encoding: 'utf8' }).trim())
+  await page.route(/\.js$/, (route) => {
+    const file = join(import.meta.dirname, '../../out/renderer', new URL(route.request().url()).pathname)
+    const body = readFileSync(file, 'utf8').replaceAll(JSON.stringify(source), JSON.stringify(folder))
+    return route.fulfill({ contentType: 'text/javascript', body })
+  })
+  await page.reload()
+}
 
 /** As on a busy Mac. */
 export const drawLate = (page: Page) =>

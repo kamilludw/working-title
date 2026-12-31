@@ -29,6 +29,7 @@ import { RenameInput } from './RenameInput.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
 import { UsageList } from './Usage.tsx'
 import { closedProjectsAtom, filterAtom, groupsAtom, openArchivesAtom, unsentAtom } from './ui.ts'
+import { WhatsNew } from './WhatsNew.tsx'
 import { headAtom, makingAtom } from './worktrees.ts'
 
 interface Status {
@@ -338,6 +339,8 @@ export const Sidebar = (props: {
   readonly onFollowUp: (id: ThreadId) => void
   readonly onFork: (id: ThreadId) => void
   readonly onDeleteThread: (thread: Thread) => void
+  /** Asks an agent to take something new out of the app. Null without the app's own project. */
+  readonly onTakeOut: ((text: string) => void) | null
   /** Resolves to whether it was deleted. */
   readonly onDeleteProject: (project: Project) => Promise<boolean>
 }) => {
@@ -477,6 +480,7 @@ export const Sidebar = (props: {
           </button>
         </div>
       )}
+      <WhatsNew onTakeOut={props.onTakeOut} />
       <UsageList accounts={props.accounts} onOpen={props.onOpenSettings} />
       <div className="flex items-center gap-1 p-2">
         <button

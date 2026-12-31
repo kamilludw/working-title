@@ -1,6 +1,6 @@
 # Features
 
-What Hearthside can do, what each thing is for, and why it is there. New ones are added at the end of their section. A row has at most 80 words; finer exceptions are in [docs/decisions.md](docs/decisions.md) and the tests.
+What Hearthside can do, what each thing is for, and why it is there. New ones are added at the end of their section, and what you can see or press also in [docs/new.md](docs/new.md). A row has at most 80 words; finer exceptions are in [docs/decisions.md](docs/decisions.md) and the tests.
 
 ## Agents and chats
 
@@ -228,6 +228,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Before the Mac sleeps | When Stay awake lets go at 20% of battery, one silent notification says how many chats stop when the Mac sleeps. A click opens the overview | Plug it in while that still helps | Once per time on battery, and gone once plugged in or done. Not in the first minute on battery. Goes with the switch of Stay awake. Not when you close the lid at once |
 | After a sleep | A chat that was at work says “The Mac slept from 23:40 to 07:55.”, from 5 minutes on. If the sleep ended the turn, Go on stands below Claude's own words | See why nothing happened all night | Neither news nor a message, and no fork or other agent gets it. Waking for less than a minute doesn't split it. Keep going goes on by itself |
 | Open at login | A switch in Settings → General | There after a restart, for schedules too | macOS keeps the setting |
+| What is new | After an update a line at the foot of the sidebar, “New: 5 things”: the newest seven with where to find each, then “3 more”. × ends it. With the app's source among the projects, ⌫ marks what you don't want, and a button asks an agent to take it out | Find what came without reading a list of changes | Escape leaves the line. Nothing on a first install |
 | What a newer version made | An older Hearthside shows “Made by a newer Hearthside.” in its place, and the rest of the chat | Going back a version doesn't lock you out of a chat | Kept as it is, so the newer version shows it again |
 | Health | Settings → Health: versions, agents, git, GitHub sign-in, npm that takes versions of today, a missing `timeout`, language servers, sizes and what runs, with what to do. Copy report | Find out what is wrong | The report has no names, addresses or home folder |
 | Log | Which build started, and what went wrong in the background, in a small file on this Mac. Show log in Finder | Look into a crash later | Kinds of errors and places in the code, not messages, file contents or tokens |

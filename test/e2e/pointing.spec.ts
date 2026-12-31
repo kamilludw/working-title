@@ -1,20 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { Locator } from '@playwright/test'
-import { expect, type Hearthside, SOL, test } from './harness.ts'
+import { expect, type Hearthside, SOL, takeAsSource, test } from './harness.ts'
 
-/** Takes a folder of the test for the app's own source, which is a folder of whoever runs this. */
-const takeAsSource = async ({ page, project }: Hearthside, folder = project) => {
-  const args = ['rev-parse', '--path-format=absolute', '--git-common-dir']
-  const source = dirname(execFileSync('git', args, { cwd: import.meta.dirname, encoding: 'utf8' }).trim())
-  await page.route(/\.js$/, (route) => {
-    const file = join(import.meta.dirname, '../../out/renderer', new URL(route.request().url()).pathname)
-    const body = readFileSync(file, 'utf8').replaceAll(JSON.stringify(source), JSON.stringify(folder))
-    return route.fulfill({ contentType: 'text/javascript', body })
-  })
-  await page.reload()
-}
 const message = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
 const outline = ({ page }: Hearthside) => page.getByTestId('pointed')
 const press = ({ page }: Hearthside) => page.keyboard.press('ControlOrMeta+Shift+C')

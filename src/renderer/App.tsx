@@ -95,6 +95,7 @@ import {
 import { useLooking } from './useLooking.ts'
 import { openDialogAtom } from './useModal.ts'
 import { Welcome } from './Welcome.tsx'
+import { firstStartAtom } from './whatsNew.ts'
 import { makingsAtom } from './worktrees.ts'
 
 export const App = () => {
@@ -317,6 +318,10 @@ export const App = () => {
   const isSettings = settings !== null
   // Settings starts at its sections, and a start at what is open. At once, before the page there gets the focus.
   const isKnown = known !== null
+  const startFirst = useAtomSet(firstStartAtom)
+  useEffect(() => {
+    if (isKnown && chats.length === 0) startFirst(undefined)
+  }, [isKnown])
   useLayoutEffect(() => keepFocus(isSettings ? 'nav' : 'main'), [isSettings, isKnown])
 
   /** The only chat on screen. Settings hides it, and of those that are compared nothing says which one is meant. */
@@ -488,6 +493,7 @@ export const App = () => {
             onFork={setForking}
             onDeleteThread={deleteThread}
             onDeleteProject={deleteProject}
+            onTakeOut={own ? (text) => askAbout(own.id, text) : null}
           />
         )
       )}
